@@ -8,6 +8,7 @@ import (
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -232,8 +233,15 @@ func TestHTTPPasswordLoginVerifiesLegacyEmailWithoutReset(t *testing.T) {
 	call("auth/email-codes", map[string]string{"email": email, "purpose": "verify_login"}, 400)
 	pending := call("auth/sessions", map[string]string{"email": email, "method": "password", "password": password}, 202)
 	var receipt service.ChallengeReceipt
-	if err = json.Unmarshal(pending.Body.Bytes(), &receipt); err != nil || receipt.ID == "" || receipt.ResendAfter != 60 {
+	if err = json.Unmarshal(pending.Body.Bytes(), &receipt); err != nil || receipt.ID == "" {
 		t.Fatalf("invalid challenge receipt: %v", err)
+	}
+	if receipt.ResendAfter != 60 {
+		t.Fatalf("resend_after = %d, want 60", receipt.ResendAfter)
+	}
+	throttled := call("auth/sessions", map[string]string{"email": email, "method": "password", "password": password}, 429)
+	if retry, parseErr := strconv.Atoi(throttled.Header().Get("Retry-After")); parseErr != nil || retry < 1 || retry > 60 {
+		t.Fatalf("unexpected resend Retry-After: %q", throttled.Header().Get("Retry-After"))
 	}
 	code := sink.code
 	if code == "" || strings.Contains(pending.Body.String(), "\"code\"") {

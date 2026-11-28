@@ -123,18 +123,18 @@ function isValidEmail(val: string): boolean {
   return val.trim().length <= 254 && EMAIL_REGEX.test(val.trim());
 }
 
-function startCountdown(purpose: 'register' | 'login' | 'reset_password' | 'verify_login', seconds = 1) {
+function startCountdown(purpose: 'register' | 'login' | 'reset_password' | 'verify_login', seconds = 1, markSent = true) {
   if (purpose === 'register') {
     registerCountdown.value = seconds;
-    hasSentRegisterCode.value = true;
+    if (markSent) hasSentRegisterCode.value = true;
   } else if (purpose === 'login') {
     loginCountdown.value = seconds;
-    hasSentLoginCode.value = true;
+    if (markSent) hasSentLoginCode.value = true;
   } else if (purpose === 'verify_login') {
     passwordVerificationCountdown.value = seconds;
   } else {
     forgotCountdown.value = seconds;
-    hasSentForgotCode.value = true;
+    if (markSent) hasSentForgotCode.value = true;
   }
   if (!countdownTimer) {
     countdownTimer = setInterval(() => {
@@ -154,6 +154,12 @@ function startCountdown(purpose: 'register' | 'login' | 'reset_password' | 'veri
       }
     }, 1000);
   }
+}
+
+function codeRetryDelay(err: unknown): number {
+  if (!(err instanceof D2ApiError)) return 1; // No response: the server will check the previous send on retry.
+  if (['resend_too_soon', 'email_delivery_failed'].includes(err.code)) return err.retryAfterSeconds ?? 1;
+  return err.code === 'INVALID_JSON_RESPONSE' || err.status >= 500 ? 1 : 0;
 }
 
 function sendButtonLabel(countdown: number, hasSent: boolean): string {
@@ -347,6 +353,8 @@ async function handleSendVerificationCode(purpose: 'register' | 'login' | 'reset
     }
     if (purpose !== 'register') message.success(`验证码已发送至 ${res.email}，${Math.floor((res.expiresInSeconds || 300) / 60)} 分钟内有效`);
   } catch (err) {
+    const retry = codeRetryDelay(err);
+    if (retry > 0) startCountdown(purpose, retry, false);
     authError.value = err instanceof Error ? err.message : '验证码发送失败，请稍后重试';
   } finally {
     sendingPurpose.value = null;
@@ -354,7 +362,7 @@ async function handleSendVerificationCode(purpose: 'register' | 'login' | 'reset
 }
 
 async function handleEmailPasswordLogin(resend = false) {
-  if (isSubmitting.value || (resend && passwordVerificationCountdown.value > 0)) return;
+  if (isSubmitting.value || ((resend || !passwordVerification.value) && passwordVerificationCountdown.value > 0)) return;
   authError.value = '';
   authSuccess.value = '';
   const challenge = resend ? null : passwordVerification.value;
@@ -399,6 +407,8 @@ async function handleEmailPasswordLogin(resend = false) {
     if (err instanceof D2ApiError && ['invalid_credentials', 'login_verification_changed', 'email_code_disabled'].includes(err.code)) {
       clearPasswordVerification();
     }
+    const retry = !challenge ? codeRetryDelay(err) : 0;
+    if (retry > 0) startCountdown('verify_login', retry, false);
     authError.value = err instanceof Error ? err.message : '登录失败，请检查邮箱与密码';
   } finally {
     passwordLoginAbort = undefined;
@@ -733,9 +743,9 @@ onUnmounted(() => {
               size="large"
               block
               :loading="isSubmitting"
-              :disabled="isProcessingOAuthCallback || configLoading || (realPlatform && !authConfig)"
+              :disabled="isProcessingOAuthCallback || configLoading || (realPlatform && !authConfig) || (!passwordVerification && passwordVerificationCountdown > 0)"
             >
-              登录
+              {{ !passwordVerification && passwordVerificationCountdown > 0 ? sendButtonLabel(passwordVerificationCountdown, false) : '登录' }}
             </NButton>
           </NForm>
 

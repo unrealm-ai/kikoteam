@@ -41,8 +41,24 @@ type Challenge struct {
 	ExpiresAt                time.Time
 }
 
-// EmailCodeResendSeconds is the minimum interval between codes for one email and purpose.
-const EmailCodeResendSeconds = 1
+const (
+	EmailCodeResendSeconds    = 60
+	EmailCodeRetrySeconds     = 1
+	EmailCodeSendLeaseSeconds = 30
+)
+
+// EmailCodeRetry reports the retry delay without exposing any delivery details.
+type EmailCodeRetry struct {
+	Cause   *Error
+	Seconds int
+}
+
+func (e *EmailCodeRetry) Error() string { return e.Cause.Error() }
+func (e *EmailCodeRetry) Unwrap() error { return e.Cause }
+
+func RetryEmailCode(code string, status int, message string, seconds int) error {
+	return &EmailCodeRetry{Cause: &Error{Code: code, Status: status, Message: message}, Seconds: seconds}
+}
 
 type ChallengeReceipt struct {
 	ID          string    `json:"challenge_id"`
@@ -67,7 +83,7 @@ type AuthTx interface {
 type AuthStore interface {
 	RegisterPassword(context.Context, Account, Workspace, string, time.Time) error
 	Issue(context.Context, Challenge) error
-	CancelChallenge(context.Context, string) error
+	FinishChallengeSend(context.Context, string, bool) error
 	Consume(context.Context, Challenge, func(AuthTx) error) error
 	CheckChallenge(context.Context, Challenge) error
 	FindAccount(context.Context, string) (Account, error)
@@ -176,11 +192,16 @@ func (s *AuthService) issueCode(ctx context.Context, email, purpose, source, pas
 	if err = s.Store.Issue(ctx, challenge); err != nil {
 		return ChallengeReceipt{}, err
 	}
-	if err = s.Mailer.SendCode(ctx, email, purpose, code); err != nil {
-		if cancelErr := s.Store.CancelChallenge(ctx, id); cancelErr != nil {
-			return ChallengeReceipt{}, fmt.Errorf("cancel undelivered challenge: %w", cancelErr)
-		}
-		return ChallengeReceipt{}, Fail("email_delivery_failed", 503, "验证码发送失败，请稍后重试")
+	sendCtx, cancelSend := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	sendErr := s.Mailer.SendCode(sendCtx, email, purpose, code)
+	cancelSend()
+	finishCtx, cancelFinish := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancelFinish()
+	if err = s.Store.FinishChallengeSend(finishCtx, id, sendErr == nil); err != nil {
+		return ChallengeReceipt{}, fmt.Errorf("record email challenge send result: %w", err)
+	}
+	if sendErr != nil {
+		return ChallengeReceipt{}, RetryEmailCode("email_delivery_failed", 503, "验证码发送失败，请稍后重试", EmailCodeRetrySeconds)
 	}
 	return ChallengeReceipt{id, exp, EmailCodeResendSeconds}, nil
 }

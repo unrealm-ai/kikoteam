@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 	"sync"
 	"testing"
@@ -102,14 +103,14 @@ func TestPostgresResendInvalidatesOldCodeAndAttemptLimit(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if old.ResendAfter != 1 {
-		t.Fatalf("resend receipt is %d seconds; want 1", old.ResendAfter)
+	if old.ResendAfter != 60 {
+		t.Fatalf("resend receipt is %d seconds; want 60", old.ResendAfter)
 	}
 	oldCode := sink.code
 	if _, e = s.RequestCode(ctx, "resend@example.test", "register", "other"); e == nil {
 		t.Fatal("resend throttle missing")
 	}
-	if _, e = db.Exec(`UPDATE platform_email_challenges SET created_at=now()-interval '2 seconds' WHERE id=$1`, old.ID); e != nil {
+	if _, e = db.Exec(`UPDATE platform_email_challenges SET sent_at=now()-interval '60 seconds' WHERE id=$1`, old.ID); e != nil {
 		t.Fatal(e)
 	}
 	c, e := s.RequestCode(ctx, "resend@example.test", "register", "other")
@@ -231,5 +232,76 @@ func TestUnverifiedMailboxRecoveryRevokesPreclaimCredentials(t *testing.T) {
 	}
 	if _, _, e = s.RegisterWithPassword(ctx, a.Email, "Another", "replacement-password", "other"); e == nil {
 		t.Fatal("existing verified account overwritten")
+	}
+}
+
+type testCodeMailer func(context.Context, string, string, string) error
+
+func (f testCodeMailer) SendCode(ctx context.Context, email, purpose, code string) error {
+	return f(ctx, email, purpose, code)
+}
+
+func TestPostgresEmailCodeSendRetryFencesConcurrentAttempts(t *testing.T) {
+	db := workspaceTestDB(t)
+	enableMailFixture(t, db, "")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	const email = "cooldown@example.test"
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	defer once.Do(func() { close(release) })
+	s := &service.AuthService{Store: &AuthStore{DB: db},
+		Mailer: testCodeMailer(func(context.Context, string, string, string) error {
+			close(started)
+			<-release
+			return context.DeadlineExceeded // Delivery may or may not have happened.
+		}),
+		Secret: []byte("test-only-secret-test-only-secret"),
+	}
+	result := make(chan error, 1)
+	go func() {
+		_, err := s.RequestCode(ctx, email, "register", "local")
+		result <- err
+	}()
+	select {
+	case <-started:
+	case err := <-result:
+		t.Fatalf("first send failed before entering SMTP: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	var retry *service.EmailCodeRetry
+	_, err := s.RequestCode(ctx, email, "register", "local")
+	if !errors.As(err, &retry) || retry.Cause.Code != "resend_too_soon" || retry.Seconds <= 1 {
+		t.Fatalf("in-flight send was not protected: %v", err)
+	}
+	once.Do(func() { close(release) })
+	select {
+	case err = <-result:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if !errors.As(err, &retry) || retry.Cause.Code != "email_delivery_failed" || retry.Seconds != 1 {
+		t.Fatalf("unknown delivery did not return a one-second retry: %v", err)
+	}
+	var afterFailure time.Duration
+	var delay float64
+	if err = db.QueryRow(`SELECT extract(epoch FROM send_retry_at-consumed_at) FROM platform_email_challenges WHERE email=$1 AND sent_at IS NULL`, email).Scan(&delay); err != nil {
+		t.Fatal(err)
+	}
+	afterFailure = time.Duration(delay * float64(time.Second))
+	if afterFailure < time.Second-time.Millisecond || afterFailure > time.Second+time.Millisecond {
+		t.Fatalf("failure cooldown = %v, want 1s", afterFailure)
+	}
+	reviewExec(t, db, `UPDATE platform_email_challenges SET send_retry_at=now()-interval '1 second', created_at=now()-interval '2 seconds' WHERE email=$1`, email)
+	s.Mailer = &codeSink{}
+	receipt, err := s.RequestCode(ctx, email, "register", "local")
+	if err != nil || receipt.ResendAfter != 60 {
+		t.Fatalf("retry after failure: interval=%d err=%v", receipt.ResendAfter, err)
+	}
+	_, err = s.RequestCode(ctx, email, "register", "local")
+	if !errors.As(err, &retry) || retry.Cause.Code != "resend_too_soon" || retry.Seconds <= 30 || retry.Seconds > 60 {
+		t.Fatalf("success cooldown missing: %v", err)
 	}
 }

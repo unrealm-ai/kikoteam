@@ -169,7 +169,7 @@ func TestReferralHTTPAndAtomicRewards(t *testing.T) {
 	assertReward(inviter.ID, 1, 100*proxy.Units)
 	reset(pending.Email)
 	assertReward(inviter.ID, 2, 200*proxy.Units)
-	reviewExec(t, db, `UPDATE platform_email_challenges SET created_at=now()-interval '61 seconds' WHERE email=$1`, pending.Email)
+	reviewExec(t, db, `UPDATE platform_email_challenges SET created_at=now()-interval '61 seconds', sent_at=now()-interval '61 seconds' WHERE email=$1`, pending.Email)
 	reset(pending.Email)
 	assertReward(inviter.ID, 2, 200*proxy.Units)
 

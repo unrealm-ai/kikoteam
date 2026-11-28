@@ -42,26 +42,34 @@ func (s *AuthStore) Issue(ctx context.Context, c service.Challenge) error {
 	if e != nil {
 		return e
 	}
-	var recent bool
-	e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM platform_email_challenges WHERE email=$1 AND purpose=$2 AND created_at>now()-($3*interval '1 second'))`, c.Email, c.Purpose, service.EmailCodeResendSeconds).Scan(&recent)
+	var retry int
+	e = tx.QueryRowContext(ctx, `SELECT GREATEST(0, COALESCE(ceil(extract(epoch FROM max(
+ COALESCE(sent_at+($3*interval '1 second'), send_retry_at, created_at+($4*interval '1 second'))
+ )-clock_timestamp())),0))::int
+ FROM platform_email_challenges WHERE email=$1 AND purpose=$2 AND created_at>clock_timestamp()-interval '5 minutes'`,
+		c.Email, c.Purpose, service.EmailCodeResendSeconds, service.EmailCodeRetrySeconds).Scan(&retry)
 	if e != nil {
 		return e
 	}
-	if recent {
-		return service.Fail("resend_too_soon", 429, "请稍后重新发送验证码")
+	if retry > 0 {
+		return service.RetryEmailCode("resend_too_soon", 429, "请稍后重新发送验证码", retry)
 	}
 	_, e = tx.ExecContext(ctx, `UPDATE platform_email_challenges SET consumed_at=now() WHERE email=$1 AND purpose=$2 AND consumed_at IS NULL`, c.Email, c.Purpose)
 	if e != nil {
 		return e
 	}
-	_, e = tx.ExecContext(ctx, `INSERT INTO platform_email_challenges(id,email,purpose,code_hash,expires_at) VALUES($1,$2,$3,$4,$5)`, c.ID, c.Email, c.Purpose, c.Hash, c.ExpiresAt)
+	_, e = tx.ExecContext(ctx, `INSERT INTO platform_email_challenges(id,email,purpose,code_hash,expires_at,send_retry_at) VALUES($1,$2,$3,$4,$5,clock_timestamp()+($6*interval '1 second'))`, c.ID, c.Email, c.Purpose, c.Hash, c.ExpiresAt, service.EmailCodeSendLeaseSeconds)
 	if e != nil {
 		return e
 	}
 	return tx.Commit()
 }
-func (s *AuthStore) CancelChallenge(ctx context.Context, id string) error {
-	_, e := s.DB.ExecContext(ctx, `UPDATE platform_email_challenges SET consumed_at=now() WHERE id=$1`, id)
+func (s *AuthStore) FinishChallengeSend(ctx context.Context, id string, sent bool) error {
+	_, e := s.DB.ExecContext(ctx, `UPDATE platform_email_challenges SET
+ sent_at=CASE WHEN $2 THEN clock_timestamp() ELSE NULL END,
+ consumed_at=CASE WHEN $2 THEN consumed_at ELSE COALESCE(consumed_at,clock_timestamp()) END,
+ send_retry_at=CASE WHEN $2 THEN NULL ELSE clock_timestamp()+($3*interval '1 second') END
+ WHERE id=$1 AND sent_at IS NULL`, id, sent, service.EmailCodeRetrySeconds)
 	return e
 }
 func (s *AuthStore) Consume(ctx context.Context, c service.Challenge, fn func(service.AuthTx) error) error {

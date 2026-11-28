@@ -27,7 +27,8 @@ export async function platformRequest<T>(path: string, init: RequestInit = {}): 
   const payload = response.status === 204 ? null : await response.json().catch(() => null);
   if (!response.ok) {
     const requestId = payload?.error?.request_id || response.headers.get('X-Request-ID');
-    throw new D2ApiError(response.status, payload?.error?.code || `HTTP_${response.status}`, `${payload?.error?.code === 'email_verification_required' ? '邮箱尚未验证。请通过邮箱验证码重置密码完成验证；若未开放邮件功能，请联系管理员。' : payload?.error?.message || '请求失败'}${requestId ? `（请求 ${requestId}）` : ''}`);
+    const retry = Number(response.headers.get('Retry-After'));
+    throw new D2ApiError(response.status, payload?.error?.code || `HTTP_${response.status}`, `${payload?.error?.code === 'email_verification_required' ? '邮箱尚未验证。请通过邮箱验证码重置密码完成验证；若未开放邮件功能，请联系管理员。' : payload?.error?.message || '请求失败'}${requestId ? `（请求 ${requestId}）` : ''}`, Number.isSafeInteger(retry) && retry > 0 ? retry : undefined);
   }
   if (response.status !== 204 && payload === null) throw new D2ApiError(response.status, 'INVALID_JSON_RESPONSE', '服务端响应格式错误');
   return payload as T;

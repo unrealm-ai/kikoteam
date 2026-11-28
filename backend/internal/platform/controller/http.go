@@ -169,6 +169,10 @@ func (s *Server) wrap(route string, op operation) http.HandlerFunc {
 				code = "not_found"
 				message = "资源不存在"
 			}
+			var retry *service.EmailCodeRetry
+			if errors.As(err, &retry) {
+				w.Header().Set("Retry-After", strconv.Itoa(retry.Seconds))
+			}
 			value = map[string]any{"error": map[string]string{"code": code, "message": message, "request_id": id}}
 		}
 		if status == 0 {

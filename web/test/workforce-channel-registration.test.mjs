@@ -30,7 +30,7 @@ test('Feishu denial ends the previous registration while an in-flight poll keeps
   assert.equal(denied.verificationUrl, '');
 });
 
-test('An interrupted registration is replaceable at its deadline, while saved credentials can still be checked', () => {
+test('Feishu keeps an unknown outcome after its deadline, while saved credentials can still be checked', () => {
   const expiresAt = Date.parse(value.expires_at);
   for (const provider of ['feishu', 'dingtalk']) {
     const interrupted = {...value, state: 'interrupted', credential_saved: false};
@@ -38,8 +38,8 @@ test('An interrupted registration is replaceable at its deadline, while saved cr
     assert.equal(before.registrationState, 'interrupted');
     assert.equal(before.restartNeedsReview, true);
     const expired = registrationForWorkforce('w', 'a', provider, interrupted, undefined, expiresAt);
-    assert.equal(expired.registrationState, 'expired');
-    assert.equal(expired.restartNeedsReview, false);
+    assert.equal(expired.registrationState, provider === 'feishu' ? 'interrupted' : 'expired');
+    assert.equal(expired.restartNeedsReview, provider === 'feishu');
   }
   const saved = registrationForWorkforce('w', 'a', 'feishu', value, undefined, expiresAt);
   assert.equal(saved.status, 'scanned_confirming');

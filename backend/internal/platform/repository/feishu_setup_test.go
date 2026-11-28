@@ -29,6 +29,7 @@ type setupProvider struct {
 	pollHook              func()
 	beginHook             func()
 	pollErr               error
+	expiresIn             int
 }
 
 func (p *setupProvider) Begin(context.Context, string, string) (service.FeishuBegin, error) {
@@ -36,9 +37,16 @@ func (p *setupProvider) Begin(context.Context, string, string) (service.FeishuBe
 	if p.beginHook != nil {
 		p.beginHook()
 	}
-	return service.FeishuBegin{DeviceCode: "private-device-code", URL: "https://accounts.feishu.cn/confirm?challenge=test", ExpiresIn: 600, Interval: 5}, nil
+	expiry := p.expiresIn
+	if expiry == 0 {
+		expiry = 600
+	}
+	return service.FeishuBegin{DeviceCode: "private-device-code", URL: "https://accounts.feishu.cn/confirm?challenge=test", ExpiresIn: expiry, Interval: 5}, nil
 }
-func (p *setupProvider) Poll(context.Context, string) (service.FeishuPoll, error) {
+func (p *setupProvider) Poll(_ context.Context, deviceCode string) (service.FeishuPoll, error) {
+	if deviceCode != "private-device-code" {
+		return service.FeishuPoll{}, errors.New("poll did not reuse the issued device code")
+	}
 	p.polls.Add(1)
 	if p.pollHook != nil {
 		p.pollHook()
@@ -183,7 +191,7 @@ func TestFeishuSetupDurableLifecycleAndHTTP(t *testing.T) {
 		t.Fatal("replaced existing app")
 	}
 }
-func TestFeishuSetupCancellationAndUnknownAreNotReplayed(t *testing.T) {
+func TestFeishuSetupLiveCancellationAndUnknownPreserveRegistration(t *testing.T) {
 	for _, mode := range []string{"cancel", "unknown", "expired", "revoked"} {
 		t.Run(mode, func(t *testing.T) {
 			db, _, _, w, actor, agent, _ := managerFixture(t)
@@ -203,8 +211,8 @@ func TestFeishuSetupCancellationAndUnknownAreNotReplayed(t *testing.T) {
 			switch mode {
 			case "cancel":
 				provider.pollHook = func() {
-					if _, e := setup.Cancel(ctx, w, actor, agent, id); e != nil {
-						t.Error(e)
+					if _, e := setup.Cancel(ctx, w, actor, agent, id); e == nil {
+						t.Error("cancellation detached a live challenge")
 					}
 				}
 			case "unknown":
@@ -227,13 +235,13 @@ func TestFeishuSetupCancellationAndUnknownAreNotReplayed(t *testing.T) {
 				assertNoSetupBinding(t, db, w, agent, "feishu")
 				return
 			}
-			expected := map[string]string{"cancel": "cancelled", "unknown": "interrupted", "expired": "expired"}[mode]
+			expected := map[string]string{"cancel": "credentials_saved", "unknown": "awaiting_confirmation", "expired": "expired"}[mode]
 			if e != nil || v.Registration.State != expected {
 				t.Fatal(v, e)
 			}
 			count := provider.polls.Load()
 			if _, e = setup.Poll(ctx, w, actor, agent, id); e != nil || provider.polls.Load() != count {
-				t.Fatal("unexpected replay", e)
+				t.Fatal("provider called again before persisted retry time", e)
 			}
 			var bindings int
 			if e = db.QueryRow(`SELECT count(*) FROM platform_channel_bindings WHERE agent_id=$1`, agent).Scan(&bindings); e != nil || bindings != 0 {
@@ -322,9 +330,9 @@ func TestFeishuSetupBackgroundCompletesWithoutBrowserAndClaimsOnce(t *testing.T)
 	}
 	now = now.Add(6 * time.Second)
 	var workers sync.WaitGroup
-	for i := 0; i < 2; i++ {
-		workers.Add(1)
-		go func() { defer workers.Done(); setup.AdvanceBackground(ctx, func(err error) { t.Error(err) }) }()
+	other := &service.FeishuSetupService{Store: &FeishuSetupStore{DB: db}, Channels: setup.Channels, Provider: provider, Now: setup.Now}
+	for _, instance := range []*service.FeishuSetupService{setup, other} {
+		workers.Go(func() { instance.AdvanceBackground(ctx, func(err error) { t.Error(err) }) })
 	}
 	workers.Wait()
 	state, err := setup.Status(ctx, w, actor, agent)
@@ -380,7 +388,7 @@ func TestFeishuSetupBackgroundBackoffAndCredentialCancellation(t *testing.T) {
 	}
 }
 
-func TestFeishuSetupBackgroundUnknownPollNeverReplayedAfterRestart(t *testing.T) {
+func TestFeishuSetupBackgroundResumesStalePollWithoutCreatingAnotherApp(t *testing.T) {
 	db, _, _, w, actor, agent, _ := managerFixture(t)
 	now := time.Now().UTC()
 	provider := &setupProvider{result: service.FeishuPoll{State: "authorization_pending"}}
@@ -397,20 +405,70 @@ func TestFeishuSetupBackgroundUnknownPollNeverReplayedAfterRestart(t *testing.T)
 	restarted := &service.FeishuSetupService{Store: &FeishuSetupStore{DB: db}, Channels: setup.Channels, Provider: provider, Now: setup.Now}
 	restarted.AdvanceBackground(ctx, func(err error) { t.Error(err) })
 	state, err := restarted.Status(ctx, w, actor, agent)
-	if err != nil || state.Registration.State != "interrupted" || provider.polls.Load() != 0 {
+	if err != nil || state.Registration.State != "awaiting_confirmation" || state.Registration.ID != started.Registration.ID || provider.polls.Load() != 1 {
 		t.Fatal(state, err)
 	}
 	restarted.AdvanceBackground(ctx, func(err error) { t.Error(err) })
-	if provider.polls.Load() != 0 {
-		t.Fatal("unknown redemption replayed")
+	if provider.polls.Load() != 1 || provider.begins.Load() != 1 {
+		t.Fatal("created another application or polled before the provider interval")
+	}
+}
+
+func TestFeishuSetupRestartsAtProviderDeadlineWithoutWaitingTenMinutes(t *testing.T) {
+	db, _, _, w, actor, agent, _ := managerFixture(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	provider := &setupProvider{expiresIn: 120}
+	setup := &service.FeishuSetupService{Store: &FeishuSetupStore{DB: db}, Channels: &service.ChannelService{Store: &ChannelStore{DB: db}, Secret: []byte(strings.Repeat("s", 32))}, Provider: provider, Now: func() time.Time { return now }}
+	first, err := setup.Start(ctx, w, actor, agent, "first-qr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = first.Registration.ExpiresAt.Add(-time.Second)
+	before, err := setup.Start(ctx, w, actor, agent, "try-early")
+	if err != nil || before.Registration.ID != first.Registration.ID || provider.begins.Load() != 1 {
+		t.Fatal("unexpired challenge was not reused", before, err)
+	}
+	now = first.Registration.ExpiresAt
+	next, err := setup.Start(ctx, w, actor, agent, "try-at-deadline")
+	if err != nil || next.Registration.ID == first.Registration.ID || provider.begins.Load() != 2 {
+		t.Fatal("a fresh challenge was not issued at the provider deadline", next, err)
+	}
+	var state string
+	if err = db.QueryRow(`SELECT state FROM platform_feishu_registrations WHERE id=$1`, first.Registration.ID).Scan(&state); err != nil || state != "expired" {
+		t.Fatal("prior challenge was not expired", state, err)
+	}
+}
+
+func TestFeishuSetupUnknownOutcomeAllowsOnlyExplicitNewRegistration(t *testing.T) {
+	db, _, _, w, actor, agent, _ := managerFixture(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	provider := &setupProvider{expiresIn: 60, pollErr: errors.New("poll response lost")}
+	setup := &service.FeishuSetupService{Store: &FeishuSetupStore{DB: db}, Channels: &service.ChannelService{Store: &ChannelStore{DB: db}, Secret: []byte(strings.Repeat("s", 32))}, Provider: provider, Now: func() time.Time { return now }}
+	first, err := setup.Start(ctx, w, actor, agent, "first-unknown-qr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(6 * time.Second)
+	setup.AdvanceBackground(ctx, func(err error) { t.Error(err) })
+	now = first.Registration.ExpiresAt
+	setup.AdvanceBackground(ctx, func(err error) { t.Error(err) })
+	current, err := setup.Status(ctx, w, actor, agent)
+	if err != nil || current.Registration.ID != first.Registration.ID || current.Registration.State != "interrupted" || provider.begins.Load() != 1 {
+		t.Fatal("an expired uncertain outcome was lost or automatically replaced", current, err)
+	}
+	next, err := setup.Start(ctx, w, actor, agent, "explicit-new-qr")
+	if err != nil || next.Registration.ID == first.Registration.ID || provider.begins.Load() != 2 {
+		t.Fatal("explicit manual retry did not create a fresh challenge", next, err)
 	}
 }
 
 func TestFeishuSetupBackgroundRevocationDoesNotPoll(t *testing.T) {
-	db, _, _, w, _, agent, _ := managerFixture(t)
+	db, _, _, w, owner, agent, _ := managerFixture(t)
 	actor := setupAdminWithoutCreatorRights(t, db, w)
 	now := time.Now().UTC()
-	provider := &setupProvider{ready: true, result: service.FeishuPoll{State: "credentials_saved", AppID: "cli_revoked", Secret: "test-secret"}}
+	provider := &setupProvider{ready: true, expiresIn: 120, result: service.FeishuPoll{State: "credentials_saved", AppID: "cli_revoked", Secret: "test-secret"}}
 	setup := &service.FeishuSetupService{Store: &FeishuSetupStore{DB: db}, Channels: &service.ChannelService{Store: &ChannelStore{DB: db}, Secret: []byte(strings.Repeat("s", 32))}, Provider: provider, Now: func() time.Time { return now }}
 	ctx := context.Background()
 	if _, err := setup.Start(ctx, w, actor, agent, "revoked-background"); err != nil {
@@ -425,6 +483,14 @@ func TestFeishuSetupBackgroundRevocationDoesNotPoll(t *testing.T) {
 		t.Fatal("revoked actor advanced setup")
 	}
 	assertNoSetupBinding(t, db, w, agent, "feishu")
+	if _, err := setup.Start(ctx, w, owner, agent, "owner-takes-over"); err == nil {
+		t.Fatal("another actor bypassed the active authorization")
+	}
+	now = now.Add(114 * time.Second)
+	result, err := setup.Start(ctx, w, owner, agent, "owner-takes-over")
+	if err != nil || result.Registration.State != "awaiting_confirmation" || provider.begins.Load() != 2 {
+		t.Fatal("expired revoked registration blocked a new authorized attempt", result, err)
+	}
 }
 
 func TestFeishuSetupBackgroundManualBindingConflictStopsAutomaticChecks(t *testing.T) {
@@ -488,7 +554,7 @@ func TestFeishuReplaceFailedRegistration(t *testing.T) {
 	db, _, _, w, actor, agent, _ := managerFixture(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
-	provider := &setupProvider{authFailed: true, result: service.FeishuPoll{State: "credentials_saved", AppID: "cli_old", Secret: "secret"}}
+	provider := &setupProvider{expiresIn: 120, authFailed: true, result: service.FeishuPoll{State: "credentials_saved", AppID: "cli_old", Secret: "secret"}}
 	setup := &service.FeishuSetupService{Store: &FeishuSetupStore{DB: db}, Channels: &service.ChannelService{Store: &ChannelStore{DB: db}, Secret: []byte(strings.Repeat("s", 32))}, Provider: provider, Now: func() time.Time { return now }}
 	old, err := setup.StartWithContactRange(ctx, w, actor, agent, "first", false)
 	if err != nil {
@@ -503,6 +569,10 @@ func TestFeishuReplaceFailedRegistration(t *testing.T) {
 	}
 	now = now.Add(6 * time.Second)
 	setup.AdvanceBackground(ctx, func(err error) { t.Error(err) })
+	if _, err = replace("still-in-window"); err == nil {
+		t.Fatal("replaced before the current authorization expired")
+	}
+	now = old.Registration.ExpiresAt
 	fresh, err := replace("replace")
 	if err != nil || fresh.Registration.ID == id || fresh.Registration.State != "awaiting_confirmation" || fresh.Registration.ContactRange != nil {
 		t.Fatal(fresh, err)
@@ -627,7 +697,7 @@ func TestFeishuSetupWithoutContactRangeDoesNotExpandApp(t *testing.T) {
 	}
 }
 
-func TestFeishuSetupRestartPendingInterruptsButSavedCredentialsCanRetry(t *testing.T) {
+func TestFeishuSetupRestartResumesPendingAndSavedRegistrations(t *testing.T) {
 	for _, saved := range []bool{false, true} {
 		t.Run(fmt.Sprint(saved), func(t *testing.T) {
 			db, _, _, w, actor, agent, _ := managerFixture(t)
@@ -646,23 +716,25 @@ func TestFeishuSetupRestartPendingInterruptsButSavedCredentialsCanRetry(t *testi
 				}
 			}
 			restarted := &service.FeishuSetupService{Store: setup.Store, Channels: setup.Channels, Provider: p, Now: setup.Now}
-			restarted.AdvanceBackground(ctx, func(e error) { t.Error(e) })
 			state, err := restarted.Status(ctx, w, actor, agent)
-			if err != nil {
-				t.Fatal(err)
+			if err != nil || state.Registration.ID != start.Registration.ID {
+				t.Fatal(state, err)
 			}
-			if saved {
-				if state.Registration.State != "credentials_saved" {
-					t.Fatal(state)
+			if !saved {
+				if state.Registration.State != "awaiting_confirmation" || p.polls.Load() != 0 {
+					t.Fatal("status must not poll or interrupt", state)
 				}
-				state, err = restarted.Retry(ctx, w, actor, agent, start.Registration.ID)
-				if err != nil || state.Registration.State != "connected" {
-					t.Fatal(state, err)
+				again, err := restarted.Start(ctx, w, actor, agent, "different-key")
+				if err != nil || again.Registration.ID != start.Registration.ID || p.begins.Load() != 1 {
+					t.Fatal("second request did not reuse original registration", again, err)
 				}
 			} else {
-				if state.Registration.State != "interrupted" || p.polls.Load() != 0 {
-					t.Fatal(state)
-				}
+				now = now.Add(11 * time.Minute) // persisted credentials outlive QR authorization
+			}
+			restarted.AdvanceBackground(ctx, func(e error) { t.Error(e) })
+			state, err = restarted.Status(ctx, w, actor, agent)
+			if err != nil || state.Registration.State != "connected" || state.Registration.ID != start.Registration.ID || p.polls.Load() != 1 || p.begins.Load() != 1 {
+				t.Fatal(state, err, p.polls.Load(), p.begins.Load())
 			}
 		})
 	}

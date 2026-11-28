@@ -51,24 +51,7 @@ func (s *FeishuSetupService) Status(ctx context.Context, w, a, agent string) (Fe
 		if e != nil {
 			return e
 		}
-		if r := out.Registration; r != nil && setupPending(r.State) && !s.registrationActive(r.ID) {
-			current, e := setupOwned(ctx, t, r.ID, a, agent)
-			if e != nil {
-				return e
-			}
-			if setupPending(current.State) {
-				current.State = "interrupted"
-				current.ErrorCode = "feishu_registration_outcome_unknown"
-				current.DeviceCipher = nil
-				current.VerificationURL = ""
-				current.UpdatedAt = s.now()
-				if e = t.SaveRegistration(ctx, current); e != nil {
-					return e
-				}
-				current.Version++
-				*r = current
-			}
-		}
+
 		if r := out.Registration; r != nil && r.State == "connected" {
 			binding, lookup := t.Get(ctx, agent)
 			if lookup != nil && !IsChannelMissing(lookup) {
@@ -89,17 +72,15 @@ func (s *FeishuSetupService) Status(ctx context.Context, w, a, agent string) (Fe
 }
 func (s *FeishuSetupService) publicState(r *FeishuRegistration) {
 	r.PermissionGroups = permissionGroups(r.Profile, r.Diagnostics)
-	if setupPending(r.State) && !s.registrationActive(r.ID) {
-		r.State = "interrupted"
-		r.ErrorCode = "feishu_registration_outcome_unknown"
-	}
-	if (r.State == "starting" || r.State == "awaiting_confirmation" || r.State == "polling") && !s.now().Before(r.ExpiresAt) {
-		r.State = "expired"
-		r.ErrorCode = "feishu_registration_expired"
-	}
-	if (r.State == "starting" || r.State == "polling") && s.now().After(r.UpdatedAt.Add(90*time.Second)) {
-		r.State = "interrupted"
-		r.ErrorCode = "feishu_registration_outcome_unknown"
+	now := s.now()
+	if setupPending(r.State) && !now.Before(r.ExpiresAt) {
+		r.VerificationURL = ""
+		// Let a provider response already in flight finish before reporting a terminal state.
+		if r.State != "polling" || !now.Before(r.NextPollAt) {
+			// A request that may have redeemed the code is not proof that no
+			// application was created; keep that distinction after expiry.
+			expireFeishuRegistration(r)
+		}
 	}
 	if r.State == "checking" && !s.checkActive(*r) {
 		r.State = "needs_attention"
@@ -116,6 +97,20 @@ func (s *FeishuSetupService) publicState(r *FeishuRegistration) {
 		r.VerificationURL = ""
 	}
 }
+
+const feishuPollLease = 30 * time.Second
+const feishuPollTimeout = 15 * time.Second
+const feishuUnknownPollCode = "feishu_registration_outcome_unknown"
+
+func expireFeishuRegistration(r *FeishuRegistration) {
+	if r.State == "starting" || r.State == "polling" || r.ErrorCode == feishuUnknownPollCode {
+		r.State, r.ErrorCode = "interrupted", feishuUnknownPollCode
+	} else {
+		r.State, r.ErrorCode = "expired", "feishu_registration_expired"
+	}
+	r.DeviceCipher, r.VerificationURL = nil, ""
+}
+
 func (s *FeishuSetupService) sealRegistration(r FeishuRegistration, purpose, value string) ([]byte, error) {
 	a, e := s.Channels.aead()
 	if e != nil {
@@ -184,6 +179,16 @@ func (s *FeishuSetupService) StartRegistration(ctx context.Context, w, a, agent,
 			}
 			return Fail("feishu_registration_already_connected", 409, "已有渠道，请使用现有凭据诊断")
 		}
+		if replaceID == "" {
+			latest, err := t.LatestRegistration(ctx, agent, a)
+			if err != nil {
+				return err
+			}
+			if latest != nil && setupPending(latest.State) && s.now().Before(latest.ExpiresAt) {
+				r = *latest
+				return nil
+			}
+		}
 		name, description, e = t.AgentPreset(ctx, agent)
 		if e != nil {
 			return e
@@ -194,6 +199,9 @@ func (s *FeishuSetupService) StartRegistration(ctx context.Context, w, a, agent,
 			old, err := setupOwned(ctx, t, replaceID, a, agent)
 			if err != nil {
 				return err
+			}
+			if s.now().Before(old.ExpiresAt) {
+				return Fail("feishu_registration_in_progress", 409, "请等当前飞书扫码登记过期后再重新授权")
 			}
 			failedCheck := old.State == "needs_attention" || (old.State == "checking" && !s.checkActive(old))
 			if !failedCheck || !old.CredentialSaved || len(old.SecretCipher) == 0 || old.ConnectionID != "" {
@@ -223,7 +231,6 @@ func (s *FeishuSetupService) StartRegistration(ctx context.Context, w, a, agent,
 			return e
 		}
 		fresh = true
-		s.activeRegistrations.Store(r.ID, r)
 		return nil
 	})
 	if e != nil {
@@ -302,28 +309,26 @@ func (s *FeishuSetupService) Poll(ctx context.Context, w, a, agent, id string) (
 		if e != nil {
 			return e
 		}
-		if r.State != "awaiting_confirmation" {
+		if r.State != "awaiting_confirmation" && r.State != "polling" && r.State != "starting" {
 			return nil
 		}
-		if !s.registrationActive(r.ID) {
-			r.State = "interrupted"
-			r.ErrorCode = "feishu_registration_outcome_unknown"
-			r.DeviceCipher = nil
-			r.VerificationURL = ""
-			r.UpdatedAt = s.now()
-			return t.SaveRegistration(ctx, r)
-		}
-		if !s.now().Before(r.ExpiresAt) {
-			r.State = "expired"
-			r.ErrorCode = "feishu_registration_expired"
-			r.DeviceCipher = nil
-			r.UpdatedAt = s.now()
-			return t.SaveRegistration(ctx, r)
-		}
-		if s.now().Before(r.NextPollAt) {
+		now := s.now()
+		if r.State == "polling" && now.Before(r.NextPollAt) {
 			return nil
+		}
+		if !now.Before(r.ExpiresAt) {
+			expireFeishuRegistration(&r)
+			r.UpdatedAt = now
+			return t.SaveRegistration(ctx, r)
+		}
+		if r.State == "starting" || now.Before(r.NextPollAt) {
+			return nil
+		}
+		if r.State == "polling" {
+			r.ErrorCode = feishuUnknownPollCode
 		}
 		r.State = "polling"
+		r.NextPollAt = now.Add(feishuPollLease)
 		r.UpdatedAt = s.now()
 		if e = t.SaveRegistration(ctx, r); e != nil {
 			return e
@@ -341,15 +346,22 @@ func (s *FeishuSetupService) Poll(ctx context.Context, w, a, agent, id string) (
 	device, e := s.openRegistration(r, "device", r.DeviceCipher)
 	var result FeishuPoll
 	if e == nil {
-		result, e = s.Provider.Poll(ctx, device)
+		pollCtx, cancel := context.WithTimeout(ctx, feishuPollTimeout)
+		result, e = s.Provider.Poll(pollCtx, device)
+		cancel()
 	}
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	return s.finish(finish, r, func(_ FeishuSetupTx, current *FeishuRegistration) error {
 		if e != nil {
-			current.State = "interrupted"
-			current.ErrorCode = "feishu_registration_outcome_unknown"
-			current.DeviceCipher = nil
+			current.ErrorCode = feishuUnknownPollCode
+			if !s.now().Before(current.ExpiresAt) {
+				expireFeishuRegistration(current)
+				return nil
+			}
+			// A lost response is not a new registration. Retry the same
+			// challenge on the persisted lease schedule, never call Begin.
+			current.State = "awaiting_confirmation"
 			return nil
 		}
 		return s.applyPoll(current, result)
@@ -362,13 +374,17 @@ func (s *FeishuSetupService) applyPoll(r *FeishuRegistration, p FeishuPoll) erro
 			r.Interval += 5
 		}
 		r.NextPollAt = s.now().Add(time.Duration(r.Interval) * time.Second)
-		r.State = "awaiting_confirmation"
+		r.State, r.ErrorCode = "awaiting_confirmation", ""
 	case "access_denied":
 		r.State = "denied"
 		r.ErrorCode = "feishu_registration_denied"
 	case "expired_token":
-		r.State = "expired"
-		r.ErrorCode = "feishu_registration_expired"
+		r.ExpiresAt = minTime(r.ExpiresAt, s.now())
+		if r.ErrorCode == feishuUnknownPollCode {
+			r.State = "interrupted"
+		} else {
+			r.State, r.ErrorCode = "expired", "feishu_registration_expired"
+		}
 	case "credentials_saved":
 		ciphertext, e := s.sealRegistration(*r, "secret", p.Secret)
 		if e != nil {
@@ -377,7 +393,7 @@ func (s *FeishuSetupService) applyPoll(r *FeishuRegistration, p FeishuPoll) erro
 		r.SecretCipher = ciphertext
 		r.AppID = p.AppID
 		r.CredentialSaved = true
-		r.State = "credentials_saved"
+		r.State, r.ErrorCode = "credentials_saved", ""
 	default:
 		r.State = "failed"
 		r.ErrorCode = "feishu_registration_unsupported"
@@ -401,11 +417,15 @@ func (s *FeishuSetupService) Cancel(ctx context.Context, w, a, agent, id string)
 		if r.CredentialSaved || len(r.SecretCipher) > 0 || r.State == "connected" {
 			return nil
 		}
-		r.State = "cancelled"
-		r.ErrorCode = "feishu_registration_cancelled"
-		r.DeviceCipher = nil
-		r.VerificationURL = ""
-		r.UpdatedAt = s.now()
+		if !setupPending(r.State) {
+			return nil
+		}
+		now := s.now()
+		if now.Before(r.ExpiresAt) || (r.State == "polling" && now.Before(r.NextPollAt)) {
+			return Fail("feishu_registration_in_progress", 409, "请等待当前飞书扫码登记完成或过期")
+		}
+		expireFeishuRegistration(&r)
+		r.UpdatedAt = now
 		return t.SaveRegistration(ctx, r)
 	})
 	return s.registrationResult(r), e

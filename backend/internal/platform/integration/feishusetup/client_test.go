@@ -104,7 +104,7 @@ func TestBeginRejectsUntrustedURLsAndMalformedExpiry(t *testing.T) {
 	}
 }
 func TestPollResponsesAndNoLarkRedirect(t *testing.T) {
-	for _, state := range []string{"authorization_pending", "slow_down", "access_denied", "expired_token"} {
+	for _, state := range []string{"authorization_pending", "slow_down", "access_denied", "expired_token", "invalid_grant"} {
 		c := Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 			if e := r.ParseForm(); e != nil {
 				t.Fatal(e)
@@ -117,7 +117,11 @@ func TestPollResponsesAndNoLarkRedirect(t *testing.T) {
 			return res, nil
 		})}
 		got, e := c.Poll(context.Background(), "secret-device")
-		if e != nil || got.State != state {
+		want := state
+		if state == "invalid_grant" {
+			want = "expired_token"
+		}
+		if e != nil || got.State != want {
 			t.Fatal(got, e)
 		}
 	}
@@ -246,6 +250,16 @@ func TestRedirectIsNeverFollowed(t *testing.T) {
 	})}
 	if _, e := c.Begin(context.Background(), "a", "b"); e == nil || calls != 1 {
 		t.Fatal(e, calls)
+	}
+}
+
+func TestBeginPrefersOfficialExpiryField(t *testing.T) {
+	c := Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+		return response(`{"device_code":"private","verification_uri_complete":"https://open.feishu.cn/confirm?x=1","expire_in":120,"expires_in":600,"interval":5}`), nil
+	})}
+	got, err := c.Begin(context.Background(), "Worker", "Description")
+	if err != nil || got.ExpiresIn != 120 {
+		t.Fatalf("expiry = %d, want official field (120), err %v", got.ExpiresIn, err)
 	}
 }
 

@@ -18,7 +18,6 @@ func TestSetupVerificationURLSurvivesOnlyLiveConfirmation(t *testing.T) {
 			}
 			feishu := FeishuSetupService{Now: func() time.Time { return now }}
 			f := FeishuRegistration{ID: "test", State: state, VerificationURL: "https://accounts.feishu.cn/confirm", ExpiresAt: now.Add(time.Minute), UpdatedAt: now}
-			feishu.activeRegistrations.Store(f.ID, f)
 			feishu.publicState(&f)
 			if (f.VerificationURL != "") != want {
 				t.Fatal("Feishu URL visibility", f.State, f.VerificationURL)
@@ -36,10 +35,9 @@ func TestSetupVerificationURLSurvivesOnlyLiveConfirmation(t *testing.T) {
 		(&DingTalkSetupService{Now: func() time.Time { return now }}).publicState(&d)
 		f := FeishuRegistration{ID: "test", State: "polling", VerificationURL: "secret-challenge", ExpiresAt: expires, UpdatedAt: updated}
 		s := FeishuSetupService{Now: func() time.Time { return now }}
-		s.activeRegistrations.Store(f.ID, f)
 		s.publicState(&f)
-		if d.VerificationURL != "" || f.VerificationURL != "" {
-			t.Fatal("expired or interrupted challenge leaked")
+		if d.VerificationURL != "" || (f.VerificationURL != "") == expired {
+			t.Fatal("unexpected challenge visibility after expiry or lease recovery")
 		}
 	}
 }

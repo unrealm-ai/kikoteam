@@ -73,6 +73,23 @@ func TestChatInteractionPolicyScenarios(t *testing.T) {
 	}
 }
 
+func TestDelegationRoutesIndependentWorkAndChecksExecutionCapabilities(t *testing.T) {
+	for _, rule := range []string{"先委派执行任务核查可用工具和权限", "为每个对象创建独立任务"} {
+		if !strings.Contains(PlatformChatInstruction, rule) {
+			t.Errorf("missing delegation rule: %s", rule)
+		}
+	}
+}
+
+func TestDelegationPreservesRequestedHumanWait(t *testing.T) {
+	if !strings.Contains(PlatformChatInstruction, "等待答复、在原任务内继续") || !strings.Contains(PlatformChatInstruction, "不要改成让执行任务直接结案") {
+		t.Fatal("chat must preserve a requested wait-and-resume boundary when delegating")
+	}
+	if !strings.Contains(platformTaskInstruction, "来源用户原文明确要求等待确认") || !strings.Contains(platformTaskInstruction, "只问完成任务不可缺、现有资料不能确认的内容") {
+		t.Fatal("execution must honor the original wait requirement without asking about settled items")
+	}
+}
+
 func TestNewTaskAcknowledgementExamplesAreScoped(t *testing.T) {
 	cfg := HarnessConfig{Mode: "chat", Employee: EmployeePrompt{Name: "Fixture Employee"}}
 	ApplyHarnessPrompt(&cfg)

@@ -276,6 +276,7 @@ const usingWecomPopup = computed(() => realPlatform && currentPlatform.value ===
 let wecomAttempt: ReturnType<typeof beginWeComRegistration> | undefined;
 const qrOutcomeUnknown = computed(() => qrSession.value?.restartNeedsReview
   || ['interrupted', 'unknown', 'uncertain'].includes(qrSession.value?.registrationState || ''));
+const feishuQrIsCurrent = computed(() => realPlatform && currentPlatform.value === 'feishu' && !!qrSession.value && ['starting','awaiting_confirmation','polling'].includes(qrSession.value.registrationState || ''));
 const qrCanRecheck = computed(() => qrSession.value?.credentialSaved || qrSession.value?.registrationState === 'ready');
 const pendingWecomCredentials = ref<{botId:string;secret:string} | null>(null);
 const qrLink = computed(() => qrSession.value?.status === 'waiting_scan' && qrSecondsLeft.value > 0
@@ -356,12 +357,11 @@ function registrationTerminalMessage(session: ChannelQrRegistrationSession) {
 }
 
 function shouldReplaceExpiredQr(session: ChannelQrRegistrationSession) {
-  return realPlatform && session.platform !== 'wecom' && session.registrationState === 'expired' && !session.credentialSaved;
+  return realPlatform && session.platform === 'dingtalk' && session.registrationState === 'expired' && !session.credentialSaved;
 }
 
 function startQrLoops(wsId: string, empId: string, platform: PlatformType, sessionId: string) {
   stopQrTimers();
-  if (qrSession.value?.feishuFailure?.automaticRetry === false) return;
   const loop = qrLoopSeq;
   const current = () => loop === qrLoopSeq && isQrContextStillActive(wsId, empId, platform, sessionId);
   let inFlight = false;
@@ -377,6 +377,7 @@ function startQrLoops(wsId: string, empId: string, platform: PlatformType, sessi
     }
   }, 1000);
 
+  if (qrSession.value?.feishuFailure?.automaticRetry === false) return;
   qrPollTimer = setInterval(async () => {
     if (inFlight || !current()) return;
     try {
@@ -389,7 +390,8 @@ function startQrLoops(wsId: string, empId: string, platform: PlatformType, sessi
       qrSecondsLeft.value = polled.expiresInSeconds;
       displayedQr ||= Boolean(qrLink.value);
       if (polled.feishuFailure?.automaticRetry === false) {
-        stopQrTimers();
+        if (qrPollTimer) clearInterval(qrPollTimer);
+        qrPollTimer = null;
       } else if (polled.status === 'authorized' && polled.binding) {
         stopQrTimers();
         await applyAuthorizedQrRefresh(wsId, empId, platform);
@@ -442,7 +444,7 @@ async function loadQrCodeForPlatform(platform: PlatformType, forceNew = false, r
       if (seq !== qrLoadSeq || !isQrContextStillActive(wsId, empId, platform)) return;
       const previous = latest.session;
       if (previous) {
-        const dismissed = realPlatform && !previous.credentialSaved && !previous.restartNeedsReview
+        const dismissed = realPlatform && platform !== 'feishu' && !previous.credentialSaved && !previous.restartNeedsReview
           && ['cancelled', 'denied'].includes(previous.registrationState || '');
         if (!dismissed && !shouldReplaceExpiredQr(previous)) sess = previous;
       }
@@ -498,11 +500,12 @@ function resumeQrPolling() {
 async function refreshQrCode(confirmedPreviousOutcome = false) {
   const workspaceId=activeWorkspaceId.value, employeeId=props.employee.id, platform=currentPlatform.value, sessionId=activeQrSessionId.value;
   if (qrLoading.value || qrConfirming.value || (qrOutcomeUnknown.value && !confirmedPreviousOutcome)) return;
+  if (feishuQrIsCurrent.value) return loadQrCodeForPlatform('feishu');
   if (realPlatform && sessionId && qrCanRecheck.value) {
     message.warning('已取得凭据，请继续检查当前接入，不重复创建应用'); return;
   }
   try {
-    if (realPlatform && sessionId && qrSession.value?.status === 'waiting_scan' && workforceApi.cancelChannelQrRegistration) {
+    if (realPlatform && platform !== 'feishu' && sessionId && qrSession.value?.status === 'waiting_scan' && workforceApi.cancelChannelQrRegistration) {
       await workforceApi.cancelChannelQrRegistration(sessionId);
       if (!isQrContextStillActive(workspaceId,employeeId,platform,sessionId)) return;
       const latest = (await workforceApi.getLatestChannelQrRegistration(employeeId, platform)).session;
@@ -1398,16 +1401,17 @@ defineExpose({ resetQrState, stopQrTimers });
           <NAlert v-if="qrError" type="warning" role="status">{{ qrError }}</NAlert>
           <div class="qr-actions">
             <NButton v-if="qrQueryTimedOut" size="tiny" text type="primary" @click="resumeQrPolling">继续查询状态</NButton>
-            <NButton v-if="qrOutcomeUnknown && !qrSession?.credentialSaved" size="tiny" text type="primary" :disabled="qrLoading" @click="refreshQrCode(true)">重新发起扫码</NButton>
-            <NButton v-else-if="!qrCanRecheck && !qrLoading && (qrError || !qrLink) && qrSession?.status !== 'authorized'" size="tiny" text type="primary" @click="refreshQrCode()">刷新二维码</NButton>
+            <NButton v-if="currentPlatform !== 'feishu' && qrOutcomeUnknown && !qrSession?.credentialSaved" size="tiny" text type="primary" :disabled="qrLoading" @click="refreshQrCode(true)">重新发起扫码</NButton>
+            <NButton v-else-if="currentPlatform === 'feishu' && qrOutcomeUnknown && !qrSession?.credentialSaved && qrSecondsLeft === 0" size="tiny" text type="primary" :disabled="qrLoading" @click="refreshQrCode(true)">核对后重新扫码</NButton>
+            <NButton v-else-if="!qrCanRecheck && !qrLoading && (qrError || !qrLink) && qrSession?.status !== 'authorized' && (currentPlatform !== 'feishu' || !qrSession || ['expired', 'denied', 'failed', 'cancelled'].includes(qrSession.registrationState || ''))" size="tiny" text type="primary" @click="refreshQrCode()">刷新二维码</NButton>
             <NButton
-              v-if="realPlatform && activeQrSessionId && !qrSession?.feishuFailure && qrSession?.status !== 'expired' && qrSession?.status !== 'authorized' && qrSession?.registrationState !== 'ready'"
+              v-if="realPlatform && currentPlatform !== 'feishu' && activeQrSessionId && !qrSession?.feishuFailure && qrSession?.status !== 'expired' && qrSession?.status !== 'authorized' && qrSession?.registrationState !== 'ready'"
               size="tiny" text @click="cancelQrWaiting"
             >停止等待</NButton>
             <NButton v-if="realPlatform && qrCanRecheck" size="tiny" text type="primary" :disabled="qrLoading" :loading="qrConfirming" @click="retryQrCheck">
               {{ currentPlatform === 'dingtalk' ? '重新检查并保存连接' : '重新检查' }}
             </NButton>
-            <NButton v-if="realPlatform && qrSession?.feishuFailure?.canReauthorize" size="tiny" type="primary" :disabled="qrLoading || qrConfirming" @click="loadQrCodeForPlatform('feishu', true, qrSession.sessionId)">重新授权</NButton>
+            <NButton v-if="realPlatform && qrSession?.feishuFailure?.canReauthorize && qrSecondsLeft === 0" size="tiny" type="primary" :disabled="qrLoading || qrConfirming" @click="loadQrCodeForPlatform('feishu', true, qrSession.sessionId)">重新授权</NButton>
             <NButton
               v-if="isDevMode && !realPlatform"
               size="tiny" :loading="qrConfirming"

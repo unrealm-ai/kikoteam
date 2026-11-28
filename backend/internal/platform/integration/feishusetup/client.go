@@ -97,7 +97,12 @@ func (c *Client) BeginWithPermissions(ctx context.Context, name, description str
 	if err != nil {
 		return out, err
 	}
-	out = service.FeishuBegin{DeviceCode: str(m, "device_code"), URL: str(m, "verification_uri_complete"), ExpiresIn: number(m, "expires_in"), Interval: number(m, "interval")}
+	// The registration protocol returns expire_in; some responses use expires_in.
+	expiresIn := number(m, "expire_in")
+	if expiresIn < 1 {
+		expiresIn = number(m, "expires_in")
+	}
+	out = service.FeishuBegin{DeviceCode: str(m, "device_code"), URL: str(m, "verification_uri_complete"), ExpiresIn: expiresIn, Interval: number(m, "interval")}
 	u, err := url.Parse(out.URL)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || (u.Hostname() != "accounts.feishu.cn" && u.Hostname() != "open.feishu.cn") || out.DeviceCode == "" || len(out.DeviceCode) > 8192 || out.ExpiresIn < 1 || out.Interval < 1 || out.Interval > 60 {
 		return out, failure("feishu_invalid_registration")
@@ -156,6 +161,8 @@ func (c *Client) Poll(ctx context.Context, device string) (service.FeishuPoll, e
 	switch state {
 	case "authorization_pending", "slow_down", "access_denied", "expired_token":
 		return service.FeishuPoll{State: state}, nil
+	case "invalid_grant":
+		return service.FeishuPoll{State: "expired_token"}, nil
 	}
 	id, secret := str(m, "client_id"), str(m, "client_secret")
 	if state != "" || !appID.MatchString(id) || len(secret) < 1 || len(secret) > 4096 || strings.ContainsAny(secret, "\r\n\x00") {

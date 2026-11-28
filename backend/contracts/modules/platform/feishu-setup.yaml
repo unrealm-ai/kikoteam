@@ -27,7 +27,7 @@
           "sessionCookie": []
         }
       ],
-      "description": "Workspace owner/admin and registration owner only. Cache-Control: no-store. Provider operations use fixed official endpoints. Read operations do not poll or create apps. Poll respects the persisted interval; uncertain polling outcomes are not blindly retried.",
+      "description": "Workspace owner/admin and registration owner only. Cache-Control: no-store. Provider operations use fixed official endpoints. Read operations return the existing registration without polling, creating, or interrupting apps. Background polling uses a persisted lease and the original device code across Backend processes. Uncertain results are never treated as proof that a new application is needed.",
       "responses": {
         "200": {
           "description": "Setup state or current saved-binding diagnostics",
@@ -273,7 +273,7 @@
           "sessionCookie": []
         }
       ],
-      "description": "Workspace owner/admin and registration owner only. Cache-Control: no-store. Provider operations use fixed official endpoints. Read operations do not poll or create apps. Poll respects the persisted interval; uncertain polling outcomes are not blindly retried.",
+      "description": "Workspace owner/admin and registration owner only. Cache-Control: no-store. Provider operations use fixed official endpoints. Read operations return the existing registration without polling, creating, or interrupting apps. Background polling uses a persisted lease and the original device code across Backend processes. Uncertain results are never treated as proof that a new application is needed.",
       "responses": {
         "202": {
           "description": "Setup state or current saved-binding diagnostics",
@@ -593,7 +593,7 @@
           "sessionCookie": []
         }
       ],
-      "description": "Workspace owner/admin and registration owner only. Cache-Control: no-store. Provider operations use fixed official endpoints. Read operations do not poll or create apps. Poll respects the persisted interval; uncertain polling outcomes are not blindly retried.",
+      "description": "Workspace owner/admin and registration owner only. Cache-Control: no-store. Provider operations use fixed official endpoints. Read operations return the existing registration without polling, creating, or interrupting apps. Background polling uses a persisted lease and the original device code across Backend processes. Uncertain results are never treated as proof that a new application is needed.",
       "responses": {
         "200": {
           "description": "Setup state or current saved-binding diagnostics",
@@ -892,7 +892,7 @@
           "sessionCookie": []
         }
       ],
-      "description": "Workspace owner/admin and registration owner only. Cache-Control: no-store. Provider operations use fixed official endpoints. Read operations do not poll or create apps. Poll respects the persisted interval; uncertain polling outcomes are not blindly retried.",
+      "description": "Workspace owner/admin and registration owner only. Cache-Control: no-store. Provider operations use fixed official endpoints. Read operations return the existing registration without polling, creating, or interrupting apps. Background polling uses a persisted lease and the original device code across Backend processes. Uncertain results are never treated as proof that a new application is needed.",
       "responses": {
         "200": {
           "description": "Setup state or current saved-binding diagnostics",
@@ -1191,7 +1191,7 @@
           "sessionCookie": []
         }
       ],
-      "description": "Workspace owner/admin and registration owner only. Cache-Control: no-store. Provider operations use fixed official endpoints. Read operations do not poll or create apps. Poll respects the persisted interval; uncertain polling outcomes are not blindly retried.",
+      "description": "Workspace owner/admin and registration owner only. Cache-Control: no-store. Provider operations use fixed official endpoints. Read operations return the existing registration without polling, creating, or interrupting apps. Background polling uses a persisted lease and the original device code across Backend processes. Uncertain results are never treated as proof that a new application is needed.",
       "responses": {
         "200": {
           "description": "Setup state or current saved-binding diagnostics",
@@ -1481,7 +1481,7 @@
           "sessionCookie": []
         }
       ],
-      "description": "Workspace owner/admin and registration owner only. Cache-Control: no-store. Provider operations use fixed official endpoints. Read operations do not poll or create apps. Poll respects the persisted interval; uncertain polling outcomes are not blindly retried.",
+      "description": "Workspace owner/admin and registration owner only. Cache-Control: no-store. Provider operations use fixed official endpoints. Read operations return the existing registration without polling, creating, or interrupting apps. Background polling uses a persisted lease and the original device code across Backend processes. Uncertain results are never treated as proof that a new application is needed.",
       "responses": {
         "200": {
           "description": "Setup state or current saved-binding diagnostics",

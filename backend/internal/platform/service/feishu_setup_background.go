@@ -3,96 +3,53 @@ package service
 import (
 	"context"
 	"sync"
+	"time"
 )
 
-// AdvanceBackground drives only this process's initial wait and first check.
-// Persisted pending registrations from another process are interrupted, never resumed.
-// Subsequent diagnostics are driven by the frontend, not this ticker.
+// AdvanceBackground discovers pending device codes from the database. Poll
+// claims the row before making a provider call; restarts do not create a code.
 func (s *FeishuSetupService) AdvanceBackground(ctx context.Context, onError func(error)) {
-	rows := []FeishuRegistration{}
-	s.activeRegistrations.Range(func(_, v any) bool {
-		r, ok := v.(FeishuRegistration)
-		if ok {
-			rows = append(rows, r)
-		}
-		return true
+	if s.Provider == nil {
+		return
+	}
+	store, ok := s.Store.(interface {
+		DueFeishuDevicePolls(context.Context, time.Time) ([]FeishuRegistration, error)
 	})
-	var done sync.WaitGroup
-	slots := make(chan struct{}, 4)
-	for _, r := range rows {
-		select {
-		case slots <- struct{}{}:
-		case <-ctx.Done():
-			done.Wait()
-			return
+	if !ok {
+		return
+	}
+	rows, err := store.DueFeishuDevicePolls(ctx, s.now())
+	if err != nil {
+		if ctx.Err() == nil {
+			onError(err)
 		}
-		done.Add(1)
-		go func(r FeishuRegistration) {
-			defer done.Done()
-			defer func() { <-slots }()
-			err := s.with(ctx, r.WorkspaceID, r.ActorID, r.AgentID, func(t FeishuSetupTx) error {
-				var e error
-				r, e = setupOwned(ctx, t, r.ID, r.ActorID, r.AgentID)
-				return e
-			})
-			if err != nil {
-				s.activeRegistrations.Delete(r.ID)
-				return
+		return
+	}
+	var work sync.WaitGroup
+	for _, r := range rows {
+		work.Go(func() {
+			if r.State != "credentials_saved" {
+				result, err := s.Poll(ctx, r.WorkspaceID, r.ActorID, r.AgentID, r.ID)
+				if err != nil {
+					if ctx.Err() == nil {
+						onError(err)
+					}
+					return
+				}
+				if result.Registration == nil || result.Registration.State != "credentials_saved" {
+					return
+				}
 			}
-			if err := s.advanceRegistration(ctx, r); err != nil && ctx.Err() == nil {
+			if _, err := s.retry(ctx, r.WorkspaceID, r.ActorID, r.AgentID, r.ID, true); err != nil && ctx.Err() == nil {
 				onError(err)
 			}
-		}(r)
+		})
 	}
-	done.Wait()
+	work.Wait()
 }
+
 func setupPending(state string) bool {
 	return state == "starting" || state == "awaiting_confirmation" || state == "polling"
-}
-func (s *FeishuSetupService) registrationActive(id string) bool {
-	_, ok := s.activeRegistrations.Load(id)
-	return ok
-}
-func (s *FeishuSetupService) advanceRegistration(ctx context.Context, r FeishuRegistration) error {
-	if setupPending(r.State) && !s.registrationActive(r.ID) {
-		_, err := s.finish(ctx, r, func(_ FeishuSetupTx, current *FeishuRegistration) error {
-			current.State = "interrupted"
-			current.ErrorCode = "feishu_registration_outcome_unknown"
-			current.DeviceCipher = nil
-			current.VerificationURL = ""
-			return nil
-		})
-		return err
-	}
-	switch r.State {
-	case "awaiting_confirmation":
-		result, err := s.Poll(ctx, r.WorkspaceID, r.ActorID, r.AgentID, r.ID)
-		if err != nil {
-			return err
-		}
-		if result.Registration == nil {
-			return nil
-		}
-		r = *result.Registration
-		if r.State != "credentials_saved" {
-			if !setupPending(r.State) {
-				s.activeRegistrations.Delete(r.ID)
-			}
-			return nil
-		}
-	case "credentials_saved":
-	default:
-		if !setupPending(r.State) {
-			s.activeRegistrations.Delete(r.ID)
-		}
-		return nil
-	}
-	// LoadAndDelete permits exactly one initial check even with concurrent ticks.
-	if _, claimed := s.activeRegistrations.LoadAndDelete(r.ID); !claimed {
-		return nil
-	}
-	_, err := s.retry(ctx, r.WorkspaceID, r.ActorID, r.AgentID, r.ID, true)
-	return err
 }
 
 func (s *FeishuSetupService) checkActive(r FeishuRegistration) bool {

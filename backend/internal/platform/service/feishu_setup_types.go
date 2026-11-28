@@ -108,10 +108,9 @@ type FeishuSetupStore interface {
 	WithSetup(context.Context, string, func(FeishuSetupTx) error) error
 }
 type FeishuSetupService struct {
-	activeRegistrations sync.Map
-	activeChecks        sync.Map
-	Store               FeishuSetupStore
-	Channels            *ChannelService
-	Provider            FeishuSetupProvider
-	Now                 func() time.Time
+	activeChecks sync.Map
+	Store        FeishuSetupStore
+	Channels     *ChannelService
+	Provider     FeishuSetupProvider
+	Now          func() time.Time
 }

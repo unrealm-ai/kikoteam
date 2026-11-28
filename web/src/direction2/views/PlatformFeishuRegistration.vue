@@ -38,10 +38,9 @@ function reset() { ++generation; controller.abort(); controller = new AbortContr
 watch(() => [props.workspace, props.employeeId, props.identity], reset);
 watch(() => props.disabled, value => { if (value) reset(); });
 function apply(value: FeishuSetupStatus) { const previous = registration.value; data.value = value; if (value.registration?.credential_saved && (!previous?.credential_saved || (value.registration.state === 'connected' && previous.state !== 'connected'))) emit('changed', value.registration.state); }
-async function run(action: 'get' | 'create' | 'replace' | 'poll' | 'retry' | 'cancel' | 'diagnose') {
+async function run(action: 'get' | 'create' | 'replace' | 'retry' | 'diagnose') {
   if (props.disabled || denied.value || loading.value) return;
   const g = generation; loading.value = true; emit('busy', true); error.value = '';
-  if (action !== 'poll') polling.value = false;
   try {
     if (action === 'diagnose') { const result = await feishuSetupApi.diagnose(props.workspace, props.employeeId, controller.signal); if (g === generation) diagnostics.value = result; }
     else {
@@ -59,8 +58,8 @@ async function run(action: 'get' | 'create' | 'replace' | 'poll' | 'retry' | 'ca
       diagnostics.value = null;
       apply(result);
       nextStatusRead = Date.now() + 3000;
-      polling.value = !!result.registration && ['awaiting_confirmation', 'polling'].includes(result.registration.state) && !expired.value;
-      if (result.registration && terminal.has(result.registration.state)) createKey = '';
+      polling.value = !!result.registration && ['starting', 'awaiting_confirmation', 'polling'].includes(result.registration.state);
+      if (result.registration && (terminal.has(result.registration.state) || ['interrupted', 'unknown'].includes(result.registration.state))) createKey = '';
     }
   } catch (e) {
     if (g !== generation) return;
@@ -79,9 +78,8 @@ onMounted(async () => {
 });
 const timer = setInterval(() => {
   now.value = Date.now();
-  if (polling.value && !expired.value && !loading.value && !props.disabled && registration.value && Date.parse(registration.value.next_poll_at) <= now.value) void run('poll');
-  else if (!error.value && !props.configured && !props.disabled && !loading.value && now.value >= nextStatusRead
-    && (registration.value?.state === 'checking' || registration.value?.auto_check?.eligible)) void run('get');
+  if (!error.value && !props.configured && !props.disabled && !loading.value && now.value >= nextStatusRead
+    && (polling.value || registration.value?.state === 'checking' || registration.value?.auto_check?.eligible)) void run('get');
 }, 1000);
 onUnmounted(() => { reset(); clearInterval(timer); });
 </script>
@@ -132,12 +130,13 @@ onUnmounted(() => { reset(); clearInterval(timer); });
         {{ expired ? '授权链接已过期，请读取最新状态后重新创建。' : '授权链接不可用，已阻止展示。请重新读取接入状态。' }}
       </NAlert>
       <NAlert v-if="['interrupted', 'unknown'].includes(registration.state)" type="warning">
-        此流程可能已在飞书创建应用。请先到飞书控制台核实，不要直接重复创建。
+        此流程可能已在飞书创建应用。请先到飞书控制台核实；如已创建，可使用已有应用的凭据绑定。
       </NAlert>
       <p v-if="registration.state === 'connected'" class="field-note">配置已验证并保存；Event Hub 是否连接仍以飞书配置中的 Hub 应用状态为准。</p>
       <p v-if="registration.error_code" class="field-note" style="color: var(--id-status-danger);">接入错误：{{ registration.error_code }}</p>
 
       <div class="setup-actions">
+        <NButton v-if="!configured && expired && !registration.credential_saved && ['interrupted', 'unknown'].includes(registration.state)" size="small" type="primary" :disabled="disabled || loading || denied" @click="run('create')">核对后重新扫码</NButton>
         <NButton
           v-if="registration.state === 'credentials_saved' || registration.state === 'needs_attention' || registration.state === 'interrupted'"
           size="small"
@@ -148,8 +147,7 @@ onUnmounted(() => { reset(); clearInterval(timer); });
         >
           {{ registration.state === 'credentials_saved' ? '检查并连接' : '重新检查并继续接入' }}
         </NButton>
-        <NButton v-if="!configured && failure?.canReauthorize" size="small" type="primary" :disabled="disabled || loading || denied" @click="run('replace')">重新授权</NButton>
-        <NButton v-if="active && !registration.credential_saved" size="small" :disabled="disabled || loading || denied" @click="run('cancel')">取消本次接入</NButton>
+        <NButton v-if="!configured && failure?.canReauthorize && expired" size="small" type="primary" :disabled="disabled || loading || denied" @click="run('replace')">重新授权</NButton>
       </div>
     </template>
 

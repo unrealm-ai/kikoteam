@@ -43,10 +43,43 @@ test('Registration never renders a non-official verification URL',async()=>{cons
 test('Registration create retry retains its idempotency key and never auto-retries failed request',async()=>{const m=await mount({get:unconfiguredGet,write:()=>Response.json({error:{code:'upstream_timeout',message:'上游超时'}},{status:504})});try{await pause();assert.match(document.body.textContent,/请求结果尚未确认/);assert.equal(m.calls.filter(c=>c.init.method==='POST').length,1);button('扫码创建飞书应用').click();await pause();const calls=m.calls.filter(c=>c.init.method==='POST');assert.equal(calls.length,2);assert.equal(calls[0].init.headers.get('Idempotency-Key'),calls[1].init.headers.get('Idempotency-Key'));}finally{await m.cleanup()}});
 test('Application diagnostics shows each real check and does not imply message verification',async()=>{const m=await mount({write:()=>Response.json({checked_at:new Date().toISOString(),credential_status:'pass',bot_status:'pass',directory_status:'failed',scope_status:'unknown',permissions:[{...setupPermission,status:'missing'}],ready:false,error_code:'directory_permission_missing'})});try{button('检查已保存应用权限').click();await pause();assert.match(document.body.textContent,/基础接入检查未通过/);assert.match(document.body.textContent,/通讯录访问：失败/);assert.match(document.body.textContent,/不等于真实收发验收/);assert.match(document.body.textContent,/缺少权限/);assert.ok(m.calls.some(c=>c.url.endsWith('/diagnostics')&&c.init.method==='POST'));}finally{await m.cleanup()}});
 test('Unsaved credentials disable setup actions and diagnosis rather than checking a different identity',async()=>{const m=await mount();try{input('密钥仅写入，不回显','unsaved-secret');await pause();assert.equal(button('扫码创建飞书应用'),undefined);assert.equal(button('检查已保存应用权限').disabled,true);assert.equal(m.calls.length,1);}finally{await m.cleanup()}});
-test('Registration polls no earlier than server time and stops at a terminal state',async()=>{let polls=0;const m=await mount({get:url=>polls && !url.endsWith('/registration')?Response.json({...binding,enabled:true}):unconfiguredGet(url),write:url=>{if(url.endsWith('/poll')){polls++;return Response.json({registration:{...setupRegistration,state:'connected',credential_saved:true,app_id:'cli_created'},permissions:[]})}return Response.json({registration:{...setupRegistration,next_poll_at:new Date(Date.now()+1000).toISOString()},permissions:[]})}});try{await pause();assert.equal(polls,0);await new Promise(r=>setTimeout(r,2300));await pause();assert.equal(polls,1);assert.match(document.body.textContent,/应用凭据已保存/);assert.match(document.body.textContent,/配置已刷新/);assert.match(document.body.textContent,/等待连接/);assert.equal(document.querySelector('.setup-qr'),null);await new Promise(r=>setTimeout(r,1100));assert.equal(polls,1);}finally{await m.cleanup()}});
+test('Feishu registration verifies server-side progress using GET only', async () => {
+ let state = null;
+ const m = await mount({
+   get: url => url.endsWith('/registration') ? Response.json({registration:state,permissions:[]}) : state?.state==='connected' ? Response.json({...binding,enabled:true}) : unconfiguredGet(url),
+   write: () => { state=setupRegistration; return Response.json({registration:state,permissions:[]}); }
+ });
+ try {
+   await pause();
+   state={...setupRegistration,state:'connected',credential_saved:true,app_id:'cli_created'};
+   await new Promise(r=>setTimeout(r,4250));
+   await pause();
+   assert.equal(m.calls.filter(c=>c.init.method==='POST').length,1);
+   assert.equal(m.calls.some(c=>c.url.endsWith('/poll')),false);
+   assert.match(document.body.textContent,/应用凭据已保存/);
+   assert.match(document.body.textContent,/配置已刷新/);
+   assert.match(document.body.textContent,/等待连接/);
+   assert.equal(document.querySelector('.setup-qr'),null);
+ }finally{await m.cleanup()}
+});
+
 test('Late setup results are discarded after credential draft starts',async()=>{let finish;const m=await mount({write:()=>new Promise(r=>{finish=r})});try{button('检查已保存应用权限').click();await pause();input('飞书自建应用 App ID','cli_other');await pause();finish(Response.json({checked_at:'old',credential_status:'pass',bot_status:'pass',directory_status:'pass',scope_status:'pass',permissions:[],ready:true,error_code:''}));await pause();assert.doesNotMatch(document.body.textContent,/基础接入检查通过/);assert.equal(button('检查已保存应用权限').disabled,true);}finally{await m.cleanup()}});
 test('Credentials-saved registration requires explicit check-and-connect and does not claim Hub is connected',async()=>{const m=await mount({get:url=>url.endsWith('/registration')?Response.json({registration:{...setupRegistration,state:'credentials_saved',credential_saved:true,app_id:'cli_created'},permissions:[]}):Response.json(binding),write:()=>Response.json({registration:{...setupRegistration,state:'connected',credential_saved:true,app_id:'cli_created'},permissions:[]})});try{button('读取扫码接入状态').click();await pause();assert.ok(button('检查并连接'));assert.equal(m.calls.filter(c=>c.init.method).length,0);button('检查并连接').click();await pause();assert.ok(m.calls.some(c=>c.url.endsWith('/reg-1/retry')));assert.match(document.body.textContent,/配置已刷新/);assert.match(document.body.textContent,/实际连接状态以渠道配置为准/);}finally{await m.cleanup()}});
-test('Interrupted registration blocks blind recreation and warns of possible external side effects',async()=>{const m=await mount({get:url=>url.endsWith('/registration')?Response.json({registration:{...setupRegistration,state:'interrupted'},permissions:[]}):Response.json(binding)});try{button('读取扫码接入状态').click();await pause();assert.equal(button('扫码创建飞书应用'),undefined);assert.match(document.body.textContent,/可能已在飞书创建应用/);assert.equal(m.calls.filter(c=>c.init.method).length,0);}finally{await m.cleanup()}});
+test('Expired unknown Feishu registration is never recreated without an explicit click', async () => {
+ const old={...setupRegistration,state:'interrupted',expires_at:new Date(Date.now()-1000).toISOString()};
+ const m=await mount({get:url=>url.endsWith('/registration')?Response.json({registration:old,permissions:[]}):unconfiguredGet(url),
+   write:()=>Response.json({registration:{...setupRegistration,id:'reg-new'},permissions:[]})});
+ try {
+   button('读取扫码接入状态').click(); await pause();
+   assert.equal(button('扫码创建飞书应用').disabled,true);
+   assert.match(document.body.textContent,/可能已在飞书创建应用/);
+   assert.equal(m.calls.filter(c=>c.init.method).length,0);
+   button('核对后重新扫码').click(); await pause();
+   assert.equal(m.calls.filter(c=>c.init.method==='POST' && c.url.endsWith('/registration')).length,1);
+   assert.match(document.body.textContent,/等待飞书管理员确认/);
+ }finally{await m.cleanup()}
+});
+
 
 
 test('Connected UI requires enabled current generation transport status, not just applied config',async()=>{let result={...binding,enabled:true,applied:{...binding.applied,status:'applied'}};const m=await mount({provider:'dingtalk',get:()=>Response.json(result)});try{assert.match(document.querySelector('.status-card').textContent,/等待连接/);result={...result,applied:{...result.applied,status:'connected',connection_generation:0}};button('刷新应用状态').click();await pause();assert.match(document.querySelector('.status-card').textContent,/等待连接/);result={...result,applied:{...result.applied,connection_generation:1}};button('刷新应用状态').click();await pause();assert.match(document.querySelector('.status-card').textContent,/已连接/);}finally{await m.cleanup()}});

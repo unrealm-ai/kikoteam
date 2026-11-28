@@ -140,22 +140,20 @@ func waitAssistantCase(t *testing.T, ctx context.Context, f *proxyFixture, clien
 				if question["answer_type"] != "information" {
 					t.Fatal("meeting did not use information confirmation")
 				}
-				body := map[string]any{"decision": "information", "version": request["version"], "text": "由林静负责上线后漏斗监控"}
-				if qs, ok := question["questions"].([]any); ok && len(qs) > 0 {
-					if len(qs) != 1 {
-						t.Fatal("meeting should ask one unresolved item, not several")
-					}
-					field := qs[0].(map[string]any)
-					questionText, _ := field["text"].(string)
-					if !strings.Contains(questionText, "漏斗") && !strings.Contains(questionText, "监控") {
-						t.Fatal("meeting asked about a resolved item instead of the unassigned post-release monitoring")
-					}
-					if field["answerType"] != "text" {
-						t.Fatalf("meeting form expected text input, got %v", field["answerType"])
-					}
-					body["text"] = ""
-					body["answers"] = []map[string]any{{"questionId": field["id"], "value": "林静"}}
+				qs, ok := question["questions"].([]any)
+				if !ok || len(qs) != 1 {
+					t.Fatalf("meeting must ask exactly one structured question, got %v", question["questions"])
 				}
+				field := qs[0].(map[string]any)
+				questionText, _ := field["text"].(string)
+				if !strings.Contains(questionText, "漏斗") && !strings.Contains(questionText, "监控") && !strings.Contains(questionText, "值守") {
+					t.Fatal("meeting asked about a different item than unassigned monitoring")
+				}
+				if field["answerType"] != "text" {
+					t.Fatalf("meeting form expected text input, got %v", field["answerType"])
+				}
+				body := map[string]any{"decision": "information", "version": request["version"],
+					"answers": []map[string]any{{"questionId": field["id"], "value": "林静"}}}
 				f.api(t, client, "POST", base+"/human-requests/"+request["id"].(string)+"/answer", body, "", 200)
 				answered = true
 			}
@@ -204,6 +202,17 @@ func assertAssistantToolTrace(t *testing.T, f *proxyFixture, source, scenario st
 	for _, term := range required[scenario] {
 		if !strings.Contains(trace, term) {
 			t.Errorf("%s missing evidence: %s", scenario, term)
+		}
+	}
+	if scenario == "meeting" {
+		var requests, completed int
+		err = f.db.QueryRow(`SELECT count(*), count(*) FILTER (WHERE resume.status='completed' AND position('林静' in COALESCE(resume.result_summary,''))>0)
+ FROM manager_human_requests h
+ JOIN manager_sessions s ON s.id=h.session_id JOIN manager_tasks k ON k.id=s.task_id
+ LEFT JOIN manager_turns resume ON resume.input_id=h.resume_input_id AND resume.session_id=s.id
+ WHERE k.source_chat_input_id=$1`, source).Scan(&requests, &completed)
+		if err != nil || requests != 1 || completed != 1 {
+			t.Errorf("meeting requires one confirmation followed by the confirmed owner in the same task: requests=%d completed=%d err=%v", requests, completed, err)
 		}
 	}
 	if scenario == "incident" {

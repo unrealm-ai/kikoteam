@@ -30,7 +30,7 @@ async function enterManual(){if(button('绑定已有机器人').disabled){button
 async function fillManual(p){await enterManual();await pause();manualField(0,p==='wecom'?'bot_test':'cli_test');manualField(1,'secret-value');await pause()}
 
 test('A blocked Feishu registration shows the error and can be replaced with a fresh QR', async () => {
-  const old = session('feishu', {status:'scanned_confirming', credentialSaved:true, registrationState:'needs_attention',
+  const old = session('feishu', {status:'scanned_confirming', credentialSaved:true, registrationState:'needs_attention', expiresInSeconds:0,
     feishuFailure:{reason:'获取飞书应用的租户令牌失败', detail:'21001 Access denied due to platform policy.', automaticRetry:false, canReauthorize:true}});
   const m = await mount({latest:old, overrides:{startChannelQrRegistration:async()=>session('feishu',{sessionId:'new-registration'})}});
   try {
@@ -215,14 +215,19 @@ test('Create and manual modes keep the same header and use different official li
   }
 });
 
-test('Creating a robot replaces old expired, cancelled or denied QR registrations', async () => {
+test('DingTalk restores its existing retry behavior and Feishu renews only on explicit click', async () => {
   for (const [platform, registrationState] of [['dingtalk', 'expired'], ['feishu', 'expired'], ['feishu', 'cancelled'], ['feishu', 'denied']]) {
     const latest = session(platform, {sessionId: 'old', status: 'expired', registrationState, expiresInSeconds: 0,
-      restartNeedsReview: registrationState === 'expired'});
+      restartNeedsReview: false});
     const m = await mount({platform, latest});
     try {
       button('创建智能机器人').click();
       await pause();
+      if (platform === 'feishu') {
+        assert.equal(m.calls.filter(call => call.name === 'startChannelQrRegistration').length, 0);
+        button('刷新二维码').click();
+        await pause();
+      }
       assert.equal(m.calls.filter(call => call.name === 'startChannelQrRegistration').length, 1);
       assert.equal(button('重新发起扫码'), undefined);
       assert.deepEqual(qrValues(m.app._instance.subTree), [session(platform).verificationUrl]);
@@ -269,7 +274,7 @@ test('Interrupted Feishu registration has an explicit restart after checking the
     await pause();
     assert.equal(m.calls.some(call => call.name === 'startChannelQrRegistration'), false);
     assert.deepEqual(qrValues(m.app._instance.subTree), []);
-    button('重新发起扫码').click();
+    button('核对后重新扫码').click();
     await pause();
     assert.equal(m.calls.filter(call => call.name === 'startChannelQrRegistration').length, 1);
     assert.deepEqual(qrValues(m.app._instance.subTree), [session('feishu').verificationUrl]);

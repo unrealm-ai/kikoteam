@@ -19,7 +19,7 @@ export function registrationForWorkforce(workspaceId: string, employeeId: string
   const expiresAt = Date.parse(value.expires_at);
   // A restarted backend can keep reporting an interrupted attempt after its
   // QR expires. Credentials already acquired have a separate lifecycle.
-  const state = value.state === 'interrupted' && !value.credential_saved && expiresAt <= now
+  const state = provider === 'dingtalk' && value.state === 'interrupted' && !value.credential_saved && expiresAt <= now
     ? 'expired' : value.state;
   const ended = ['expired', 'cancelled', 'denied', 'interrupted', 'failed'].includes(state);
   const status: ChannelQrRegistrationSession['status'] = done && binding ? 'authorized'

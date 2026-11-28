@@ -6,10 +6,35 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
+	"time"
 )
 
 type FeishuSetupStore struct{ DB *sql.DB }
 type setupTx struct{ *channelTx }
+
+func (s *FeishuSetupStore) DueFeishuDevicePolls(ctx context.Context, now time.Time) ([]service.FeishuRegistration, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+setupCols+` FROM platform_feishu_registrations r
+		WHERE ((state='starting' AND (record->>'expires_at')::timestamptz <= $1)
+		OR (state='awaiting_confirmation' AND (LEAST((record->>'expires_at')::timestamptz,(record->>'next_poll_at')::timestamptz) <= $1))
+		OR (state='polling' AND (record->>'next_poll_at')::timestamptz <= $1)
+		OR (state='credentials_saved' AND secret_ciphertext IS NOT NULL AND COALESCE((record->>'auto_retry_blocked')::boolean,false)=false))
+		AND EXISTS (SELECT 1 FROM platform_members m WHERE m.workspace_id=r.workspace_id AND m.user_id=r.actor_id
+		AND m.status='active' AND platform_can_manage_agent(r.workspace_id,r.agent_id,m.user_id))
+		ORDER BY updated_at,id LIMIT 4`, now)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }() //nolint:errcheck // Rows.Err reports failures from iterating the read-only query.
+	var due []service.FeishuRegistration
+	for rows.Next() {
+		r, err := scanSetup(rows)
+		if err != nil {
+			return nil, err
+		}
+		due = append(due, r)
+	}
+	return due, rows.Err()
+}
 
 func (s *FeishuSetupStore) DueFeishuRegistrations(ctx context.Context) ([]service.FeishuRegistration, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+setupCols+` FROM platform_feishu_registrations r
@@ -79,10 +104,7 @@ func optionalSetup(r service.FeishuRegistration, e error) (*service.FeishuRegist
 	return &r, nil
 }
 func (t *setupTx) InsertRegistration(ctx context.Context, r service.FeishuRegistration) error {
-	// Expire abandoned device challenges before testing the one-active rule.
-	if _, e := t.tx.ExecContext(ctx, `UPDATE platform_feishu_registrations SET state='expired',record=jsonb_set(jsonb_set(record,'{state}','"expired"'),'{error_code}','"feishu_registration_expired"'),device_ciphertext=NULL,version=version+1,updated_at=now() WHERE workspace_id=$1 AND agent_id=$2 AND state IN ('starting','awaiting_confirmation','polling') AND (record->>'expires_at')::timestamptz <= now()`, t.workspace, r.AgentID); e != nil {
-		return e
-	}
+
 	var recent int
 	if e := t.tx.QueryRowContext(ctx, `SELECT count(*) FROM platform_feishu_registrations WHERE actor_id=$1 AND created_at>now()-interval '1 minute'`, r.ActorID).Scan(&recent); e != nil {
 		return e
@@ -92,6 +114,25 @@ func (t *setupTx) InsertRegistration(ctx context.Context, r service.FeishuRegist
 	}
 
 	data, e := json.Marshal(r)
+	if e != nil {
+		return e
+	}
+	// Expire the previous challenge in the same transaction as an explicit new
+	// request, so there is no extra cooldown or dependency on the next worker tick.
+	_, e = t.tx.ExecContext(ctx, `WITH stale AS (
+		SELECT id, CASE WHEN state IN ('starting','polling') OR record->>'error_code'='feishu_registration_outcome_unknown'
+			THEN 'interrupted' ELSE 'expired' END AS end_state
+		FROM platform_feishu_registrations
+		WHERE workspace_id=$1 AND agent_id=$2 AND state IN ('starting','awaiting_confirmation','polling')
+		  AND (record->>'expires_at')::timestamptz <= $3::timestamptz
+		  AND (state <> 'polling' OR (record->>'next_poll_at')::timestamptz <= $3::timestamptz)
+	)
+	UPDATE platform_feishu_registrations r
+	SET state=stale.end_state, version=r.version+1, updated_at=$3::timestamptz, device_ciphertext=NULL,
+		record=(r.record - 'verification_url') || jsonb_build_object(
+			'state',stale.end_state,'updated_at',$3::timestamptz,'error_code',
+			CASE WHEN stale.end_state='expired' THEN 'feishu_registration_expired' ELSE 'feishu_registration_outcome_unknown' END)
+	FROM stale WHERE r.id=stale.id`, t.workspace, r.AgentID, r.UpdatedAt)
 	if e != nil {
 		return e
 	}

@@ -3,7 +3,7 @@ import { ref } from 'vue';
 export class D2ApiError extends Error {
   readonly status: number;
   readonly code: string;
-  readonly retryAfterSeconds?: number;
+  readonly retryAfterSeconds: number | undefined;
 
   constructor(status: number, code: string, message: string, retryAfterSeconds?: number) {
     super(message);

@@ -219,13 +219,16 @@ function handleGlobalKeydown(e: KeyboardEvent) {
   }
 }
 
-async function enterAuthenticatedShell(me: UserProfile, wsList: WorkspaceInfo[], invitedWorkspaceId?: string) {
+async function enterAuthenticatedShell(me: UserProfile, wsList: WorkspaceInfo[], landing?: { invitedWorkspaceId?: string; registration?: boolean }) {
   if (!me?.id || !Array.isArray(wsList)) {
     throw new Error('未获取到有效登录信息或可用工作区列表');
   }
+  const invitedWorkspaceId = landing?.invitedWorkspaceId;
   const routeState = invitedWorkspaceId && wsList.some(w => w.id === invitedWorkspaceId)
     ? { ws: invitedWorkspaceId, view: defaultView }
-    : readStateFromHash();
+    : landing?.registration
+      ? { ws: wsList[0]?.id, view: defaultView }
+      : readStateFromHash();
   currentUser.value = me;
   if (me) leaveReferralEntry();
   workspaces.value = wsList;
@@ -251,7 +254,7 @@ async function bootstrapShell(invitedWorkspaceId?: string) {
   try {
     const me = await authApi.getMe();
     const wsList = await authApi.getWorkspaces();
-    await enterAuthenticatedShell(me, wsList, invitedWorkspaceId);
+    await enterAuthenticatedShell(me, wsList, invitedWorkspaceId ? { invitedWorkspaceId } : undefined);
   } catch (err) {
     currentUser.value = null;
     workspaces.value = [];
@@ -266,12 +269,12 @@ async function bootstrapShell(invitedWorkspaceId?: string) {
   }
 }
 
-async function handleAuthenticated(session: AuthSessionResponse) {
+async function handleAuthenticated(session: AuthSessionResponse, entry?: 'registration') {
   shellStatus.value = 'loading';
   shellError.value = '';
   try {
     const wsList = session.workspaces?.length ? session.workspaces : await authApi.getWorkspaces();
-    await enterAuthenticatedShell(session.user, wsList);
+    await enterAuthenticatedShell(session.user, wsList, { registration: entry === 'registration' });
   } catch (err) {
     currentUser.value = null;
     workspaces.value = [];

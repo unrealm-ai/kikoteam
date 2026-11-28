@@ -102,11 +102,14 @@ func TestPostgresResendInvalidatesOldCodeAndAttemptLimit(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	if old.ResendAfter != 1 {
+		t.Fatalf("resend receipt is %d seconds; want 1", old.ResendAfter)
+	}
 	oldCode := sink.code
 	if _, e = s.RequestCode(ctx, "resend@example.test", "register", "other"); e == nil {
 		t.Fatal("resend throttle missing")
 	}
-	if _, e = db.Exec(`UPDATE platform_email_challenges SET created_at=now()-interval '61 seconds' WHERE id=$1`, old.ID); e != nil {
+	if _, e = db.Exec(`UPDATE platform_email_challenges SET created_at=now()-interval '2 seconds' WHERE id=$1`, old.ID); e != nil {
 		t.Fatal(e)
 	}
 	c, e := s.RequestCode(ctx, "resend@example.test", "register", "other")

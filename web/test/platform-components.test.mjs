@@ -406,7 +406,7 @@ test('registration code send shows only the countdown after success, while submi
     sent.push(JSON.parse(init.body));
     return shouldFail
       ? Response.json({error:{code:'email_delivery_failed',message:'邮件暂时发送失败'}},{status:503})
-      : Response.json({challenge_id:'register-test',expires_at:new Date(Date.now()+300000).toISOString(),resend_after:60});
+      : Response.json({challenge_id:'register-test',expires_at:new Date(Date.now()+300000).toISOString(),resend_after:1});
   };
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -441,9 +441,15 @@ test('registration code send shows only the countdown after success, while submi
     shouldFail = false;
     send.click();
     await tick();
-    assert.match(send.textContent,/\d+s 后重发/);
+    assert.match(send.textContent,/1s 后重发/);
     assert.equal(send.disabled,true);
-    assert.doesNotMatch(document.body.textContent,/验证码已发送|注册必须填写邮箱验证码|请输入 6 位数字验证码|邮件暂时发送失败/);
+    const notices = /验证码已发送|注册必须填写邮箱验证码|请输入 6 位数字验证码|邮件暂时发送失败/;
+    // Naive UI leaves the cleared validation text mounted during its exit transition.
+    for(let attempt=0;attempt<20 && notices.test(host.textContent);attempt++) await tick();
+    assert.doesNotMatch(host.textContent,notices);
+    for(let attempt=0;attempt<30 && send.disabled;attempt++) await tick();
+    assert.equal(send.textContent.trim(),'重新发送验证码');
+    assert.equal(send.disabled,false);
     assert.deepEqual(sent, Array(2).fill({email:'new@example.test',purpose:'register'}));
   } finally {
     app.unmount();

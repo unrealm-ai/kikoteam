@@ -1403,7 +1403,7 @@ export class D2MockBackend {
         code,
         createdAtMs: now,
         expiresAtMs: now + 5 * 60 * 1000,
-        resendAvailableAtMs: now + 60 * 1000,
+        resendAvailableAtMs: now + 1000,
         attempts: 0,
         consumed: false
       };
@@ -1412,7 +1412,7 @@ export class D2MockBackend {
         email: normalizedEmail,
         purpose,
         expiresInSeconds: 300,
-        resendAfterSeconds: 60,
+        resendAfterSeconds: 1,
         debugCode: code
       });
     }

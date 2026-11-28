@@ -97,6 +97,86 @@ test('Market is the first and default destination, but explicit links still open
  }
 });
 
+test('Registration opens the correct home for direct, referral and workspace invites; existing login preserves deep links',async()=>{
+ const ws={id:'new-personal',name:'Personal',role:'owner',version:1};
+ const invited={id:'invited-team',name:'Invited Team',role:'member',version:1};
+ for(const [entry,initial] of [
+  ['password','/#/?ws=previous&view=settings&sub=platform-admin'],
+  ['code','/#/?ws=previous&view=settings&sub=members'],
+  ['referral','/r/34a8a019-934c-4ae2-9300-12aae338a4cf#/?ws=previous&view=settings'],
+  ['workspace-link','/invite/team-token#/?ws=previous&view=settings'],
+  ['workspace-email','/?invitation_token=team-token#/?ws=previous&view=settings'],
+  ['login','/#/?ws=new-personal&view=settings'],
+ ]){
+  const code=['code','referral','workspace-email'].includes(entry), requests=[], errors=[];
+  const workspaceInvite=entry.startsWith('workspace-');
+  let registered=false, accepted=false;
+  const session={user:{id:'new-user',name:'Test',email:'new@example.test'},workspaces:[ws]};
+  globalThis.fetch=async(url,init={})=>{
+   if(url==='/api/v1/me')return registered?Response.json({user:session.user}):Response.json({error:{code:'unauthorized'}},{status:401});
+   if(url.includes('/api/v1/workspaces?'))return Response.json({items:accepted?[ws,invited]:[ws]});
+   if(url==='/api/v1/invitations/team-token')return Response.json({kind:entry==='workspace-email'?'email':'link',status:'valid',workspace_name:invited.name});
+   if(url==='/api/v1/invitations/team-token/accept'){
+    assert.ok(registered);assert.equal(init.method,'POST');accepted=true;return Response.json({workspace_id:invited.id});
+   }
+   if(url==='/api/v1/auth/options')return Response.json({registration_verification_required:code,email_code_enabled:code,password_registration_enabled:!code});
+   if(url==='/api/v1/auth/email-codes')return Response.json({challenge_id:'fixture-code',expires_at:'2099-01-01T00:00:00Z',resend_after:1});
+   if(url==='/api/v1/auth/registrations'||url==='/api/v1/auth/sessions'){
+    requests.push([url,JSON.parse(init.body)]);registered=true;return Response.json(session);
+   }
+   if(url==='/api/v1/workspaces/new-personal')return Response.json(ws);
+   if(url==='/api/v1/workspaces/invited-team')return Response.json(invited);
+   if(url.includes('agent-templates'))return Response.json({items:[],total:0,page:1,page_size:20});
+   return Response.json({error:{code:'not_found'}},{status:404});
+  };
+  activeWorkspaceId.value='';
+  window.history.replaceState(null,'',initial);
+  const host=document.createElement('div');document.body.appendChild(host);
+  const app=createApp(RootApp);app.config.errorHandler=e=>errors.push(String(e));app.mount(host);
+  const until=async(predicate)=>{
+   for(let attempt=0;attempt<50;attempt++){if(predicate())return;await pause();}
+   assert.ok(predicate(),entry);
+  };
+  try{
+   if(workspaceInvite){
+    const inviteLogin=()=>[...host.querySelectorAll('button')].find(button=>button.textContent.trim()==='登录或注册后加入');
+    await until(inviteLogin);inviteLogin().click();
+   }
+   await until(()=>host.querySelector('form'));
+   if(entry!=='login'&&entry!=='referral'){
+    const register=[...host.querySelectorAll('.n-tabs-tab')].find(tab=>tab.textContent.trim()==='注册');
+    assert.ok(register);register.click();
+   }
+   const formSelector=entry==='login'?'form input[autocomplete=current-password]':'form input[autocomplete=name]';
+   await until(()=>host.querySelector(formSelector));
+   const form=host.querySelector(formSelector).closest('form');
+   const edit=(selector,value)=>{
+    const input=form.querySelector(selector);assert.ok(input,selector);
+    input.value=value;input.dispatchEvent(new window.Event('input',{bubbles:true}));
+   };
+   edit('input[type=email]',session.user.email);
+   if(entry!=='login')edit('input[autocomplete=name]','Test');
+   if(code){
+    await until(()=>{const button=form.querySelector('.send-code-btn');return button&&!button.disabled;});
+    const send=form.querySelector('.send-code-btn');send.click();
+    await until(()=>send.textContent.includes('1s 后重发'));
+    edit('input[autocomplete=one-time-code]','123456');
+   }else edit('input[type=password]','fixture-password');
+   form.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+   await until(()=>host.querySelector('nav[aria-label="主导航"]'));
+   assert.equal(window.location.pathname,'/');
+   assert.equal(window.location.search,'');
+   assert.equal(window.location.hash,'#/?ws='+(workspaceInvite?invited.id:ws.id)+'&view='+(entry==='login'?'settings':'market'));
+   assert.equal(accepted,workspaceInvite);
+   assert.equal(requests.length,1);
+   assert.equal(requests[0][0],entry==='login'?'/api/v1/auth/sessions':'/api/v1/auth/registrations');
+   if(entry==='referral')assert.equal(requests[0][1].referral_code,'34a8a019-934c-4ae2-9300-12aae338a4cf');
+   if(entry!=='login')assert.equal(host.querySelector('.market-section-title')?.textContent,'AI 员工市场');
+   assert.deepEqual(errors,[]);
+  }finally{app.unmount();host.remove();await pause()}
+ }
+});
+
 test('Public task link mounts the task page without the workbench sidebar',async()=>{
  const requests=[];
  globalThis.fetch=async url=>{

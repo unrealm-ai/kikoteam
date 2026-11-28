@@ -19,7 +19,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  (e: 'authenticated', session: AuthSessionResponse): void;
+  (e: 'authenticated', session: AuthSessionResponse, entry?: 'registration'): void;
   (e: 'session-invalidated'): void;
 }>();
 
@@ -123,7 +123,7 @@ function isValidEmail(val: string): boolean {
   return val.trim().length <= 254 && EMAIL_REGEX.test(val.trim());
 }
 
-function startCountdown(purpose: 'register' | 'login' | 'reset_password' | 'verify_login', seconds = 60) {
+function startCountdown(purpose: 'register' | 'login' | 'reset_password' | 'verify_login', seconds = 1) {
   if (purpose === 'register') {
     registerCountdown.value = seconds;
     hasSentRegisterCode.value = true;
@@ -304,11 +304,11 @@ function switchLoginMethod(method: 'password' | 'code' | 'forgot') {
   }
 }
 
-function completeSession(session: AuthSessionResponse) {
+function completeSession(session: AuthSessionResponse, entry?: 'registration') {
   if (session.token) {
     setAuthToken(session.token);
   }
-  emit('authenticated', session);
+  emit('authenticated', session, entry);
 }
 
 async function handleSendVerificationCode(purpose: 'register' | 'login' | 'reset_password') {
@@ -336,7 +336,7 @@ async function handleSendVerificationCode(purpose: 'register' | 'login' | 'reset
   sendingPurpose.value = purpose;
   try {
     const res = await authApi.sendEmailCode({ email, purpose });
-    startCountdown(purpose, res.resendAfterSeconds || 60);
+    startCountdown(purpose, res.resendAfterSeconds ?? 1);
     if (purpose === 'register') {
       registerDebugCode.value = res.debugCode || '';
       registerCodeField.value?.restoreValidation();
@@ -383,7 +383,7 @@ async function handleEmailPasswordLogin(resend = false) {
       if (result.verification) {
         passwordVerification.value = result.verification;
         passwordVerificationCode.value = '';
-        startCountdown('verify_login', result.verification.resend_after || 60);
+        startCountdown('verify_login', result.verification.resend_after ?? 1);
         return;
       }
       session = result.session;
@@ -482,7 +482,7 @@ async function handleRegister() {
       password: registerModel.password
     });
     message.success('注册成功，已登录');
-    completeSession(session);
+    completeSession(session, 'registration');
   } catch (err) {
     authError.value = err instanceof Error ? err.message : '注册失败，请检查填写信息';
   } finally {

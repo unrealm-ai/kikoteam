@@ -40,6 +40,10 @@ type Challenge struct {
 	ID, Email, Purpose, Hash string
 	ExpiresAt                time.Time
 }
+
+// EmailCodeResendSeconds is the minimum interval between codes for one email and purpose.
+const EmailCodeResendSeconds = 1
+
 type ChallengeReceipt struct {
 	ID          string    `json:"challenge_id"`
 	ExpiresAt   time.Time `json:"expires_at"`
@@ -178,7 +182,7 @@ func (s *AuthService) issueCode(ctx context.Context, email, purpose, source, pas
 		}
 		return ChallengeReceipt{}, Fail("email_delivery_failed", 503, "验证码发送失败，请稍后重试")
 	}
-	return ChallengeReceipt{id, exp, 60}, nil
+	return ChallengeReceipt{id, exp, EmailCodeResendSeconds}, nil
 }
 func passwordHash(password string) (string, error) {
 	if len(password) < 10 || len(password) > 72 {

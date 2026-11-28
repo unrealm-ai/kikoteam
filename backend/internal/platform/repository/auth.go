@@ -43,7 +43,7 @@ func (s *AuthStore) Issue(ctx context.Context, c service.Challenge) error {
 		return e
 	}
 	var recent bool
-	e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM platform_email_challenges WHERE email=$1 AND purpose=$2 AND created_at>now()-interval '60 seconds')`, c.Email, c.Purpose).Scan(&recent)
+	e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM platform_email_challenges WHERE email=$1 AND purpose=$2 AND created_at>now()-($3*interval '1 second'))`, c.Email, c.Purpose, service.EmailCodeResendSeconds).Scan(&recent)
 	if e != nil {
 		return e
 	}

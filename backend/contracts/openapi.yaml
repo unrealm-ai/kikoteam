@@ -656,6 +656,7 @@ components:
         resend_after:
           type: integer
           minimum: 0
+          description: Number of seconds to wait before requesting another email code (currently 1).
       required:
       - challenge_id
       - expires_at

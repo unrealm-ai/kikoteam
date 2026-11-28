@@ -417,7 +417,7 @@ func TestFeishuSetupBackgroundResumesStalePollWithoutCreatingAnotherApp(t *testi
 func TestFeishuSetupRestartsAtProviderDeadlineWithoutWaitingTenMinutes(t *testing.T) {
 	db, _, _, w, actor, agent, _ := managerFixture(t)
 	ctx := context.Background()
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Second).Add(123456789 * time.Nanosecond)
 	provider := &setupProvider{expiresIn: 120}
 	setup := &service.FeishuSetupService{Store: &FeishuSetupStore{DB: db}, Channels: &service.ChannelService{Store: &ChannelStore{DB: db}, Secret: []byte(strings.Repeat("s", 32))}, Provider: provider, Now: func() time.Time { return now }}
 	first, err := setup.Start(ctx, w, actor, agent, "first-qr")
@@ -467,7 +467,7 @@ func TestFeishuSetupUnknownOutcomeAllowsOnlyExplicitNewRegistration(t *testing.T
 func TestFeishuSetupBackgroundRevocationDoesNotPoll(t *testing.T) {
 	db, _, _, w, owner, agent, _ := managerFixture(t)
 	actor := setupAdminWithoutCreatorRights(t, db, w)
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Second).Add(123456789 * time.Nanosecond)
 	provider := &setupProvider{ready: true, expiresIn: 120, result: service.FeishuPoll{State: "credentials_saved", AppID: "cli_revoked", Secret: "test-secret"}}
 	setup := &service.FeishuSetupService{Store: &FeishuSetupStore{DB: db}, Channels: &service.ChannelService{Store: &ChannelStore{DB: db}, Secret: []byte(strings.Repeat("s", 32))}, Provider: provider, Now: func() time.Time { return now }}
 	ctx := context.Background()

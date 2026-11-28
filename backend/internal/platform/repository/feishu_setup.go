@@ -5,8 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 	"time"
+
+	"github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 )
 
 type FeishuSetupStore struct{ DB *sql.DB }
@@ -118,21 +119,22 @@ func (t *setupTx) InsertRegistration(ctx context.Context, r service.FeishuRegist
 		return e
 	}
 	// Expire the previous challenge in the same transaction as an explicit new
-	// request, so there is no extra cooldown or dependency on the next worker tick.
+	// request, so there is no extra cooldown or dependency on the next worker tick. Parse both the stored JSON time and the cutoff as
+	// text so PostgreSQL applies the same sub-microsecond rounding at expiry.
 	_, e = t.tx.ExecContext(ctx, `WITH stale AS (
 		SELECT id, CASE WHEN state IN ('starting','polling') OR record->>'error_code'='feishu_registration_outcome_unknown'
 			THEN 'interrupted' ELSE 'expired' END AS end_state
 		FROM platform_feishu_registrations
 		WHERE workspace_id=$1 AND agent_id=$2 AND state IN ('starting','awaiting_confirmation','polling')
-		  AND (record->>'expires_at')::timestamptz <= $3::timestamptz
-		  AND (state <> 'polling' OR (record->>'next_poll_at')::timestamptz <= $3::timestamptz)
+		  AND (record->>'expires_at')::timestamptz <= $3::text::timestamptz
+		  AND (state <> 'polling' OR (record->>'next_poll_at')::timestamptz <= $3::text::timestamptz)
 	)
 	UPDATE platform_feishu_registrations r
-	SET state=stale.end_state, version=r.version+1, updated_at=$3::timestamptz, device_ciphertext=NULL,
+	SET state=stale.end_state, version=r.version+1, updated_at=$3::text::timestamptz, device_ciphertext=NULL,
 		record=(r.record - 'verification_url') || jsonb_build_object(
-			'state',stale.end_state,'updated_at',$3::timestamptz,'error_code',
+			'state',stale.end_state,'updated_at',$3::text::timestamptz,'error_code',
 			CASE WHEN stale.end_state='expired' THEN 'feishu_registration_expired' ELSE 'feishu_registration_outcome_unknown' END)
-	FROM stale WHERE r.id=stale.id`, t.workspace, r.AgentID, r.UpdatedAt)
+	FROM stale WHERE r.id=stale.id`, t.workspace, r.AgentID, r.UpdatedAt.Format(time.RFC3339Nano))
 	if e != nil {
 		return e
 	}

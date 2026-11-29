@@ -23,6 +23,8 @@ interface Config {
   workspace_daily_seconds?: number;
   timeout_seconds?: number;
   provider?: string;
+  edit_enabled?: boolean;
+  edit_validated_at?: string;
   release_version?: number;
 }
 interface TestResult {
@@ -35,13 +37,19 @@ const live = ref<Config>(),
   draft = ref<Config>(),
   key = ref('');
 const form = ref<HTMLFormElement>(),
-  action = ref<'' | 'loading' | 'testing' | 'saving'>('');
+  action = ref<'' | 'loading' | 'testing' | 'testing-edit' | 'saving'>('');
 const error = ref(''),
   notice = ref(''),
   preview = ref(''),
   receipt = ref(''),
   expires = ref(0),
   playable = ref(false);
+const editReceipt = ref(''),
+  editPreview = ref(''),
+  editLoaded = ref(false),
+  editExpires = ref(0);
+let editExpiryTimer: ReturnType<typeof setTimeout> | undefined;
+const editTested = computed(() => !!editReceipt.value && editLoaded.value);
 const lifetime = new AbortController();
 let expiryTimer: ReturnType<typeof setTimeout> | undefined;
 let revision = 0;
@@ -54,6 +62,9 @@ const needsTest = computed(
       draft.value.base_url !== live.value.base_url ||
       draft.value.upstream_model_id !== live.value.upstream_model_id ||
       draft.value.provider !== live.value.provider),
+);
+const needsEditTest = computed(
+  () => !!draft.value?.edit_enabled && (needsTest.value || !live.value?.edit_validated_at),
 );
 const tested = computed(() => !!receipt.value && playable.value);
 const savedStatus = computed(() =>
@@ -73,6 +84,9 @@ const testLabel = computed(() =>
 );
 function invalidate() {
   revision++;
+  clearTimeout(editExpiryTimer);
+  editReceipt.value = editPreview.value = '';
+  editLoaded.value = false;
   clearTimeout(expiryTimer);
   preview.value = receipt.value = notice.value = '';
   playable.value = false;
@@ -124,22 +138,30 @@ function changes() {
     limitField,
     'max_concurrent_generations',
   ];
-  if (!video) fields.push('provider', 'timeout_seconds');
+  if (!video) fields.push('provider', 'timeout_seconds', 'edit_enabled');
   return {
     version: old.version,
     ...Object.fromEntries(fields.filter((k) => d[k] !== old[k]).map((k) => [k, d[k]])),
     ...(key.value ? { api_key: key.value } : {}),
   };
 }
-async function test() {
+async function test(edit = false) {
   if (action.value || !form.value?.reportValidity()) return;
-  invalidate();
+  if (edit) {
+    clearTimeout(editExpiryTimer);
+    editReceipt.value = editPreview.value = '';
+    editLoaded.value = false;
+  } else {
+    clearTimeout(expiryTimer);
+    receipt.value = preview.value = '';
+    playable.value = false;
+  }
   error.value = '';
-  action.value = 'testing';
+  action.value = edit ? 'testing-edit' : 'testing';
   const candidate = revision;
   try {
     const result = await platformRequest<TestResult>(base + '/test', {
-      ...post(changes()),
+      ...post({ ...changes(), ...(edit ? { operation: 'edit' } : {}) }),
       signal: signal(315000),
     });
     if (candidate !== revision || lifetime.signal.aborted) return;
@@ -147,6 +169,15 @@ async function test() {
     const end = Date.parse(result.expires_at);
     if (!bytes || !result.receipt || !Number.isFinite(end) || end <= Date.now())
       throw new Error('测试未返回有效预览或回执，请重新测试');
+    if (edit) {
+      editReceipt.value = result.receipt;
+      editExpires.value = end;
+      editPreview.value = 'data:image/png;base64,' + bytes;
+      editExpiryTimer = setTimeout(() => {
+        editReceipt.value = '';
+      }, end - Date.now());
+      return;
+    }
     preview.value = 'data:' + (video ? 'video/mp4' : 'image/png') + ';base64,' + bytes;
     receipt.value = result.receipt;
     expires.value = end;
@@ -159,6 +190,11 @@ async function test() {
   } finally {
     action.value = '';
   }
+}
+function editPreviewError() {
+  editReceipt.value = '';
+  editLoaded.value = false;
+  error.value = '编辑样图无法显示，请重新测试。';
 }
 function previewError() {
   receipt.value = '';
@@ -174,6 +210,10 @@ async function save() {
     error.value = '请先测试当前模型连接并加载预览，再保存配置。';
     return false;
   }
+  if (needsEditTest.value && (!editTested.value || editExpires.value <= Date.now())) {
+    error.value = '请先测试图片编辑并检查预览。';
+    return false;
+  }
   error.value = notice.value = '';
   action.value = 'saving';
   try {
@@ -182,6 +222,7 @@ async function save() {
       body: JSON.stringify({
         ...changes(),
         ...(receipt.value ? { receipt: receipt.value } : {}),
+        ...(editReceipt.value ? { edit_receipt: editReceipt.value } : {}),
       }),
       signal: signal(20000),
     });
@@ -204,6 +245,7 @@ async function save() {
 onMounted(load);
 onUnmounted(() => {
   lifetime.abort();
+  clearTimeout(editExpiryTimer);
   clearTimeout(expiryTimer);
 });
 defineExpose({ dirty, save, discard });
@@ -290,6 +332,12 @@ defineExpose({ dirty, save, discard });
               >要求网关直接返回图片（Base64）</NCheckbox
             >
           </div>
+          <NCheckbox
+            v-if="!video"
+            :checked="!!draft.edit_enabled"
+            :disabled="!!action"
+            @update:checked="(v) => (draft!.edit_enabled = v)"
+          >启用图片编辑（图生图）</NCheckbox>
           <div class="limits">
             <h3>计费与限额</h3>
             <div class="numbers">
@@ -386,9 +434,22 @@ defineExpose({ dirty, save, discard });
               }}<span v-if="!receipt && !error"> · 回执已过期，请重新测试</span>
             </p>
             <div class="test-actions">
-              <NButton :disabled="!!action" @click="test">{{ testLabel }}</NButton>
+              <NButton :disabled="!!action" @click="test()">{{ testLabel }}</NButton>
               <p class="hint">{{ video ? '每次生成 1 秒短片' : '每次生成 1 张样图' }}，费用由平台承担。</p>
             </div>
+          </section>
+          <section v-if="!video" class="panel test-panel">
+            <header>
+              <h3>图片编辑测试</h3>
+              <span v-if="editTested" class="verified">✓ 测试通过</span>
+            </header>
+            <div v-if="editPreview" class="media filled">
+              <img :src="editPreview" alt="商品改色测试结果" @load="editLoaded = true" @error="editPreviewError" />
+            </div>
+            <p class="hint">将红色瓶身改为绿色，保留瓶盖和背景。测试费用由平台承担。</p>
+            <NButton :disabled="!!action" @click="test(true)">
+              {{ action === 'testing-edit' ? '编辑测试中…' : '测试图片编辑' }}
+            </NButton>
           </section>
           <GenerationRecords :kind="kind" />
         </aside>
@@ -404,7 +465,7 @@ defineExpose({ dirty, save, discard });
         }}</span>
         <div>
           <NButton :disabled="!!action || !dirty" @click="discard">放弃更改</NButton>
-          <NButton attr-type="submit" type="primary" :disabled="!!action || !dirty || (needsTest && !tested)"
+          <NButton attr-type="submit" type="primary" :disabled="!!action || !dirty || (needsTest && !tested) || (needsEditTest && !editTested)"
             >保存配置</NButton
           >
         </div>

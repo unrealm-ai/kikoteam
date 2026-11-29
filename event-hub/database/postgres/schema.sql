@@ -3680,11 +3680,36 @@ CREATE TABLE public.platform_image_generation_config_versions (
     validated_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     created_by uuid NOT NULL,
+    edit_validated_at timestamp with time zone,
+    edit_enabled boolean DEFAULT false NOT NULL,
     CONSTRAINT platform_image_generation_con_workspace_daily_image_limit_check CHECK ((workspace_daily_image_limit > 0)),
     CONSTRAINT platform_image_generation_conf_max_concurrent_generations_check CHECK ((max_concurrent_generations > 0)),
     CONSTRAINT platform_image_generation_config_version_unit_price_units_check CHECK ((unit_price_units > 0)),
+    CONSTRAINT platform_image_generation_config_versions_check CHECK (((NOT edit_enabled) OR (edit_validated_at IS NOT NULL))),
     CONSTRAINT platform_image_generation_config_versions_timeout_seconds_check CHECK (((timeout_seconds >= 1) AND (timeout_seconds <= 300))),
     CONSTRAINT platform_image_generation_config_versions_version_check CHECK ((version > 0))
+);
+
+
+--
+-- Name: platform_image_generation_inputs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_image_generation_inputs (
+    generation_id uuid NOT NULL,
+    source_kind text NOT NULL,
+    source_id text NOT NULL,
+    asset_version text NOT NULL,
+    mime_type text NOT NULL,
+    size_bytes bigint NOT NULL,
+    width integer NOT NULL,
+    height integer NOT NULL,
+    CONSTRAINT platform_image_generation_inputs_asset_version_check CHECK ((asset_version ~ '^[a-f0-9]{64}$'::text)),
+    CONSTRAINT platform_image_generation_inputs_height_check CHECK ((height > 0)),
+    CONSTRAINT platform_image_generation_inputs_mime_type_check CHECK ((mime_type = 'image/png'::text)),
+    CONSTRAINT platform_image_generation_inputs_size_bytes_check CHECK ((size_bytes > 0)),
+    CONSTRAINT platform_image_generation_inputs_source_kind_check CHECK ((source_kind = ANY (ARRAY['attachment'::text, 'artifact'::text, 'work_file'::text]))),
+    CONSTRAINT platform_image_generation_inputs_width_check CHECK ((width > 0))
 );
 
 
@@ -3728,10 +3753,12 @@ CREATE TABLE public.platform_image_generations (
     resolved_by uuid,
     resolution_reason text,
     resolved_at timestamp with time zone,
+    operation text DEFAULT 'generate'::text NOT NULL,
     CONSTRAINT platform_image_generations_billing_status_check CHECK ((billing_status = ANY (ARRAY['pending'::text, 'settled'::text, 'no_charge'::text]))),
     CONSTRAINT platform_image_generations_check CHECK ((((generation_status = 'ready'::text) AND (NOT (image_count IS DISTINCT FROM 1)) AND (asset_version IS NOT NULL) AND (output_path IS NOT NULL) AND (COALESCE(width, 0) > 0) AND (COALESCE(height, 0) > 0) AND (COALESCE(size_bytes, (0)::bigint) > 0) AND (NOT (mime_type IS DISTINCT FROM 'image/png'::text)) AND (billing_status = ANY (ARRAY['pending'::text, 'settled'::text]))) OR ((generation_status = 'failed'::text) AND (NOT (image_count IS DISTINCT FROM 0)) AND (billing_status = 'no_charge'::text)) OR ((generation_status = ANY (ARRAY['admitted'::text, 'dispatched'::text, 'pending_review'::text])) AND (image_count IS NULL) AND (billing_status = 'pending'::text)))),
     CONSTRAINT platform_image_generations_check1 CHECK (((billing_status = 'settled'::text) = (settled_at IS NOT NULL))),
     CONSTRAINT platform_image_generations_generation_status_check CHECK ((generation_status = ANY (ARRAY['admitted'::text, 'dispatched'::text, 'pending_review'::text, 'ready'::text, 'failed'::text]))),
+    CONSTRAINT platform_image_generations_operation_check CHECK ((operation = ANY (ARRAY['generate'::text, 'edit'::text]))),
     CONSTRAINT platform_image_generations_unit_price_units_check CHECK ((unit_price_units > 0))
 );
 
@@ -6142,6 +6169,14 @@ ALTER TABLE ONLY public.platform_group_sharing_policy_events
 
 ALTER TABLE ONLY public.platform_image_generation_config_versions
     ADD CONSTRAINT platform_image_generation_config_versions_pkey PRIMARY KEY (plugin_id, version);
+
+
+--
+-- Name: platform_image_generation_inputs platform_image_generation_inputs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_image_generation_inputs
+    ADD CONSTRAINT platform_image_generation_inputs_pkey PRIMARY KEY (generation_id);
 
 
 --
@@ -10027,6 +10062,14 @@ ALTER TABLE ONLY public.platform_image_generation_config_versions
 
 ALTER TABLE ONLY public.platform_image_generation_config_versions
     ADD CONSTRAINT platform_image_generation_config_versions_plugin_id_fkey FOREIGN KEY (plugin_id) REFERENCES public.platform_default_plugin_settings(plugin_id);
+
+
+--
+-- Name: platform_image_generation_inputs platform_image_generation_inputs_generation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_image_generation_inputs
+    ADD CONSTRAINT platform_image_generation_inputs_generation_id_fkey FOREIGN KEY (generation_id) REFERENCES public.platform_image_generations(id) ON DELETE CASCADE;
 
 
 --

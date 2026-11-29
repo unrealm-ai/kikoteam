@@ -28,20 +28,21 @@ var requestKey = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,128}$`)
 type Scope = manager.GenerationScope
 type owner struct{ workspace, agent, conversation, space, task, turn string }
 type Result struct {
-	ID      string  `json:"generation_id"`
-	Status  string  `json:"status"`
-	Billing string  `json:"billing_status"`
-	Price   string  `json:"credits_per_image"`
-	Charged *string `json:"charged_credits"`
-	Count   *int    `json:"image_count"`
-	Path    string  `json:"path,omitempty"`
-	MIME    string  `json:"mime_type,omitempty"`
-	Width   int     `json:"width,omitempty"`
-	Height  int     `json:"height,omitempty"`
-	Error   string  `json:"error_code,omitempty"`
+	Operation string  `json:"operation"`
+	ID        string  `json:"generation_id"`
+	Status    string  `json:"status"`
+	Billing   string  `json:"billing_status"`
+	Price     string  `json:"credits_per_image"`
+	Charged   *string `json:"charged_credits"`
+	Count     *int    `json:"image_count"`
+	Path      string  `json:"path,omitempty"`
+	MIME      string  `json:"mime_type,omitempty"`
+	Width     int     `json:"width,omitempty"`
+	Height    int     `json:"height,omitempty"`
+	Error     string  `json:"error_code,omitempty"`
 }
 
-func scopeOwner(ctx context.Context, db repo.RowReader, scope Scope) (v owner, err error) {
+func scopeOwner(ctx context.Context, db repo.RowReader, scope Scope, tool string) (v owner, err error) {
 	err = db.QueryRowContext(ctx, `SELECT s.workspace_id,s.agent_id,COALESCE(s.conversation_id::text,''),COALESCE(s.task_space_id::text,''),s.task_id,t.id
  FROM manager_sessions s JOIN manager_turns t ON t.id=s.active_turn_id JOIN manager_inputs i ON i.id=t.input_id JOIN platform_agents a ON a.id=s.agent_id
  LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces p ON p.id=s.task_space_id
@@ -50,15 +51,26 @@ func scopeOwner(ctx context.Context, db repo.RowReader, scope Scope) (v owner, e
  AND t.status='running' AND i.status='started' AND i.admission_epoch=a.admission_epoch AND manager_input_actor_allowed(i.id) AND a.enabled
  AND s.mode='task' AND s.lifecycle='active' AND s.stop_revision=s.applied_stop_revision AND COALESCE(c.lifecycle,p.lifecycle)='active'
  AND EXISTS (SELECT FROM jsonb_array_elements(t.capability_snapshot->'default_plugins') pin WHERE pin->>'plugin_id'=$6 AND pin->>'version_id'=$7
- AND pin->>'handler_key'='image_generation' AND pin->'tools' @> '[{"name":"generate_image"}]')
- FOR SHARE OF s,t,i,a`, scope.SessionID, scope.EngineID, scope.AssignmentID, scope.Generation, scope.Input, pluginID, scope.Version).Scan(&v.workspace, &v.agent, &v.conversation, &v.space, &v.task, &v.turn)
+ AND pin->>'handler_key'='image_generation' AND pin->'tools' @> jsonb_build_array(jsonb_build_object('name',$8::text)))
+ FOR SHARE OF s,t,i,a`, scope.SessionID, scope.EngineID, scope.AssignmentID, scope.Generation, scope.Input, pluginID, scope.Version, tool).Scan(&v.workspace, &v.agent, &v.conversation, &v.space, &v.task, &v.turn)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = service.Fail("capability_forbidden", 403, "当前任务无出图权限")
 	}
 	return
 }
-func (s *Service) admit(ctx context.Context, scope Scope, args Arguments) (o owner, c Settings, id string, fresh bool, err error) {
-	encoded, e := json.Marshal(args)
+func (s *Service) admit(ctx context.Context, scope Scope, args Arguments, input *editInput) (o owner, c Settings, id string, fresh bool, err error) {
+	operation := "generate"
+	var params any = args // Preserve the fingerprint of existing text-to-image requests.
+	if input != nil {
+		operation = "edit"
+		params = struct {
+			Arguments
+			Operation string
+			Source    Source
+			Digest    string
+		}{args, operation, input.source, input.Digest}
+	}
+	encoded, e := json.Marshal(params)
 	if e != nil {
 		err = e
 		return
@@ -66,7 +78,7 @@ func (s *Service) admit(ctx context.Context, scope Scope, args Arguments) (o own
 	fingerprint := sha256.Sum256(encoded)
 	err = s.Transaction(ctx, func(tx *sql.Tx) error {
 		var e error
-		o, e = scopeOwner(ctx, tx, scope)
+		o, e = scopeOwner(ctx, tx, scope, operation+"_image")
 		if e != nil {
 			return e
 		}
@@ -85,6 +97,9 @@ func (s *Service) admit(ctx context.Context, scope Scope, args Arguments) (o own
 		}
 		if !errors.Is(e, sql.ErrNoRows) {
 			return e
+		}
+		if input != nil && !c.EditEnabled {
+			return service.Fail("image_edit_disabled", 403, "平台尚未启用图片编辑")
 		}
 		if !c.Enabled || !c.listed {
 			return service.Fail("plugin_disabled", 403, "平台已停用文生图")
@@ -119,14 +134,23 @@ func (s *Service) admit(ctx context.Context, scope Scope, args Arguments) (o own
 			return e
 		}
 		id = service.NewID()
-		_, e = tx.ExecContext(ctx, `INSERT INTO platform_image_generations(id,workspace_id,agent_id,payer_account_id,task_id,session_id,input_id,turn_id,request_key,request_fingerprint,plugin_id,plugin_version_id,config_version,unit_price_units,aspect_ratio,generation_status,billing_status,deadline_at)
-  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'admitted','pending',now()+make_interval(secs=>$16))`, id, o.workspace, o.agent, payer, o.task, scope.SessionID, scope.Input, o.turn, args.Key, fingerprint[:], pluginID, scope.Version, c.ConfigVersion, price, args.Ratio, c.Timeout)
+		_, e = tx.ExecContext(ctx, `INSERT INTO platform_image_generations(id,workspace_id,agent_id,payer_account_id,task_id,session_id,input_id,turn_id,request_key,request_fingerprint,plugin_id,plugin_version_id,config_version,unit_price_units,aspect_ratio,generation_status,billing_status,deadline_at,operation)
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'admitted','pending',now()+make_interval(secs=>$16),$17)`, id, o.workspace, o.agent, payer, o.task, scope.SessionID, scope.Input, o.turn, args.Key, fingerprint[:], pluginID, scope.Version, c.ConfigVersion, price, args.Ratio, c.Timeout, operation)
+		if e == nil && input != nil {
+			_, e = tx.ExecContext(ctx, `INSERT INTO platform_image_generation_inputs(generation_id,source_kind,source_id,asset_version,size_bytes,width,height,mime_type) VALUES($1,$2,$3,$4,$5,$6,$7,'image/png')`, id, input.source.Kind, input.source.ID, input.Digest, input.Bytes, input.Width, input.Height)
+		}
 		fresh = e == nil
 		return e
 	})
 	return
 }
 func (s *Service) Run(ctx context.Context, scope Scope, args Arguments) (Result, error) {
+	return s.run(ctx, scope, args, nil)
+}
+func (s *Service) Edit(ctx context.Context, scope Scope, args EditArguments) (Result, error) {
+	return s.run(ctx, scope, args.Arguments, &args.Source)
+}
+func (s *Service) run(ctx context.Context, scope Scope, args Arguments, source *Source) (Result, error) {
 	args.Prompt = strings.TrimSpace(args.Prompt)
 	if args.Ratio == "" {
 		args.Ratio = "square"
@@ -134,7 +158,15 @@ func (s *Service) Run(ctx context.Context, scope Scope, args Arguments) (Result,
 	if !requestKey.MatchString(args.Key) || imageSizes[args.Ratio] == "" || args.Prompt == "" || utf8.RuneCountInString(args.Prompt) > 16000 {
 		return Result{}, service.Fail("invalid_arguments", 400, "提示词、画幅或请求键无效")
 	}
-	o, c, id, fresh, err := s.admit(ctx, scope, args)
+	var input *editInput
+	if source != nil {
+		var err error
+		input, err = s.prepareEdit(ctx, scope, EditArguments{Arguments: args, Source: *source})
+		if err != nil {
+			return Result{}, err
+		}
+	}
+	o, c, id, fresh, err := s.admit(ctx, scope, args, input)
 	if err != nil {
 		return Result{}, err
 	}
@@ -142,7 +174,7 @@ func (s *Service) Run(ctx context.Context, scope Scope, args Arguments) (Result,
 		// The committed request belongs to its payer even when the MCP connection closes.
 		active, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(c.Timeout+35)*time.Second)
 		start := time.Now()
-		err = s.execute(active, c, o, id, args)
+		err = s.execute(active, c, o, id, args, input)
 		cancel()
 		if s.Logger != nil {
 			code := ""
@@ -159,8 +191,17 @@ func (s *Service) Run(ctx context.Context, scope Scope, args Arguments) (Result,
 			return Result{}, err
 		}
 	}
-	if _, err = scopeOwner(ctx, s.DB, scope); err != nil {
+	tool := "generate_image"
+	if input != nil {
+		tool = "edit_image"
+	}
+	if _, err = scopeOwner(ctx, s.DB, scope, tool); err != nil {
 		return Result{}, err
+	}
+	if input != nil {
+		if _, err = s.readSource(ctx, scope, input.source, false); err != nil {
+			return Result{}, err
+		}
 	}
 	result, err := s.result(ctx, id)
 	if err == nil && result.Status == "ready" {
@@ -172,10 +213,15 @@ func (s *Service) Run(ctx context.Context, scope Scope, args Arguments) (Result,
 	}
 	return result, err
 }
-func (s *Service) execute(ctx context.Context, c Settings, o owner, id string, args Arguments) error {
+func (s *Service) execute(ctx context.Context, c Settings, o owner, id string, args Arguments, input *editInput) error {
 	key, err := s.Secrets.Open("image-provider", pluginID, c.cipher)
 	if err != nil {
 		return err
+	}
+	if input != nil && input.source.Kind == "attachment" {
+		if e := s.Sources.ArchiveImageAttachment(ctx, o.workspace, input.data); e != nil {
+			return e
+		}
 	}
 	res, err := s.DB.ExecContext(ctx, `UPDATE platform_image_generations SET generation_status='dispatched',dispatched_at=now() WHERE id=$1 AND generation_status='admitted'`, id)
 	if err != nil {
@@ -185,7 +231,14 @@ func (s *Service) execute(ctx context.Context, c Settings, o owner, id string, a
 	if err != nil || n != 1 {
 		return err
 	}
-	data, upstream, providerErr := s.generate(ctx, c, key, args.Prompt, args.Ratio, id)
+	var data []byte
+	var upstream string
+	var providerErr error
+	if input != nil {
+		data, upstream, providerErr = s.edit(ctx, c, key, args.Prompt, id, input.data)
+	} else {
+		data, upstream, providerErr = s.generate(ctx, c, key, args.Prompt, args.Ratio, id)
+	}
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	if providerErr != nil {
@@ -214,7 +267,7 @@ func (s *Service) execute(ctx context.Context, c Settings, o owner, id string, a
 }
 func (s *Service) result(ctx context.Context, id string) (r Result, err error) {
 	var price int64
-	err = s.DB.QueryRowContext(ctx, `SELECT id,generation_status,billing_status,unit_price_units,image_count,coalesce(output_path,''),coalesce(mime_type,''),coalesce(width,0),coalesce(height,0),coalesce(error_code,'') FROM platform_image_generations WHERE id=$1`, id).Scan(&r.ID, &r.Status, &r.Billing, &price, &r.Count, &r.Path, &r.MIME, &r.Width, &r.Height, &r.Error)
+	err = s.DB.QueryRowContext(ctx, `SELECT id,operation,generation_status,billing_status,unit_price_units,image_count,coalesce(output_path,''),coalesce(mime_type,''),coalesce(width,0),coalesce(height,0),coalesce(error_code,'') FROM platform_image_generations WHERE id=$1`, id).Scan(&r.ID, &r.Operation, &r.Status, &r.Billing, &price, &r.Count, &r.Path, &r.MIME, &r.Width, &r.Height, &r.Error)
 	r.Price = proxy.Amount(price)
 	switch r.Billing {
 	case "settled":

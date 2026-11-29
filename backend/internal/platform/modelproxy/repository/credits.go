@@ -284,7 +284,7 @@ func creditQuery(ledger bool) (from, at, id, value, where string) {
 		value = `jsonb_build_object('id',l.id,'kind',l.kind,'amount',(l.amount_units::numeric/1000000)::numeric(25,6)::text,
    'balance_after',(l.balance_after_units::numeric/1000000)::numeric(25,6)::text,'created_at',l.created_at,'reason',l.reason,
    'video',CASE WHEN v.id IS NOT NULL THEN jsonb_build_object('generation_id',v.id,'agent_id',v.agent_id,'agent_name',a.name,'seconds',v.seconds,'credits_per_second',(v.unit_price_units::numeric/1000000)::numeric(25,6)::text) END,
-   'image',CASE WHEN g.id IS NOT NULL THEN jsonb_build_object('generation_id',g.id,'agent_name',a.name,'started_at',g.started_at,'agent_id',g.agent_id,'image_count',g.image_count,
+   'image',CASE WHEN g.id IS NOT NULL THEN jsonb_build_object('generation_id',g.id,'operation',g.operation,'agent_name',a.name,'started_at',g.started_at,'agent_id',g.agent_id,'image_count',g.image_count,
    'credits_per_image',(g.unit_price_units::numeric/1000000)::numeric(25,6)::text) END,'usage',CASE WHEN u.id IS NOT NULL THEN ` + callJSON + ` END)`
 		where = ` WHERE l.account_id=NULLIF($1,'')::uuid AND ($2='' OR l.agent_id=NULLIF($2,'')::uuid)
     AND ($3='' OR u.model_id=NULLIF($3,'')::uuid) AND ($4::timestamptz IS NULL OR l.created_at >= $4)

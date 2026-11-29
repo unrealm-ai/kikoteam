@@ -24,7 +24,7 @@ export interface Ledger {
   created_at: string;
   usage?: Usage;
   video?: {generation_id:string;agent_id:string;agent_name:string;seconds:number;credits_per_second:string};
-  image?: {generation_id:string;agent_id:string;agent_name:string;image_count:number;credits_per_image:string;started_at:string};
+  image?: {generation_id:string;operation?:'generate'|'edit';agent_id:string;agent_name:string;image_count:number;credits_per_image:string;started_at:string};
 }
 interface CreditPage<T> {
   items: T[];

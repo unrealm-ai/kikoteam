@@ -65,7 +65,8 @@
     "endpoint": "/mcp/platform-plugins/image-generation",
     "auth": "none",
     "tools": [
-      "generate_image"
+      "generate_image",
+      "edit_image"
     ],
     "execution_kind": "platform_managed",
     "distribution": "all_agents",
@@ -110,6 +111,61 @@
           ]
         },
         "schema_digest": "e5476579e334590713f022ea02399cb43bf14d85beed0608ce3f07ca5ecc3d6d"
+      },
+      {
+        "name": "edit_image",
+        "description": "使用一个已授权的 PNG 参考图编辑一张方形 PNG，按输出张数计费。传当前输入的附件 ID、当前任务已发布的产物 ID 或当前事项 files 中的文件 ID。重试沿用 request_key。发布结果并在转派成果的 file_paths 中附上返回路径。",
+        "input_schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "attachment",
+                    "artifact",
+                    "work_file"
+                  ]
+                },
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                }
+              },
+              "required": [
+                "kind",
+                "id"
+              ]
+            },
+            "prompt": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 16000
+            },
+            "aspect_ratio": {
+              "type": "string",
+              "enum": [
+                "square"
+              ]
+            },
+            "request_key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "source",
+            "prompt",
+            "request_key"
+          ]
+        },
+        "schema_digest": "d91a3e1163686f0605b8a5c9d55374c1dc811d262859466330884dd5e226faf2"
       }
     ]
   },

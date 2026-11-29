@@ -18,13 +18,14 @@ type Summary struct {
 	Enabled     bool   `json:"enabled"`
 	Source      string `json:"source"`
 	Status      string `json:"status"`
+	EditEnabled bool   `json:"edit_enabled,omitempty"`
 	SecondPrice string `json:"credits_per_second,omitempty"`
 	Price       string `json:"credits_per_image,omitempty"`
 }
 
 // An employee view includes the validity of its payer, without identifying the payer.
 func List(ctx context.Context, db reader, w, employee string) ([]Summary, error) {
-	rows, err := db.QueryContext(ctx, `SELECT p.builtin_key,p.name,v.version,s.enabled,coalesce(c.unit_price_units,vc.unit_price_units),
+	rows, err := db.QueryContext(ctx, `SELECT p.builtin_key,p.name,v.version,s.enabled,s.enabled AND coalesce(c.edit_enabled,false),coalesce(c.unit_price_units,vc.unit_price_units),
  EXISTS(SELECT FROM platform_agent_model_keys k JOIN platform_members m ON m.user_id=k.payer_account_id AND m.workspace_id=k.workspace_id AND m.role='owner' AND m.status='active'
  WHERE k.workspace_id=nullif($1,'')::uuid AND k.agent_id=nullif($2,'')::uuid)
  FROM platform_plugins p JOIN platform_plugin_versions v ON v.id=p.current_version_id JOIN platform_default_plugin_settings s ON s.plugin_id=p.id
@@ -40,7 +41,7 @@ func List(ctx context.Context, db reader, w, employee string) ([]Summary, error)
 		var v Summary
 		var price sql.NullInt64
 		var payer bool
-		if err = rows.Scan(&v.Key, &v.Name, &v.Release, &v.Enabled, &price, &payer); err != nil {
+		if err = rows.Scan(&v.Key, &v.Name, &v.Release, &v.Enabled, &v.EditEnabled, &price, &payer); err != nil {
 			return nil, err
 		}
 		v.Status = "available"

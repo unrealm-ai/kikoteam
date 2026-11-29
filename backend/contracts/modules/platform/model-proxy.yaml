@@ -313,6 +313,7 @@ schemas:
           agent_name: {type: string}
           started_at: {type: string, format: date-time}
           image_count: {const: 1}
+          operation: {enum: [generate, edit]}
           credits_per_image: *amount
       usage: {anyOf: [{$ref: '#/schemas/Usage'}, {type: 'null'}]}
   Tokens:

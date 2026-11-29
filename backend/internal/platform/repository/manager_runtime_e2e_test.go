@@ -67,7 +67,8 @@ func TestManagerRuntimeCrashTakeover(t *testing.T) { testManagerRuntime(t, "cras
 func testManagerRuntime(t *testing.T, mode string) {
 	t.Helper()
 	workMode := mode == "work" || mode == "work-amendment"
-	imageHandoff := mode == "handoff-images"
+	editMode := mode == "handoff-image-edit"
+	imageHandoff := mode == "handoff-images" || editMode
 	imageMode := mode == "images" || imageHandoff
 	videoGenMode := mode == "video-generation"
 	liveEventModel := mode == "events" && os.Getenv("KIKO_EVENT_MODEL_BASE_URL") != ""
@@ -108,7 +109,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 		}
 		if imageMode {
 			if imageHandoff {
-				handoffImageReply(t, w, body)
+				handoffImageReply(t, w, body, editMode)
 				return
 			}
 			imageRuntimeReply(t, w, body)
@@ -372,7 +373,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 	if videoGenMode {
 		videoFixture.setup(t, db, capabilities, store, mux, auth, actor, origin)
 	}
-	imageFixture := imageRuntimeFixture{}
+	imageFixture := imageRuntimeFixture{edit: editMode}
 	if imageMode {
 		imageFixture.setup(t, db, capabilities, store, mux, auth, actor, origin)
 	}

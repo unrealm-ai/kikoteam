@@ -5,6 +5,7 @@ import { platformRequest, post } from '../api/platform';
 const props = defineProps<{ kind: 'image' | 'video' }>();
 interface Entry {
   generation_id: string;
+  operation?: string;
   status?: string;
   billing_status?: string;
   error_code?: string;
@@ -102,7 +103,7 @@ onUnmounted(() => lifetime.abort());
     <div v-if="records.length" class="list">
       <article v-for="item in records" :key="item.generation_id">
         <template v-if="!video"
-          ><strong>{{ item.agent_name }}</strong> · {{ labels[item.status || ''] }} ·
+          ><strong>{{ item.agent_name }}</strong> · {{ item.operation === 'edit' ? '图生图' : '文生图' }} · {{ labels[item.status || ''] }} ·
           {{ labels[item.billing_status || ''] }}
           <p>
             {{ item.started_at && new Date(item.started_at).toLocaleString() }} · 单价

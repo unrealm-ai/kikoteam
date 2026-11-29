@@ -157,6 +157,32 @@ test('image settings test the candidate, save its receipt, and change price with
   }finally{await m.close();}
 });
 
+test('image editing requires its own preview and preserves the generation receipt', async()=>{
+  const path=root+'/default-plugins/image-generation';
+  const config={version:1,enabled:true,edit_enabled:false,provider:'openai_images',base_url:'https://fixture.example/v1',upstream_model_id:'old',credential_configured:true,credits_per_image:'5',workspace_daily_image_limit:100,max_concurrent_generations:8,timeout_seconds:120};
+  const m=await mount(r=>{
+    if(r.url.includes('/image-generations?'))return Response.json({items:[],next_cursor:''});
+    if(r.url===path+'/test')return Response.json({receipt:r.body.operation==='edit'?'edited':'generated',preview_png:'AA==',expires_at:new Date(Date.now()+600000).toISOString()});
+    if(r.url===path)return Response.json(config);
+    throw Error('unexpected URL');
+  });
+  try{
+    m.button('默认插件').click();await wait();
+    await m.edit('image-model-id','new');
+    const toggle=[...m.host.querySelectorAll('[role="checkbox"]')].find(node=>node.textContent.includes('启用图片编辑'));
+    assert.ok(toggle);toggle.click();await wait();
+    m.button('测试出图').click();await wait();
+    m.host.querySelector('img[alt="供应商测试样图"]').dispatchEvent(new window.Event('load'));await wait();
+    await m.submit('.image-settings');assert.equal(m.requests.some(r=>r.method==='PATCH'),false);
+    m.button('测试图片编辑').click();await wait();
+    assert.equal(m.requests.filter(r=>r.url===path+'/test').at(-1).body.operation,'edit');
+    m.host.querySelector('img[alt="商品改色测试结果"]').dispatchEvent(new window.Event('load'));await wait();
+    await m.submit('.image-settings');
+    const patch=m.requests.find(r=>r.method==='PATCH').body;
+    assert.equal(patch.edit_enabled,true);assert.equal(patch.receipt,'generated');assert.equal(patch.edit_receipt,'edited');
+  }finally{await m.close();}
+});
+
 test('SMTP test uses the unsaved draft without saving or revealing the stored password', async () => {
   const m = await mount(r => {
     if (r.url === mail) return Response.json(baseMail);

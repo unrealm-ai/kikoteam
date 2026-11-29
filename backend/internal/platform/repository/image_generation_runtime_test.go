@@ -38,6 +38,7 @@ import (
 func TestManagerRuntimeImageGeneration(t *testing.T) { testManagerRuntime(t, "images") }
 
 type imageRuntimeFixture struct {
+	edit             bool
 	service          *imagegen.Service
 	base, model, key string
 	calls            atomic.Int32
@@ -50,8 +51,8 @@ type imageTestTransport struct {
 }
 
 func (tr imageTestTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	if tr.fixture.calls.Add(1) > 2 {
-		return nil, fmt.Errorf("unexpected third supplier call")
+	if tr.fixture.calls.Add(1) > tr.fixture.adminProbes()+1 {
+		return nil, fmt.Errorf("unexpected additional supplier call")
 	}
 	res, err := tr.base.RoundTrip(r)
 	if err != nil {
@@ -74,6 +75,12 @@ func (tr imageTestTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 	return res, nil
 }
 
+func (f *imageRuntimeFixture) adminProbes() int32 {
+	if f.edit {
+		return 2
+	}
+	return 1
+}
 func (f *imageRuntimeFixture) setup(t *testing.T, db *sql.DB, rt *service.RuntimeService, store *mr.Store, mux *http.ServeMux, auth *service.AuthService, actor, origin string) {
 	t.Helper()
 	catalog, err := service.BuiltinCatalog()
@@ -86,11 +93,17 @@ func (f *imageRuntimeFixture) setup(t *testing.T, db *sql.DB, rt *service.Runtim
 	store.WorkAssets = rt.Skills.Assets.(manager.WorkAssets)
 	client := integration.PublicHTTPClient(nil, 5*time.Minute, 5*time.Minute)
 	f.model = os.Getenv("KIKO_TEST_ARK_MODEL")
+	if f.edit {
+		f.model = os.Getenv("KIKO_TEST_IMAGE_EDIT_MODEL")
+	}
 	if f.model != "" {
 		f.base = "https://ark.cn-beijing.volces.com/api/v3"
+		if f.edit {
+			f.base = os.Getenv("KIKO_TEST_IMAGE_EDIT_BASE_URL")
+		}
 		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
 		if err != nil || strings.TrimSpace(line) == "" {
-			t.Fatal("expected Ark API key on stdin")
+			t.Fatal("expected supplier API key on stdin")
 		}
 		f.key = strings.TrimSpace(line)
 	} else {
@@ -100,6 +113,10 @@ func (f *imageRuntimeFixture) setup(t *testing.T, db *sql.DB, rt *service.Runtim
 			t.Fatal(err)
 		}
 		mock := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/images/edits" {
+				mockEditImage(t, w, r)
+				return
+			}
 			w.Header().Set("X-Request-ID", "fixture")
 			if err := json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{"b64_json": b.Bytes()}}}); err != nil {
 				t.Error(err)
@@ -111,7 +128,7 @@ func (f *imageRuntimeFixture) setup(t *testing.T, db *sql.DB, rt *service.Runtim
 	client.Transport = imageTestTransport{client.Transport, f, t}
 	root := make([]byte, 32)
 	rand.Read(root)
-	f.service = &imagegen.Service{Store: pr.Store{DB: db}, Secrets: ps.Secrets{Root: root}, Root: store.RuntimeRoot, HTTP: client}
+	f.service = &imagegen.Service{Sources: store, Store: pr.Store{DB: db}, Secrets: ps.Secrets{Root: root}, Root: store.RuntimeRoot, HTTP: client}
 	reviewExec(t, db, "UPDATE platform_accounts SET is_platform_admin=true WHERE id=$1", actor)
 	reviewExec(t, db, "UPDATE platform_credit_settings SET signup_bonus_units=20000000 WHERE id=1")
 	if err = f.service.Transaction(t.Context(), func(tx *sql.Tx) error { return pr.Signup(t.Context(), tx, actor) }); err != nil {
@@ -179,10 +196,13 @@ func (f *imageRuntimeFixture) verify(t *testing.T, call func(string, string, any
 	base := "/api/v1/workspaces/" + workspace
 	call("PUT", base+"/agents/"+agent.ID+"/payer-binding", map[string]any{"version": agent.Version, "confirm_self": true}, "")
 	var saved map[string]any
-	if os.Getenv("KIKO_TEST_ARK_MODEL") == "" && browserTestGeneration(t, server, token, workspace, "image", f.base, f.model) {
+	if !f.edit && os.Getenv("KIKO_TEST_ARK_MODEL") == "" && browserTestGeneration(t, server, token, workspace, "image", f.base, f.model) {
 		saved = call("GET", config, nil, "")
 	} else {
 		body := map[string]any{"version": call("GET", config, nil, "")["version"], "enabled": true, "base_url": f.base, "upstream_model_id": f.model, "api_key": f.key, "credits_per_image": "5", "timeout_seconds": 300}
+		if f.edit {
+			body["provider"] = "openai_images_b64_json"
+		}
 		probe := call("POST", config+"/test", body, "")
 		thumb, err := base64.StdEncoding.DecodeString(fmt.Sprint(probe["preview_png"]))
 		if err != nil {
@@ -193,6 +213,12 @@ func (f *imageRuntimeFixture) verify(t *testing.T, call func(string, string, any
 			t.Fatal("invalid admin preview", size, err)
 		}
 		body["receipt"] = probe["receipt"]
+		if f.edit {
+			body["operation"] = "edit"
+			body["edit_receipt"] = call("POST", config+"/test", body, "")["receipt"]
+			delete(body, "operation")
+			body["edit_enabled"] = true
+		}
 		saved = call("PATCH", config, body, "")
 	}
 	if saved["credential_configured"] != true || saved["enabled"] != true || saved["api_key"] != nil {
@@ -205,16 +231,17 @@ func (f *imageRuntimeFixture) verify(t *testing.T, call func(string, string, any
 		}
 		return v
 	}
-	if balance() != 20000000 || f.calls.Load() != 1 {
+	if balance() != 20000000 || f.calls.Load() != f.adminProbes() {
 		t.Fatal("unexpected admin probe charge or supplier calls")
 	}
 	var taskID string
+	var checkUpload func()
 	if source.ID == agent.ID {
 		conversation := call("POST", base+"/conversations", map[string]any{"agent_id": agent.ID}, "")["id"].(string)
 		task := call("POST", base+"/sessions", map[string]any{"conversation_id": conversation, "mode": "task", "input": map[string]string{"text": "请生成并发布一张翠鸟水彩画。"}}, "image-task")
 		taskID = task["task_id"].(string)
 	} else {
-		taskID = runImageHandoff(t, f.service.DB, call, base, source.ID, agent.ID)
+		taskID, checkUpload = runImageHandoff(t, f.service.DB, call, base, source.ID, agent.ID, server, token, f.edit)
 	}
 	taskPath := base + "/tasks/" + taskID
 	deadline := time.Now().Add(6 * time.Minute)
@@ -239,7 +266,11 @@ func (f *imageRuntimeFixture) verify(t *testing.T, call func(string, string, any
 	t.Fatal("image task timed out")
 completed:
 	progress, ok := detail["reported_progress"].(map[string]any)
-	if !ok || progress["summary"] != imageProgressSummary {
+	expectedSummary := imageProgressSummary
+	if f.edit {
+		expectedSummary = editProgressSummary
+	}
+	if !ok || progress["summary"] != expectedSummary {
 		t.Fatal("image task lost its reported progress", progress)
 	}
 	images, ok := detail["images"].([]any)
@@ -256,8 +287,18 @@ completed:
 		t.Fatal("wrong settlement", record)
 	}
 	ledger := call("GET", "/api/v1/accounts/"+actor+"/credit-ledger?kind=image_charge", nil, "")["items"].([]any)
-	if len(ledger) != 1 || f.calls.Load() != 2 || balance() != 15000000 {
+	if len(ledger) != 1 || f.calls.Load() != f.adminProbes()+1 || balance() != 15000000 {
 		t.Fatal("replay duplicated a charge or upstream dispatch", len(ledger), f.calls.Load(), balance())
+	}
+	if f.edit {
+		checkUpload()
+		if record["operation"] != "edit" {
+			t.Fatal("usage operation", record["operation"])
+		}
+		var sourceDigest string
+		if err := f.service.DB.QueryRow("SELECT asset_version FROM platform_image_generation_inputs WHERE generation_id=$1 AND source_kind='work_file'", record["generation_id"]).Scan(&sourceDigest); err != nil || sourceDigest != fmt.Sprintf("%x", sha256.Sum256(productPNG(t))) {
+			t.Fatal("reference differed from upload", err)
+		}
 	}
 	var digest string
 	if err := f.service.DB.QueryRow("SELECT asset_version FROM platform_image_generations WHERE id=$1", record["generation_id"]).Scan(&digest); err != nil {
@@ -283,7 +324,10 @@ completed:
 			if err != nil || meta.Width != 1024 || meta.Height != 1024 {
 				t.Fatal("download is not the requested image", meta, err)
 			}
-			t.Logf("employee=%s task=%s generation=%v PNG=%dx%d bytes=%d sha256=%s wallet=20->15 image_charges=1 supplier_posts=2", agent.Name, taskID, record["generation_id"], meta.Width, meta.Height, len(raw), digest)
+			if f.edit {
+				verifyRecoloredProduct(t, raw)
+			}
+			t.Logf("employee=%s task=%s generation=%v PNG=%dx%d bytes=%d sha256=%s wallet=20->15 image_charges=1 supplier_posts=%d", agent.Name, taskID, record["generation_id"], meta.Width, meta.Height, len(raw), digest, f.calls.Load())
 			if dir := os.Getenv("KIKO_TEST_IMAGE_OUTPUT"); dir != "" {
 				if err = os.WriteFile(filepath.Join(dir, record["generation_id"].(string)+".png"), raw, 0600); err != nil {
 					t.Fatal(err)

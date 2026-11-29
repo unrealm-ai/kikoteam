@@ -232,6 +232,7 @@ func (s *Server) signTaskContextCredentials(v *service.HarnessConfig, id service
 		v.VideoGenerationToken, err = signRelay(s.EngineToken, platform.CatalogID("plugin", "video-generation"), v.InputID, id)
 	}
 	if _, _, ok := imagePlugin.tool(*v); err == nil && ok {
+		_, _, v.ImageEditEnabled = editPlugin.tool(*v)
 		v.ImageGenerationToken, err = signRelay(s.EngineToken, platform.CatalogID("plugin", "image-generation"), v.InputID, id)
 	}
 	if err == nil && v.TaskSpaceID != "" {

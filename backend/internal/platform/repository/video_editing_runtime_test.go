@@ -119,7 +119,7 @@ func mediaOutput(t *testing.T, binary string, args ...string) []byte {
 	return out
 }
 
-func uploadVideoInput(t *testing.T, endpoint, token, name string, data []byte) {
+func uploadRuntimeAttachment(t *testing.T, endpoint, token, name string, data []byte) {
 	t.Helper()
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
@@ -177,7 +177,7 @@ func verifyVideoEditing(t *testing.T, db *sql.DB, runtime *service.RuntimeServic
 		data := mediaOutput(t, "ffmpeg", append(args, "pipe:1")...)
 		name := filepath.Base(videoInputs[i])
 		id := call("POST", attachments, map[string]any{"name": name, "size": len(data)}, service.NewID())["id"].(string)
-		uploadVideoInput(t, server+attachments+"/"+id+"/upload", token, name, data)
+		uploadRuntimeAttachment(t, server+attachments+"/"+id+"/upload", token, name, data)
 		ids = append(ids, id)
 	}
 	call("POST", base+"/sessions", map[string]any{"conversation_id": conv, "mode": "chat", "input": map[string]any{"text": videoInstruction, "attachment_ids": ids}}, service.NewID())

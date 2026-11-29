@@ -119,6 +119,7 @@ schemas:
       name: {type: string}
       release_version: {type: integer}
       enabled: {type: boolean}
+      edit_enabled: {type: boolean}
       source: {const: platform}
       status: {enum: [available, unconfigured, disabled, payer_binding_required]}
       credits_per_image: {type: string}
@@ -133,6 +134,8 @@ schemas:
       version: &revision {type: integer, minimum: 0}
       enabled: &flag {type: boolean}
       active_config_version: {type: integer, minimum: 0}
+      edit_enabled: *flag
+      edit_validated_at: *timestamp
       credential_configured: *flag
       provider: &provider {type: string, enum: [openai_images, openai_images_b64_json], description: The Base64 variant explicitly requests inline image bytes from a compatible gateway.}
       base_url: &url {type: string, format: uri}
@@ -155,11 +158,15 @@ schemas:
       workspace_daily_image_limit: *limit
       max_concurrent_generations: *running
       timeout_seconds: *timeout
+      operation: {enum: [generate, edit], description: Selects the operation for the test endpoint.}
+      edit_enabled: *flag
+      edit_receipt: {type: string}
       receipt: {type: string}
   Result:
     type: object
     required: [generation_id,status,billing_status,credits_per_image,charged_credits,image_count]
     properties:
+      operation: {enum: [generate, edit]}
       generation_id: *uuid
       status: *state
       billing_status: *billing

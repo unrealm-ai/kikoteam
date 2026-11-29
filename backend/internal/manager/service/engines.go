@@ -21,6 +21,7 @@ type Assignment struct {
 type HarnessConfig struct {
 	ScheduleTimezone           string                    `json:"schedule_timezone,omitempty"`
 	VideoGenerationToken       string                    `json:"video_generation_token,omitempty"`
+	ImageEditEnabled           bool                      `json:"image_edit_enabled,omitempty"`
 	ImageGenerationToken       string                    `json:"image_generation_token,omitempty"`
 	EmployeeManagementToken    string                    `json:"employee_management_token,omitempty"`
 	EmployeeManagementEligible bool                      `json:"-"`

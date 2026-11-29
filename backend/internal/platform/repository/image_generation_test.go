@@ -42,6 +42,19 @@ func TestImageMigrationPreservesExistingReferralCredit(t *testing.T) {
 	}
 }
 
+func activeImageWorker(t *testing.T, store *managerrepo.Store, w string, task manager.Session) (manager.DelegationIdentity, string, string) {
+	t.Helper()
+	id := manager.DelegationIdentity{SessionID: task.ID, EngineID: service.NewID(), AssignmentID: service.NewID(), Generation: 1}
+	if e := store.RegisterEngine(t.Context(), manager.Engine{ID: id.EngineID, HostID: "images", Endpoint: "http://127.0.0.1:1", Capacity: 1}); e != nil {
+		t.Fatal(e)
+	}
+	turn, input := service.NewID(), *task.InitialInputID
+	reviewExec(t, store.DB, "INSERT INTO manager_turns(id,workspace_id,session_id,input_id,turn_no,assignment_id,generation,status) VALUES($1,$2,$3,$4,1,$5,1,'running')", turn, w, task.ID, input, id.AssignmentID)
+	reviewExec(t, store.DB, "UPDATE manager_inputs SET status='started',turn_id=$2 WHERE id=$1", input, turn)
+	reviewExec(t, store.DB, "UPDATE manager_sessions SET active_turn_id=$2,engine_id=$3,assignment_id=$4,generation=1 WHERE id=$1", task.ID, turn, id.EngineID, id.AssignmentID)
+	return id, turn, input
+}
+
 func TestImageGenerationTaskBillingAndReplay(t *testing.T) {
 	ctx := context.Background()
 	db, sessions, browser, w, actor, employee, cookie := managerFixture(t)
@@ -110,6 +123,12 @@ func TestImageGenerationTaskBillingAndReplay(t *testing.T) {
 		t.Fatal(e)
 	}
 	p.Receipt = result.(map[string]any)["receipt"].(string)
+	enableEdit := p
+	enableEdit.EditEnabled = &on
+	enableEdit.EditReceipt = p.Receipt
+	if _, e = s.Save(ctx, actor, enableEdit); e == nil {
+		t.Fatal("a generation test must not enable editing")
+	}
 	cfg, e := s.Save(ctx, actor, p)
 	if e != nil || cfg.Provider != protocol {
 		t.Fatal(cfg.Provider, e)
@@ -134,14 +153,7 @@ func TestImageGenerationTaskBillingAndReplay(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	id := manager.DelegationIdentity{SessionID: task.ID, EngineID: service.NewID(), AssignmentID: service.NewID(), Generation: 1}
-	if e = store.RegisterEngine(ctx, manager.Engine{ID: id.EngineID, HostID: "images", Endpoint: "http://127.0.0.1:1", Capacity: 1}); e != nil {
-		t.Fatal(e)
-	}
-	turn, input := service.NewID(), *task.InitialInputID
-	reviewExec(t, db, "INSERT INTO manager_turns(id,workspace_id,session_id,input_id,turn_no,assignment_id,generation,status) VALUES($1,$2,$3,$4,1,$5,1,'running')", turn, w, task.ID, input, id.AssignmentID)
-	reviewExec(t, db, "UPDATE manager_inputs SET status='started',turn_id=$2 WHERE id=$1", input, turn)
-	reviewExec(t, db, "UPDATE manager_sessions SET active_turn_id=$2,engine_id=$3,assignment_id=$4,generation=1 WHERE id=$1", task.ID, turn, id.EngineID, id.AssignmentID)
+	id, turn, input := activeImageWorker(t, store, w, task)
 	mux := http.NewServeMux()
 	(&controller.Server{Service: sessions, Images: &s, Engines: store, EngineToken: secret, ResolveModelKey: func(context.Context, string, string, manager.Configuration) (string, error) { return "model-test", nil }}).Routes(mux)
 	q := url.Values{"engine_id": {id.EngineID}, "assignment_id": {id.AssignmentID}, "generation": {"1"}, "input_id": {input}}
@@ -190,7 +202,7 @@ func TestImageGenerationTaskBillingAndReplay(t *testing.T) {
 		return out
 	}
 	list := rpc("tools/list", map[string]any{})
-	if list.Code != 200 || !strings.Contains(list.Body.String(), "generate_image") {
+	if list.Code != 200 || strings.Contains(list.Body.String(), "edit_image") || !strings.Contains(list.Body.String(), "generate_image") {
 		t.Fatal(list.Code, list.Body.String())
 	}
 	done := make(chan *httptest.ResponseRecorder, 1)

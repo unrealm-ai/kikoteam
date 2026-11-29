@@ -421,6 +421,7 @@ paths:
                   group_history_token: {type: string, description: Sensitive task-only purpose-bound group-history MCP credential; current input and direct sharing grants are revalidated per call. No TaskSpace or system result authority.}
                   task_progress_token: {type: string, description: Input-scoped credential for task progress.}
                   video_generation_token: {type: string, description: Input and assignment scoped video tool credential.}
+                  image_edit_enabled: {type: boolean, description: Current turn pins the image edit tool.}
                   image_generation_token: {type: string, description: Sensitive assignment and input scoped credential for the official image generation MCP. Issued for authorized task turns.}
                   task_space_history_token: {type: string, description: Sensitive TaskSpace summary MCP credential bound to the current execution assignment and Input. Issued only for TaskSpace task sessions.}
                   webhook_file:

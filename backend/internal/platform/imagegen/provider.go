@@ -8,9 +8,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
+	"image/color"
+	"image/draw"
 	"image/png"
 	"io"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"strings"
 	"time"
@@ -25,6 +29,19 @@ type original struct {
 	Digest        string
 	Width, Height int
 	Bytes         int64
+}
+
+func sourcePNG(data []byte) (original, error) {
+	bad := service.Fail("invalid_image_source", 422, "参考图须为有效 PNG，最大 32 MiB、边长最多 8192 像素、最多 1600 万像素")
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil || len(data) > manager.ProjectUploadLimit || cfg.Width > 8192 || cfg.Height > 8192 || cfg.Width*cfg.Height > 16000000 {
+		return original{}, bad
+	}
+	if _, err = png.Decode(bytes.NewReader(data)); err != nil {
+		return original{}, bad
+	}
+	hash := sha256.Sum256(data)
+	return original{hex.EncodeToString(hash[:]), cfg.Width, cfg.Height, int64(len(data))}, nil
 }
 
 func validatePNG(data []byte, expectedSize string) (original, error) {
@@ -107,18 +124,58 @@ func generationPayload(c Settings, prompt, ratio string) map[string]any {
 }
 
 func (s *Service) generate(ctx context.Context, c Settings, key, prompt, ratio, id string) ([]byte, string, error) {
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(c.Timeout)*time.Second)
-	defer cancel()
 	body, e := json.Marshal(generationPayload(c, prompt, ratio))
 	if e != nil {
 		return nil, "", e
 	}
-	req, e := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/images/generations", bytes.NewReader(body))
+	return s.postImage(ctx, c, key, ratio, id, "/images/generations", "application/json", body)
+}
+
+func sampleProduct() ([]byte, error) {
+	im := image.NewRGBA(image.Rect(0, 0, 256, 256))
+	draw.Draw(im, im.Bounds(), image.White, image.Point{}, draw.Src)
+	draw.Draw(im, image.Rect(80, 40, 176, 216), image.NewUniform(color.RGBA{R: 210, G: 40, B: 30, A: 255}), image.Point{}, draw.Src)
+	draw.Draw(im, image.Rect(95, 24, 161, 40), image.Black, image.Point{}, draw.Src)
+	var buf bytes.Buffer
+	err := png.Encode(&buf, im)
+	return buf.Bytes(), err
+}
+
+func (s *Service) edit(ctx context.Context, c Settings, key, prompt, id string, source []byte) ([]byte, string, error) {
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	header := textproto.MIMEHeader{"Content-Disposition": {`form-data; name="image"; filename="source.png"`}, "Content-Type": {"image/png"}}
+	file, err := form.CreatePart(header)
+	if err != nil {
+		return nil, "", err
+	}
+	if _, err = file.Write(source); err != nil {
+		return nil, "", err
+	}
+	fields := map[string]string{"model": c.Model, "prompt": prompt, "size": c.sizes["square"], "n": "1"}
+	if c.Provider == base64Provider {
+		fields["response_format"] = "b64_json"
+	}
+	for k, v := range fields {
+		if err = form.WriteField(k, v); err != nil {
+			return nil, "", err
+		}
+	}
+	if err = form.Close(); err != nil {
+		return nil, "", err
+	}
+	return s.postImage(ctx, c, key, "square", id, "/images/edits", form.FormDataContentType(), body.Bytes())
+}
+
+func (s *Service) postImage(ctx context.Context, c Settings, key, ratio, id, endpoint, contentType string, body []byte) ([]byte, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(c.Timeout)*time.Second)
+	defer cancel()
+	req, e := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+endpoint, bytes.NewReader(body))
 	if e != nil {
 		return nil, "", e
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	// Disable implicit transport retries for a billable POST.
 	req.GetBody = nil
 	req.Header.Set("Idempotency-Key", id)

@@ -31,10 +31,18 @@ func TestImageToolFollowsTaskTurnGrant(t *testing.T) {
 			t.Fatal("incorrect MCP mount")
 		}
 		if ok {
+			if entry.ToolExposure["edit_image"] != "" {
+				t.Fatal("editing exposed without an edit pin")
+			}
 			cfg.ImageGenerationToken = "rotated"
 			next, nextSignature, err := w.prepareConfiguration(t.Context(), current, repository.Turn{Input: repository.Input{ID: "second"}}, cfg, integration.Endpoint{})
 			if err != nil || nextSignature != signature || next.RelayHeaders["image_generation"]["Authorization"] != "Bearer rotated" {
 				t.Fatal("rotating an input grant must preserve the task runner", err)
+			}
+			cfg.ImageEditEnabled = true
+			edited, newSignature, err := w.prepareConfiguration(t.Context(), current, repository.Turn{Input: repository.Input{ID: "third"}}, cfg, integration.Endpoint{})
+			if err != nil || newSignature == signature || edited.RelayServers["image_generation"].ToolExposure["edit_image"] != "direct" {
+				t.Fatal("new edit pin did not refresh task tools", err)
 			}
 		}
 	}

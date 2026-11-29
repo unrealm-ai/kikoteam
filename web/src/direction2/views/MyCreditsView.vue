@@ -226,7 +226,7 @@ onUnmounted(()=>{request?.abort();resolving.value=undefined;});
               </details>
               <details v-else-if="e.image" class="usage-details">
                 <summary>{{e.image.agent_name}} · {{e.image.image_count}} 张图</summary>
-                <p>受理时间 {{formatter.format(new Date(e.image.started_at))}} · 每张 {{e.image.credits_per_image}} 积分</p>
+                <p>{{e.image.operation === 'edit' ? '图生图' : '文生图'}} · 受理时间 {{formatter.format(new Date(e.image.started_at))}} · 每张 {{e.image.credits_per_image}} 积分</p>
                 <code>{{e.image.generation_id}}</code>
               </details>
               <details v-else-if="e.video" class="usage-details">

@@ -52,7 +52,7 @@ func (s *Service) List(ctx context.Context, actor string, f Filter, raw string, 
 		}
 		at = after.At
 	}
-	rows, e := s.DB.QueryContext(ctx, `SELECT g.id,g.payer_account_id,g.agent_id,a.name,g.generation_status,g.billing_status,g.unit_price_units,g.image_count,g.started_at,coalesce(g.error_code,'')
+	rows, e := s.DB.QueryContext(ctx, `SELECT g.id,g.operation,g.payer_account_id,g.agent_id,a.name,g.generation_status,g.billing_status,g.unit_price_units,g.image_count,g.started_at,coalesce(g.error_code,'')
  FROM platform_image_generations g JOIN platform_agents a ON a.id=g.agent_id WHERE ($1='' OR g.payer_account_id=nullif($1,'')::uuid)
  AND ($2='' OR g.agent_id=nullif($2,'')::uuid) AND ($3='' OR g.generation_status=$3) AND ($4='' OR g.billing_status=$4)
  AND ($5::timestamptz IS NULL OR g.started_at >= $5) AND ($6::timestamptz IS NULL OR g.started_at<$6)
@@ -76,7 +76,7 @@ func (s *Service) List(ctx context.Context, actor string, f Filter, raw string, 
 		}
 		var u Usage
 		var price int64
-		if e = rows.Scan(&u.ID, &u.Account, &u.Agent, &u.AgentName, &u.Status, &u.Billing, &price, &u.Count, &u.Started, &u.Error); e != nil {
+		if e = rows.Scan(&u.ID, &u.Operation, &u.Account, &u.Agent, &u.AgentName, &u.Status, &u.Billing, &price, &u.Count, &u.Started, &u.Error); e != nil {
 			return nil, e
 		}
 		u.Price = proxy.Amount(price)

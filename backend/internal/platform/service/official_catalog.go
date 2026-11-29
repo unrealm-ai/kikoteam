@@ -177,7 +177,7 @@ func validManagedDefinition(p CatalogPlugin) bool {
 	}
 	switch p.Key {
 	case "image-generation":
-		return p.HandlerKey == "image_generation" && slices.Equal(p.Tools, []string{"generate_image"})
+		return p.HandlerKey == "image_generation" && slices.Equal(p.Tools, []string{"generate_image", "edit_image"})
 	case "video-generation":
 		return p.HandlerKey == "video_generation" && slices.Equal(p.Tools, []string{"generate_video"})
 	}

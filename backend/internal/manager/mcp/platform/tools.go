@@ -122,7 +122,7 @@ type updateInput struct {
 
 func (t Tools) Server(assistant bool) *sdk.Server {
 	sv := sdk.NewServer(&sdk.Implementation{Name: "employee-management", Version: "1.0.0"}, nil)
-	const getDesc = "查询员工能力时同时查看 default_plugins（平台默认继承）和 capability_packages（手动挂载）。用户要求安装默认插件时直接说明已继承，无需挂载，不调用 update_employee。available 表示可在后台任务使用，platform_enabled 表示平台已启用；其余状态如实说明。可管理时 available_configs 列出配置 key。"
+	const getDesc = "查询员工能力时同时查看 default_plugins（平台默认继承）和 capability_packages（手动挂载）。用户要求安装默认插件时直接说明已继承，无需挂载，不调用 update_employee。图片插件 edit_enabled=true 时也支持基于用户图片进行编辑。available 表示可在后台任务使用，platform_enabled 表示平台已启用；其余状态如实说明。可管理时 available_configs 列出配置 key。"
 	const resDesc = "分页查共享模型、Skill 或 MCP，支持名称搜索或 ID 精确过滤。MCP 的 distribution=all_agents 表示全员默认继承，请用 get_employee 查看状态并直接答复；manual 才可按权限挂载。"
 	const updateDesc = "按 config_key 保存用户明确要求的一项配置，先读取对应版本。仅手动分发的 MCP 可增删。平台预置 MCP 已由全员继承，直接向用户说明当前状态。"
 	if !assistant {

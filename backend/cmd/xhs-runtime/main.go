@@ -183,6 +183,19 @@ func docker(ctx context.Context, token string, args ...string) ([]byte, error) {
 	return out, nil
 }
 
+// docker load may retain the content ID but not the registry digest alias.
+// Offline deployments may use the exact pinned ID; never fall back to a tag.
+func pinnedImageReference(inspect func(string) (string, error)) (string, error) {
+	if _, err := inspect(image); err == nil {
+		return image, nil
+	}
+	_, digest, _ := strings.Cut(image, "@")
+	if got, err := inspect(digest); err == nil && got == digest {
+		return digest, nil
+	}
+	return "", errors.New("pinned xiaohongshu image unavailable")
+}
+
 func provision(ctx context.Context, name, token, network string, scan bool) (string, error) {
 	listed, err := docker(ctx, "", "ps", "-a", "--filter", "name=^/"+name+"$", "--format", "{{.Names}}")
 	if err != nil {
@@ -200,8 +213,15 @@ func provision(ctx context.Context, name, token, network string, scan bool) (str
 		} else {
 			args = append(args, "--publish", "127.0.0.1::18060")
 		}
+		ref, err := pinnedImageReference(func(ref string) (string, error) {
+			out, probeErr := docker(ctx, "", "image", "inspect", "--format", "{{.Id}}", ref)
+			return strings.TrimSpace(string(out)), probeErr
+		})
+		if err != nil {
+			return "", err
+		}
 		args = append(args, "--mount", "type=volume,source="+name+",target=/app/data",
-			"--env", "COOKIES_PATH=/app/data/cookies.json", "--env", "AUTH_TOKEN", image)
+			"--env", "COOKIES_PATH=/app/data/cookies.json", "--env", "AUTH_TOKEN", ref)
 		_, err = docker(ctx, token, args...)
 	case name:
 		state, inspectErr := docker(ctx, "", "inspect", "--format", "{{index .Config.Labels \""+managedBy+"\"}} {{.State.Running}}", name)

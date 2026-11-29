@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -52,5 +54,29 @@ func TestRuntimeLimitsConcurrentOperations(t *testing.T) {
 	r.handler().ServeHTTP(w, req)
 	if w.Code != 503 {
 		t.Fatalf("expected 503, got %d", w.Code)
+	}
+}
+
+func TestOfflinePinnedImageUsesOnlyExactContentID(t *testing.T) {
+	_, digest, _ := strings.Cut(image, "@")
+	notFound := errors.New("missing")
+	for _, tc := range []struct {
+		online bool
+		id     string
+		want   string
+	}{
+		{true, digest, image},
+		{false, digest, digest},
+		{false, "sha256:" + strings.Repeat("a", 64), ""},
+	} {
+		got, err := pinnedImageReference(func(ref string) (string, error) {
+			if ref == image && !tc.online {
+				return "", notFound
+			}
+			return tc.id, nil
+		})
+		if got != tc.want || (err != nil) != (tc.want == "") {
+			t.Fatalf("got %q %v; want %q", got, err, tc.want)
+		}
 	}
 }

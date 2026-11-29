@@ -113,7 +113,7 @@ parse_env() {
 
 load_config() {
     parse_env "$config" '.env' > "$scratch/config" || exit 1
-    db= db_user= db_password= auth= origin= storage=
+    db= db_user= db_password= auth= origin= storage= xhs_token=
     port=18080
     while IFS= read -r item; do
         value=${item#*=}
@@ -125,8 +125,15 @@ load_config() {
             KIKO_LOCAL_PORT) port=$value ;;
             KIKO_PUBLIC_ORIGIN) origin=$value ;;
             KIKO_STORAGE_LOCAL_ROOT) storage=$value ;;
+            KIKO_XHS_RUNTIME_TOKEN) xhs_token=$value ;;
         esac
     done < "$scratch/config"
+    if [ -n "$xhs_token" ]; then
+        case $xhs_token in *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-]*)
+            die 'KIKO_XHS_RUNTIME_TOKEN must be 32+ URL-safe characters' ;;
+        esac
+        [ "${#xhs_token}" -ge 32 ] || die 'KIKO_XHS_RUNTIME_TOKEN must be 32+ URL-safe characters'
+    fi
     for key in POSTGRES_DB POSTGRES_USER; do
         case $key in POSTGRES_DB) value=$db ;; *) value=$db_user ;; esac
         case $value in
@@ -300,6 +307,9 @@ prepare_storage() {
 # keys supplied by dotenv; setting/unsetting these in the shell could overwrite
 # its own PATH, readonly variables, or supervisor state.
 compose_exec() {
+    if [ -n "$xhs_token" ]; then
+        set -- -f "$root/deploy/local/compose.xiaohongshu.yaml" "$@"
+    fi
     set -- "$DOCKER" compose --project-name kikoteam-local --project-directory "$root" \
         --env-file "$config" -f "$root/compose.yaml" "$@"
     while IFS= read -r item; do
@@ -341,6 +351,20 @@ start_services() {
         if [ -s "$scratch/git-status" ]; then revision="${revision}（含本地改动）"; fi
     fi
     compose_step '构建 Web、Backend、Event Hub 和 Engine' 1800 build backend event-hub agent-engine
+    if [ -n "$xhs_token" ]; then
+        network=kikoteam-local-xhs-instances
+        if ! run_step '检查小红书私有连接网络' 15 "$DOCKER" network inspect "$network" >/dev/null; then
+            run_step '准备小红书私有连接网络' 15 "$DOCKER" network create "$network" >/dev/null ||
+                die '无法准备小红书私有连接网络，当前服务未被停止。'
+        fi
+        xhs_image='xpzouying/xiaohongshu-mcp@sha256:4fd9e4d0e8ca0005209df8c88325f31b061e353395b8cf77672902b721734550'
+        if ! run_step '检查小红书连接器镜像' 15 "$DOCKER" image inspect "$xhs_image" >/dev/null; then
+            run_step '下载锁定版本的小红书连接器' 240 "$DOCKER" pull "$xhs_image" ||
+                die '小红书连接器镜像无法下载，当前服务未被停止。'
+        fi
+        compose_step '构建小红书连接管理服务' 900 build xhs-runtime
+        compose_step '启动小红书连接管理服务' 80 up -d --no-build --wait --wait-timeout 60 xhs-runtime
+    fi
     compose_step '等待旧 Engine 停稳' 110 stop --timeout 90 agent-engine
     compose_step '等待旧 Event Hub 退出' 45 stop --timeout 25 event-hub
     compose_step '启动 Backend、Event Hub 并等待迁移' 360 up -d --no-build --wait --wait-timeout 180 backend event-hub

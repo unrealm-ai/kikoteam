@@ -34,6 +34,7 @@ import (
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/repository"
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/videogen"
+	"github.com/unrealm-ai/kikoteam/backend/internal/platform/xiaohongshu"
 	"io"
 	"log/slog"
 	"net"
@@ -156,7 +157,21 @@ func Run(stderr io.Writer, version string) int {
 	taskLinks := &service.TaskLinkSettingsService{Store: &repository.TaskLinkSettingsStore{DB: db}}
 	assistantStore := &repository.HostedAssistantStore{DB: db}
 	agents := &service.AgentService{Store: &repository.AgentStore{DB: db, EnsureKey: proxySecrets.EnsureKey}}
-	api := (&controller.Server{Videos: videos, Images: images, Timezone: &service.TimezoneSettingsService{Store: &repository.TimezoneSettingsStore{DB: db}}, Assistants: assistantStore, AssistantToolDescriptions: assistantToolDescriptions, TaskLinks: taskLinks, Referrals: &repository.ReferralStore{DB: db}, Catalog: &repository.ResourceCatalog{DB: db, Assets: assets, Plugins: plugins}, SharingPolicies: &service.GroupSharingService{Store: &repository.GroupSharingStore{DB: db}}, PeopleSelectors: &service.PeopleSelectorService{Secret: []byte(secret), Channels: channels, Wecom: wecomContacts, Store: repository.NewPeopleSelectorStore(db, []byte(secret))}, GroupSelectors: &service.GroupSelectorService{Store: repository.NewGroupSelectorStore(db), Secret: []byte(secret)}, WecomGroups: &service.WecomGroupRefresh{Channels: channels, Store: wecomGroupStore}, ChannelGroups: &service.ChannelGroupDiscovery{Channels: channels, Store: &repository.ChannelGroupCache{DB: db}, Provider: &feishugroups.Client{}, Secret: []byte(secret)}, AgentUsage: &service.AgentUsageService{Store: &repository.AgentUsageStore{DB: db}}, WebGroups: &service.WebGroupService{Store: &repository.WebGroupStore{DB: db}}, WecomContacts: wecomContacts, Official: official, Templates: templates, Admin: admins, Channels: channels, FeishuSetup: feishuSetup, DingTalkSetup: dingtalkSetup, Skills: skills, Plugins: plugins, Packages: packages, Agents: agents, Models: models, Auth: auth, Workspaces: ws, Origin: origin, SecureCookies: u.Scheme == "https", Logger: log, TrustedProxies: proxies, MailSettings: mailSettings, OAuthApps: oauthApps, ChannelDownloads: &service.ChannelDownloadSettingsService{Store: &repository.ChannelDownloadSettingsStore{DB: db}}}).Handler()
+	var xhs *service.XiaohongshuBindingService
+	var xhsAccounts *repository.XiaohongshuBindingStore
+	var xhsRuntime *xiaohongshu.RuntimeClient
+	if xhsURL, xhsToken := os.Getenv("KIKO_XHS_RUNTIME_URL"), os.Getenv("KIKO_XHS_RUNTIME_TOKEN"); xhsURL != "" || xhsToken != "" {
+		runtime, err := xiaohongshu.NewRuntimeClient(xhsURL, xhsToken)
+		if err != nil || len(xhsToken) < 32 {
+			log.Error("Invalid Xiaohongshu runtime configuration", "event", "startup.invalid_config")
+			return 1
+		}
+		defer runtime.CloseIdleConnections()
+		xhsRuntime = runtime
+		xhsAccounts = &repository.XiaohongshuBindingStore{DB: db}
+		xhs = &service.XiaohongshuBindingService{Store: xhsAccounts, Runtime: runtime}
+	}
+	api := (&controller.Server{Xiaohongshu: xhs, Videos: videos, Images: images, Timezone: &service.TimezoneSettingsService{Store: &repository.TimezoneSettingsStore{DB: db}}, Assistants: assistantStore, AssistantToolDescriptions: assistantToolDescriptions, TaskLinks: taskLinks, Referrals: &repository.ReferralStore{DB: db}, Catalog: &repository.ResourceCatalog{DB: db, Assets: assets, Plugins: plugins}, SharingPolicies: &service.GroupSharingService{Store: &repository.GroupSharingStore{DB: db}}, PeopleSelectors: &service.PeopleSelectorService{Secret: []byte(secret), Channels: channels, Wecom: wecomContacts, Store: repository.NewPeopleSelectorStore(db, []byte(secret))}, GroupSelectors: &service.GroupSelectorService{Store: repository.NewGroupSelectorStore(db), Secret: []byte(secret)}, WecomGroups: &service.WecomGroupRefresh{Channels: channels, Store: wecomGroupStore}, ChannelGroups: &service.ChannelGroupDiscovery{Channels: channels, Store: &repository.ChannelGroupCache{DB: db}, Provider: &feishugroups.Client{}, Secret: []byte(secret)}, AgentUsage: &service.AgentUsageService{Store: &repository.AgentUsageStore{DB: db}}, WebGroups: &service.WebGroupService{Store: &repository.WebGroupStore{DB: db}}, WecomContacts: wecomContacts, Official: official, Templates: templates, Admin: admins, Channels: channels, FeishuSetup: feishuSetup, DingTalkSetup: dingtalkSetup, Skills: skills, Plugins: plugins, Packages: packages, Agents: agents, Models: models, Auth: auth, Workspaces: ws, Origin: origin, SecureCookies: u.Scheme == "https", Logger: log, TrustedProxies: proxies, MailSettings: mailSettings, OAuthApps: oauthApps, ChannelDownloads: &service.ChannelDownloadSettingsService{Store: &repository.ChannelDownloadSettingsStore{DB: db}}}).Handler()
 	mux := http.NewServeMux()
 	controller.ChannelInternalRoutes(mux, channels, hubToken)
 	controller.WecomGroupRefreshInternalRoutes(mux, wecomGroupStore, hubToken)
@@ -182,7 +197,7 @@ func Run(stderr io.Writer, version string) int {
 
 	assistantAllow := assistantStore.ToolAllowed
 	assistantmcp.Mount(mux, managerStore, assistantAllow, engineToken, "demo", "task", demomcp.Server(engineToken))
-	(&managercontroller.Server{SearchAgents: agents, Videos: videos, Images: images, AssistantToolAllowed: assistantAllow, TrustedProxies: proxies, Runtime: &service.RuntimeService{Packages: packages, Skills: skills, Plugins: plugins}, Service: managerService, Engines: managerStore, EngineToken: engineToken, ResolveModelKey: func(ctx context.Context, w, actor string, c manager.Configuration) (string, error) {
+	managerAPI := &managercontroller.Server{SearchAgents: agents, Videos: videos, Images: images, AssistantToolAllowed: assistantAllow, TrustedProxies: proxies, Runtime: &service.RuntimeService{Packages: packages, Skills: skills, Plugins: plugins}, Service: managerService, Engines: managerStore, EngineToken: engineToken, ResolveModelKey: func(ctx context.Context, w, actor string, c manager.Configuration) (string, error) {
 		return models.RuntimeModelKey(ctx, w, actor, c.ModelProfileID, c.Protocol, c.BaseURL, c.ModelID)
 	}, ResolveOfficialModel: func(ctx context.Context, w, actor, agent string, c *manager.Configuration) (string, error) {
 		if err := models.AuthorizeOfficialRuntime(ctx, w, actor, agent); err != nil {
@@ -197,7 +212,12 @@ func Run(stderr io.Writer, version string) int {
 	}, Authenticate: func(ctx context.Context, token string) (string, error) {
 		account, err := auth.Me(ctx, token)
 		return account.ID, err
-	}, Origin: origin, Logger: log}).Routes(mux)
+	}, Origin: origin, Logger: log}
+	if xhsAccounts != nil {
+		managerAPI.XiaohongshuAccounts = xhsAccounts
+		managerAPI.XiaohongshuRuntime = xhsRuntime
+	}
+	managerAPI.Routes(mux)
 	err = registerManagerMCP(mux, managerStore, managerService, secret, engineToken, log)
 	if err != nil {
 		log.Error("Manager MCP contract invalid", "event", "startup.invalid_contract")

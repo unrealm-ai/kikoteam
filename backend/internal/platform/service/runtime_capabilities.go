@@ -145,6 +145,12 @@ func (s *RuntimeService) Effective(ctx context.Context, w, actor, employee strin
 		p := old
 		p.Skills = []PackageSkill{}
 		p.Plugins = []PackagePlugin{}
+		p.XiaohongshuBindingIDs = nil
+		for _, binding := range old.XiaohongshuBindingIDs {
+			if slices.Contains(current.XiaohongshuBindingIDs, binding) {
+				p.XiaohongshuBindingIDs = append(p.XiaohongshuBindingIDs, binding)
+			}
+		}
 		for _, skill := range old.Skills {
 			for _, live := range current.Skills {
 				if live.SkillID == skill.SkillID {

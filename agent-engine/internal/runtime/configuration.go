@@ -172,6 +172,15 @@ func (w *Worker) configureTaskResources(ctx context.Context, out *pi.Config, cur
 	}
 	w.configureImageTool(out, cfg.ImageGenerationToken, cfg.ImageEditEnabled)
 	w.configureVideoTool(out, cfg.VideoGenerationToken)
+	if cfg.XiaohongshuToken != "" && !cfg.ReportOnly {
+		out.HumanToolsExtension = w.humanToolsExtension()
+		exposure := map[string]string{"list_accounts": "direct", "post_comment": "direct"}
+		if cfg.ConversationID != "" {
+			exposure["publish_note"] = "direct"
+		}
+		out.RelayServers["xiaohongshu"] = pi.RelayServer{URL: w.Backend.URL + "/mcp/platform-plugins/xiaohongshu", Timeout: 465, ToolExposure: exposure}
+		out.RelayHeaders["xiaohongshu"] = map[string]string{"Authorization": "Bearer " + cfg.XiaohongshuToken}
+	}
 	problems := append(cfg.Resources.Problems, missing...)
 	if len(problems) != 0 {
 		data, err := json.Marshal(problems)

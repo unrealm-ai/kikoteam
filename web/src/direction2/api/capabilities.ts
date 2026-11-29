@@ -53,8 +53,8 @@ export const defaultTriggerScope=():PackageTriggerScope=>({mode:'all',allow_trig
 export interface PackageSceneScope {enabled:boolean;mode:'inherit_with_blacklist'|'allowlist';allow:UsageSelector[];deny:UsageSelector[]}
 export interface PackageConversationScope {private:PackageSceneScope;group:PackageSceneScope}
 export const defaultConversationScope=(enabled = false):PackageConversationScope=>({private:{enabled,mode:'inherit_with_blacklist',allow:[],deny:[]},group:{enabled,mode:'inherit_with_blacklist',allow:[],deny:[]}});
-export interface PackageInput {work_scope?:import("./work-items").WorkScope;conversation_scope?:PackageConversationScope|null;name:string;description:string;enabled:boolean;scope:PackageScope;trigger_scope:PackageTriggerScope;skills:PackageSkill[];plugins:PackagePlugin[]}
-export interface CapabilityPackage extends PackageInput {assistant_tool_set?:"platform"|"demo";assistant_tools?:{name:string;description:string}[];id:string;agent_id?:string;source_template_id?:string;version:number;created_at:string;updated_at:string}
+export interface PackageInput {xiaohongshu_accounts?:XiaohongshuAccountSelection[];work_scope?:import("./work-items").WorkScope;conversation_scope?:PackageConversationScope|null;name:string;description:string;enabled:boolean;scope:PackageScope;trigger_scope:PackageTriggerScope;skills:PackageSkill[];plugins:PackagePlugin[]}
+export interface CapabilityPackage extends PackageInput {xiaohongshu_binding_ids?:string[];assistant_tool_set?:"platform"|"demo";assistant_tools?:{name:string;description:string}[];id:string;agent_id?:string;source_template_id?:string;version:number;created_at:string;updated_at:string}
 const packagePath=(w:string,a:string,id?:string)=>`${workspacePath(w)}/${a?`agents/${segment(a)}/capability-packages`:'capability-package-templates'}${id?`/${segment(id)}`:''}`;
 export const packagesApi={
  get:(w:string,a:string,id:string)=>platformRequest<CapabilityPackage>(packagePath(w,a,id)),
@@ -70,3 +70,7 @@ export const packagesApi={
 export async function allPages<T extends {id:string}>(get:(page:number)=>Promise<Page<T>>):Promise<T[]> {const all:T[]=[];const seen=new Set<string>();for(let page=1;page<=1000;page++){const r=await get(page);if(r.page!==page||r.items.some(i=>seen.has(i.id)))throw new Error('分页响应异常，请重试。');for(const i of r.items){seen.add(i.id);all.push(i);}if(!r.items.length||all.length>=r.total)return all;}throw new Error('资源数量过多，请缩小范围。');}
 
 async function allVersions(w:string,id:string):Promise<Plugin[]> {const all:Plugin[]=[];const seen=new Set<string>();for(let page=1;page<=1000;page++){const r=await platformRequest<Page<Plugin>>(`${pluginPath(w,id)}/versions?page=${page}&page_size=100`);if(r.page!==page||r.items.some(i=>seen.has(i.version_id)))throw new Error('插件版本分页异常');for(const i of r.items){seen.add(i.version_id);all.push(i);}if(!r.items.length||all.length>=r.total)return all;}throw new Error('插件版本过多');}
+
+export interface XiaohongshuBinding {id:string;account_id:string;account_name:string}
+export interface XiaohongshuAccountSelection {binding_id?:string;draft_id?:string;account_id?:string}
+export const xiaohongshuPath = (w:string,a:string) => `${workspacePath(w)}/agents/${segment(a)}/plugins/xiaohongshu`;

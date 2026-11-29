@@ -8,7 +8,7 @@ import { activeWorkspaceId, D2ApiError } from '../api/client';
 import { platformRequest } from '../api/platform';
 import {
   packagesApi, defaultTriggerScope, defaultConversationScope, skillsApi, pluginsApi, allPages, workspacePath,
-  type CapabilityPackage, type PackageInput, type Skill, type Plugin, type PluginAccount, type Page
+  type CapabilityPackage, type PackageInput, type Skill, type Plugin, type PluginAccount, type Page, xiaohongshuPath, type XiaohongshuBinding, type XiaohongshuAccountSelection
 } from '../api/capabilities';
 import { useResourcePanel, useDraftClose } from '../composables/useResourcePanel';
 import { triggersApi, triggerLabel, type Trigger } from '../api/triggers';
@@ -19,6 +19,7 @@ import PackageEditorSections from '../components/PackageEditorSections.vue';
 import PackageSceneRules from '../components/PackageSceneRules.vue';
 import type { UsageSelector } from '../api/agent-usage';
 import PlatformPluginAccount from './PlatformPluginAccount.vue';
+import PlatformXiaohongshuAccount from './PlatformXiaohongshuAccount.vue';
 
 const props = withDefaults(defineProps<{ employeeId?: string; employeeCanManage?: boolean | undefined }>(), { employeeId: '', employeeCanManage: undefined });
 const message = useMessage();
@@ -40,7 +41,7 @@ const fresh = (): PackageInput => ({
 });
 const form = ref(fresh());
 const baseline = ref('');
-const dirty = computed(() => JSON.stringify(form.value) !== baseline.value || Object.values(dirtyAccounts.value).some(Boolean));
+const dirty = computed(() => JSON.stringify(form.value) !== baseline.value || xhsChanged() || Object.values(dirtyAccounts.value).some(Boolean));
 const busy = computed(() => saving.value || Object.values(busyAccounts.value).some(Boolean));
 const selectorDenied = ref(false);
 function scopeList(side: 'allow' | 'deny'): UsageSelector[] {
@@ -56,6 +57,13 @@ const triggerOptions = computed(() => {
 });
 const skills = ref<Skill[]>([]), plugins = ref<Plugin[]>([]), members = ref<{ id: string; name: string; email: string; status: string }[]>([]), templates = ref<CapabilityPackage[]>([]);
 const templateID = ref<string | null>(null);
+const xhsPluginID = 'official-xiaohongshu';
+const xhsAccounts = ref<XiaohongshuBinding[]>();
+const xhsAdded = ref(false);
+const xhsScanPending = ref(false);
+const xhsSelection = ref<XiaohongshuAccountSelection[]>([]);
+const xhsBefore = ref<XiaohongshuAccountSelection[]>([]);
+const xhsChanged = () => JSON.stringify(xhsSelection.value) !== JSON.stringify(xhsBefore.value);
 const accounts = ref<Record<string, PluginAccount | undefined>>({});
 const skillPins = ref<Record<string,string>>({}), pluginPins = ref<Record<string,string>>({});
 const skillNumbers = ref<Record<string,number>>({}), pluginVersions = ref<Record<string,Plugin>>({});
@@ -69,20 +77,23 @@ async function boundResource<T>(request:Promise<T>) {
 }
 let epoch = 0;
 let controller: AbortController | undefined;
-function discard() { preparing.value = ''; show.value = false; ++epoch; controller?.abort(); formError.value = ''; accounts.value = {}; busyAccounts.value = {}; dirtyAccounts.value = {}; }
+function discard() { xhsAdded.value = false; xhsSelection.value = []; xhsBefore.value = []; xhsAccounts.value = undefined; preparing.value = ''; show.value = false; ++epoch; controller?.abort(); formError.value = ''; accounts.value = {}; busyAccounts.value = {}; dirtyAccounts.value = {}; }
 async function loadResources() {
   const current = epoch, w = activeWorkspaceId.value;
   controller?.abort(); controller = new AbortController(); const signal = controller.signal;
   resourcesLoading.value = true; resourcesError.value = '';
   skills.value = []; plugins.value = []; members.value = []; triggers.value = [];
   try {
-    const [s, p, m, t, tr, packs] = await Promise.all([
+    const [s, p, m, t, tr, packs, xhs] = await Promise.all([
       allPages(n => skillsApi.list(w, n, signal)),
       allPages(n => pluginsApi.list(w, n, signal)),
       props.employeeId ? Promise.resolve([]) : allPages(n => platformRequest<Page<{ id: string; name: string; email: string; status: string }>>(`${workspacePath(w)}/members?page=${n}&page_size=20`, { signal })),
       props.employeeId ? allPages(n => packagesApi.list(w, '', n, signal)) : Promise.resolve([]),
       props.employeeId && canManage.value ? triggersApi.list(w, props.employeeId, signal) : Promise.resolve({ items: [] }),
-      props.employeeId ? allPages(n => packagesApi.list(w, props.employeeId, n, signal)) : Promise.resolve([])
+      props.employeeId ? allPages(n => packagesApi.list(w, props.employeeId, n, signal)) : Promise.resolve([]),
+      props.employeeId && canManage.value
+        ? platformRequest<XiaohongshuBinding[]>(xiaohongshuPath(w,props.employeeId) + '/bindings',{signal}).then(v => Array.isArray(v) ? v : undefined).catch(() => undefined)
+        : Promise.resolve(undefined)
     ]);
     if (current !== epoch || w !== activeWorkspaceId.value) return;
     const boundSkills = form.value.skills.filter(b => !s.some(def => def.id===b.skill_id));
@@ -110,12 +121,15 @@ async function loadResources() {
     ]);
     if(current!==epoch || signal.aborted)return;
     skillPins.value=skillBindings; pluginPins.value=pluginBindings; skillNumbers.value=numbers; pluginVersions.value=versions;
-    skills.value = s; plugins.value = p; members.value = m; templates.value = t; triggers.value = tr.items;
+    xhsAccounts.value = xhs; skills.value = s; plugins.value = p; members.value = m; templates.value = t; triggers.value = tr.items;
   } catch (e) { if (current === epoch) resourcesError.value = e instanceof Error ? e.message : '资源读取失败'; }
   finally { if (current === epoch) resourcesLoading.value = false; }
 }
 function open(item?: CapabilityPackage) {
   discard(); selectorDenied.value = false; existing.value = item;
+  xhsBefore.value = (item?.xiaohongshu_binding_ids || []).map(binding_id => ({binding_id}));
+  xhsSelection.value = [...xhsBefore.value];
+  xhsAdded.value = xhsSelection.value.length > 0;
   form.value = item ? JSON.parse(JSON.stringify({ name: item.name, description: item.description, enabled: item.enabled, scope: item.scope, work_scope:item.work_scope, conversation_scope:item.conversation_scope, trigger_scope: item.trigger_scope || defaultTriggerScope(), skills: item.skills, plugins: item.plugins })) : fresh();
   baseline.value = JSON.stringify(form.value); show.value = true; void loadResources();
 }
@@ -146,6 +160,7 @@ function addSkill(id: string | null) {
 }
 function addPlugin(id: string | null) {
   if (!id) return;
+  if (id === xhsPluginID) { xhsAdded.value = true; addPluginID.value = null; return; }
   const p = plugins.value.find(i => i.id === id);
   if (!p || form.value.plugins.some(i => i.plugin_id === id)) return;
   form.value.plugins.push({ plugin_id: id, version_id: pluginPins.value[id] || p.version_id });
@@ -153,13 +168,13 @@ function addPlugin(id: string | null) {
 }
 const invalidBindings = computed(() => form.value.skills.some(b => !skills.value.some(s => s.id === b.skill_id)) || form.value.plugins.some(b => !plugins.value.some(p => p.id === b.plugin_id)));
 const referencesChanged = computed(() => !existing.value || JSON.stringify(form.value.skills) !== JSON.stringify(existing.value.skills) || JSON.stringify(form.value.plugins) !== JSON.stringify(existing.value.plugins) || (!existing.value.enabled && form.value.enabled));
-const canSave = computed(() => canManage.value && !selectorDenied.value && (!existing.value || dirty.value) && !busy.value && !Object.values(dirtyAccounts.value).some(Boolean) && !resourcesLoading.value && !resourcesError.value && (!referencesChanged.value || !invalidBindings.value) && !!form.value.name.trim());
+const canSave = computed(() => canManage.value && !selectorDenied.value && (!existing.value || dirty.value) && !xhsScanPending.value && !busy.value && !Object.values(dirtyAccounts.value).some(Boolean) && !resourcesLoading.value && !resourcesError.value && (!referencesChanged.value || !invalidBindings.value) && !!form.value.name.trim());
 async function save() {
   if (!canSave.value) return false;
   const current = epoch, w = activeWorkspaceId.value;
   saving.value = true; formError.value = '';
   try {
-    await packagesApi.save(w, props.employeeId, { ...form.value, name: form.value.name.trim() }, existing.value);
+    await packagesApi.save(w, props.employeeId, { ...form.value, name: form.value.name.trim(), ...(xhsChanged() ? {xiaohongshu_accounts: xhsSelection.value} : {}) }, existing.value);
     if (current !== epoch || w !== activeWorkspaceId.value) return false;
     discard(); message.success('能力包配置已保存；实际使用仍受运行时权限校验'); await load(); return true;
   } catch (e) { if (current === epoch) formError.value = e instanceof Error ? e.message : '保存失败'; return false; }
@@ -237,7 +252,7 @@ onUnmounted(discard);
             <p class="resource-desc">{{ item.description || '暂无能力包描述' }}</p>
             <div class="package-card-chips">
               <span>技能 {{ item.skills.length }} 个</span>
-              <span>插件 {{ item.plugins.length }} 个</span>
+              <span>插件 {{ item.plugins.length + (item.xiaohongshu_binding_ids?.length ? 1 : 0) }} 个</span>
               <span>配置 v{{ item.version }}</span>
               <span v-if="item.conversation_scope">场景：{{ [item.conversation_scope.private.enabled && '私聊', item.conversation_scope.group.enabled && '群聊', item.trigger_scope?.enabled !== false && '触发器'].filter(Boolean).join(' / ') || '未开启' }}</span>
               <span v-else>旧版范围</span>
@@ -380,7 +395,18 @@ onUnmounted(discard);
                   />
                   <PluginToolList v-if="employeeId" :account="accounts[b.plugin_id]" />
                 </div>
-                <NSelect v-if="canManage" v-model:value="addPluginID" :options="plugins.filter(p => p.enabled && p.listed !== false && !form.plugins.some(b => b.plugin_id === p.id)).map(p => ({ label: (p.scope === 'official' ? '官方 · ' : '空间 · ') + p.name, value: p.id }))" placeholder="添加插件" @update:value="addPlugin" />
+                <div v-if="xhsAdded" class="resource-fieldset">
+                  <div class="resource-fieldset-head">
+                    <strong>小红书</strong>
+                    <NButton v-if="canManage" size="tiny" type="error" quaternary :disabled="busy" @click="xhsAdded=false; xhsSelection=[]">移除插件</NButton>
+                  </div>
+                  <PlatformXiaohongshuAccount v-if="xhsAccounts" v-model="xhsSelection" :workspace-id="activeWorkspaceId"
+                    :employee-id="employeeId" :accounts="xhsAccounts" :disabled="saving" @scan-pending="xhsScanPending = $event" />
+                  <p v-else class="resource-hint-sm">已绑定 {{ xhsSelection.length }} 个账号。</p>
+                </div>
+                <NSelect v-if="canManage" v-model:value="addPluginID" :virtual-scroll="plugins.length > 30"
+                  :options="[...plugins.filter(p => p.enabled && p.listed !== false && !form.plugins.some(b => b.plugin_id === p.id)).map(p => ({ label: (p.scope === 'official' ? '官方 · ' : '空间 · ') + p.name, value: p.id })), ...(xhsAccounts && !xhsAdded ? [{label:'官方 · 小红书',value:xhsPluginID}] : [])]"
+                  placeholder="添加插件" @update:value="addPlugin" />
               </fieldset>
               </template>
             </template>

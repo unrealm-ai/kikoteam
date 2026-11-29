@@ -72,6 +72,12 @@ CapabilityPackage:
       maxItems: 100
       items:
         $ref: ./capability-schemas.yaml#/PackagePlugin
+    xiaohongshu_binding_ids:
+      type: array
+      maxItems: 10
+      uniqueItems: true
+      items: *id002
+      description: Employee account connection references. No provider credentials.
     id: *id002
     agent_id: *id002
     source_template_id: *id002
@@ -115,6 +121,12 @@ PackageCreate:
     scope: *id006
     skills: *id007
     plugins: *id008
+    xiaohongshu_accounts: &xhsAccounts
+      type: array
+      maxItems: 10
+      description: Employee-only. Omit to preserve links; empty removes all links without unbinding accounts.
+      items:
+        $ref: ./capability-schemas.yaml#/XiaohongshuAccountSelection
     work_scope:
       $ref: './capability-schemas.yaml#/PackageWorkScope'
     conversation_scope:
@@ -137,6 +149,7 @@ PackagePatch:
     scope: *id006
     skills: *id007
     plugins: *id008
+    xiaohongshu_accounts: *xhsAccounts
     version:
       type: integer
       minimum: 1
@@ -347,3 +360,48 @@ PackageWorkScope:
   properties:
     mode: {enum: [inherit, allowlist, denylist]}
     employee_ids: {type: array, maxItems: 200, uniqueItems: true, items: {type: string, format: uuid}}
+
+XiaohongshuAccountSelection:
+  oneOf:
+  - type: object
+    additionalProperties: false
+    properties:
+      binding_id: *id002
+    required: [binding_id]
+  - type: object
+    additionalProperties: false
+    properties:
+      draft_id: *id002
+      account_id:
+        type: string
+        minLength: 1
+        maxLength: 256
+        description: Verified Xiaohongshu internal user ID, not the display handle.
+    required: [draft_id, account_id]
+
+XiaohongshuBinding:
+  type: object
+  additionalProperties: false
+  properties:
+    id: *id002
+    account_id:
+      type: string
+      description: Internal Xiaohongshu user ID. Empty while scanning.
+    account_name:
+      type: string
+  required: [id, account_id, account_name]
+
+XiaohongshuScanStatus:
+  type: object
+  additionalProperties: false
+  properties:
+    id: *id002
+    account_id:
+      type: string
+      description: Verified account ID, empty until ready.
+    account_name:
+      type: string
+    phase:
+      type: string
+      enum: [waiting_scan, verifying_account, ready, verification_timeout]
+  required: [id, account_id, account_name, phase]

@@ -1,0 +1,32 @@
+# Optional local overlay. Only the private broker receives the Docker socket.
+services:
+  backend:
+    environment:
+      KIKO_XHS_RUNTIME_URL: http://xhs-runtime:18160
+      KIKO_XHS_RUNTIME_TOKEN: ${KIKO_XHS_RUNTIME_TOKEN:?configure a private runtime token}
+  xhs-runtime:
+    build:
+      context: .
+      dockerfile: deploy/local/xhs-runtime.Dockerfile
+    environment:
+      KIKO_XHS_RUNTIME_LISTEN: 0.0.0.0:18160
+      KIKO_XHS_RUNTIME_TOKEN: ${KIKO_XHS_RUNTIME_TOKEN:?configure a private runtime token}
+      KIKO_XHS_RUNTIME_NETWORK: kikoteam-local-xhs-instances
+    volumes:
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+        bind:
+          create_host_path: false
+    networks: [default, xhs-instances]
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:18160/healthz']
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    stop_grace_period: 70s
+networks:
+  xhs-instances:
+    name: kikoteam-local-xhs-instances
+    external: true

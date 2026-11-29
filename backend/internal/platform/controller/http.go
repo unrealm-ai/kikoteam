@@ -49,6 +49,7 @@ type Server struct {
 	Channels                  *service.ChannelService
 	Skills                    *service.SkillService
 	Plugins                   *service.PluginService
+	Xiaohongshu               *service.XiaohongshuBindingService
 	Packages                  *service.PackageService
 	Models                    *service.ModelService
 	Agents                    *service.AgentService
@@ -92,6 +93,7 @@ func (s *Server) Handler() http.Handler {
 	s.skillRoutes(m)
 	s.catalogRoutes(m)
 	s.pluginRoutes(m)
+	s.xiaohongshuRoutes(m)
 	s.packageRoutes(m)
 	routes := map[string]operation{
 		"POST /api/v1/workspaces/{workspace_id}/invitations/{invitation_id}/retry-delivery": s.inviteRetry,
@@ -126,8 +128,11 @@ func (s *Server) wrap(route string, op operation) http.HandlerFunc {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Type", "application/json")
 		timeout, limit := requestPolicy(route)
-		if route == "testPlatformImageGeneration" || route == "testPlatformVideoGeneration" {
+		if route == "testPlatformImageGeneration" || route == "testPlatformVideoGeneration" || route == xhsScanRoute {
 			timeout = 315 * time.Second
+			if route == xhsScanRoute {
+				timeout = 69 * time.Second
+			}
 			if e := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout)); e != nil && !errors.Is(e, http.ErrNotSupported) {
 				http.Error(w, "unavailable", http.StatusServiceUnavailable)
 				return

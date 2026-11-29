@@ -19,6 +19,7 @@ type Assignment struct {
 	Generation   int64  `json:"generation,string"`
 }
 type HarnessConfig struct {
+	XiaohongshuToken           string                    `json:"xiaohongshu_token,omitempty"`
 	ScheduleTimezone           string                    `json:"schedule_timezone,omitempty"`
 	VideoGenerationToken       string                    `json:"video_generation_token,omitempty"`
 	ImageEditEnabled           bool                      `json:"image_edit_enabled,omitempty"`

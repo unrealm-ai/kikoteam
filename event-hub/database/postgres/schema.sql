@@ -2930,6 +2930,31 @@ CREATE TABLE public.manager_work_notice_targets (
 
 
 --
+-- Name: manager_xiaohongshu_dispatches; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.manager_xiaohongshu_dispatches (
+    id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    session_id uuid NOT NULL,
+    input_id uuid NOT NULL,
+    turn_id uuid NOT NULL,
+    binding_id uuid NOT NULL,
+    action text NOT NULL,
+    payload jsonb NOT NULL,
+    review text NOT NULL,
+    review_hash bytea NOT NULL,
+    status text DEFAULT 'proposed'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    claimed_at timestamp with time zone,
+    CONSTRAINT manager_xiaohongshu_dispatches_action_check CHECK ((action = ANY (ARRAY['post_comment'::text, 'publish_note'::text]))),
+    CONSTRAINT manager_xiaohongshu_dispatches_review_hash_check CHECK ((octet_length(review_hash) = 32)),
+    CONSTRAINT manager_xiaohongshu_dispatches_status_check CHECK ((status = ANY (ARRAY['proposed'::text, 'sending'::text, 'succeeded'::text, 'unknown'::text])))
+);
+
+
+--
 -- Name: platform_accounts; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4596,6 +4621,48 @@ CREATE TABLE public.platform_workspaces (
 
 
 --
+-- Name: platform_xiaohongshu_employee_bindings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_xiaohongshu_employee_bindings (
+    id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    account_id text NOT NULL,
+    account_name text NOT NULL,
+    bound_by uuid,
+    bound_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT platform_xiaohongshu_employee_bindings_account_id_check CHECK (((char_length(account_id) >= 1) AND (char_length(account_id) <= 256))),
+    CONSTRAINT platform_xiaohongshu_employee_bindings_account_name_check CHECK ((char_length(account_name) <= 256))
+);
+
+
+--
+-- Name: platform_xiaohongshu_package_bindings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_xiaohongshu_package_bindings (
+    workspace_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    package_id uuid NOT NULL,
+    binding_id uuid NOT NULL
+);
+
+
+--
+-- Name: platform_xiaohongshu_scan_drafts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_xiaohongshu_scan_drafts (
+    id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    actor_id uuid NOT NULL,
+    expires_at timestamp with time zone NOT NULL
+);
+
+
+--
 -- Name: manager_artifact_offers manager_artifact_offers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5708,6 +5775,22 @@ ALTER TABLE ONLY public.manager_work_notice_targets
 
 
 --
+-- Name: manager_xiaohongshu_dispatches manager_xiaohongshu_dispatche_turn_id_binding_id_action_rev_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_xiaohongshu_dispatches
+    ADD CONSTRAINT manager_xiaohongshu_dispatche_turn_id_binding_id_action_rev_key UNIQUE (turn_id, binding_id, action, review_hash);
+
+
+--
+-- Name: manager_xiaohongshu_dispatches manager_xiaohongshu_dispatches_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_xiaohongshu_dispatches
+    ADD CONSTRAINT manager_xiaohongshu_dispatches_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: platform_accounts platform_accounts_email_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5913,6 +5996,14 @@ ALTER TABLE ONLY public.platform_capability_package_versions
 
 ALTER TABLE ONLY public.platform_capability_packages
     ADD CONSTRAINT platform_capability_packages_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: platform_capability_packages platform_capability_packages_workspace_id_agent_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_capability_packages
+    ADD CONSTRAINT platform_capability_packages_workspace_id_agent_id_id_key UNIQUE (workspace_id, agent_id, id);
 
 
 --
@@ -6697,6 +6788,46 @@ ALTER TABLE ONLY public.platform_workspaces
 
 ALTER TABLE ONLY public.platform_workspaces
     ADD CONSTRAINT platform_workspaces_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: platform_xiaohongshu_employee_bindings platform_xiaohongshu_employee_bind_workspace_id_agent_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_xiaohongshu_employee_bindings
+    ADD CONSTRAINT platform_xiaohongshu_employee_bind_workspace_id_agent_id_id_key UNIQUE (workspace_id, agent_id, id);
+
+
+--
+-- Name: platform_xiaohongshu_employee_bindings platform_xiaohongshu_employee_bindings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_xiaohongshu_employee_bindings
+    ADD CONSTRAINT platform_xiaohongshu_employee_bindings_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: platform_xiaohongshu_employee_bindings platform_xiaohongshu_employee_workspace_id_agent_id_account_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_xiaohongshu_employee_bindings
+    ADD CONSTRAINT platform_xiaohongshu_employee_workspace_id_agent_id_account_key UNIQUE (workspace_id, agent_id, account_id);
+
+
+--
+-- Name: platform_xiaohongshu_package_bindings platform_xiaohongshu_package_bindings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_xiaohongshu_package_bindings
+    ADD CONSTRAINT platform_xiaohongshu_package_bindings_pkey PRIMARY KEY (package_id, binding_id);
+
+
+--
+-- Name: platform_xiaohongshu_scan_drafts platform_xiaohongshu_scan_drafts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_xiaohongshu_scan_drafts
+    ADD CONSTRAINT platform_xiaohongshu_scan_drafts_pkey PRIMARY KEY (id);
 
 
 --
@@ -9385,6 +9516,38 @@ ALTER TABLE ONLY public.manager_work_notice_targets
 
 
 --
+-- Name: manager_xiaohongshu_dispatches manager_xiaohongshu_dispatches_binding_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_xiaohongshu_dispatches
+    ADD CONSTRAINT manager_xiaohongshu_dispatches_binding_id_fkey FOREIGN KEY (binding_id) REFERENCES public.platform_xiaohongshu_employee_bindings(id) ON DELETE CASCADE;
+
+
+--
+-- Name: manager_xiaohongshu_dispatches manager_xiaohongshu_dispatches_input_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_xiaohongshu_dispatches
+    ADD CONSTRAINT manager_xiaohongshu_dispatches_input_id_fkey FOREIGN KEY (input_id) REFERENCES public.manager_inputs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: manager_xiaohongshu_dispatches manager_xiaohongshu_dispatches_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_xiaohongshu_dispatches
+    ADD CONSTRAINT manager_xiaohongshu_dispatches_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.manager_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: manager_xiaohongshu_dispatches manager_xiaohongshu_dispatches_turn_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_xiaohongshu_dispatches
+    ADD CONSTRAINT manager_xiaohongshu_dispatches_turn_id_fkey FOREIGN KEY (turn_id) REFERENCES public.manager_turns(id) ON DELETE CASCADE;
+
+
+--
 -- Name: platform_admin_state platform_admin_state_initialized_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -10750,6 +10913,54 @@ ALTER TABLE ONLY public.platform_workspaces
 
 ALTER TABLE ONLY public.platform_workspaces
     ADD CONSTRAINT platform_workspaces_personal_owner_id_fkey FOREIGN KEY (personal_owner_id) REFERENCES public.platform_accounts(id);
+
+
+--
+-- Name: platform_xiaohongshu_employee_bindings platform_xiaohongshu_employee_bindin_workspace_id_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_xiaohongshu_employee_bindings
+    ADD CONSTRAINT platform_xiaohongshu_employee_bindin_workspace_id_agent_id_fkey FOREIGN KEY (workspace_id, agent_id) REFERENCES public.platform_agents(workspace_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_xiaohongshu_employee_bindings platform_xiaohongshu_employee_bindings_bound_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_xiaohongshu_employee_bindings
+    ADD CONSTRAINT platform_xiaohongshu_employee_bindings_bound_by_fkey FOREIGN KEY (bound_by) REFERENCES public.platform_accounts(id) ON DELETE SET NULL;
+
+
+--
+-- Name: platform_xiaohongshu_package_bindings platform_xiaohongshu_package__workspace_id_agent_id_bindin_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_xiaohongshu_package_bindings
+    ADD CONSTRAINT platform_xiaohongshu_package__workspace_id_agent_id_bindin_fkey FOREIGN KEY (workspace_id, agent_id, binding_id) REFERENCES public.platform_xiaohongshu_employee_bindings(workspace_id, agent_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_xiaohongshu_package_bindings platform_xiaohongshu_package__workspace_id_agent_id_packag_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_xiaohongshu_package_bindings
+    ADD CONSTRAINT platform_xiaohongshu_package__workspace_id_agent_id_packag_fkey FOREIGN KEY (workspace_id, agent_id, package_id) REFERENCES public.platform_capability_packages(workspace_id, agent_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_xiaohongshu_scan_drafts platform_xiaohongshu_scan_drafts_actor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_xiaohongshu_scan_drafts
+    ADD CONSTRAINT platform_xiaohongshu_scan_drafts_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES public.platform_accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_xiaohongshu_scan_drafts platform_xiaohongshu_scan_drafts_workspace_id_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_xiaohongshu_scan_drafts
+    ADD CONSTRAINT platform_xiaohongshu_scan_drafts_workspace_id_agent_id_fkey FOREIGN KEY (workspace_id, agent_id) REFERENCES public.platform_agents(workspace_id, id) ON DELETE CASCADE;
 
 
 --

@@ -1,0 +1,40 @@
+parameters:
+- name: workspace_id
+  in: path
+  required: true
+  schema: &uuid
+    type: string
+    format: uuid
+- name: agent_id
+  in: path
+  required: true
+  schema: *uuid
+post:
+  operationId: retryEmployeeXiaohongshuScanVerification
+  description: Retry account verification for the same authorized scan draft. Never creates a new QR code.
+  security:
+  - sessionCookie: []
+  parameters:
+  - name: draft_id
+    in: query
+    required: true
+    schema: *uuid
+  - name: X-CSRF-Protection
+    in: header
+    required: true
+    schema:
+      type: string
+      const: '1'
+  responses:
+    '200':
+      description: Current progress of account verification.
+      content:
+        application/json:
+          schema:
+            $ref: ./capability-schemas.yaml#/XiaohongshuScanStatus
+    default:
+      description: Invalid, expired, unauthorized or unavailable.
+      content:
+        application/json:
+          schema:
+            $ref: ../../openapi.yaml#/components/schemas/Error

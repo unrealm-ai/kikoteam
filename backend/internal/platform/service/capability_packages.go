@@ -26,22 +26,23 @@ type PackagePlugin struct {
 	VersionID string `json:"version_id"`
 }
 type CapabilityPackage struct {
-	AssistantToolSet  string                    `json:"assistant_tool_set,omitempty"`
-	WorkScope         *WorkScope                `json:"work_scope,omitempty"`
-	ConversationScope *PackageConversationScope `json:"conversation_scope"`
-	TriggerScope      PackageTriggerScope       `json:"trigger_scope"`
-	ID                string                    `json:"id"`
-	AgentID           string                    `json:"agent_id,omitempty"`
-	SourceTemplateID  string                    `json:"source_template_id,omitempty"`
-	Name              string                    `json:"name"`
-	Description       string                    `json:"description"`
-	Enabled           bool                      `json:"enabled"`
-	Version           int64                     `json:"version"`
-	Scope             PackageScope              `json:"scope"`
-	Skills            []PackageSkill            `json:"skills"`
-	Plugins           []PackagePlugin           `json:"plugins"`
-	CreatedAt         time.Time                 `json:"created_at"`
-	UpdatedAt         time.Time                 `json:"updated_at"`
+	XiaohongshuBindingIDs []string                  `json:"xiaohongshu_binding_ids,omitempty"`
+	AssistantToolSet      string                    `json:"assistant_tool_set,omitempty"`
+	WorkScope             *WorkScope                `json:"work_scope,omitempty"`
+	ConversationScope     *PackageConversationScope `json:"conversation_scope"`
+	TriggerScope          PackageTriggerScope       `json:"trigger_scope"`
+	ID                    string                    `json:"id"`
+	AgentID               string                    `json:"agent_id,omitempty"`
+	SourceTemplateID      string                    `json:"source_template_id,omitempty"`
+	Name                  string                    `json:"name"`
+	Description           string                    `json:"description"`
+	Enabled               bool                      `json:"enabled"`
+	Version               int64                     `json:"version"`
+	Scope                 PackageScope              `json:"scope"`
+	Skills                []PackageSkill            `json:"skills"`
+	Plugins               []PackagePlugin           `json:"plugins"`
+	CreatedAt             time.Time                 `json:"created_at"`
+	UpdatedAt             time.Time                 `json:"updated_at"`
 }
 
 // NewDefaultEmployeePackage is the editable starting point for every new employee.
@@ -59,27 +60,29 @@ func NewDefaultEmployeePackage(employee string) CapabilityPackage {
 }
 
 type PackageCreate struct {
-	WorkScope         *WorkScope                `json:"work_scope,omitempty"`
-	ConversationScope *PackageConversationScope `json:"conversation_scope,omitempty"`
-	TriggerScope      *PackageTriggerScope      `json:"trigger_scope,omitempty"`
-	Name              string                    `json:"name"`
-	Description       string                    `json:"description"`
-	Enabled           *bool                     `json:"enabled,omitempty"`
-	Scope             *PackageScope             `json:"scope,omitempty"`
-	Skills            []PackageSkill            `json:"skills"`
-	Plugins           []PackagePlugin           `json:"plugins"`
+	XiaohongshuAccounts *[]XiaohongshuAccountSelection `json:"xiaohongshu_accounts,omitempty"`
+	WorkScope           *WorkScope                     `json:"work_scope,omitempty"`
+	ConversationScope   *PackageConversationScope      `json:"conversation_scope,omitempty"`
+	TriggerScope        *PackageTriggerScope           `json:"trigger_scope,omitempty"`
+	Name                string                         `json:"name"`
+	Description         string                         `json:"description"`
+	Enabled             *bool                          `json:"enabled,omitempty"`
+	Scope               *PackageScope                  `json:"scope,omitempty"`
+	Skills              []PackageSkill                 `json:"skills"`
+	Plugins             []PackagePlugin                `json:"plugins"`
 }
 type PackagePatch struct {
-	WorkScope         *WorkScope                `json:"work_scope,omitempty"`
-	ConversationScope *PackageConversationScope `json:"conversation_scope,omitempty"`
-	TriggerScope      *PackageTriggerScope      `json:"trigger_scope,omitempty"`
-	Version           int64                     `json:"version"`
-	Name              *string                   `json:"name,omitempty"`
-	Description       *string                   `json:"description,omitempty"`
-	Enabled           *bool                     `json:"enabled,omitempty"`
-	Scope             *PackageScope             `json:"scope,omitempty"`
-	Skills            *[]PackageSkill           `json:"skills,omitempty"`
-	Plugins           *[]PackagePlugin          `json:"plugins,omitempty"`
+	XiaohongshuAccounts *[]XiaohongshuAccountSelection `json:"xiaohongshu_accounts,omitempty"`
+	WorkScope           *WorkScope                     `json:"work_scope,omitempty"`
+	ConversationScope   *PackageConversationScope      `json:"conversation_scope,omitempty"`
+	TriggerScope        *PackageTriggerScope           `json:"trigger_scope,omitempty"`
+	Version             int64                          `json:"version"`
+	Name                *string                        `json:"name,omitempty"`
+	Description         *string                        `json:"description,omitempty"`
+	Enabled             *bool                          `json:"enabled,omitempty"`
+	Scope               *PackageScope                  `json:"scope,omitempty"`
+	Skills              *[]PackageSkill                `json:"skills,omitempty"`
+	Plugins             *[]PackagePlugin               `json:"plugins,omitempty"`
 }
 type PackageCopy struct {
 	TemplateVersion int64  `json:"template_version"`

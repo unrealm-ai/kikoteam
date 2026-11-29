@@ -1,0 +1,31 @@
+get:
+  operationId: listEmployeeXiaohongshuBindings
+  description: Return existing bindings for an employee manager. Listing does not start a container.
+  security:
+  - sessionCookie: []
+  parameters:
+  - name: workspace_id
+    in: path
+    required: true
+    schema: &uuid
+      type: string
+      format: uuid
+  - name: agent_id
+    in: path
+    required: true
+    schema: *uuid
+  responses:
+    '200':
+      description: Employee binding summaries with no credentials.
+      content:
+        application/json:
+          schema:
+            type: array
+            items:
+              $ref: ./capability-schemas.yaml#/XiaohongshuBinding
+    default:
+      description: No session, no management permission, or runtime not configured.
+      content:
+        application/json:
+          schema:
+            $ref: ../../openapi.yaml#/components/schemas/Error

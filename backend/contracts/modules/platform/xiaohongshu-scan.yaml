@@ -1,0 +1,68 @@
+parameters:
+- name: workspace_id
+  in: path
+  required: true
+  schema: &uuid
+    type: string
+    format: uuid
+- name: agent_id
+  in: path
+  required: true
+  schema: *uuid
+get:
+  operationId: getEmployeeXiaohongshuScan
+  description: Check one draft owned by the current actor, employee and workspace. Never creates a new QR code.
+  security:
+  - sessionCookie: []
+  parameters:
+  - name: draft_id
+    in: query
+    required: true
+    schema: *uuid
+  responses:
+    '200':
+      description: Progress for this scan. Identity is available only when ready. Saving the package is a separate, atomic operation.
+      content:
+        application/json:
+          schema:
+            $ref: ./capability-schemas.yaml#/XiaohongshuScanStatus
+    default: &error
+      description: Invalid, expired, unauthorized or unavailable.
+      content:
+        application/json:
+          schema:
+            $ref: ../../openapi.yaml#/components/schemas/Error
+post:
+  operationId: startEmployeeXiaohongshuScan
+  description: Start an isolated scan draft. Does not bind the account or save the package.
+  security:
+  - sessionCookie: []
+  parameters:
+  - name: X-CSRF-Protection
+    in: header
+    required: true
+    schema:
+      type: string
+      const: '1'
+  responses:
+    '200':
+      description: Draft identifier, QR image and upstream validity.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              draft_id: *uuid
+              img:
+                type: string
+                description: PNG data URL.
+              expires_in_seconds:
+                type: integer
+              is_logged_in:
+                type: boolean
+              user_id:
+                type: string
+              username:
+                type: string
+            required: [draft_id, expires_in_seconds, is_logged_in]
+    default: *error

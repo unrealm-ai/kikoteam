@@ -16,6 +16,7 @@ import (
 )
 
 func (s *Server) internalRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /mcp/platform-plugins/xiaohongshu", s.xiaohongshuMCP)
 	mux.HandleFunc("POST /mcp/platform-plugins/video-generation", s.videoMCP)
 	mux.HandleFunc("POST /mcp/platform-plugins/image-generation", s.imageMCP)
 	mux.HandleFunc("/mcp/plugin-connections/{connection_id}", s.pluginRelay)
@@ -150,6 +151,9 @@ func (s *Server) harnessConfig(r *http.Request) (any, int, error) {
 	}
 	if err == nil && v.Mode == "task" {
 		err = s.signTaskContextCredentials(&v, id)
+		if err == nil {
+			err = s.signXiaohongshuCredential(ctx, &v, actor, id)
+		}
 	}
 	if err == nil && v.Mode == "chat" {
 		if v.ChatCatalogChannel && !v.ConfirmationOnly {

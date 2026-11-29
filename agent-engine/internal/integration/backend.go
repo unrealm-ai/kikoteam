@@ -20,6 +20,7 @@ type Backend struct {
 	HTTP                 *http.Client
 }
 type HarnessConfig struct {
+	XiaohongshuToken        string       `json:"xiaohongshu_token,omitempty"`
 	ScheduleTimezone        string       `json:"schedule_timezone,omitempty"`
 	EmployeeManagementToken string       `json:"employee_management_token"`
 	AssistantToolSet        string       `json:"assistant_tool_set"`

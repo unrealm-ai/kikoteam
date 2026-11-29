@@ -74,7 +74,14 @@ func (s *Server) packageCreate(w http.ResponseWriter, r *http.Request) (any, int
 	if e = decode(r, &req); e != nil {
 		return nil, 0, e
 	}
-	v, e := s.Packages.Create(r.Context(), r.PathValue("workspace_id"), a.ID, r.PathValue("agent_id"), req)
+	ctx := r.Context()
+	if req.XiaohongshuAccounts != nil {
+		ctx, e = s.Xiaohongshu.VerifyPackageBinding(ctx, r.PathValue("workspace_id"), r.PathValue("agent_id"), a.ID, *req.XiaohongshuAccounts)
+		if e != nil {
+			return nil, 0, e
+		}
+	}
+	v, e := s.Packages.Create(ctx, r.PathValue("workspace_id"), a.ID, r.PathValue("agent_id"), req)
 	if e == nil {
 		s.packageSaved(w, r, a.ID, "capability_package.created", v)
 	}
@@ -89,7 +96,14 @@ func (s *Server) packageUpdate(w http.ResponseWriter, r *http.Request) (any, int
 	if e = decode(r, &req); e != nil {
 		return nil, 0, e
 	}
-	v, e := s.Packages.Update(r.Context(), r.PathValue("workspace_id"), a.ID, r.PathValue("agent_id"), r.PathValue("package_id"), req)
+	ctx := r.Context()
+	if req.XiaohongshuAccounts != nil {
+		ctx, e = s.Xiaohongshu.VerifyPackageBinding(ctx, r.PathValue("workspace_id"), r.PathValue("agent_id"), a.ID, *req.XiaohongshuAccounts)
+		if e != nil {
+			return nil, 0, e
+		}
+	}
+	v, e := s.Packages.Update(ctx, r.PathValue("workspace_id"), a.ID, r.PathValue("agent_id"), r.PathValue("package_id"), req)
 	if e == nil {
 		s.packageSaved(w, r, a.ID, "capability_package.updated", v)
 	}

@@ -21,6 +21,8 @@ import (
 )
 
 type Server struct {
+	XiaohongshuAccounts  xiaohongshuAccountStore
+	XiaohongshuRuntime   xiaohongshuWriter
 	SearchAgents         *platform.AgentService
 	Videos               *videogen.Service
 	Images               *imagegen.Service

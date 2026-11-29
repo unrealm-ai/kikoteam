@@ -371,6 +371,12 @@ paths:
     $ref: './modules/platform/plugin-connections.yaml#/callback'
   /api/v1/workspaces/{workspace_id}/agents/{agent_id}/plugin-accounts/{plugin_id}:
     $ref: ./modules/platform/plugin-account.yaml
+  /api/v1/workspaces/{workspace_id}/agents/{agent_id}/plugins/xiaohongshu/bindings:
+    $ref: ./modules/platform/xiaohongshu-binding.yaml
+  /api/v1/workspaces/{workspace_id}/agents/{agent_id}/plugins/xiaohongshu/scan:
+    $ref: ./modules/platform/xiaohongshu-scan.yaml
+  /api/v1/workspaces/{workspace_id}/agents/{agent_id}/plugins/xiaohongshu/scan/retry:
+    $ref: ./modules/platform/xiaohongshu-scan-retry.yaml
   /api/v1/workspaces/{workspace_id}/agents/{agent_id}/capability-packages:
     $ref: ./modules/platform/capability-packages.yaml
   /api/v1/workspaces/{workspace_id}/agents/{agent_id}/capability-packages/{package_id}:

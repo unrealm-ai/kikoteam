@@ -668,3 +668,86 @@ test('Only the demo package shows the bold simulated-data notice', async () => {
   } finally {await m.cleanup()}
  }
 });
+
+test('A Xiaohongshu drawer with no accounts only offers scanning', async () => {
+  const m = await mount(PlatformPackagesPanel, {
+    props: { employeeId: 'employee' },
+    handle: url => url.endsWith('/plugins/xiaohongshu/bindings') ? Response.json([]) : null,
+  });
+  try {
+    button('配置能力包').click();
+    await pause();
+    const selector = [...document.querySelectorAll('.n-base-selection')].find(e => e.textContent.includes('添加插件'));
+    assert.ok(selector);
+    selector.click();
+    await pause(160);
+    const plugin = [...document.querySelectorAll('.n-base-select-option')].find(e => e.textContent.includes('官方 · 小红书'));
+    assert.ok(plugin);
+    plugin.click();
+    await pause();
+    assert.ok(button('扫码添加新账号'));
+    assert.doesNotMatch(document.body.textContent, /选择此员工已有的账号/);
+  } finally { await m.cleanup(); }
+});
+
+test('A Xiaohongshu drawer hides the QR before identity and retries verification on the same draft', async () => {
+  let statusChecks = 0;
+  let retried = false;
+  const m = await mount(PlatformPackagesPanel, {
+    props: { employeeId: 'employee' },
+    handle: async (url, init, body) => {
+      if (url.includes('/agents?')) return Response.json(page([]));
+      if (url.endsWith('/plugins/xiaohongshu/bindings')) return Response.json([{id:'xhs-existing',account_id:'user-a',account_name:'账号甲'}]);
+      if (init.method === 'POST' && url.endsWith('/plugins/xiaohongshu/scan')) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        return Response.json({draft_id:'draft-b',img:'data:image/png;base64,iVBORw0KGgo=',expires_in_seconds:240});
+      }
+      if (init.method === 'POST' && url.endsWith('/plugins/xiaohongshu/scan/retry?draft_id=draft-b')) retried = true;
+      if (url.includes('/plugins/xiaohongshu/scan') && url.endsWith('draft_id=draft-b')) {
+        if (retried) return Response.json({id:'draft-b',phase:'ready',account_id:'user-b',account_name:'账号乙'});
+        const phase = ['waiting_scan','verifying_account','verification_timeout'][Math.min(statusChecks++, 2)];
+        return Response.json({id:'draft-b',phase,account_id:'',account_name:''});
+      }
+      if (init.method === 'PATCH') return Response.json({...packageItem,...body});
+    }
+  });
+  const choose = async (placeholder, option) => {
+    const select = [...document.querySelectorAll('.n-base-selection')].find(el => el.textContent.includes(placeholder));
+    assert.ok(select, placeholder);
+    select.click();
+    await pause(160);
+    const item = [...document.querySelectorAll('.n-base-select-option')].find(el => el.textContent.includes(option));
+    assert.ok(item, option + ' | menu: ' + [...document.querySelectorAll('[role=listbox]')].map(e=>e.textContent).join(',') + ' | text: ' + document.body.textContent.slice(-1350) + ' | seen: ' + [...document.querySelectorAll('.n-base-select-option')].map(el=>el.textContent).join(',') + ' | calls: ' + m.calls.map(c=>c.url).join(','));
+    item.click();
+    await pause();
+  };
+  try {
+    button('配置能力包').click();
+    await pause();
+    assert.equal(m.calls.filter(c => c.init.method === 'POST' && c.url.endsWith('/scan')).length,0);
+    await choose('添加插件','官方 · 小红书');
+    await choose('选择此员工已有的账号','账号甲');
+    button('扫码添加新账号').click();
+    await nextTick();
+    assert.match(document.body.textContent,/正在准备独立登录环境…（30 秒）/);
+    await pause(150);
+    assert.ok(document.querySelector('img[alt="小红书扫码绑定二维码"]'));
+    await pause(1500);
+    assert.equal(document.querySelector('img[alt="小红书扫码绑定二维码"]'),null);
+    assert.match(document.body.textContent,/已登录，正在获取账号信息…（30 秒）/);
+    assert.equal(button('保存能力包').disabled,true);
+    await pause(1500);
+    assert.match(document.body.textContent,/无需重新扫码/);
+    assert.equal(document.querySelector('img[alt="小红书扫码绑定二维码"]'),null);
+    button('重试确认').click();
+    await pause();
+    assert.equal(m.calls.filter(c => c.init.method === 'POST' && c.url.endsWith('/scan')).length,1);
+    assert.match(document.body.textContent,/扫码完成，保存能力包后生效/);
+    assert.equal(m.calls.filter(c => c.init.method === 'PATCH').length,0);
+    button('保存能力包').click();
+    await pause();
+    const writes = m.calls.filter(c => c.init.method === 'PATCH');
+    assert.equal(writes.length,1);
+    assert.deepEqual(writes[0].body.xiaohongshu_accounts,[{binding_id:'xhs-existing'},{draft_id:'draft-b',account_id:'user-b'}]);
+  } finally { await m.cleanup(); }
+});

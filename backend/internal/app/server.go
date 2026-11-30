@@ -157,20 +157,12 @@ func Run(stderr io.Writer, version string) int {
 	taskLinks := &service.TaskLinkSettingsService{Store: &repository.TaskLinkSettingsStore{DB: db}}
 	assistantStore := &repository.HostedAssistantStore{DB: db}
 	agents := &service.AgentService{Store: &repository.AgentStore{DB: db, EnsureKey: proxySecrets.EnsureKey}}
-	var xhs *service.XiaohongshuBindingService
-	var xhsAccounts *repository.XiaohongshuBindingStore
-	var xhsRuntime *xiaohongshu.RuntimeClient
-	if xhsURL, xhsToken := os.Getenv("KIKO_XHS_RUNTIME_URL"), os.Getenv("KIKO_XHS_RUNTIME_TOKEN"); xhsURL != "" || xhsToken != "" {
-		runtime, err := xiaohongshu.NewRuntimeClient(xhsURL, xhsToken)
-		if err != nil || len(xhsToken) < 32 {
-			log.Error("Invalid Xiaohongshu runtime configuration", "event", "startup.invalid_config")
-			return 1
-		}
-		defer runtime.CloseIdleConnections()
-		xhsRuntime = runtime
-		xhsAccounts = &repository.XiaohongshuBindingStore{DB: db}
-		xhs = &service.XiaohongshuBindingService{Store: xhsAccounts, Runtime: runtime}
+	xhs, xhsAccounts, xhsRuntime, err := configureXiaohongshu(db, os.Getenv("KIKO_XHS_RUNTIME_URL"), os.Getenv("KIKO_XHS_RUNTIME_TOKEN"))
+	if err != nil {
+		log.Error("Invalid Xiaohongshu runtime configuration", "event", "startup.invalid_config")
+		return 1
 	}
+	defer closeXiaohongshu(xhsRuntime)
 	api := (&controller.Server{Xiaohongshu: xhs, Videos: videos, Images: images, Timezone: &service.TimezoneSettingsService{Store: &repository.TimezoneSettingsStore{DB: db}}, Assistants: assistantStore, AssistantToolDescriptions: assistantToolDescriptions, TaskLinks: taskLinks, Referrals: &repository.ReferralStore{DB: db}, Catalog: &repository.ResourceCatalog{DB: db, Assets: assets, Plugins: plugins}, SharingPolicies: &service.GroupSharingService{Store: &repository.GroupSharingStore{DB: db}}, PeopleSelectors: &service.PeopleSelectorService{Secret: []byte(secret), Channels: channels, Wecom: wecomContacts, Store: repository.NewPeopleSelectorStore(db, []byte(secret))}, GroupSelectors: &service.GroupSelectorService{Store: repository.NewGroupSelectorStore(db), Secret: []byte(secret)}, WecomGroups: &service.WecomGroupRefresh{Channels: channels, Store: wecomGroupStore}, ChannelGroups: &service.ChannelGroupDiscovery{Channels: channels, Store: &repository.ChannelGroupCache{DB: db}, Provider: &feishugroups.Client{}, Secret: []byte(secret)}, AgentUsage: &service.AgentUsageService{Store: &repository.AgentUsageStore{DB: db}}, WebGroups: &service.WebGroupService{Store: &repository.WebGroupStore{DB: db}}, WecomContacts: wecomContacts, Official: official, Templates: templates, Admin: admins, Channels: channels, FeishuSetup: feishuSetup, DingTalkSetup: dingtalkSetup, Skills: skills, Plugins: plugins, Packages: packages, Agents: agents, Models: models, Auth: auth, Workspaces: ws, Origin: origin, SecureCookies: u.Scheme == "https", Logger: log, TrustedProxies: proxies, MailSettings: mailSettings, OAuthApps: oauthApps, ChannelDownloads: &service.ChannelDownloadSettingsService{Store: &repository.ChannelDownloadSettingsStore{DB: db}}}).Handler()
 	mux := http.NewServeMux()
 	controller.ChannelInternalRoutes(mux, channels, hubToken)
@@ -213,10 +205,7 @@ func Run(stderr io.Writer, version string) int {
 		account, err := auth.Me(ctx, token)
 		return account.ID, err
 	}, Origin: origin, Logger: log}
-	if xhsAccounts != nil {
-		managerAPI.XiaohongshuAccounts = xhsAccounts
-		managerAPI.XiaohongshuRuntime = xhsRuntime
-	}
+	configureXiaohongshuManager(managerAPI, xhsAccounts, xhsRuntime)
 	managerAPI.Routes(mux)
 	err = registerManagerMCP(mux, managerStore, managerService, secret, engineToken, log)
 	if err != nil {
@@ -315,6 +304,34 @@ func Run(stderr io.Writer, version string) int {
 	}
 	return 0
 }
+func configureXiaohongshu(db *sql.DB, url, token string) (*service.XiaohongshuBindingService, *repository.XiaohongshuBindingStore, *xiaohongshu.RuntimeClient, error) {
+	if url == "" && token == "" {
+		return nil, nil, nil, nil
+	}
+	if len(token) < 32 {
+		return nil, nil, nil, errors.New("xiaohongshu runtime token too short")
+	}
+	runtime, err := xiaohongshu.NewRuntimeClient(url, token)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	accounts := &repository.XiaohongshuBindingStore{DB: db}
+	return &service.XiaohongshuBindingService{Store: accounts, Runtime: runtime}, accounts, runtime, nil
+}
+
+func closeXiaohongshu(runtime *xiaohongshu.RuntimeClient) {
+	if runtime != nil {
+		runtime.CloseIdleConnections()
+	}
+}
+
+func configureXiaohongshuManager(mgr *managercontroller.Server, accounts *repository.XiaohongshuBindingStore, runtime *xiaohongshu.RuntimeClient) {
+	if accounts != nil {
+		mgr.XiaohongshuAccounts = accounts
+		mgr.XiaohongshuRuntime = runtime
+	}
+}
+
 func validOrigin(u *url.URL, allowHTTPIP bool) bool {
 	if !validHTTPOrigin(u) {
 		return false

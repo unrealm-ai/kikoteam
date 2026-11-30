@@ -4,6 +4,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -78,5 +81,26 @@ func TestOfflinePinnedImageUsesOnlyExactContentID(t *testing.T) {
 		if got != tc.want || (err != nil) != (tc.want == "") {
 			t.Fatalf("got %q %v; want %q", got, err, tc.want)
 		}
+	}
+}
+
+func TestProvisionReturnsDockerLaunchErrorBeforeInspectingInstance(t *testing.T) {
+	dir := t.TempDir()
+	fakeDocker := `#!/bin/sh
+case "$1:$2" in
+	ps:-a) exit 0 ;;
+	image:inspect) echo pinned; exit 0 ;;
+	run:-d) exit 42 ;;
+	*) exit 43 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(fakeDocker), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	addr, err := provision(t.Context(), "kiko-xhs-test", "fixture", "test-network", true)
+	var exitErr *exec.ExitError
+	if addr != "" || !errors.As(err, &exitErr) || exitErr.ExitCode() != 42 || !strings.Contains(err.Error(), "docker run failed") {
+		t.Fatalf("expected original Docker launch failure, got address %q, error %v", addr, err)
 	}
 }

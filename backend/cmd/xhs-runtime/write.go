@@ -106,7 +106,7 @@ func (s *runtime) writeMedia(ctx context.Context, id string, metadata xiaohongsh
 		return err
 	}
 	if err := cmd.Start(); err != nil {
-		_ = pipe.Close()
+		pipe.Close() //nolint:errcheck // Preserve the original process start failure.
 		return err
 	}
 	stageErr := streamPublicationArchive(pipe, body, metadata.Files, files)

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"os/exec"
@@ -23,7 +22,7 @@ type scanTracker struct {
 
 // status starts at most one verifier per draft. A timed-out draft only starts
 // a new verification window on explicit retry, never from regular polling.
-func (s *scanTracker) status(id string, hasSignal, retry bool, limit time.Duration, verify func(context.Context) xiaohongshu.Account) (xiaohongshu.ScanProgress, bool) {
+func (s *scanTracker) status(requestCtx context.Context, id string, hasSignal, retry bool, limit time.Duration, verify func(context.Context) xiaohongshu.Account) (xiaohongshu.ScanProgress, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := s.byID[id]
@@ -36,7 +35,8 @@ func (s *scanTracker) status(id string, hasSignal, retry bool, limit time.Durati
 			s.byID = make(map[string]*xiaohongshu.ScanProgress)
 		}
 		s.byID[id] = p
-		ctx, cancel := context.WithTimeout(context.Background(), limit)
+		// The bounded verifier must outlive the individual polling request.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(requestCtx), limit)
 		go func() {
 			defer cancel()
 			a := verify(ctx)
@@ -62,7 +62,7 @@ func (s *scanTracker) status(id string, hasSignal, retry bool, limit time.Durati
 func (s *runtime) serveScanStatus(w http.ResponseWriter, req *http.Request, id string) {
 	verify := func(ctx context.Context) xiaohongshu.Account { return s.verifyScan(ctx, id) }
 	retry := req.Method == http.MethodPost
-	p, known := s.scans.status(id, false, retry, accountVerificationWindow, verify)
+	p, known := s.scans.status(req.Context(), id, false, retry, accountVerificationWindow, verify)
 	if !known {
 		ctx, cancel := context.WithTimeout(req.Context(), 3*time.Second)
 		defer cancel()
@@ -71,10 +71,9 @@ func (s *runtime) serveScanStatus(w http.ResponseWriter, req *http.Request, id s
 			http.Error(w, "scan progress unavailable", http.StatusBadGateway)
 			return
 		}
-		p, _ = s.scans.status(id, ready, retry, accountVerificationWindow, verify)
+		p, _ = s.scans.status(req.Context(), id, ready, retry, accountVerificationWindow, verify)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(p)
+	writeRuntimeJSON(w, p)
 }
 
 // The pinned upstream creates guest cookies before the QR is even issued.
@@ -120,10 +119,10 @@ func (s *runtime) verifyScan(ctx context.Context, id string) xiaohongshu.Account
 		select {
 		case s.slots <- struct{}{}:
 			if mu.TryLock() {
-				v, _ := s.execute(ctx, id, false)
+				v, err := s.execute(ctx, id, false)
 				mu.Unlock()
 				<-s.slots
-				if a, ok := v.(xiaohongshu.Account); ok && a.Verified() && len([]rune(a.ID)) <= 256 {
+				if a, ok := v.(xiaohongshu.Account); err == nil && ok && a.Verified() && len([]rune(a.ID)) <= 256 {
 					return a
 				}
 			} else {

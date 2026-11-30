@@ -20,9 +20,13 @@ func TestRuntimeClient(t *testing.T) {
 		}
 		switch req.Method + " " + req.URL.Path {
 		case "POST /v1/employees/" + employee + "/scan":
-			fmt.Fprint(w, `{"img":"data:image/png;base64,fixture","expires_in_seconds":240}`)
+			if _, err := fmt.Fprint(w, `{"img":"data:image/png;base64,fixture","expires_in_seconds":240}`); err != nil {
+				t.Errorf("write fixture response: %v", err)
+			}
 		case "GET /v1/employees/" + employee + "/account":
-			fmt.Fprint(w, `{"is_logged_in":true,"username":"demo","user_id":"account-1"}`)
+			if _, err := fmt.Fprint(w, `{"is_logged_in":true,"username":"demo","user_id":"account-1"}`); err != nil {
+				t.Errorf("write fixture response: %v", err)
+			}
 		default:
 			http.NotFound(w, req)
 		}

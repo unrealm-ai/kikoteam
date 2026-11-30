@@ -196,7 +196,7 @@ func (op xiaohongshuOperation) openMedia(name string, video bool) (xhs.Media, er
 	success := false
 	defer func() {
 		if !success {
-			_ = file.Close()
+			file.Close() //nolint:errcheck // Read-only descriptor; cleanup cannot change dispatch or validation outcome.
 		}
 	}()
 	max := int64(xhs.MaxImageBytes)
@@ -270,7 +270,7 @@ func (op xiaohongshuOperation) dispatch(ctx context.Context, id, action string) 
 		err = op.server.XiaohongshuRuntime.Write(ctx, record.BindingID, write)
 		if write.Publish != nil {
 			for _, m := range write.Publish.Media {
-				_ = m.Reader.Close()
+				m.Reader.Close() //nolint:errcheck // Read-only descriptor; cleanup cannot change dispatch or validation outcome.
 			}
 		}
 	}
@@ -314,10 +314,10 @@ func (op xiaohongshuOperation) writePayload(record manager.XiaohongshuDispatch) 
 		m, err := op.openMedia(ref.Path, p.Video != nil)
 		if err != nil || m.SHA256 != ref.Sum {
 			if m.Reader != nil {
-				_ = m.Reader.Close()
+				m.Reader.Close() //nolint:errcheck // Read-only descriptor; cleanup cannot change dispatch or validation outcome.
 			}
 			for _, staged := range pub.Media {
-				_ = staged.Reader.Close()
+				staged.Reader.Close() //nolint:errcheck // Read-only descriptor; cleanup cannot change dispatch or validation outcome.
 			}
 			return xhs.Write{}, invalidXiaohongshu()
 		}

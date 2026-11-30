@@ -140,8 +140,14 @@ func (s *runtime) serve(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "xiaohongshu unavailable", http.StatusBadGateway)
 		return
 	}
+	writeRuntimeJSON(w, v)
+}
+
+func writeRuntimeJSON(w http.ResponseWriter, value any) {
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(v)
+	if err := json.NewEncoder(w).Encode(value); err != nil {
+		log.Print("xhs runtime: unable to write JSON response")
+	}
 }
 
 func (s *runtime) execute(ctx context.Context, id string, scan bool) (any, error) {
@@ -222,7 +228,9 @@ func provision(ctx context.Context, name, token, network string, scan bool) (str
 		}
 		args = append(args, "--mount", "type=volume,source="+name+",target=/app/data",
 			"--env", "COOKIES_PATH=/app/data/cookies.json", "--env", "AUTH_TOKEN", ref)
-		_, err = docker(ctx, token, args...)
+		if _, err := docker(ctx, token, args...); err != nil {
+			return "", err
+		}
 	case name:
 		state, inspectErr := docker(ctx, "", "inspect", "--format", "{{index .Config.Labels \""+managedBy+"\"}} {{.State.Running}}", name)
 		if inspectErr != nil {
@@ -273,7 +281,7 @@ func waitReady(ctx context.Context, addr string) error {
 			return err
 		}
 		if res, err := client.Do(req); err == nil {
-			_ = res.Body.Close()
+			res.Body.Close() //nolint:errcheck // The health probe does not use the response body.
 			if res.StatusCode == http.StatusOK {
 				return nil
 			}

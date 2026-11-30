@@ -22,9 +22,13 @@ func TestQRAndAccountUseSeparateRoutes(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/login/qrcode":
 			scans.Add(1)
-			fmt.Fprintf(w, `{"success":true,"data":{"timeout":"4m0s","img":%q}}`, image)
+			if _, err := fmt.Fprintf(w, `{"success":true,"data":{"timeout":"4m0s","img":%q}}`, image); err != nil {
+				t.Errorf("write fixture response: %v", err)
+			}
 		case "/api/v1/login/status":
-			fmt.Fprint(w, `{"success":true,"data":{"is_logged_in":true,"user_id":"account123","username":"测试号"}}`)
+			if _, err := fmt.Fprint(w, `{"success":true,"data":{"is_logged_in":true,"user_id":"account123","username":"测试号"}}`); err != nil {
+				t.Errorf("write fixture response: %v", err)
+			}
 		default:
 			http.NotFound(w, r)
 		}
@@ -61,7 +65,9 @@ func TestRejectRedirectAndInvalidQR(t *testing.T) {
 			http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
 			return
 		}
-		fmt.Fprint(w, `{"success":true,"data":{"timeout":"240","img":"data:image/svg+xml,<svg/>"}}`)
+		if _, err := fmt.Fprint(w, `{"success":true,"data":{"timeout":"240","img":"data:image/svg+xml,<svg/>"}}`); err != nil {
+			t.Errorf("write fixture response: %v", err)
+		}
 	}))
 	defer upstream.Close()
 	c, err := NewClient(upstream.URL, "fixture")
@@ -80,10 +86,14 @@ func TestRejectRedirectAndInvalidQR(t *testing.T) {
 func TestLoggedInWithoutResolvedIdentity(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/login/qrcode" {
-			_, _ = fmt.Fprint(w, `{"success":true,"data":{"is_logged_in":true,"timeout":"0s"}}`)
+			if _, err := fmt.Fprint(w, `{"success":true,"data":{"is_logged_in":true,"timeout":"0s"}}`); err != nil {
+				t.Errorf("write fixture response: %v", err)
+			}
 			return
 		}
-		_, _ = fmt.Fprint(w, `{"success":true,"data":{"is_logged_in":true,"username":"尚未核对"}}`)
+		if _, err := fmt.Fprint(w, `{"success":true,"data":{"is_logged_in":true,"username":"尚未核对"}}`); err != nil {
+			t.Errorf("write fixture response: %v", err)
+		}
 	}))
 	defer upstream.Close()
 	c, err := NewClient(upstream.URL, "fixture")

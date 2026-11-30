@@ -22,7 +22,7 @@ func TestWriteProviderContractDoesNotFetchArbitraryPaths(t *testing.T) {
 	r := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls <- r.URL.Path
 		if r.Method != "POST" || r.Header.Get("Authorization") != "Bearer fixture" {
-			http.Error(w, "fixture auth", 401)
+			http.Error(w, "fixture auth", http.StatusUnauthorized)
 			return
 		}
 		switch r.URL.Path {
@@ -32,14 +32,18 @@ func TestWriteProviderContractDoesNotFetchArbitraryPaths(t *testing.T) {
 				http.Error(w, "fixture comment", 400)
 				return
 			}
-			fmt.Fprint(w, `{"success":true,"data":{"success":true,"feed_id":"123456789012345678901234"}}`)
+			if _, err := fmt.Fprint(w, `{"success":true,"data":{"success":true,"feed_id":"123456789012345678901234"}}`); err != nil {
+				t.Errorf("write fixture response: %v", err)
+			}
 		case "/api/v1/publish":
 			var got StagedPublish
 			if json.NewDecoder(r.Body).Decode(&got) != nil || !reflect.DeepEqual(got, wantPublish) {
 				http.Error(w, "fixture publish", 400)
 				return
 			}
-			fmt.Fprint(w, `{"success":true,"data":{"status":"发布完成"}}`)
+			if _, err := fmt.Fprint(w, `{"success":true,"data":{"status":"发布完成"}}`); err != nil {
+				t.Errorf("write fixture response: %v", err)
+			}
 		default:
 			http.NotFound(w, r)
 		}
@@ -75,7 +79,9 @@ func TestStagedVideoProviderContract(t *testing.T) {
 			http.Error(w, "wrong request", 400)
 			return
 		}
-		fmt.Fprint(w, `{"success":true,"data":{"status":"发布完成"}}`)
+		if _, err := fmt.Fprint(w, `{"success":true,"data":{"status":"发布完成"}}`); err != nil {
+			t.Errorf("write fixture response: %v", err)
+		}
 	}))
 	defer r.Close()
 	c, err := NewClient(r.URL, "fixture")

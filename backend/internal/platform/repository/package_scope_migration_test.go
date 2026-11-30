@@ -14,25 +14,29 @@ func TestPackageScopeMigrationPreservesGrantsAndSession(t *testing.T) {
 	db, models, w, owner := modelFixtureThrough(t, before)
 	ctx := t.Context()
 	model := saveTestModel(t, models, w, owner)
-	employee, err := (&service.AgentService{Store: NewAgentStore(db)}).Create(ctx, w, owner, service.AgentCreate{Name: "Fixture", ModelProfileID: model.ID})
+	// Seed the 117 schema directly: current employee creation also writes
+	// Xiaohongshu package bindings, which are only introduced in migration 122.
+	employee, id := service.NewID(), service.NewID()
+	usage, err := json.Marshal(service.InitialAgentUsage())
 	if err != nil {
 		t.Fatal(err)
 	}
+	reviewExec(t, db, `INSERT INTO platform_agents(id,workspace_id,name,model_profile_id,enabled,version,config_version,admission_epoch,creator_account_id,usage_config)
+ VALUES($1,$2,'Fixture',$3,true,1,1,1,$4,$5)`, employee, w, model.ID, owner, usage)
+	reviewExec(t, db, `INSERT INTO platform_agent_versions(workspace_id,agent_id,version,name,role,avatar,instruction,model_profile_id)
+ SELECT workspace_id,id,config_version,name,role,avatar,instruction,model_profile_id FROM platform_agents WHERE id=$1`, employee)
 	kept, denied, sender := service.NewID(), service.NewID(), service.NewID()
-	var id string
-	if err = db.QueryRow(`SELECT id FROM platform_capability_packages WHERE agent_id=$1`, employee.ID).Scan(&id); err != nil {
-		t.Fatal(err)
-	}
-	reviewExec(t, db, `UPDATE platform_capability_packages SET work_scope=NULL,conversation_scope=NULL,enabled=false,trigger_scope=jsonb_build_object(
- 'mode','allowlist','allow_trigger_ids',jsonb_build_array($2::text,$3::text),'deny_trigger_ids',jsonb_build_array($3::text)) WHERE id=$1`, id, kept, denied)
-	reviewExec(t, db, `UPDATE platform_capability_package_versions v SET snapshot=to_jsonb(p) FROM platform_capability_packages p WHERE v.package_id=p.id AND p.id=$1`, id)
+	reviewExec(t, db, `INSERT INTO platform_capability_packages(id,workspace_id,agent_id,name,description,enabled,version,scope,trigger_scope,work_scope,conversation_scope)
+ VALUES($1,$2,$3,'Default','',false,1,'{"mode":"inherit_with_blacklist"}',jsonb_build_object('mode','allowlist','allow_trigger_ids',jsonb_build_array($4::text,$5::text),'deny_trigger_ids',jsonb_build_array($5::text)),NULL,NULL)`, id, w, employee, kept, denied)
+	reviewExec(t, db, `INSERT INTO platform_capability_package_versions(workspace_id,package_id,version,snapshot)
+ SELECT workspace_id,id,version,to_jsonb(p) FROM platform_capability_packages p WHERE id=$1`, id)
 	blocked := service.NewID()
 	reviewExec(t, db, `INSERT INTO platform_capability_packages(id,workspace_id,agent_id,name,description,enabled,version,scope,trigger_scope,work_scope)
- VALUES($1,$2,$3,'Restricted','',true,1,'{"mode":"allowlist"}','{"mode":"all","allow_trigger_ids":[],"deny_trigger_ids":[]}',NULL)`, blocked, w, employee.ID)
+ VALUES($1,$2,$3,'Restricted','',true,1,'{"mode":"allowlist"}','{"mode":"all","allow_trigger_ids":[],"deny_trigger_ids":[]}',NULL)`, blocked, w, employee)
 	reviewExec(t, db, `INSERT INTO platform_capability_package_versions(workspace_id,package_id,version,snapshot)
  SELECT workspace_id,id,version,to_jsonb(p) FROM platform_capability_packages p WHERE id=$1`, blocked)
 	m := &manager.Service{Store: &managerrepo.Store{DB: db}}
-	chat, err := m.ResolveWebConversation(ctx, w, owner, employee.ID)
+	chat, err := m.ResolveWebConversation(ctx, w, owner, employee)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +48,7 @@ func TestPackageScopeMigrationPreservesGrantsAndSession(t *testing.T) {
  SELECT jsonb_agg(snapshot) FROM platform_capability_package_versions WHERE package_id IN($2,$3)))) WHERE id=$1`, session.ID, id, blocked)
 	applyTestMigrations(t, ctx, db, before, "000118_explicit_package_scopes.sql")
 	var modes []byte
-	if err = db.QueryRow(`SELECT jsonb_object_agg(id,work_scope->>'mode') FROM platform_capability_packages WHERE agent_id=$1`, employee.ID).Scan(&modes); err != nil {
+	if err = db.QueryRow(`SELECT jsonb_object_agg(id,work_scope->>'mode') FROM platform_capability_packages WHERE agent_id=$1`, employee).Scan(&modes); err != nil {
 		t.Fatal(err)
 	}
 	values := map[string]string{}

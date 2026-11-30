@@ -150,10 +150,7 @@ func (s *Server) harnessConfig(r *http.Request) (any, int, error) {
 		}
 	}
 	if err == nil && v.Mode == "task" {
-		err = s.signTaskContextCredentials(&v, id)
-		if err == nil {
-			err = s.signXiaohongshuCredential(ctx, &v, actor, id)
-		}
+		err = s.signTaskExecutionCredentials(ctx, &v, actor, id)
 	}
 	if err == nil && v.Mode == "chat" {
 		if v.ChatCatalogChannel && !v.ConfirmationOnly {
@@ -219,6 +216,13 @@ func (s *Server) signChatCredentials(v *service.HarnessConfig, input string, id 
 		v.ChatHumanCatalogToken, err = service.SignChatToolCatalog(s.EngineToken, grant)
 	}
 	return err
+}
+
+func (s *Server) signTaskExecutionCredentials(ctx context.Context, v *service.HarnessConfig, actor string, id service.DelegationIdentity) error {
+	if err := s.signTaskContextCredentials(v, id); err != nil {
+		return err
+	}
+	return s.signXiaohongshuCredential(ctx, v, actor, id)
 }
 
 func (s *Server) signTaskContextCredentials(v *service.HarnessConfig, id service.DelegationIdentity) error {

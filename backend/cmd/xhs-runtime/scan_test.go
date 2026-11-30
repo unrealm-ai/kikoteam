@@ -20,7 +20,7 @@ func TestScanVerificationWaitsForSignalAndRetriesSameDraft(t *testing.T) {
 		return xiaohongshu.Account{LoggedIn: true, ID: "verified-user"}
 	}
 	status := func(signal, retry bool) xiaohongshu.ScanProgress {
-		p, _ := scans.status("draft", signal, retry, 25*time.Millisecond, verify)
+		p, _ := scans.status(t.Context(), "draft", signal, retry, 25*time.Millisecond, verify)
 		return p
 	}
 	waitFor := func(want xiaohongshu.ScanPhase) xiaohongshu.ScanProgress {
@@ -46,6 +46,33 @@ func TestScanVerificationWaitsForSignalAndRetriesSameDraft(t *testing.T) {
 	status(false, true)
 	if p := waitFor(xiaohongshu.ScanReady); p.ID != "verified-user" || started.Load() != 2 {
 		t.Fatal("explicit retry did not resolve the same draft")
+	}
+}
+
+func TestScanVerificationOutlivesPollingRequest(t *testing.T) {
+	var scans scanTracker
+	request, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	release := make(chan struct{})
+	finished := make(chan error, 1)
+	verify := func(ctx context.Context) xiaohongshu.Account {
+		<-release
+		finished <- ctx.Err()
+		return xiaohongshu.Account{LoggedIn: true, ID: "verified-user"}
+	}
+	p, _ := scans.status(request, "draft", true, false, time.Second, verify)
+	if p.Phase != xiaohongshu.ScanVerifying {
+		t.Fatalf("expected verification, got %s", p.Phase)
+	}
+	cancel()
+	close(release)
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Fatalf("poll cancellation stopped the verifier: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("verifier did not run")
 	}
 }
 

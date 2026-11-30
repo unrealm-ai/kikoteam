@@ -6,6 +6,7 @@ import { copyText } from '../utils/clipboard';
 import WorkItemTimeline from './WorkItemTimeline.vue';
 import D2EmployeeAvatar from './D2EmployeeAvatar.vue';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { traceLocation } from '../api/trace-replay';
 import { NButton, NInput, NSkeleton } from 'naive-ui';
 import { taskApi, type TaskDetail, type TaskInput, type TaskReport } from '../api/tasks';
 import type { TaskArtifact } from '../api/public-task';
@@ -20,6 +21,7 @@ import { sessionStatus, taskPhaseLabel, workItemProgress } from '../utils/sessio
 import { classifyArtifact, fileExtension, formatArtifactSize, parseCsvRows } from '../utils/artifact-preview';
 
 const props = withDefaults(defineProps<{
+  canTrace?: boolean;
   workspaceId?: string;
   taskId?: string;
   publicToken?: string;
@@ -601,6 +603,7 @@ onUnmounted(() => {
           <NButton v-if="recordsEditable" size="tiny" secondary :disabled="!canRename || busy" @click="toggleRename">修改标题</NButton>
           <NButton size="tiny" secondary :disabled="!canArchive || busy" @click="action('archive')">归档任务</NButton>
         </template>
+        <NButton v-if="!guest && canTrace && detail" tag="a" size="tiny" secondary :href="traceLocation(workspaceId, 'task', taskId)">查看 Trace</NButton>
         <NButton v-if="!guest && presentation !== 'page'" size="tiny" secondary @click="toggleFullscreen">
           {{ isFullscreen ? '⤡ 退出全屏' : `⤢ 放大全屏${artifacts.length ? ` · 产物 ${artifacts.length}` : ''}` }}
         </NButton>

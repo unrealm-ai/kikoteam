@@ -495,7 +495,7 @@ onUnmounted(() => { ++generation; ++detailGeneration; controller?.abort(); guard
           <PlatformSharingPanel v-if="sharingOpen" :workspace="activeWorkspaceId" :employee-id="selected.id" :can-manage="canManage" @close="closeFromPanel" />
           <PlatformFeishuPanel v-else :key="`${selected.id}:${selectedChannel}`" :provider="selectedChannel" :workspace="activeWorkspaceId" :employee-id="selected.id" :employee-name="selected.name" :can-manage="canManage" @close="closeFromPanel" />
         </section>
-        <PlatformTriggersPanel v-if="activeDetailTab==='triggers'" :workspace="activeWorkspaceId" :employee-id="selected.id" :can-manage="canManage" @close="closeFromPanel" />
+        <PlatformTriggersPanel v-if="activeDetailTab==='triggers'" :workspace="activeWorkspaceId" :employee-id="selected.id" :can-manage="canManage" :can-trace="['owner', 'admin'].includes(role)" @close="closeFromPanel" />
         <section v-if="activeDetailTab==='rules'">
           <PlatformUsagePanel :workspace="activeWorkspaceId" :employee-id="selected.id" :can-manage="canManage" @close="closeFromPanel" />
           <NAlert type="info">事项交接与人工确认尚未开放，当前仅配置员工统一使用范围与群触发规则。</NAlert>

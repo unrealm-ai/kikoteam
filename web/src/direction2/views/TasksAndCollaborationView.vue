@@ -2,12 +2,15 @@
 import D2PageHeader from '../components/D2PageHeader.vue';
 import { computed, ref } from 'vue';
 import { NButton, NTab, NTabs } from 'naive-ui';
+import PlatformTraceReplay from './PlatformTraceReplay.vue';
 import PlatformTasksView from './PlatformTasksView.vue';
 import PlatformWorkItems from './PlatformWorkItems.vue';
 import PlatformTaskSpacesView from './PlatformTaskSpacesView.vue';
 import PlatformHumanInbox from './PlatformHumanInbox.vue';
 const props = defineProps<{
   workspace: string;
+  canTrace?: boolean;
+  traceTarget?: string | undefined;
   workspacePending?: number;
   initialTab?: string | undefined;
   selectedTaskId?: string | undefined;
@@ -25,6 +28,7 @@ const currentTab = computed(() => {
   if (props.selectedWorkId) return 'work-items';
   if (props.selectedTaskId || props.selectedEmployeeId) return 'tasks';
   const tab = props.initialTab;
+  if (tab === 'trace' && props.canTrace) return 'trace';
   if (tab === 'approvals-resolved' || tab === 'approvals-all') return 'approvals';
   return tab === 'work-items' || tab === 'spaces' || tab === 'approvals'
     ? tab
@@ -60,11 +64,13 @@ function openWork(id?: string) {
         <NTab name="work-items">协作事项看板</NTab>
         <NTab name="approvals">待人工确认</NTab>
         <NTab name="spaces">任务空间</NTab>
+        <NTab v-if="canTrace" name="trace">Trace</NTab>
       </NTabs>
     </div>
 
+    <PlatformTraceReplay v-if="currentTab === 'trace'" ref="page" :workspace="workspace" :target="traceTarget" />
     <PlatformWorkItems
-      v-if="currentTab === 'work-items'"
+      v-else-if="currentTab === 'work-items'"
       ref="page"
       :workspace="workspace"
       :selected="selectedWorkId"
@@ -75,6 +81,7 @@ function openWork(id?: string) {
       v-else-if="currentTab === 'tasks'"
       ref="page"
       :selected-task-id="selectedTaskId"
+      :can-trace="!!canTrace"
       :selected-employee-id="selectedEmployeeId"
       @navigate="(...args) => emit('navigate', ...args)"
     />

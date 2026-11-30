@@ -1,0 +1,64 @@
+replay:
+  get:
+    operationId: traceReplay
+    description: Read-only replay of saved Pi history. The lookup is constrained by workspace role and original conversation or task visibility.
+    parameters:
+      - {name: workspace_id, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: kind, in: query, required: true, schema: {type: string, enum: [conversation, trigger, task]}}
+      - {name: id, in: query, required: true, description: KIKO conversation ID, trigger event row ID, or task ID., schema: {type: string, format: uuid}}
+      - {name: session, in: query, description: Select a session from the original lookup., schema: {type: string, format: uuid}}
+      - {name: offset, in: query, description: Use next_offset from the preceding page with the same session., schema: {type: integer, minimum: 0}}
+    responses:
+      '200':
+        description: Matching sessions and a sanitized history page.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sessions, history]
+              properties:
+                sessions: {type: array, items: {$ref: '#/session'}}
+                session: {$ref: '#/session'}
+                more_sessions: {type: boolean}
+                history:
+                  type: object
+                  required: [state]
+                  properties:
+                    state: {type: string, enum: [ready, missing, ambiguous]}
+                    next_offset: {type: integer, minimum: 1}
+                    entries: {type: array, items: {$ref: '#/entry'}}
+      '400': {description: Invalid lookup or history offset.}
+      '401': {description: Authentication required.}
+      '404': {description: No authorized matching record.}
+      '409': {description: Saved history is not readable as a valid replay.}
+      '503': {description: Replay temporarily unavailable.}
+session:
+  type: object
+  required: [id, mode, title, created_at]
+  properties:
+    id: {type: string, format: uuid}
+    mode: {type: string, enum: [chat, task]}
+    title: {type: string}
+    task_id: {type: string, format: uuid}
+    source_input_id: {type: string, format: uuid}
+    created_at: {type: string, format: date-time}
+entry:
+  type: object
+  required: [id, at, role, parts]
+  properties:
+    id: {type: string}
+    parent_id: {type: string}
+    at: {type: string}
+    role: {type: string, enum: [user, assistant, system, summary, toolResult]}
+    parts:
+      type: array
+      items:
+        type: object
+        required: [kind]
+        properties:
+          kind: {type: string, enum: [text, tool, omitted]}
+          text: {type: string}
+          tool: {type: string}
+          call_id: {type: string}
+          arguments: {type: string, description: Redacted formatted arguments.}
+          error: {type: boolean}

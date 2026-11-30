@@ -526,6 +526,8 @@ async function saveAndContinueLeave() {
 }
 
 const targetEmployeeId = ref<string | undefined>(undefined);
+const targetTrace = ref<string | undefined>();
+const canTrace = computed(() => ['owner', 'admin'].includes(currentWorkspace.value?.role || ''));
 const targetTaskId = ref<string | undefined>(undefined);
 const targetWorkItemId = ref<string | undefined>(undefined);
 const targetApprovalId = ref<string | undefined>(undefined);
@@ -550,7 +552,10 @@ function readStateFromHash(): {
   const ws = params.get('ws') || undefined;
   let targetId: string | undefined;
   let extraType: string | undefined;
-  if (params.get('appr')) {
+  if (sub === 'trace' && params.get('trace')) {
+    targetId = params.get('trace') || undefined;
+    extraType = 'trace';
+  } else if (params.get('appr')) {
     targetId = params.get('appr') || undefined;
     extraType = 'approval';
   } else if (params.get('wi')) {
@@ -576,6 +581,7 @@ function syncUrlHash(replace = false) {
   if (subParam.value && subParam.value !== 'create') params.set('sub', subParam.value);
   if (targetEmployeeId.value) params.set('emp', targetEmployeeId.value);
   if (targetTaskId.value) params.set('task', targetTaskId.value);
+  if (targetTrace.value) params.set('trace', targetTrace.value);
   if (targetWorkItemId.value) params.set('wi', targetWorkItemId.value);
   if (targetApprovalId.value) params.set('appr', targetApprovalId.value);
   if (targetResourceId.value) params.set('res', targetResourceId.value);
@@ -632,10 +638,15 @@ function applyNavigation(view: string, param?: string, targetId?: string, extraT
   else currentView.value = defaultView;
   subParam.value = param;
 
+  targetTrace.value = view === 'tasks' && param === 'trace' ? targetId : undefined;
   targetResourceId.value = view === 'resources' ? targetId : undefined;
   targetEmployeeId.value = view === 'employees' || view === 'chat' || (view === 'tasks' && extraType === 'employee') ? targetId : undefined;
   if (view === 'tasks') {
-    if (param === 'approvals' || extraType === 'approval') {
+    if (param === 'trace') {
+      targetApprovalId.value = undefined;
+      targetTaskId.value = undefined;
+      targetWorkItemId.value = undefined;
+    } else if (param === 'approvals' || extraType === 'approval') {
       targetApprovalId.value = targetId;
       targetTaskId.value = undefined;
       targetWorkItemId.value = undefined;
@@ -1062,7 +1073,7 @@ function openApproval(id: string) {
                 @navigate="navigate"
                 @open-approval="openApproval"
               />
-              <PlatformConversationsView v-else-if="realPlatform && currentView === 'chat'" :key="'manager-chat-' + currentUser?.id + '-' + activeWorkspaceId" :account-id="currentUser?.id" :selected-employee-id="targetEmployeeId" :selected-conversation-id="subParam" :assistant-entry="assistantEntry" :can-configure-models="['owner', 'admin'].includes(currentWorkspace.role)" @configure-models="navigate('resources', 'models')" :assistant-open-request="assistantOpenRequest" :assistant-demo="assistantDemo" @select-employee="syncChatEmployee" @demo-consumed="key => { if (assistantDemo?.key === key) assistantDemo = undefined }" />
+              <PlatformConversationsView v-else-if="realPlatform && currentView === 'chat'" :key="'manager-chat-' + currentUser?.id + '-' + activeWorkspaceId" :account-id="currentUser?.id" :selected-employee-id="targetEmployeeId" :selected-conversation-id="subParam" :assistant-entry="assistantEntry" :can-configure-models="['owner', 'admin'].includes(currentWorkspace.role)" :can-trace="canTrace" @configure-models="navigate('resources', 'models')" :assistant-open-request="assistantOpenRequest" :assistant-demo="assistantDemo" @select-employee="syncChatEmployee" @demo-consumed="key => { if (assistantDemo?.key === key) assistantDemo = undefined }" />
               <ConversationsView
                 v-else-if="currentView === 'chat'"
                 :key="'chat-' + activeWorkspaceId"
@@ -1079,7 +1090,7 @@ function openApproval(id: string) {
                 @navigate="navigate"
               />
               <TasksAndCollaborationView v-else-if="realPlatform && currentView === 'tasks'" :key="'tasks-' + activeWorkspaceId"
-                :workspace="activeWorkspaceId" :workspace-pending="pendingApprovalsCount" :initial-tab="subParam"
+                :workspace="activeWorkspaceId" :can-trace="canTrace" :trace-target="targetTrace" :workspace-pending="pendingApprovalsCount" :initial-tab="subParam"
                 :selected-work-id="targetWorkItemId" :selected-task-id="targetTaskId" :selected-approval-id="targetApprovalId"
                 :selected-employee-id="targetEmployeeId" @count="updateHumanCount" @navigate="navigate" />
               <NAlert v-else-if="currentView === 'tasks'" type="info" title="任务与协同中心需要真实后端">

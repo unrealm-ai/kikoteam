@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { NAlert, NButton, NInput, NModal, NSkeleton } from 'naive-ui';
+import TraceEntryActions from '../components/TraceEntryActions.vue';
 import ProjectFileTree from '../components/ProjectFileTree.vue';
 import ProjectDraftFiles from '../components/ProjectDraftFiles.vue';
 import {useProjectDraft} from '../composables/useProjectDraft';
@@ -14,7 +15,7 @@ import { agentsApi, type Agent } from '../api/agents';
 import { managerApi, type Conversation, type ManagerSession } from '../api/manager';
 import { taskApi, type TaskRecord } from '../api/tasks';
 import { sessionStatus, workItemProgress, type TaskNavigationTarget } from '../utils/session-presentation';
-const props = defineProps<{ accountId?: string | undefined; canConfigureModels?: boolean; selectedEmployeeId?: string | undefined; selectedConversationId?: string | undefined; assistantEntry?: AssistantEntry | undefined; assistantOpenRequest?: number | undefined;
+const props = defineProps<{ accountId?: string | undefined; canConfigureModels?: boolean; canTrace?: boolean; selectedEmployeeId?: string | undefined; selectedConversationId?: string | undefined; assistantEntry?: AssistantEntry | undefined; assistantOpenRequest?: number | undefined;
  assistantDemo?: {card: AssistantCard; workspace: string; agent: string; key: string} | undefined }>();
 const emit = defineEmits<{configureModels: []; demoConsumed: [key: string]; selectEmployee: [id: string, direct?: boolean]}>();
 const modelRequired = ref(false);
@@ -424,6 +425,7 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
                 <NButton class="back" size="small" @click="mobileChat = false">返回员工列表</NButton>
               </template>
               <template #header-actions>
+                <TraceEntryActions v-if="canTrace && conversation" :workspace="activeWorkspaceId" kind="conversation" :id="conversation.id" label="对话 ID" />
                 <button
                   v-if="conversation"
                   type="button"
@@ -539,7 +541,7 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
               <NButton v-if="taskCursor" size="small" @click="refreshTasks(true)">加载更多任务</NButton>
             </div>
             <div v-if="taskID && detailTaskID" class="task-detail">
-              <TaskDetailPanel :key="detailTaskID" v-model:fullscreen="taskFullscreen" :workspace-id="activeWorkspaceId" :task-id="detailTaskID" :initial-turn-id="detailTurnID" presentation="sidebar" @task-changed="refreshTasks()" @close="taskFullscreen = false; taskID = ''" @open-source-conversation="taskFullscreen = false" />
+              <TaskDetailPanel :key="detailTaskID" v-model:fullscreen="taskFullscreen" :workspace-id="activeWorkspaceId" :task-id="detailTaskID" :can-trace="!!canTrace" :initial-turn-id="detailTurnID" presentation="sidebar" @task-changed="refreshTasks()" @close="taskFullscreen = false; taskID = ''" @open-source-conversation="taskFullscreen = false" />
             </div>
           </aside>
         </div>

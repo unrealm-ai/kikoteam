@@ -5,6 +5,7 @@ import { D2ApiError } from '../api/client';
 import TriggerCronEditor from './TriggerCronEditor.vue';
 import { describeCron } from './trigger-cron';
 import { scheduleRunReason, scheduleExecutionStatus } from './schedule-run-labels';
+import TraceEntryActions from '../components/TraceEntryActions.vue';
 import { triggersApi, triggerLabel, type Trigger, type TriggerWrite, type TriggerCredential, type TriggerEvent, type TriggerTarget, type TriggerNotification } from '../api/triggers';
 import PlatformChatSchedulesPanel from './PlatformChatSchedulesPanel.vue';
 import PlatformIdentityPicker from '../components/PlatformIdentityPicker.vue';
@@ -13,7 +14,7 @@ import type { EventSource } from '../api/triggers';
 import type { SelectionCandidate } from '../api/selectors';
 import { useDraftClose } from '../composables/useResourcePanel';
 
-const props = defineProps<{ workspace: string; employeeId: string; canManage: boolean; hideBackButton?: boolean }>();
+const props = defineProps<{ workspace: string; employeeId: string; canManage: boolean; canTrace?: boolean; hideBackButton?: boolean }>();
 const emit = defineEmits<{ close: [] }>(), dialog = useDialog();
 const items = ref<Trigger[]>([]), loading = ref(false), busy = ref(false), denied = ref(false), error = ref(''), notice = ref('');
 const editor = ref(false), existing = ref<Trigger>(), baseline = ref('');
@@ -564,6 +565,7 @@ onUnmounted(() => { ++generation; ++detailGeneration; controller.abort(); detail
                 <p v-if="e.scheduled_for" class="field-note">计划时刻：{{ new Date(e.scheduled_for).toLocaleString('zh-CN') }}</p>
                 <p v-if="e.reason" class="field-note">{{ scheduleRunReason(e.reason) }}</p>
                 <small class="mono-sub">事件 {{ e.event_id }}</small>
+                <TraceEntryActions v-if="canTrace && e.status === 'accepted' && e.receipt?.task_id" :workspace="workspace" kind="trigger" :id="e.id" label="触发执行 ID" />
                 <p v-if="e.receipt" class="field-note" style="margin-top: 4px;">
                   <span v-if="e.event_name">{{ e.event_name }} · </span><span v-if="e.execution_status">执行 {{ e.scheduled_for ? scheduleExecutionStatus(e.execution_status) : e.execution_status }}<br /></span>
                   受理状态 {{ e.receipt.status }} · {{ e.receipt.duplicate ? '重复请求回执' : '首次受理' }}<br />

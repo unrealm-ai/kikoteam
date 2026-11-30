@@ -16,6 +16,7 @@ import D2EmployeeAvatar from '../components/D2EmployeeAvatar.vue';
 import { copyText } from '../utils/clipboard';
 import { sessionStatus, workItemProgress } from '../utils/session-presentation';
 const props = defineProps<{
+  canTrace?: boolean;
   selectedTaskId?: string | undefined;
   selectedEmployeeId?: string | undefined;
 }>();
@@ -461,6 +462,7 @@ function openWork(id: string) {
           :task-id="selected"
           presentation="drawer"
           task-center
+          :can-trace="!!canTrace"
           task-record-actions
           @open-work="openWork"
           @close="close"

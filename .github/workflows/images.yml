@@ -57,6 +57,8 @@ jobs:
             file: deploy/local/event-hub.Dockerfile
           - image: agent-engine
             file: agent-engine/Dockerfile
+          - image: xhs-runtime
+            file: deploy/local/xhs-runtime.Dockerfile
     steps:
       - uses: actions/checkout@v6
         with:
@@ -121,12 +123,12 @@ jobs:
         with:
           pattern: descriptor-*
           path: ${{ runner.temp }}/native
-      - name: Collect the three published digests
+      - name: Collect the four published digests
         id: index
         run: |
           set -euo pipefail
           result='{}'
-          for app in backend event-hub agent-engine; do
+          for app in backend event-hub agent-engine xhs-runtime; do
             digest=$(cat "$RUNNER_TEMP/native/descriptor-$app/digest")
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
             result=$(jq -c --arg app "$app" --arg digest "$digest" '.[$app] = $digest' <<< "$result")
@@ -171,7 +173,7 @@ jobs:
           base="ghcr.io/${GITHUB_REPOSITORY,,}"
           semver='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
           digest_pattern='^sha256:[0-9a-f]{64}$'
-          apps=(backend event-hub agent-engine)
+          apps=(backend event-hub agent-engine xhs-runtime)
           [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_RUN_NUMBER" =~ ^[1-9][0-9]*$ ]]
           aliases=("$VERSION")
           if [[ "$GITHUB_REF" == refs/heads/main ]]; then
@@ -250,7 +252,7 @@ jobs:
             [[ "$(revision_of "$existing")" == "$COMMIT_SHA" && "$(version_of "$existing")" == "$VERSION" ]]
             DIGESTS=$(jq -cer '[.annotations |
               {"backend": .["io.kikoteam.backend"], "event-hub": .["io.kikoteam.event-hub"],
-               "agent-engine": .["io.kikoteam.agent-engine"]}][0]' "$existing")
+               "agent-engine": .["io.kikoteam.agent-engine"], "xhs-runtime": .["io.kikoteam.xhs-runtime"]}][0]' "$existing")
             has_bundle=yes
           else
             has_bundle=no
@@ -313,7 +315,7 @@ jobs:
 
           # Registry aliases cannot move transactionally. If promotion stops,
           # retry this tag to resume its checkpoint; the deployment pointer
-          # is changed only after all three latest aliases have been verified.
+          # is changed only after all four latest aliases have been verified.
           for app in "${apps[@]}"; do
             digest=$(jq -er --arg app "$app" '.[$app]' <<< "$DIGESTS")
             docker buildx imagetools create --tag "$base/$app:latest" "$base/$app@$digest"

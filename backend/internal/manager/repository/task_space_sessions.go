@@ -55,7 +55,8 @@ func (s *Store) withTaskSpaceSession(ctx context.Context, target service.Target,
 		}
 	}
 	var owner string
-	if err = tx.QueryRowContext(ctx, `SELECT created_by,lifecycle FROM manager_task_spaces WHERE workspace_id=$1 AND id=$2 FOR UPDATE`, target.Workspace, target.TaskSpaceID).Scan(&owner, &t.state.OwnerLifecycle); err != nil {
+	var debug bool
+	if err = tx.QueryRowContext(ctx, `SELECT created_by,lifecycle,debug_package_ids IS NOT NULL FROM manager_task_spaces WHERE workspace_id=$1 AND id=$2 FOR UPDATE`, target.Workspace, target.TaskSpaceID).Scan(&owner, &t.state.OwnerLifecycle, &debug); err != nil {
 		return visibleError(err)
 	}
 	t.state.AgentID = target.AgentID
@@ -70,12 +71,8 @@ func (s *Store) withTaskSpaceSession(ctx context.Context, target service.Target,
 		}
 	}
 	if !dispatch && triggerID == "" {
-		var allowed bool
-		if err = tx.QueryRowContext(ctx, `SELECT manager_task_space_actor_allowed($1,$2,$3)`, target.TaskSpaceID, target.Actor, target.AgentID).Scan(&allowed); err != nil {
+		if err = authorizeTaskSpaceMutation(ctx, tx, target, owner, debug); err != nil {
 			return err
-		}
-		if owner != target.Actor || (!target.Control && !allowed) {
-			return service.Fail("task_space_forbidden", 403, "任务空间或员工权限不可用")
 		}
 	}
 	t.ctx = platform.WithTaskSpaceExecution(ctx, platform.TaskSpaceExecution{TaskSpaceID: target.TaskSpaceID})
@@ -92,6 +89,26 @@ func (s *Store) withTaskSpaceSession(ctx context.Context, target service.Target,
 		return err
 	}
 	return tx.Commit()
+}
+
+func authorizeTaskSpaceMutation(ctx context.Context, tx *sql.Tx, target service.Target, owner string, debug bool) error {
+	var allowed bool
+	if debug {
+		if err := tx.QueryRowContext(ctx, `SELECT platform_can_manage_agent($1,$2,$3)`, target.Workspace, target.AgentID, target.Actor).Scan(&allowed); err != nil {
+			return err
+		}
+		if target.Session == "" || !allowed {
+			return service.Fail("task_space_forbidden", 403, "员工调试需要目标员工管理权限")
+		}
+		return nil
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT manager_task_space_actor_allowed($1,$2,$3)`, target.TaskSpaceID, target.Actor, target.AgentID).Scan(&allowed); err != nil {
+		return err
+	}
+	if owner != target.Actor || (!target.Control && !allowed) {
+		return service.Fail("task_space_forbidden", 403, "任务空间或员工权限不可用")
+	}
+	return nil
 }
 
 func stopTaskSpaceAgentSessions(ctx context.Context, tx *sql.Tx, store *Store, w, actor, space, agent string) error {

@@ -1,0 +1,56 @@
+collection:
+  parameters:
+    - {name: workspace_id, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: agent_id, in: path, required: true, schema: {type: string, format: uuid}}
+  get:
+    operationId: listEmployeeDebugTasks
+    description: List isolated debug tasks for an employee the caller manages.
+    parameters:
+      - {name: cursor, in: query, schema: {type: string}}
+      - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200}}
+    responses:
+      '200':
+        description: Page of debug tasks.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items, next_cursor]
+              properties:
+                items: {type: array, items: {$ref: '#/task'}}
+                next_cursor: {type: [string, 'null']}
+      '404': {description: No manageable matching employee.}
+  post:
+    operationId: createEmployeeDebugTask
+    description: Start a real execution with only the explicitly selected enabled packages. Does not admit a normal chat or trigger.
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [instruction, package_ids]
+            additionalProperties: false
+            properties:
+              instruction: {type: string, minLength: 1}
+              package_ids: {type: array, maxItems: 100, uniqueItems: true, items: {type: string, format: uuid}}
+    responses:
+      '201':
+        description: Debug task and input accepted.
+        content:
+          application/json:
+            schema: {$ref: '#/task'}
+      '400': {description: Invalid instruction or package IDs.}
+      '404': {description: No manageable matching employee.}
+      '409': {description: Employee or selected package no longer available.}
+task:
+  type: object
+  required: [task_id, session_id, submitted_by, submitter_name, package_ids, status, created_at]
+  properties:
+    task_id: {type: string, format: uuid}
+    session_id: {type: string, format: uuid}
+    submitted_by: {type: string, format: uuid}
+    submitter_name: {type: string}
+    package_ids: {type: array, items: {type: string, format: uuid}}
+    status: {type: string}
+    created_at: {type: string, format: date-time}

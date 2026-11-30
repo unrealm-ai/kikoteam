@@ -35,6 +35,18 @@ func (t *packageTx) packageSelectorKnown(ctx context.Context, agent string, ref 
 // shares directory unknown semantics: unknown deny rejects, unknown allow does
 // not grant. The caller must still validate the active execution Input.
 func (t *packageTx) PackageScopeAllows(ctx context.Context, p service.CapabilityPackage, actor string) (bool, error) {
+	if _, space := service.TaskSpaceExecutionFrom(ctx); space {
+		selected, debug, err := debugPackageSelection(ctx, t.model.tx, t.model.workspace, p.AgentID)
+		if err != nil {
+			return false, err
+		}
+		if debug {
+			if !selected[p.ID] || !p.Enabled {
+				return false, service.Fail("debug_packages_changed", 409, "所选能力包已停用或移除")
+			}
+			return true, nil // The caller revalidates the active TaskSpace Input.
+		}
+	}
 	if _, work := service.WorkExecutionFrom(ctx); work {
 		return service.PackageAllowsExecution(ctx, p, actor), nil
 	}

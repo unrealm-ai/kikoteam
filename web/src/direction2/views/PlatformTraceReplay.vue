@@ -3,7 +3,7 @@ import { NAlert, NButton, NInput, NSelect } from 'naive-ui';
 import { onBeforeUnmount, ref, watch } from 'vue';
 import { loadTrace, type TraceKind, type TraceReplay } from '../api/trace-replay';
 
-const props = defineProps<{ workspace: string; target?: string | undefined }>();
+const props = defineProps<{ workspace: string; locked?: boolean; target?: string | undefined }>();
 const types = [
   { label: '对话 ID', value: 'conversation' },
   { label: '触发执行 ID', value: 'trigger' },
@@ -73,7 +73,7 @@ defineExpose({ refresh: () => selectedQuery && query(result.value?.session?.id) 
 
 <template>
   <section class="trace-replay">
-    <form class="trace-query" @submit.prevent="query()">
+    <form v-if="!locked" class="trace-query" @submit.prevent="query()">
       <NSelect v-model:value="kind" aria-label="ID 类型" :options="types" class="trace-kind" />
       <NInput v-model:value="id" aria-label="查询 ID" placeholder="粘贴完整 ID" maxlength="36" clearable />
       <NButton attr-type="submit" type="primary" :loading="loading" :disabled="!id.trim()">查询</NButton>

@@ -40,6 +40,8 @@ const taskBFollowup = "task-read shared file and check background"
 // unmodified upstream Pi RPC process. Only the model provider is deterministic.
 func TestManagerRuntimeCapabilitiesEndToEnd(t *testing.T) { testManagerRuntime(t, "capabilities") }
 
+func TestManagerRuntimeEmployeeDebugEndToEnd(t *testing.T) { testManagerRuntime(t, "debug") }
+
 func TestManagerRuntimeProjectFiles(t *testing.T) { testManagerRuntime(t, "files") }
 
 func TestManagerRuntimeChatEndToEnd(t *testing.T) {
@@ -184,6 +186,9 @@ func testManagerRuntime(t *testing.T, mode string) {
 					return
 				}
 			}
+		}
+		if mode == "debug" && debugRuntimeReply(t, w, body) {
+			return
 		}
 		for _, tool := range body.Tools {
 			if strings.HasPrefix(tool.Function.Name, "mcp__builtin__") {
@@ -398,7 +403,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 	if err := workitems.Register(mux, store, engineToken); err != nil {
 		t.Fatal(err)
 	}
-	if workMode || mode == "events" || imageHandoff {
+	if workMode || mode == "events" || mode == "debug" || imageHandoff {
 		if err := taskspacehistory.Register(mux, &manager.TaskSpaceHistory{Store: store, CursorSecret: svc.CursorSecret}, engineToken, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -464,8 +469,13 @@ func testManagerRuntime(t *testing.T, mode string) {
 		return callFor(token, method, path, value, key)
 	}
 	base := "/api/v1/workspaces/" + workspace
-	var conversation, session string
-	if mode != "events" && mode != "video" && !imageMode && !videoGenMode {
+	var conversation, session, debugTask string
+	if mode == "debug" {
+		out := call("POST", base+"/agents/"+agent.ID+"/debug-tasks", map[string]any{"instruction": "  DEBUG-FIRST  ", "package_ids": []string{}}, "")
+		debugTask = out["task_id"].(string)
+		session = out["session_id"].(string)
+	}
+	if mode != "debug" && mode != "events" && mode != "video" && !imageMode && !videoGenMode {
 		conversationPath := base + "/conversations"
 		if mode == "report" {
 			conversationPath += "/web-direct"
@@ -606,6 +616,18 @@ func testManagerRuntime(t *testing.T, mode string) {
 		return
 	}
 	waitStatus("completed")
+	if mode == "debug" {
+		detail := call("GET", base+"/tasks/"+debugTask, nil, "")
+		if detail["task_space_id"] == nil || detail["conversation_id"] != nil {
+			t.Fatal(detail)
+		}
+		replay := call("GET", base+"/trace-replay?kind=task&id="+debugTask, nil, "")
+		raw, e := json.Marshal(replay)
+		if e != nil || !strings.Contains(string(raw), "DEBUG-FIRST") || !strings.Contains(string(raw), "debug ordinary execution") {
+			t.Fatal(string(raw), e)
+		}
+		return
+	}
 	if mode == "report" {
 		verifyRuntimeReportReminder(t, ctx, db, session, sessionPath, call, wait, &reportCalls)
 		return

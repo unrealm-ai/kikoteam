@@ -6,6 +6,7 @@ import {
 import D2EmployeeAvatar from '../components/D2EmployeeAvatar.vue';
 import D2ChannelLogo from '../components/D2ChannelLogo.vue';
 import UnifiedDirectoryPicker, { type DirectoryPickItem, type DirectorySourceOption } from '../components/UnifiedDirectoryPicker.vue';
+import WorkforceDebugTab from '../components/workforce/WorkforceDebugTab.vue';
 import WorkforceEmployeeReuse from '../components/workforce/WorkforceEmployeeReuse.vue';
 import WorkforceDirectoryList from '../components/workforce/WorkforceDirectoryList.vue';
 import WorkforcePackagesTab from '../components/workforce/WorkforcePackagesTab.vue';
@@ -155,7 +156,7 @@ const showCreateModal = ref(false);
 const activeChannelPlatform = ref<PlatformType>('feishu');
 const channelReadIncomplete = computed(() => Object.keys(currentEditingEmp.value?.channelReadErrors ?? {}).length > 0);
 
-const DETAIL_TABS = new Set(['overview', 'persona', 'packages', 'channels', 'triggers', 'rules']);
+const DETAIL_TABS = new Set(['overview', 'persona', 'packages', 'channels', 'triggers', 'rules', 'debug']);
 
 function normalizeDetailTab(tab?: string): string {
   if (tab === 'configure_pending' || tab === 'policies') return 'channels';
@@ -1505,7 +1506,7 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
 
         <!-- Tab 6: 自动触发器 -->
         <NTabPane v-if="canManage" name="triggers" tab="自动触发器">
-          <PlatformTriggersPanel v-if="realPlatform && activeDetailTab === 'triggers'" :workspace="activeWorkspaceId" :employee-id="currentEditingEmp.id" :can-manage="canManage" hide-back-button @close="closeFromChild" />
+          <PlatformTriggersPanel v-if="realPlatform && activeDetailTab === 'triggers'" :workspace="activeWorkspaceId" :employee-id="currentEditingEmp.id" :can-manage="canManage" :can-trace="['owner', 'admin'].includes(currentRole)" hide-back-button @close="closeFromChild" />
           <WorkforceTriggersTab v-else-if="!realPlatform"
             :employee="currentEditingEmp"
             :employees="employees"
@@ -1513,6 +1514,10 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
             :sync-module-field="syncModuleField"
             :sync-server-field-into-snapshot="syncServerFieldIntoSnapshot"
           />
+        </NTabPane>
+
+        <NTabPane v-if="realPlatform && canManage" name="debug" tab="调试">
+          <WorkforceDebugTab v-if="activeDetailTab === 'debug'" :key="currentEditingEmp.id" :workspace="activeWorkspaceId" :employee="currentEditingEmp.id" :enabled="currentEditingEmp.status !== 'disabled'" />
         </NTabPane>
 
         <!-- 权限和共享 -->

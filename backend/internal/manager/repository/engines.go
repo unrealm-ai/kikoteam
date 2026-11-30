@@ -263,6 +263,11 @@ WHERE i.id=$1 AND i.session_id=$2 AND t.status='running' FOR UPDATE OF t`, cfg.I
 	if err != nil {
 		return visibleError(err)
 	}
+	if cfg.TaskSpaceID != "" {
+		if err = ensureDebugPackages(ctx, tx, cfg.WorkspaceID, cfg.AgentID, cfg.TaskSpaceID); err != nil {
+			return err
+		}
+	}
 	var caps platform.ExecutionCapabilities
 	if len(raw) == 0 {
 		// Serialize the initial read of all package pins with employee upgrades.

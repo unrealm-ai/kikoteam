@@ -40,7 +40,9 @@ func (s *Store) ReplaySessions(ctx context.Context, workspace, actor, kind, id, 
 		filter, ambiguous = ` AND e.id=$3 AND e.status='accepted'`, replayTriggerAmbiguous
 	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+replayColumns+","+ambiguous+joins+
-		` WHERE s.workspace_id=$1 AND `+replayRole+` AND `+sessionReadWithPlanning(replayRead)+filter+
+		` WHERE s.workspace_id=$1 AND
+ ((p.debug_package_ids IS NOT NULL AND platform_can_manage_agent(s.workspace_id,s.agent_id,$2))
+ OR (p.debug_package_ids IS NULL AND `+replayRole+` AND `+sessionReadWithPlanning(replayRead)+`))`+filter+
 		` AND ($4='' OR s.id=NULLIF($4,'')::uuid)
  ORDER BY (s.mode='chat') DESC,s.created_at DESC,s.id DESC LIMIT 101`, workspace, actor, id, selected)
 	if err != nil {

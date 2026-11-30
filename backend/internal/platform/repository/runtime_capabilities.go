@@ -16,11 +16,16 @@ func SnapshotCapabilities(ctx context.Context, tx *sql.Tx, w, actor, employee st
 	if err := authorizeSnapshotSource(ctx, tx, w, actor, employee); err != nil {
 		return out, err
 	}
-	defaults, err := defaultPluginPins(ctx, tx)
+	selectedIDs, debug, err := debugPackageSelection(ctx, tx, w, employee)
 	if err != nil {
 		return out, err
 	}
-	out.DefaultPlugins = defaults
+	if !debug {
+		out.DefaultPlugins, err = defaultPluginPins(ctx, tx)
+		if err != nil {
+			return out, err
+		}
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT v.snapshot FROM platform_capability_packages p JOIN platform_capability_package_versions v ON v.workspace_id=p.workspace_id AND v.package_id=p.id AND v.version=p.version WHERE p.workspace_id=$1 AND p.agent_id=$2 ORDER BY p.id`, w, employee)
 	if err != nil {
 		return out, err
@@ -35,7 +40,9 @@ func SnapshotCapabilities(ctx context.Context, tx *sql.Tx, w, actor, employee st
 		if err = json.Unmarshal(raw, &p); err != nil {
 			return out, err
 		}
-		out.Packages = append(out.Packages, p)
+		if !debug || selectedIDs[p.ID] && p.Enabled {
+			out.Packages = append(out.Packages, p)
+		}
 	}
 	if err = rows.Err(); err != nil {
 		return out, err
@@ -43,10 +50,17 @@ func SnapshotCapabilities(ctx context.Context, tx *sql.Tx, w, actor, employee st
 	if err = rows.Close(); err != nil {
 		return out, err
 	}
+	if debug && len(out.Packages) != len(selectedIDs) {
+		return out, service.Fail("debug_packages_changed", 409, "所选能力包已停用、移除或不属于此员工")
+	}
 	selected := []service.CapabilityPackage{}
 	evaluator := &packageTx{model: &modelTx{tx: tx, workspace: w}}
 	for _, p := range out.Packages {
-		allowed, e := evaluator.PackageScopeAllows(ctx, p, actor)
+		allowed := debug
+		var e error
+		if !debug {
+			allowed, e = evaluator.PackageScopeAllows(ctx, p, actor)
+		}
 		if e != nil {
 			return out, e
 		}
@@ -204,4 +218,27 @@ ON CONFLICT DO NOTHING`, service.NewID(), workspace, pin.VersionID, pin.PluginID
 func snapshotUnavailable(err error) bool {
 	var e *service.Error
 	return errors.Is(err, service.ErrWorkspaceMissing) || errors.As(err, &e) && (e.Status == 404 || e.Status == 409)
+}
+
+func debugPackageSelection(ctx context.Context, tx *sql.Tx, w, employee string) (map[string]bool, bool, error) {
+	g, ok := service.TaskSpaceExecutionFrom(ctx)
+	if !ok {
+		return nil, false, nil
+	}
+	var raw []byte
+	err := tx.QueryRowContext(ctx, `SELECT to_jsonb(p.debug_package_ids) FROM manager_task_spaces p
+ JOIN manager_task_space_agents g ON g.task_space_id=p.id AND g.agent_id=$3
+ WHERE p.workspace_id=$1 AND p.id=$2`, w, g.TaskSpaceID, employee).Scan(&raw)
+	if err != nil || len(raw) == 0 {
+		return nil, false, err
+	}
+	var ids []string
+	if err = json.Unmarshal(raw, &ids); err != nil {
+		return nil, false, err
+	}
+	out := map[string]bool{}
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, true, nil
 }

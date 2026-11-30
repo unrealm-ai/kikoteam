@@ -173,7 +173,7 @@ external 表示对外契约，包含逐操作声明的匿名例外。契约源�
 
 [AI 员工市场技术设计](agent-template-market.md)中的 `POST /workspaces/{workspace_id}/agents/from-template` 同样遵循普通创建约定，不要求请求去重键。客户端不自动重试；结果未知时先核对员工列表，显式再次提交可能创建另一位员工。
 
-员工列表和详情返回该调用人的 `can_manage` 与 Web 私聊使用权 `can_chat`。没有目标员工管理权限时仅公开概览所需信息，不返回岗位行为规范、模型配置标识、模板参数和付款人；员工能力包列表和详情按目标员工管理权限校验，工作区模板目录不受影响。普通有效工作区成员可创建员工，员工资源写入按目标员工校验，不沿用工作区资源发布权限。维护名单使用 `GET /workspaces/{workspace_id}/agents/{agent_id}/maintainers` 和 `PUT` 同路径；读取返回 `{version, people}`，其中 `people` 为统一选人的已保存候选项。更新提交当前 `version` 和 `people`（统一选人的个人引用，最多 100 项，清空用 `[]`），不接受模式、继承、黑名单或部门。名单版本冲突返回 `409 maintainers_version_conflict`。读取和写入均需要目标员工管理权限。升级时先暂停旧 backend 的员工创建，再应用 Event Hub 迁移 105，旧员工创建人一次性回填为工作区 owner；有员工但没有 owner 的工作区须先修复，避免迁移猜测归属。
+员工列表和详情分别返回该调用人的 `can_manage` 与 Web 私聊使用权 `can_chat`。两者独立：工作区 Owner、管理员可管理本工作区内全部员工，员工创建人和当前有效的维护人可管理对应员工；员工使用范围只定义使用权。员工管理接口按目标员工的 `can_manage` 校验，不附加 `can_chat` 或按场景的使用权限。员工调试同样复用这套管理规则，详见[员工调试](../../docs/product/digital-employees.md#员工调试)。没有目标员工管理权限时仅公开概览所需信息，不返回岗位行为规范、模型配置标识、模板参数和付款人；员工能力包列表和详情按目标员工管理权限校验，工作区模板目录不受影响。普通有效工作区成员可创建员工，员工资源写入按目标员工校验，不沿用工作区资源发布权限。维护名单使用 `GET /workspaces/{workspace_id}/agents/{agent_id}/maintainers` 和 `PUT` 同路径；读取返回 `{version, people}`，其中 `people` 为统一选人的已保存候选项。更新提交当前 `version` 和 `people`（统一选人的个人引用，最多 100 项，清空用 `[]`），不接受模式、继承、黑名单或部门。名单版本冲突返回 `409 maintainers_version_conflict`。读取和写入均需要目标员工管理权限。升级时先暂停旧 backend 的员工创建，再应用 Event Hub 迁移 105，旧员工创建人一次性回填为工作区 owner；有员工但没有 owner 的工作区须先修复，避免迁移猜测归属。
 
 多 Backend 实例的输入排序、撤回 / 领取、停止 / 新输入和归档 / 新输入竞争，由数据库中的短事务与条件更新裁决；配置编辑另用预期版本。不同 Session 并行，同一 Session 最多一个活动 Turn，Engine 提交还需校验当前执行代次；具体锁顺序与恢复边界见[并发裁决设计](../../docs/architecture/session-data-model.md#7-事务与并发裁决)。
 
@@ -213,3 +213,5 @@ external 表示对外契约，包含逐操作声明的匿名例外。契约源�
 - GET /api/v1/workspaces/{workspace_id}/assistant 仅为有权使用该 Web 私聊的成员返回 agent_id，满足体验包 Web 私聊权限才返回体验卡。入口不检查模型。发放中返回 pending，不暴露后台错误详情。
 - 发起主对话或追加输入时，未绑定模型的系统助手使用工作区可用默认模型，缺失时回退到平台可用默认模型。若都没有，返回 422 assistant_model_required，不创建会话或追加输入。使用平台模型时仍按工作区所有者绑定与扣费。已有聊天切换模型时，等待运行或排队中的输入处理完毕再重试。
 - 平台管理工具按员工类型、私聊场景和权限使用；体验包继承员工私聊范围，默认关闭群聊与触发器。运行时按本轮身份和权限校验，体验工具只用样例。
+
+员工调试使用 `GET/POST /api/v1/workspaces/{workspace_id}/agents/{agent_id}/debug-tasks`。GET 只列该员工独立测试任务，POST 原样接收 `instruction` 与显式 `package_ids`（可为空数组）。迁移 124 增加独立 TaskSpace 的调试标记与所选包，不改变正式任务数据。历史、详情、停止和回放均重新核验目标员工管理权。部署先升级数据库，再启动读写调试任务的 Backend 和 Engine；已有调试记录时禁止直接降级移除标记。

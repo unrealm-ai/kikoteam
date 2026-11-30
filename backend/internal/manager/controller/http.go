@@ -72,6 +72,7 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	s.webAttachmentRoutes(mux, base+"/{conversation_id}/attachments")
 	s.sessionRoutes(mux)
 	s.taskRoutes(mux)
+	s.employeeDebugRoutes(mux)
 	mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/trace-replay", s.wrap("traceReplay", s.traceReplay))
 	s.internalRoutes(mux)
 }

@@ -231,6 +231,8 @@ paths:
     $ref: ./modules/platform/agent-market.yaml#/accounts
   /api/v1/accounts/{account_id}/platform-admin:
     $ref: ./modules/platform/agent-market.yaml#/admin
+  /api/v1/workspaces/{workspace_id}/agents/{agent_id}/debug-tasks:
+    $ref: ./modules/manager/employee-debug.yaml#/collection
   /api/v1/workspaces/{workspace_id}/trace-replay:
     $ref: ./modules/manager/trace-replay.yaml#/replay
   /api/v1/workspaces/{workspace_id}/tasks:

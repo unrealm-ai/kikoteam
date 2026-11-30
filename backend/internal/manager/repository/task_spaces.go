@@ -12,7 +12,7 @@ const taskSpaceColumns = `id,workspace_id,business_key,created_by,lifecycle,vers
 
 func loadTaskSpace(ctx context.Context, tx *sql.Tx, w, actor, id string) (service.TaskSpace, error) {
 	var v service.TaskSpace
-	err := tx.QueryRowContext(ctx, `SELECT `+taskSpaceColumns+` FROM manager_task_spaces WHERE workspace_id=$1 AND id=$2 AND created_by=$3`, w, id, actor).Scan(&v.ID, &v.WorkspaceID, &v.BusinessKey, &v.CreatedBy, &v.Lifecycle, &v.Version, &v.CreatedAt)
+	err := tx.QueryRowContext(ctx, `SELECT `+taskSpaceColumns+` FROM manager_task_spaces WHERE workspace_id=$1 AND id=$2 AND created_by=$3 AND debug_package_ids IS NULL`, w, id, actor).Scan(&v.ID, &v.WorkspaceID, &v.BusinessKey, &v.CreatedBy, &v.Lifecycle, &v.Version, &v.CreatedAt)
 	if err != nil {
 		return v, visibleError(err)
 	}
@@ -80,7 +80,7 @@ func (s *Store) CreateTaskSpace(ctx context.Context, w, actor, key, fp string, q
 			return out, false, err
 		}
 		if q.BusinessKey != nil {
-			if err = tx.QueryRowContext(ctx, `SELECT id FROM manager_task_spaces WHERE workspace_id=$1 AND business_key=$2 AND created_by=$3 AND lifecycle='active' FOR UPDATE`, w, *q.BusinessKey, actor).Scan(&id); err != nil {
+			if err = tx.QueryRowContext(ctx, `SELECT id FROM manager_task_spaces WHERE workspace_id=$1 AND business_key=$2 AND created_by=$3 AND debug_package_ids IS NULL AND lifecycle='active' FOR UPDATE`, w, *q.BusinessKey, actor).Scan(&id); err != nil {
 				return out, false, visibleError(err)
 			}
 		}
@@ -141,7 +141,7 @@ func (s *Store) GrantTaskSpaceAgent(ctx context.Context, w, actor, id, agent str
 		return out, err
 	}
 	var version int64
-	if err = tx.QueryRowContext(ctx, `SELECT version FROM manager_task_spaces WHERE workspace_id=$1 AND id=$2 AND created_by=$3 AND lifecycle='active' FOR UPDATE`, w, id, actor).Scan(&version); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT version FROM manager_task_spaces WHERE workspace_id=$1 AND id=$2 AND created_by=$3 AND debug_package_ids IS NULL AND lifecycle='active' FOR UPDATE`, w, id, actor).Scan(&version); err != nil {
 		return out, visibleError(err)
 	}
 	if version != q.Version {
@@ -179,7 +179,7 @@ func (s *Store) TaskSpaces(ctx context.Context, w, actor string, before time.Tim
 	if err = lockTaskSpaceMember(ctx, tx, w, actor); err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT `+taskSpaceColumns+` FROM manager_task_spaces WHERE workspace_id=$1 AND created_by=$2 AND ($3='' OR (created_at,id)<($4::timestamptz,NULLIF($3,'')::uuid)) ORDER BY created_at DESC,id DESC LIMIT $5`, w, actor, id, before, limit)
+	rows, err := tx.QueryContext(ctx, `SELECT `+taskSpaceColumns+` FROM manager_task_spaces WHERE workspace_id=$1 AND created_by=$2 AND debug_package_ids IS NULL AND ($3='' OR (created_at,id)<($4::timestamptz,NULLIF($3,'')::uuid)) ORDER BY created_at DESC,id DESC LIMIT $5`, w, actor, id, before, limit)
 	if err != nil {
 		return nil, err
 	}

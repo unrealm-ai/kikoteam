@@ -108,7 +108,7 @@ const taskReadColumns = taskColumns + `,(SELECT w.id` + relatedWork + ` ORDER BY
 
 func taskSelection(ctx context.Context, actor string) string {
 	return taskFrom + ` WHERE s.workspace_id=$1 AND ` + sessionRead(ctx, actor) + `
- AND ($3='' OR position(lower($3) in lower(COALESCE(s.title,'')))>0 OR k.id::text=lower($3))
+ AND p.debug_package_ids IS NULL AND ($3='' OR position(lower($3) in lower(COALESCE(s.title,'')))>0 OR k.id::text=lower($3))
  AND ($4='' OR s.agent_id::text=$4) AND ($5='' OR s.conversation_id::text=$5)
  AND ($6='' OR lt.value->>'status'=$6) AND ($7='' OR s.lifecycle=$7) AND ($8='' OR s.task_space_id::text=$8)
  AND ($9='' OR EXISTS(SELECT 1` + relatedWork + ` AND w.id=NULLIF($9,'')::uuid))`

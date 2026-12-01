@@ -1,0 +1,61 @@
+settings:
+  get:
+    operationId: getPlatformLandingPageSettings
+    summary: Read custom HTML landing page settings as a platform administrator
+    security:
+    - sessionCookie: []
+    responses:
+      '200':
+        $ref: '#/settingsResponse'
+      default:
+        $ref: '#/error'
+  patch:
+    operationId: updatePlatformLandingPageSettings
+    summary: Save custom HTML landing page settings as a platform administrator
+    description: A stale expected version returns 409. Enabling the landing page requires both a valid non-reserved path suffix and non-empty UTF-8 HTML up to 2 MiB. Disabling preserves the saved suffix and HTML draft.
+    security:
+    - sessionCookie: []
+    parameters:
+    - name: X-CSRF-Protection
+      in: header
+      required: true
+      schema: { type: string, const: '1' }
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [expected_version, enabled, path_suffix, html]
+            properties:
+              expected_version: { type: integer, minimum: 0 }
+              enabled: { type: boolean }
+              path_suffix: { type: string, maxLength: 128, description: Empty when disabled, or a non-reserved relative path suffix such as landing or promo/2026 without leading or trailing slashes or file extensions. }
+              html: { type: string, maxLength: 2097152, description: Standalone UTF-8 HTML page source up to 2 MiB. }
+    responses:
+      '200':
+        $ref: '#/settingsResponse'
+      default:
+        $ref: '#/error'
+settingsResponse:
+  description: Effective stored landing page settings. Version zero is the unconfigured default.
+  content:
+    application/json:
+      schema:
+        type: object
+        additionalProperties: false
+        required: [version, enabled, path_suffix, html, public_origin, url]
+        properties:
+          version: { type: integer, minimum: 0 }
+          enabled: { type: boolean, default: false }
+          path_suffix: { type: string, default: '', description: Normalized lowercase path suffix without leading or trailing slashes. }
+          html: { type: string, default: '', description: Stored UTF-8 HTML page content. }
+          public_origin: { type: string, default: '', description: Configured public HTTP(S) origin without trailing slash. }
+          url: { type: string, default: '', description: Full landing page URL when both public_origin and path_suffix are present. }
+error:
+  description: Structured error
+  content:
+    application/json:
+      schema:
+        $ref: ../../openapi.yaml#/components/schemas/Error

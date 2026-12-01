@@ -46,6 +46,7 @@ type Server struct {
 	Assistants                hostedAssistantSettings
 	AssistantToolDescriptions func(string) []service.AssistantToolDescription
 	TaskLinks                 *service.TaskLinkSettingsService
+	LandingPage               *service.LandingPageSettingsService
 	Channels                  *service.ChannelService
 	Skills                    *service.SkillService
 	Plugins                   *service.PluginService
@@ -78,6 +79,7 @@ func (s *Server) Handler() http.Handler {
 	s.channelDownloadSettingsRoutes(m)
 	s.timezoneSettingsRoutes(m)
 	s.taskLinkSettingsRoutes(m)
+	s.landingPageSettingsRoutes(m)
 	s.hostedAssistantRoutes(m)
 	s.referralRoutes(m)
 	s.channelRoutes(m)
@@ -217,6 +219,10 @@ func requestPolicy(route string) (time.Duration, int64) {
 	}
 	if route == "POST /api/v1/workspaces/{workspace_id}/skill-imports" {
 		return 60 * time.Second, 28 << 20
+	}
+	if route == "PATCH /api/v1/platform/landing-page-settings" {
+		// Allow up to 2 MiB HTML plus JSON escaping overhead.
+		return 30 * time.Second, 4 << 20
 	}
 	if route == "POST /api/v1/workspaces/{workspace_id}/model-profiles/test" {
 		return 45 * time.Second, 16384

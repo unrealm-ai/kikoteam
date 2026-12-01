@@ -3843,6 +3843,26 @@ CREATE TABLE public.platform_invitations (
 
 
 --
+-- Name: platform_landing_page_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_landing_page_settings (
+    singleton boolean NOT NULL,
+    version bigint NOT NULL,
+    enabled boolean DEFAULT false NOT NULL,
+    path_suffix text DEFAULT ''::text NOT NULL,
+    html text DEFAULT ''::text NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT platform_landing_page_settings_check CHECK (((NOT enabled) OR ((path_suffix <> ''::text) AND (html <> ''::text)))),
+    CONSTRAINT platform_landing_page_settings_html_check CHECK ((octet_length(html) <= 2097152)),
+    CONSTRAINT platform_landing_page_settings_path_suffix_check CHECK ((length(path_suffix) <= 128)),
+    CONSTRAINT platform_landing_page_settings_singleton_check CHECK (singleton),
+    CONSTRAINT platform_landing_page_settings_version_check CHECK ((version > 0))
+);
+
+
+--
 -- Name: platform_mail_settings; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -6316,6 +6336,14 @@ ALTER TABLE ONLY public.platform_invitations
 
 ALTER TABLE ONLY public.platform_invitations
     ADD CONSTRAINT platform_invitations_token_hash_key UNIQUE (token_hash);
+
+
+--
+-- Name: platform_landing_page_settings platform_landing_page_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_landing_page_settings
+    ADD CONSTRAINT platform_landing_page_settings_pkey PRIMARY KEY (singleton);
 
 
 --
@@ -10345,6 +10373,14 @@ ALTER TABLE ONLY public.platform_invitations
 
 ALTER TABLE ONLY public.platform_invitations
     ADD CONSTRAINT platform_invitations_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.platform_workspaces(id);
+
+
+--
+-- Name: platform_landing_page_settings platform_landing_page_settings_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_landing_page_settings
+    ADD CONSTRAINT platform_landing_page_settings_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.platform_accounts(id) ON DELETE SET NULL;
 
 
 --

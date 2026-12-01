@@ -680,7 +680,7 @@ test('Grouped settings use independent APIs and no longer show the assistant pro
   });
   try {
     const labels = [...m.host.querySelectorAll('.admin-subnav button')].map(n=>n.textContent.trim());
-    assert.deepEqual(labels,['账户与注册','官方模型','任务分享与附件','插件集成','默认插件','定时设置']);
+    assert.deepEqual(labels,['账户与注册','官方模型','任务分享与附件','插件集成','默认插件','定时设置','落地页']);
     m.button('官方模型').click(); await wait();
     assert.match(m.host.textContent,/新模型/);
     assert.equal(m.host.querySelector('.assistant-settings'),null);
@@ -714,5 +714,108 @@ test('Platform timezone uses the database setting and submits the current versio
     assert.deepEqual(m.requests.find(r=>r.method==='PATCH').body,{expected_version:0,timezone:'America/New_York'});
     assert.equal(m.input('platform-schedule-timezone').value,'America/New_York');
     assert.deepEqual(m.errors,[]);
+  } finally { await m.close(); }
+});
+
+test('Landing page settings validate suffix and HTML, preview full URL, and handle version conflicts', async () => {
+  const path = root + '/landing-page-settings';
+  let reads = 0;
+  let saved = {
+    version: 0,
+    enabled: false,
+    path_suffix: '',
+    html: '',
+    public_origin: 'https://kikoteam.com',
+    url: '',
+  };
+  let triggerConflict = false;
+  const m = await mount(request => {
+    if (request.url !== path) throw new Error('Unexpected URL: ' + request.url);
+    if (request.method === 'GET') {
+      reads++;
+      return Response.json(saved);
+    }
+    if (request.method === 'PATCH') {
+      if (triggerConflict) {
+        triggerConflict = false;
+        saved = {
+          ...saved,
+          version: saved.version + 1,
+          path_suffix: 'concurrent',
+          url: 'https://kikoteam.com/concurrent',
+        };
+        return Response.json({ error: { code: 'landing_page_settings_version_conflict', message: 'conflict' } }, { status: 409 });
+      }
+      saved = {
+        ...saved,
+        version: saved.version + 1,
+        enabled: request.body.enabled,
+        path_suffix: request.body.path_suffix,
+        html: request.body.html,
+        url: request.body.path_suffix ? `https://kikoteam.com/${request.body.path_suffix}` : '',
+      };
+      return Response.json(saved);
+    }
+    throw new Error('Unexpected method: ' + request.method);
+  });
+  try {
+    assert.equal(reads, 0);
+    m.button('落地页').click(); await wait();
+    assert.equal(reads, 1);
+    assert.equal(m.input('platform-landing-suffix').value, '');
+    assert.equal(m.input('platform-landing-html').value, '');
+    assert.equal(m.button('保存落地页设置').disabled, true);
+
+    // Enable without suffix/HTML is rejected client-side before sending PATCH.
+    await m.choose('启用自定义落地页', '[aria-label="落地页配置"] .n-checkbox');
+    await m.submit('[aria-label="落地页配置"]');
+    assert.equal(m.requests.filter(r => r.method === 'PATCH').length, 0);
+    assert.match(m.host.textContent, /请先填写访问路径后缀/);
+
+    // Root "/" and reserved prefix "api/v1" are rejected client-side.
+    await m.edit('platform-landing-suffix', '/');
+    await m.submit('[aria-label="落地页配置"]');
+    assert.match(m.host.textContent, /不能将根路径 \//);
+    await m.edit('platform-landing-suffix', 'api/v1');
+    await m.submit('[aria-label="落地页配置"]');
+    assert.match(m.host.textContent, /系统保留路径/);
+    assert.equal(m.requests.filter(r => r.method === 'PATCH').length, 0);
+
+    // Valid suffix shows preview URL https://kikoteam.com/landing and saves cleanly.
+    await m.edit('platform-landing-suffix', '/Landing/');
+    assert.match(m.host.textContent, /https:\/\/kikoteam\.com\/landing/);
+    await m.edit('platform-landing-html', '<!doctype html><html><body><h1>KIKO</h1></body></html>');
+    await m.submit('[aria-label="落地页配置"]');
+    const firstPatch = m.requests.find(r => r.url === path && r.method === 'PATCH');
+    assert.equal(firstPatch.headers.get('X-CSRF-Protection'), '1');
+    assert.deepEqual(firstPatch.body, {
+      expected_version: 0,
+      enabled: true,
+      path_suffix: 'landing',
+      html: '<!doctype html><html><body><h1>KIKO</h1></body></html>',
+    });
+    assert.equal(m.input('platform-landing-suffix').value, 'landing');
+    const openLink = m.host.querySelector('.landing-open-link');
+    assert.equal(openLink?.getAttribute('href'), 'https://kikoteam.com/landing');
+    assert.match(m.host.textContent, /已保存并生效/);
+
+    // Version conflict disables save until explicitly reloading latest version.
+    triggerConflict = true;
+    await m.edit('platform-landing-html', '<!doctype html><html><body><h1>Updated</h1></body></html>');
+    await m.submit('[aria-label="落地页配置"]');
+    assert.match(m.host.textContent, /配置已被其他管理员更新/);
+    assert.equal(m.button('保存落地页设置').disabled, true);
+    m.button('读取最新版本').click(); await wait();
+    assert.equal(m.input('platform-landing-suffix').value, 'concurrent');
+    assert.equal(m.input('platform-landing-html').value, '<!doctype html><html><body><h1>Updated</h1></body></html>');
+    assert.equal(await m.saveSection(), true); await wait();
+    const lastPatch = m.requests.filter(r => r.url === path && r.method === 'PATCH').at(-1);
+    assert.deepEqual(lastPatch.body, {
+      expected_version: 2,
+      enabled: true,
+      path_suffix: 'concurrent',
+      html: '<!doctype html><html><body><h1>Updated</h1></body></html>',
+    });
+    assert.deepEqual(m.errors, []);
   } finally { await m.close(); }
 });

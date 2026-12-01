@@ -45,10 +45,9 @@ func asyncAttachmentModelReply(t *testing.T, w http.ResponseWriter, body runtime
 	last := body.Messages[len(body.Messages)-1]
 	lastText := fmt.Sprint(last.Content)
 	if task {
-		if (strings.Contains(user, asyncTaskRequest) && !strings.Contains(user, asyncChatRequest)) ||
-			(strings.Contains(user, asyncRetry) && !strings.Contains(user, asyncResume)) ||
-			!strings.Contains(user, `"forwarded":true`) {
-			t.Errorf("task did not receive the source message and its selected attachment: %s", user)
+		if strings.Contains(user, asyncChatRequest) || strings.Contains(user, asyncResume) ||
+			strings.Contains(user, `"forwarded"`) || !asyncRef.MatchString(user) {
+			t.Errorf("task did not receive only the scoped input and its selected attachment: %s", user)
 		}
 		if last.Role == "tool" {
 			switch {

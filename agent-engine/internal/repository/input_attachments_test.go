@@ -41,24 +41,6 @@ func TestRenderInputAttachmentsAcceptsAttachmentOnly(t *testing.T) {
 	}
 }
 
-func TestDelegationRendersOriginalSeparatelyFromAssignedWork(t *testing.T) {
-	const source = `{"message_id":"source","text":"compare these, then summarize separately","attachments":[{"id":"not-granted","name":"one.pdf","path":"private-a"},{"id":"yes","name":"two.csv","path":"private-b","status":"downloading"},{"path":"uploads/three.txt","name":"three.txt"}]}`
-	got, err := renderDelegatedInput("summarize two.csv", []byte(source), []byte(`[{"id":"yes"},{"path":"uploads/three.txt"}]`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, value := range []string{"compare these, then summarize separately", `{"name":"one.pdf","forwarded":false}`, `{"id":"yes","name":"two.csv","forwarded":true}`, `{"path":"uploads/three.txt","name":"three.txt","forwarded":true}`, "summarize two.csv"} {
-		if !strings.Contains(got, value) {
-			t.Fatalf("missing %q in %s", value, got)
-		}
-	}
-	for _, excluded := range []string{"not-granted", "private-a", "private-b", "downloading"} {
-		if strings.Contains(got, excluded) {
-			t.Fatalf("leaked %q in %s", excluded, got)
-		}
-	}
-}
-
 func TestClaimAttachmentReferencesInBothNormalAndSteeringInputs(t *testing.T) {
 	for _, steer := range []bool{false, true} {
 		name := "normal"
@@ -109,39 +91,18 @@ func TestClaimAttachmentReferencesInBothNormalAndSteeringInputs(t *testing.T) {
 	}
 }
 
-func TestTaskBriefAndFollowupKeepTheirOwnSourceMessage(t *testing.T) {
-	cases := []struct {
-		name, source, raw, brief, exclude string
-	}{
-		{"create", `{"message_id":"create-source","text":"刚才那两个你查一下，先别改代码。","attachments":[]}`, "刚才那两个你查一下，先别改代码。",
-			"检查右侧面板是否贴顶、邀请接受后是否进入工作区首页；分别给复现结果，不改代码。", "第二个先不看"},
-		{"supplement", `{"message_id":"supplement-source","text":"第二个先不看，手机也帮我试下。","attachments":[]}`, "第二个先不看，手机也帮我试下。",
-			"撤销邀请落地页检查；右侧面板保留桌面验证，并增加手机验证。不改代码。\n执行假设：未指定机型，先用 390px 视口。", "刚才那两个"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := renderDelegatedInput(tc.brief, []byte(tc.source), []byte("[]"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			raw, brief, ok := strings.Cut(got, "\n\n本任务委派说明")
-			if !ok || !strings.Contains(raw, tc.raw) || strings.Contains(raw, tc.brief) ||
-				!strings.HasSuffix(brief, "\n"+tc.brief) || strings.Contains(brief, tc.raw) || strings.Contains(got, tc.exclude) {
-				t.Fatalf("original request and task brief were not kept separate: %q", got)
-			}
-		})
-	}
-}
-
-func TestTaskSupplementUsesItsOwnSourceWhenQueuedOrSteered(t *testing.T) {
-	for _, mode := range []string{"queue", "steer"} {
+func TestDelegatedInputsRenderOnlyScopedBriefAndFiles(t *testing.T) {
+	for _, mode := range []string{"queue", "steer", "file-only"} {
 		t.Run(mode, func(t *testing.T) {
 			db, store, chat := triggerFixture(t)
 			ctx := t.Context()
 			actor, original, followup := fixtureID(2), fixtureID(20), fixtureID(21)
-			for i, raw := range []string{"刚才那两个都查一下，先别改代码。", "第二个先不看，手机也帮我试下。"} {
-				claimExec(t, db, `INSERT INTO manager_inputs(id,workspace_id,session_id,submitted_by,admission_epoch,seq,text,status)
- VALUES($1,$2,$3,$4,1,$5,$6,'processed')`, []string{original, followup}[i], chat.WorkspaceID, chat.SessionID, actor, i+1, raw)
+			const originalText = "查支付告警，不回滚；另外查订单 ORD-1042。"
+			const followupText = "补查发布记录；另外查订单 ORD-1042 的物流。"
+			const sourceFiles = `[{"name":"incident-release.txt","path":"uploads/incident-release.txt"},{"name":"order-logistics.txt","path":"uploads/order-logistics.txt"}]`
+			for i, raw := range []string{originalText, followupText} {
+				claimExec(t, db, `INSERT INTO manager_inputs(id,workspace_id,session_id,submitted_by,admission_epoch,seq,text,status,attachments)
+ VALUES($1,$2,$3,$4,1,$5,$6,'processed',$7)`, []string{original, followup}[i], chat.WorkspaceID, chat.SessionID, actor, i+1, raw, sourceFiles)
 			}
 			task, session, assignment := fixtureID(40), fixtureID(41), fixtureID(42)
 			claimExec(t, db, `INSERT INTO manager_tasks(id,workspace_id,conversation_id,agent_id,source_chat_session_id,source_chat_input_id)
@@ -152,18 +113,26 @@ func TestTaskSupplementUsesItsOwnSourceWhenQueuedOrSteered(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			insert := func(id int, seq int, source, text, delivery string) {
+			insert := func(id int, seq int, source, text, delivery, files string) {
 				t.Helper()
-				claimExec(t, db, `INSERT INTO manager_inputs(id,workspace_id,session_id,submitted_by,admission_epoch,seq,text,delivery_mode,delegated_from_input_id)
- VALUES($1,$2,$3,$4,1,$5,$6,$7,$8)`, fixtureID(id), work.WorkspaceID, session, actor, seq, text, delivery, source)
+				claimExec(t, db, `INSERT INTO manager_inputs(id,workspace_id,session_id,submitted_by,admission_epoch,seq,text,delivery_mode,delegated_from_input_id,attachments)
+ VALUES($1,$2,$3,$4,1,$5,$6,$7,$8,$9)`, fixtureID(id), work.WorkspaceID, session, actor, seq, text, delivery, source, files)
 			}
-			insert(43, 1, original, "验证面板贴顶和邀请落地页；只检查。", "queue")
+			const create = "查支付告警。用户原话：「不回滚」。"
+			const selected = `[{"name":"incident-release.txt","path":"uploads/incident-release.txt"}]`
+			const suffix = "\n\n本条消息引用的项目文件（相对路径，按顺序）：\n" + `["uploads/incident-release.txt"]`
+			insert(43, 1, original, create, "queue", selected)
 			first, err := store.Claim(ctx, work, fixtureID(50))
-			if err != nil || first == nil || !strings.Contains(first.Input.Text, original) || !strings.Contains(first.Input.Text, "验证面板贴顶和邀请落地页") {
-				t.Fatalf("initial task did not receive its own source and brief: %v %v", first, err)
+			if err != nil || first == nil || first.Input.Text != create+suffix {
+				t.Fatalf("unexpected initial task input: %v %v", first, err)
 			}
-			brief := "取消邀请落地页验证；保留面板贴顶验证，追加手机。不改代码。"
-			insert(44, 2, followup, brief, mode)
+			brief, delivery, files, want := "补查发布记录；继续只读，不回滚。", mode, selected, ""
+			want = brief + suffix
+			if mode == "file-only" {
+				brief, delivery, files = "", "queue", `[{"id":"file-only-id","name":"incident-release.txt"}]`
+				want = `[附件 名称="incident-release.txt" attachment_id=file-only-id]`
+			}
+			insert(44, 2, followup, brief, delivery, files)
 			var got *Input
 			if mode == "steer" {
 				got, err = store.ClaimSteering(ctx, work, *first)
@@ -180,10 +149,12 @@ func TestTaskSupplementUsesItsOwnSourceWhenQueuedOrSteered(t *testing.T) {
 			if err != nil || got == nil {
 				t.Fatal(got, err)
 			}
-			if got.ID != fixtureID(44) || !strings.Contains(got.Text, followup) ||
-				!strings.Contains(got.Text, "第二个先不看，手机也帮我试下。") ||
-				!strings.HasSuffix(got.Text, brief) || strings.Contains(got.Text, original) {
-				t.Fatalf("supplement did not carry its own source and delta: %q", got.Text)
+			if got.ID != fixtureID(44) || got.Text != want {
+				t.Fatalf("unexpected supplement input: %q", got.Text)
+			}
+			var raw string
+			if err := db.QueryRowContext(ctx, `SELECT src.text FROM manager_inputs i JOIN manager_inputs src ON src.id=i.delegated_from_input_id WHERE i.id=$1`, got.ID).Scan(&raw); err != nil || raw != followupText {
+				t.Fatalf("lost original source for traceability: %q %v", raw, err)
 			}
 		})
 	}

@@ -94,6 +94,14 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 			}
 		}
 		if name == "create_session" || name == "supplement_task" {
+			if len(tool.Schema.Properties) != 5 {
+				t.Errorf("%s unexpectedly changed its field set", name)
+			}
+			for _, phrase := range []string{"quote only the relevant user words", "do not", "unselected files"} {
+				if !strings.Contains(strings.ToLower(string(tool.Schema.Properties["instruction"])), phrase) {
+					t.Errorf("%s instruction missing scoped input guidance %q", name, phrase)
+				}
+			}
 			var flag struct{ Type string }
 			if err := json.Unmarshal(tool.Schema.Properties["source_files_unused"], &flag); err != nil || flag.Type != "boolean" || slices.Contains(tool.Schema.Required, "source_files_unused") {
 				t.Errorf("%s must support an optional boolean source_files_unused", name)

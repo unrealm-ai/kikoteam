@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import {loadBank} from './bank.mjs';
 import { historicalFixture } from '../fixtures/historical.mjs';
 import { followupFixture } from '../fixtures/followup.mjs';
-import { mixedFixture } from '../fixtures/mixed.mjs';
 import { names, prefix } from './fixtures.mjs';
 
 const manager = new URL('../../backend/', import.meta.url);
@@ -21,16 +20,24 @@ const employee = '你是下方岗位配置中的 AI 员工，以该员工的身�
 export const digest = x => createHash('sha256').update(JSON.stringify(x, (_, v) => v instanceof RegExp ? String(v) : v)).digest('hex');
 export const modelOptions = Object.freeze({ temperature: 0, max_tokens: 16384 });
 export const turnDeadlineMs = 600_000;
+const publicFixtures={historical:historicalFixture,followup:followupFixture};
 export function loadSuite(tags=[]) {
+  return buildSuite(tags,{
+    id:'main-chat',label:'主对话题库（合成）',fixtures:publicFixtures,
+    fixtureDirectory:new URL('../fixtures/',import.meta.url),
+  });
+}
+export function buildSuite(tags,{id,label,fixtures,fixtureDirectory,bank,rubric}) {
   if (!Array.isArray(tags) || tags.some(t=>typeof t!=='string'||!/^[a-z0-9][a-z0-9_-]*$/.test(t))) throw Error('Invalid tag');
-  const {cases,total,sourceCount}=loadBank(tags);
-  const fixtures={historical:historicalFixture,followup:followupFixture,mixed:mixedFixture};
+  const {cases,total,sourceCount}=loadBank(tags,{...bank,allowedMocks:Object.keys(fixtures)});
   const fixture=(sample,p)=>fixtures[sample.mock](sample,p);
-  const sources=Object.keys(fixtures).map(name=>fs.readFileSync(new URL('../fixtures/'+name+'.mjs',import.meta.url),'utf8'));
-  return {id:'main-chat',label:'主对话题库',cases,total,sourceCount,fixture,
+  const sources=Object.keys(fixtures).map(name=>fs.readFileSync(new URL(name+'.mjs',fixtureDirectory),'utf8'));
+  sources.push(fs.readFileSync(new URL('./fixtures.mjs',import.meta.url),'utf8'));
+  const sharedRubric=fs.readFileSync(new URL('../rubrics/main-chat.md',import.meta.url),'utf8');
+  const rubricTexts=rubric?[sharedRubric,fs.readFileSync(rubric,'utf8')]:[sharedRubric];
+  return {id,label,cases,total,sourceCount,fixture,
     hash:digest(cases.map(({styleGuide,...sample})=>sample)),fixtureHash:digest(sources),
-    naturalnessRubricHash:digest([fs.readFileSync(new URL('../rubrics/main-chat.md',import.meta.url),'utf8'),
-      cases.map(({id,styleGuide})=>[id,styleGuide])])};
+    naturalnessRubricHash:digest([...rubricTexts,cases.map(({id,styleGuide})=>[id,styleGuide])])};
 }
 export function loadProfile(spec = {}) {
   const id = spec.id ?? 'checkout';
@@ -61,7 +68,7 @@ export function makeRequest(fixture, profile) {
     return true;
   });
   return {
-    messages:[{ role:'system', content:employee + '\n\n' + profile.system + '\n' + (fixture.reportOnly ? profile.reportCopy : attach) },
+    messages:[{ role:'system', content:(fixture.employeePrompt??employee) + '\n\n' + profile.system + '\n' + (fixture.reportOnly ? profile.reportCopy : attach) },
       ...fixture.history, { role:'user', content:fixture.input }],
     tools:allowed.map(t => ({ type:'function', function: { name:prefix + t.name, description:t.description, parameters:t.inputSchema } })),
   };

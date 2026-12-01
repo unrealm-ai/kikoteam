@@ -1,19 +1,21 @@
 # 主对话题库
 
-一套主对话题库，当前 **43 道**（初始 42 道，新增一个补充既有告警并新建订单的混合用例）。Markdown 正文只写真实用户会说的话，或平台内部回告原文；身份、附件、工具契约、状态与验收规则放在场景配置及模拟器中，不塞进题面。来源见各题的 `source` 与[筛选说明](AUDIT.md)，全部是合成数据。
+公开题库包含 **42 道合成题**：33 道合成业务情境、9 道合成工具或安全契约。Markdown 正文只写自然的合成请求或平台回告；身份、附件、契约、状态和判题规则放在分开的模拟器配置中。题源及质量复核见 [AUDIT.md](AUDIT.md)。公开 runner 不读取本地私有题库。
 
 ## 本地执行（Node 24，无 npm 依赖）
 
 ```sh
 node evals/run.mjs --dry-run
 node evals/run.mjs --tag query --dry-run
+node evals/run.mjs --tag synthetic-contract
+node evals/run.mjs --tag synthetic-scenario
 node evals/run.mjs
 node evals/run.mjs --tag report
 node evals/run.mjs --tag report-expansion --dry-run
 node --test evals/tests/*.test.mjs
 ```
 
-不加标签选全部；重复传标签取交集。标签示例 query、append、stop、report、create、work-item。默认是脚本化离线回放，不给出模型文风结论。结果默认写系统临时目录；--out 只接受 checkout 外、父目录已存在的全新目录。模拟器不会操作项目文件、启动任务、访问数据库或发送消息。CI 只做本地确定性回放及 dry-run，不使用模型凭据、不上传结果。
+不加标签选公开题库全部；重复传标签取交集。合成业务和合成契约可单独回放，不把通过率当成真实对话表现。标签示例 query、append、stop、report、create、work-item。默认是脚本化离线回放，不给出模型文风结论。结果默认写系统临时目录；--out 只接受 checkout 外、父目录已存在的全新目录。模拟器不会操作项目文件、启动任务、访问数据库或发送消息。CI 只做本地确定性回放及 dry-run，不使用模型凭据、不上传结果。
 
 任务查询、补充、停止、待办取消和可信回告使用当前主干的 `task_id` 契约；工具结果不带内部 `session_id`。创建成功回执只给 `accepted`、`task_id` 与 `input_id`。
 

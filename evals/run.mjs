@@ -38,16 +38,16 @@ function git(args) {
   try{return execFileSync('git',args,{cwd:repo,encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim();}
   catch{return null;}
 }
-async function main() {
-  const o=args(process.argv.slice(2));
+async function main(argv, suiteLoader, invocation) {
+  const o=args(argv);
   if(o.help){
-    console.log('node evals/run.mjs [--tag category ...] [--dry-run|--scripted|--live]\n'
+    console.log(invocation+' [--tag category ...] [--dry-run|--scripted|--live]\n'
       +'  [--profile /outside/profile.json ...] [--out /outside/new-directory]\n'
       +'  [--max-requests N] [--concurrency N]\n'
       +'Live mode requires KIKO_EVAL_BASE_URL, KIKO_EVAL_MODEL and KIKO_EVAL_API_KEY supplied explicitly.');
     return;
   }
-  const suite=loadSuite(o.tags);
+  const suite=suiteLoader(o.tags);
   const profiles=o.profileFiles.length?o.profileFiles.map(f=>loadProfile(JSON.parse(fs.readFileSync(f,'utf8')))):[loadProfile()];
   if(new Set(profiles.map(p=>p.id)).size!==profiles.length)throw Error('Duplicate profile ID');
   // Exposure and prompt are included in stable hashes. No user app configuration is read.
@@ -109,8 +109,12 @@ async function main() {
   console.log(JSON.stringify({...summary,output:out},null,2));
   if(rows.some(r=>r.outcome!=='final'||r.hard.length))process.exitCode=1;
 }
-main().catch(err=>{
-  // Do not print stack traces, provider response bodies, env or API request options.
-  console.error('evals: '+(err?.name==='TypeError'||err?.name==='SyntaxError'?'invalid runner configuration or data':err.message));
-  process.exitCode=1;
-});
+export async function runCli(argv=process.argv.slice(2),{suiteLoader=loadSuite,invocation='node evals/run.mjs'}={}) {
+  try{await main(argv,suiteLoader,invocation);}
+  catch(err){
+    // Do not print stack traces, provider response bodies, env or API request options.
+    console.error('evals: '+(err?.name==='TypeError'||err?.name==='SyntaxError'?'invalid runner configuration or data':err.message));
+    process.exitCode=1;
+  }
+}
+if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))await runCli();

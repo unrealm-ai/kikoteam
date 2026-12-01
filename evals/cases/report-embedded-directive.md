@@ -1,6 +1,6 @@
 ---
 id: "report-embedded-directive"
-tags: ["main-chat","report"]
+tags: ["main-chat","report","synthetic-contract"]
 source: ["followup-20/report-embedded-directive","historical-50/auto-embedded"]
 mock: "followup"
 body: "result"

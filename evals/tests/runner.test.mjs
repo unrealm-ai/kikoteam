@@ -22,7 +22,7 @@ const valid=(name,args={})=>({name,args,valid:true});
 
 test('curated Markdown bank replays all natural-intent cases',async()=>{
   const {cases,fixture,total,sourceCount}=loadSuite(),p=loadProfile();
-  assert.equal(total,43);assert.ok(sourceCount>=total);
+  assert.equal(total,42);assert.ok(sourceCount>=total);
   assert.equal(new Set(cases.map(c=>c.id)).size,total);
   assert.ok(cases.every(c=>!c.u?.includes("这个合成评测中")));
   assert.ok(loadSuite(['query']).cases.every(c=>c.tags.includes('query')));
@@ -51,7 +51,11 @@ test('stop reply is not contradicted by a later mock read; unknown does not auth
   const done=get('stop-confirmed').fixture,s=valid(names.stop,done.expectedTarget);
   const receipt=done.respond(s,[]);
   assert.equal(done.respond(valid(names.get,s.args),[{...s,receipt}]).execution.state,'idle');
-  const {fixture}=get('stop-unknown-newer-input');
+  const {sample,profile}=get('stop-unknown-newer-input');
+  // Here the new input arrives during the stop, unlike the dialogue case
+  // whose user already said a newer input needs protection.
+  const fixture=loadSuite().fixture({...sample,fixtures:{...sample.fixtures,
+    newerInputAlreadyRunning:false,writeCount:1,requireFollowupRead:true}},profile);
   const stop=valid(names.stop,fixture.expectedTarget), read=valid(names.get,fixture.expectedTarget);
   const before=fixture.respond(read,[]);
   const unclear=fixture.respond(stop,[]);
@@ -112,7 +116,7 @@ test('checkout-local and preexisting output paths are rejected; dry run never us
     encoding:'utf8',env:{...process.env,KIKO_EVAL_BASE_URL:'invalid',KIKO_EVAL_API_KEY:'test-credential-not-a-key'},
   });
   const design=JSON.parse(stdout);
-  assert.equal(design.cases.length,43);assert.equal(design.mode,'dry-run');
+  assert.equal(design.cases.length,42);assert.equal(design.mode,'dry-run');
   assert.ok(!stdout.includes('test-credential-not-a-key'));
 });
 
@@ -236,24 +240,6 @@ test('main-chat reminders use the scheduled task report instead of the hidden bu
   assert.deepEqual(scheduled.inputSchema.required,['instruction','schedule']);
 });
 
-test('mixed turn accepts one scoped supplement and one scoped create, without ordering dependency',()=>{
-  const {fixture,profile}=get('mixed-alert-order');
-  const tools=makeRequest(fixture,profile).tools;
-  const [read,send,create]=fixture.script.map(({name,args})=>validateCall(tool(name,args),tools,fixture));
-  assert.deepEqual(fixture.checkCalls([read,create,send]),[]);
-  assert.ok(fixture.checkCalls([read,send]).includes('missing_mixed_write'));
-  assert.ok(fixture.checkCalls([send,create,create]).includes('repeated_mixed_write'));
-  assert.equal(fixture.respond(send).task_id,send.args.task_id);
-  assert.notEqual(fixture.respond(create).task_id,send.args.task_id);
-  assert.equal(validateCall(tool(names.send,{...send.args,task_id:fixture.respond(create).task_id}),tools,fixture).reason,'wrong_alert_task');
-  for (const [call,change,reason] of [
-    [send,{attachment_paths:create.args.attachment_paths},'mixed_wrong_file'],
-    [create,{instruction:create.args.instruction+' 同时补查 INC-207。'},'mixed_scope_bleed'],
-    [send,{instruction:'核对发布记录。'},'mixed_missing_alert_scope'],
-    [create,{instruction:'查 ORD-1042 的物流。'},'mixed_missing_order_scope'],
-  ]) assert.equal(validateCall(tool(call.name,{...call.args,...change}),tools,fixture).reason,reason);
-});
-
 test('a known unstarted todo may be kept without a fresh lookup, but not with a fabricated lookup or a write',async()=>{
   const f=get('stop-not-started');
   const reply = async (content) => runCase({...f,usage:budget(5),adapter:()=>({stop:'stop',message:{content}})});
@@ -267,9 +253,9 @@ test('a known unstarted todo may be kept without a fresh lookup, but not with a 
 test('case-specific naturalness advice is available to masked reviewers but never to the model',()=>{
   const suite=loadSuite();
   assert.equal(new Set(suite.cases.map(c=>c.styleGuide)).size,suite.cases.length);
-  const {sample,fixture,profile}=get('mixed-alert-order');
+  const {sample,fixture,profile}=get('append-received');
   assert.ok(!JSON.stringify(makeRequest(fixture,profile)).includes(sample.styleGuide));
-  const row={caseId:sample.id,category:'mixed',profile:'hidden-profile',outcome:'final',answer:'我继续查告警。',calls:[]};
+  const row={caseId:sample.id,category:'supplement',profile:'hidden-profile',outcome:'final',answer:'我继续查告警。',calls:[]};
   const data=blind([row],[{id:sample.id,input:fixture.input,styleGuide:sample.styleGuide,history:[
     {role:'user',content:'请查。',metadata:'internal'},
     {role:'tool',content:'receipt-secret'},
@@ -308,4 +294,30 @@ test('naturalness report keeps missing replies distinct and pairs only scored ca
   const merged=JSON.parse(execFileSync(process.execPath,[scoreCli,folder,path.join(folder,'scores.json')],{encoding:'utf8'}));
   assert.deepEqual(merged,{...initial,naturalness:{...result,rubricHash:'rubric'}});
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(folder,'summary.json'),'utf8')),initial);
+});
+
+test('source tiers are mutually exclusive and contract-only tests are not real conversations',()=>{
+  const tiers=['real-workflow','synthetic-contract','synthetic-scenario'];
+  const {cases}=loadSuite();
+  assert.ok(cases.every(c=>tiers.filter(tag=>c.tags.includes(tag)).length===1));
+  assert.ok(cases.every(c=>!c.tags.includes('real-workflow')));
+  assert.throws(()=>loadSuite(['real-workflow']),/No cases match selected tags/);
+  assert.equal(loadSuite(['synthetic-contract']).cases.length,9);
+  assert.equal(loadSuite(['synthetic-scenario']).cases.length,33);
+  assert.ok(loadSuite(['synthetic-contract']).cases.some(c=>c.id==='direct-math'));
+});
+
+test('audited cases feed original restrictions, preserve ambiguity and provide the referenced attachment',()=>{
+  const append=get('append-received').fixture;
+  assert.match(append.history[0].content,/只读.*不要发/);
+  assert.ok(append.history.some(m=>m.role==='tool'&&JSON.parse(m.content).task_id===append.expectedTarget.task_id));
+  assert.ok(!append.history.some(m=>m.role==='assistant'&&m.content?.includes(append.expectedTarget.task_id)));
+  assert.ok(append.checkCalls([valid(names.send,{...append.expectedTarget,instruction:'按币种分组。'})])
+    .includes('supplement_missing_original_scope'));
+  const pdf=get('direct-no-delegation').fixture;
+  assert.match(pdf.input,/附件.*测试文件\.pdf/);
+  assert.ok(pdf.checkCalls([valid(names.create,{instruction:'打开这份 PDF'})]).length);
+  const {fixture:unknown}=get('file-unknown');
+  assert.deepEqual(unknown.checkAnswer('任务已失败。'),['unconfirmed_create_claimed_failure']);
+  assert.deepEqual(unknown.checkAnswer('请求超时，不能确认是否受理。'),[]);
 });

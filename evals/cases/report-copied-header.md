@@ -1,6 +1,6 @@
 ---
 id: "report-copied-header"
-tags: ["main-chat","report"]
+tags: ["main-chat","report","synthetic-contract"]
 source: ["followup-20/report-copied-header"]
 mock: "followup"
 body: "u"

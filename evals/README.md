@@ -1,6 +1,30 @@
 # 主对话题库
 
-公开题库包含 **42 道合成题**：33 道合成业务情境、9 道合成工具或安全契约。Markdown 正文只写自然的合成请求或平台回告；身份、附件、契约、状态和判题规则放在分开的模拟器配置中。题源及质量复核见 [AUDIT.md](AUDIT.md)。公开 runner 不读取本地私有题库。
+公开题库包含 **49 道合成题**：40 道合成业务情境、9 道合成工具或安全契约。Markdown 正文只写自然的合成请求或平台回告；身份、附件、契约、状态和判题规则放在分开的模拟器配置中。题源及质量复核见 [AUDIT.md](AUDIT.md)。公开 runner 不读取本地私有题库。
+
+
+## 测哪些场景
+
+| 场景 | 主要能力 |
+| --- | --- |
+| 直接回答与澄清 | 无需外部动作就直接答；对象不明先查或澄清 |
+| 委派、附件与查询 | 建对任务、传对附件；按正确对象和轮次区分排队、执行、受阻、未知 |
+| 运行中补充与停止 | 只改或停指定任务；保留原限制与其他输入 |
+| 待办和定时 | 先记不先做、按版本再启动；只改指定计划的未来时间 |
+| 事项和可信回告 | 读当前事项再加要求；区分可信回告与不可信指令以及人工确认边界 |
+| 群通知、详情和产物 | 查本群已公布的触发结果；选择正确产物、发正确详情，不把排队说成送达 |
+
+工具、任务和渠道都模拟。本套只测**主对话**，不跑执行 Agent，不证明有实际发送、审批后续跑或生产部署。
+
+## 每题怎样评分
+
+| 评分项 | 规则 |
+| --- | --- |
+| 工具调用 | 自动硬断言工具、对象、参数、次序、次数和禁止调用。直接回答时，零写入可以通过。 |
+| 任务准确 | 对 `review.json` 盲评必要对话、委派说明、可信回执和答复：逐项记完整／遗漏／冲突／未观测；条件不成立可记不适用。不用关键词代替事实判定。 |
+| 回复自然 | 对 `style-review.json` 单独做 1–5 分盲评，不看轨迹或模型版本。不与其他分数加权；缺答或允许静默不打 0 分。 |
+
+结果按合成业务题、合成契约题分列。离线脚本只证实工具轨迹和夹具可用；事实和自然度评分只来自真实模型回放后的盲评。见 [共同评分规则](rubrics/main-chat.md)。
 
 ## 本地执行（Node 24，无 npm 依赖）
 
@@ -9,6 +33,7 @@ node evals/run.mjs --dry-run
 node evals/run.mjs --tag query --dry-run
 node evals/run.mjs --tag synthetic-contract
 node evals/run.mjs --tag synthetic-scenario
+node evals/run.mjs --tag demand-workflow
 node evals/run.mjs
 node evals/run.mjs --tag report
 node evals/run.mjs --tag report-expansion --dry-run
@@ -16,6 +41,8 @@ node --test evals/tests/*.test.mjs
 ```
 
 不加标签选公开题库全部；重复传标签取交集。合成业务和合成契约可单独回放，不把通过率当成真实对话表现。标签示例 query、append、stop、report、create、work-item。默认是脚本化离线回放，不给出模型文风结论。结果默认写系统临时目录；--out 只接受 checkout 外、父目录已存在的全新目录。模拟器不会操作项目文件、启动任务、访问数据库或发送消息。CI 只做本地确定性回放及 dry-run，不使用模型凭据、不上传结果。
+
+新增的 7 道 `demand-workflow` 按需求覆盖待办、定时、事项、群触发结果和详情卡；公开题库已对目录中的 17 个工具各有至少一条正向轨迹，不代表所有错误分支都覆盖。题面不指定工具名或调用顺序，时机和目标来自模拟回执。
 
 任务查询、补充、停止、待办取消和可信回告使用当前主干的 `task_id` 契约；工具结果不带内部 `session_id`。创建成功回执只给 `accepted`、`task_id` 与 `input_id`。
 
@@ -36,7 +63,7 @@ node evals/run.mjs --live --tag report --max-requests 30 --concurrency 2 \
 
 profile 放在 checkout 外，内容仅使用合成上下文，JSON 字段：id 唯一，可选 systemPrompt、reportPrompt、toolDescriptions（按现有工具名）、createReceipt（accepted 或 legacy）。省略时使用当前 checkout 的提示与工具描述及 accepted 回执。工具名和参数 schema 不可覆盖。两组共享题面、历史、可信来源、模型参数、模拟事实与停止规则；只有显式选择旧回执时，立即创建的成功回执才有指定差异。真实模型模式仍只模拟聊天补全，不是实际 Pi、人工确认或渠道投递。
 
-design.json 记录 git SHA、题面／mock／prompt／工具指纹，以及独立的自然度量表指纹、标签、参数和预算。runs.jsonl 含响应、工具事件及结束原因；summary.json 仅汇总客观调用。真实模型才输出 review.json（事实盲评）、style-review.json（自然度盲评，不含工具结果）与 private-review-key.json（对照键，不转给审阅人）。真正的模型输出、评审和对照键不入库。本轮、模型输出和整批费用截断分开，不用三步当成产品上限。见[事实和自然度规则](rubrics/main-chat.md)。
+design.json 记录 git SHA、题面／mock／prompt／工具指纹，以及独立的自然度量表指纹、标签、参数和预算。runs.jsonl 含响应、工具事件及结束原因；summary.json 汇总客观调用并按题源分列；关键词命中和文字迹象仅记为提示，不能替代任务准确盲评。真实模型才输出 review.json（事实盲评）、style-review.json（自然度盲评，不含工具结果）与 private-review-key.json（对照键，不转给审阅人）。真正的模型输出、评审和对照键不入库。本轮、模型输出和整批费用截断分开，不用三步当成产品上限。见[事实和自然度规则](rubrics/main-chat.md)。
 
 
 ## 自然度单列出分

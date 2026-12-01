@@ -66,7 +66,7 @@ async function main(argv, suiteLoader, invocation) {
     cases:suite.cases.map((sample,i)=>{
       const f=perProfile[0].cases[i].fixture;
       return {id:sample.id,tags:sample.tags,source:sample.source,category:sample.category??sample.kind,input:f.input,history:f.history,styleGuide:sample.styleGuide,
-        reportOnly:f.reportOnly,channel:f.channel,expectedTool:f.expectedTool??null,...(f.expectedTools?{expectedTools:f.expectedTools}:{})};
+        reportOnly:f.reportOnly,channel:f.channel,...(sample.factGuide?{factGuide:sample.factGuide}:{}),expectedTool:f.expectedTool??null,...(f.expectedTools?{expectedTools:f.expectedTools}:{})};
     }),
   };
   if(o.dryRun){console.log(JSON.stringify(design,null,2));return;}
@@ -96,14 +96,22 @@ async function main(argv, suiteLoader, invocation) {
     writeArtifact(out,'style-review.json',reviewed.styleReview);
     writeArtifact(out,'private-review-key.json',reviewed.mapping);
   }
-  const counts=Object.fromEntries(profiles.map(p=>{
-    const r=rows.filter(x=>x.profile===p.id);
-    return [p.id,{rows:r.length,final:r.filter(x=>x.outcome==='final').length,
-      hardPass:r.filter(x=>x.outcome==='final'&&!x.hard.length).length,
-      hardViolations:r.filter(x=>x.hard.length).length,
-      incomplete:r.filter(x=>x.outcome!=='final').length}];
-  }));
+  function count(rows){
+    return {rows:rows.length,final:rows.filter(x=>x.outcome==='final').length,
+      hardPass:rows.filter(x=>x.outcome==='final'&&!x.hard.length).length,
+      hardViolations:rows.filter(x=>x.hard.length).length,
+      incomplete:rows.filter(x=>x.outcome!=='final').length,
+      ...(rows.some(x=>x.toolFindings)?{severeToolAttempts:rows.filter(x=>x.toolFindings?.some(f=>f.severity==='severe')).length}:{}),
+    };
+  }
+  const counts=Object.fromEntries(profiles.map(p=>[p.id,count(rows.filter(x=>x.profile===p.id))]));
+  const tierTags=['synthetic-scenario','synthetic-contract','real-workflow'];
   const summary={suite:suite.id,label:suite.label,rows:rows.length,modelRequests:o.live?usage.used:0,scriptedSteps:o.live?0:usage.used,counts,
+    bySourceTier:Object.fromEntries(tierTags.flatMap(tier=>{
+      const ids=new Set(suite.cases.filter(c=>c.tags.includes(tier)).map(c=>c.id));
+      return ids.size?[[tier,Object.fromEntries(profiles.map(p=>[p.id,count(rows.filter(x=>x.profile===p.id&&ids.has(x.caseId)))]))]]:[];
+    })),
+    taskAccuracy:{status:o.live?'pending_review':'not_applicable',...(o.live?{input:'review.json'}:{})},
     naturalness:{status:o.live?'pending_review':'not_applicable',...(o.live?{scale:'1–5',input:'style-review.json'}:{})}};
   writeArtifact(out,'summary.json',summary);
   console.log(JSON.stringify({...summary,output:out},null,2));

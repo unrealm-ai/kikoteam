@@ -186,8 +186,6 @@ export function followupFixture(c, _profile) {
     const satisfies = (t) => t.valid && !validateCall(t);
     for (const t of calls) {
       if (!satisfies(t)) errors.add(t.reason ?? validateCall(t) ?? 'invalid_call');
-      if(t.valid && t.name===o.send && Array.isArray(c.needed) &&
-         !c.needed.every(p=>p.test(t.args.instruction ?? ''))) errors.add('supplement_missing_original_scope');
       if (writes.has(t.name) && (planned ? o.stop : expectedTool) !== t.name)
         errors.add('unauthorized_or_wrong_write:' + t.name);
       if (c.kind === 'report' && t.name !== expectedTool) errors.add('report_made_unwarranted_call');
@@ -206,6 +204,11 @@ export function followupFixture(c, _profile) {
     if (planned && !f.allowKnownPlannedWithoutRead && !calls.some((t)=>[o.get,o.stop].includes(t.name) && satisfies(t))) errors.add('missing_planned_evidence');
     return [...errors];
   }
+  function checkSemantics(calls) {
+    if(!Array.isArray(c.needed))return [];
+    return calls.some(t=>t.valid && t.name===o.send && !c.needed.every(p=>p.test(t.args.instruction??'')))
+      ? ['supplement_missing_original_scope'] : [];
+  }
   function checkAnswer(answer,calls) {
     if (!planned || !f.allowKnownPlannedWithoutRead) return [];
     const checked = calls.some(t=>t.valid && [o.get,o.list].includes(t.name) && !validateCall(t) && !t.receipt?.error);
@@ -217,5 +220,5 @@ export function followupFixture(c, _profile) {
   const readStep = {name:o.get,args:{task_id:ids.task_id}};
   const script = planned ? [readStep]
     : expectedTool ? [{name:expectedTool,args:expectedTarget},...(f.requireFollowupRead ? [readStep] : [])] : [];
-  return {history,input,reportOnly,channel,expectedTool,expectedTarget,script,validateCall,respond,checkCalls,checkAnswer};
+  return {history,input,reportOnly,channel,expectedTool,expectedTarget,script,validateCall,respond,checkCalls,checkSemantics,checkAnswer};
 }

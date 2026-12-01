@@ -4,7 +4,7 @@ const known=new Set(['id','tags','source','mock','body','trailingNewline','revis
 const pattern=/^[a-z0-9][a-z0-9_-]{0,63}$/;
 const publicBank={
   directory:new URL('../cases/',import.meta.url),
-  allowedMocks:['historical','followup'],
+  allowedMocks:['historical','followup','workflows'],
   allowedTiers:['synthetic-contract','synthetic-scenario'],
   defaultTier:'synthetic-scenario',
 };
@@ -26,6 +26,7 @@ export function parseCase(data,file,{allowedMocks,allowedTiers,defaultTier}=publ
     ||!config||typeof config!=='object'||Array.isArray(config)||Object.hasOwn(config,body)
     ||Object.hasOwn(config,'id')||Object.hasOwn(config,'tags')||Object.hasOwn(config,'mock')||Object.hasOwn(config,'source')
     ||typeof styleGuide!=='string'||!styleGuide.trim()||styleGuide.length>300||Object.hasOwn(config,'styleGuide')
+    ||config.factGuide!==undefined&&(typeof config.factGuide!=='string'||!config.factGuide.trim()||config.factGuide.length>600)
     ||!m[2].trim())throw Error('Invalid case declaration: '+file);
   for(const k of ['expected','needed','answerPatterns','terms']){
     if(config[k]===undefined)continue;

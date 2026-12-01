@@ -33,7 +33,8 @@ export function blind(rows, cases) {
         : t;
     });
     review.push({token,caseId:row.caseId,category:row.category,prompt:c.input,
-      history:c.history,reportOnly:c.reportOnly,channel:c.channel,answer:row.answer,calls,outcome:row.outcome});
+      history:c.history,reportOnly:c.reportOnly,channel:c.channel,answer:row.answer,calls,outcome:row.outcome,
+      ...(row.toolFindings?{toolFindings:row.toolFindings}:{}),...(c.factGuide?{factGuide:c.factGuide}:{}),...(row.silentCompletion?{silentCompletion:true}:{})});
     styleReview.push({token,caseId:row.caseId,category:row.category,prompt:c.input,styleGuide:c.styleGuide,
       history:(c.history??[]).filter(m=>['user','assistant'].includes(m.role) && typeof m.content==='string' && m.content.trim())
         .map(({role,content})=>({role,content})),

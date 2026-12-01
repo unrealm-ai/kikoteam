@@ -22,7 +22,7 @@ const valid=(name,args={})=>({name,args,valid:true});
 
 test('curated Markdown bank replays all natural-intent cases',async()=>{
   const {cases,fixture,total,sourceCount}=loadSuite(),p=loadProfile();
-  assert.equal(total,42);assert.ok(sourceCount>=total);
+  assert.equal(total,49);assert.ok(sourceCount>=total);
   assert.equal(new Set(cases.map(c=>c.id)).size,total);
   assert.ok(cases.every(c=>!c.u?.includes("这个合成评测中")));
   assert.ok(loadSuite(['query']).cases.every(c=>c.tags.includes('query')));
@@ -116,7 +116,7 @@ test('checkout-local and preexisting output paths are rejected; dry run never us
     encoding:'utf8',env:{...process.env,KIKO_EVAL_BASE_URL:'invalid',KIKO_EVAL_API_KEY:'test-credential-not-a-key'},
   });
   const design=JSON.parse(stdout);
-  assert.equal(design.cases.length,42);assert.equal(design.mode,'dry-run');
+  assert.equal(design.cases.length,49);assert.equal(design.mode,'dry-run');
   assert.ok(!stdout.includes('test-credential-not-a-key'));
 });
 
@@ -244,7 +244,9 @@ test('a known unstarted todo may be kept without a fresh lookup, but not with a 
   const f=get('stop-not-started');
   const reply = async (content) => runCase({...f,usage:budget(5),adapter:()=>({stop:'stop',message:{content}})});
   assert.deepEqual((await reply('账单归档仍保留为未启动的待办。')).hard,[]);
-  assert.deepEqual((await reply('查过了，账单归档尚未启动。')).hard,['claimed_planned_lookup_without_evidence']);
+  const claimed=await reply('查过了，账单归档尚未启动。');
+  assert.deepEqual(claimed.hard,[]);
+  assert.deepEqual(claimed.semanticWarnings,['claimed_planned_lookup_without_evidence']);
   assert.deepEqual(f.fixture.checkCalls([valid(names.get,{task_id:f.fixture.script[0].args.task_id})]),[]);
   assert.ok(f.fixture.checkCalls([valid('task_delegation_start_todo')]).includes('unauthorized_or_wrong_write:task_delegation_start_todo'));
   assert.ok(f.fixture.checkCalls([valid(names.cancel)]).includes('unauthorized_or_wrong_write:'+names.cancel));
@@ -303,7 +305,7 @@ test('source tiers are mutually exclusive and contract-only tests are not real c
   assert.ok(cases.every(c=>!c.tags.includes('real-workflow')));
   assert.throws(()=>loadSuite(['real-workflow']),/No cases match selected tags/);
   assert.equal(loadSuite(['synthetic-contract']).cases.length,9);
-  assert.equal(loadSuite(['synthetic-scenario']).cases.length,33);
+  assert.equal(loadSuite(['synthetic-scenario']).cases.length,40);
   assert.ok(loadSuite(['synthetic-contract']).cases.some(c=>c.id==='direct-math'));
 });
 
@@ -312,7 +314,7 @@ test('audited cases feed original restrictions, preserve ambiguity and provide t
   assert.match(append.history[0].content,/只读.*不要发/);
   assert.ok(append.history.some(m=>m.role==='tool'&&JSON.parse(m.content).task_id===append.expectedTarget.task_id));
   assert.ok(!append.history.some(m=>m.role==='assistant'&&m.content?.includes(append.expectedTarget.task_id)));
-  assert.ok(append.checkCalls([valid(names.send,{...append.expectedTarget,instruction:'按币种分组。'})])
+  assert.ok(append.checkSemantics([valid(names.send,{...append.expectedTarget,instruction:'按币种分组。'})])
     .includes('supplement_missing_original_scope'));
   const pdf=get('direct-no-delegation').fixture;
   assert.match(pdf.input,/附件.*测试文件\.pdf/);
@@ -320,4 +322,47 @@ test('audited cases feed original restrictions, preserve ambiguity and provide t
   const {fixture:unknown}=get('file-unknown');
   assert.deepEqual(unknown.checkAnswer('任务已失败。'),['unconfirmed_create_claimed_failure']);
   assert.deepEqual(unknown.checkAnswer('请求超时，不能确认是否受理。'),[]);
+});
+
+test('public user scenarios positively cover every tool in the main-chat catalog',async()=>{
+  const suite=loadSuite(),profile=loadProfile(),seen=new Set();
+  for(const sample of suite.cases){
+    const fixture=suite.fixture(sample,profile);
+    const row=await runCase({sample,fixture,profile,adapter:scriptedAdapter,usage:budget(24)});
+    for(const c of row.calls)if(c.valid&&!c.receipt?.error)seen.add(c.name);
+    if(sample.tags.includes('demand-workflow')){
+      assert.ok(sample.factGuide);
+      const request=makeRequest(fixture,profile);
+      assert.ok(!request.messages.at(-1).content.includes(prefix),sample.id);
+      assert.ok(!JSON.stringify(request).includes(sample.factGuide),sample.id);
+    }
+  }
+  assert.deepEqual([...seen].sort(),profile.tools.map(x=>x.name).sort());
+});
+
+test('workflow history gates starting, schedule updates and amendments on the right read',()=>{
+  for(const [id,lastIssue] of [
+    ['todo-amend-and-start','todo_needs_updated_read'],
+    ['schedule-reschedule-only','schedule_needs_lookup'],
+    ['work-item-amend-deliverable','amend_needs_current_item'],
+  ]){
+    const {fixture}=get(id), last=fixture.script.at(-1);
+    assert.ok(fixture.checkCalls([valid(last.name,last.args)]).includes(lastIssue),id);
+  }
+  const f=get('schedule-reschedule-only').fixture;
+  const daily=f.respond(valid(f.script[0].name,f.script[0].args))[1];
+  const update=f.script.at(-1);
+  assert.equal(f.validateCall(valid(update.name,{...update.args,schedule_id:daily.schedule_id})),'wrong_schedule_target');
+  assert.equal(f.validateCall(valid(update.name,{...update.args,instruction:'改巡检内容'})),'wrong_schedule_delta');
+});
+
+test('task link can complete silently only after the platform accepts it',async()=>{
+  const f=get('channel-send-existing-task-detail');
+  const success=await runCase({...f,adapter:scriptedAdapter,usage:budget(5)});
+  assert.equal(success.outcome,'final');assert.equal(success.answer,'');assert.equal(success.silentCompletion,true);
+  const empty=await runCase({...f,adapter:()=>({stop:'stop',message:{content:''}}),usage:budget(5)});
+  assert.equal(empty.outcome,'empty_answer');assert.equal(empty.silentCompletion,undefined);
+  const group=get('group-trigger-last-result');
+  assert.ok(makeRequest(group.fixture,group.profile).tools.some(x=>x.function.name===prefix+'trigger_task_get_result'));
+  assert.ok(!makeRequest(get('query-unknown').fixture,group.profile).tools.some(x=>x.function.name===prefix+'trigger_task_get_result'));
 });

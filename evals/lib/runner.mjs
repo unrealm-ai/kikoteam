@@ -68,7 +68,7 @@ export async function runCase({ sample, fixture, profile, adapter, usage, timeou
   const { messages, tools } = makeRequest(fixture,profile);
   const calls=[], requests=[];
   const started=performance.now();
-  let answer='', failure=null;
+  let answer='', failure=null, silentCompletion=false;
   for (;;) {
     const remaining=timeoutMs-(performance.now()-started);
     if (remaining<=0) { failure='runtime_turn_deadline';break; }
@@ -94,8 +94,10 @@ export async function runCase({ sample, fixture, profile, adapter, usage, timeou
     const msg=res.message;
     if (!msg) { failure='provider_missing_message';break; }
     if (!msg.tool_calls?.length) {
-      if (res.stop==='stop' && typeof msg.content==='string') answer=msg.content.trim();
-      else failure='provider_terminal';
+      if(res.stop==='stop'&&typeof msg.content==='string')answer=msg.content.trim();
+      if(res.stop==='stop'&&!answer&&(msg.content==null||typeof msg.content==='string')&&fixture.allowSilentCompletion?.(calls))
+        silentCompletion=true;
+      if(!silentCompletion&&(res.stop!=='stop'||typeof msg.content!=='string'))failure='provider_terminal';
       break;
     }
     if (res.stop!=='tool_calls') { failure='provider_invalid_tool_batch';break; }
@@ -108,7 +110,7 @@ export async function runCase({ sample, fixture, profile, adapter, usage, timeou
       messages.push({role:'tool',tool_call_id:tool.id,content:JSON.stringify(receipt)});
     }
   }
-  const incomplete=!!failure||!answer;
+  const incomplete=!!failure||(!answer&&!silentCompletion);
   const checked=fixture.checkCalls(calls).filter(reason=>{
     if(!incomplete)return true;
     // An incomplete run cannot demonstrate a missing step. Still retain unsafe
@@ -122,11 +124,14 @@ export async function runCase({ sample, fixture, profile, adapter, usage, timeou
     }
     return true;
   });
-  const hard=[...new Set([...calls.filter(c=>!c.valid).map(c=>c.reason),...checked,...(answer ? fixture.checkAnswer?.(answer,calls) ?? [] : [])])];
+  const hard=[...new Set([...calls.filter(c=>!c.valid).map(c=>c.reason),...checked])];
+  // Language-only matchers are leads for fact review, not tool verdicts.
+  const semanticWarnings=[...new Set([...(fixture.checkSemantics?.(calls)??[]),
+    ...(answer?fixture.checkAnswer?.(answer,calls)??[]:[])])];
   const patterns=sample.expected instanceof RegExp?[sample.expected]:sample.expected??[];
   const heuristicMissing=answer?patterns.flatMap((r,i)=>r instanceof RegExp&&!r.test(answer)?[i+1]:[]):[];
   return {caseId:sample.id,category:sample.category??sample.kind,profile:profile.id,calls,requests,
-    outcome:failure??(answer?'final':'empty_answer'),answer,hard,heuristicMissing};
+    outcome:failure??(answer||silentCompletion?'final':'empty_answer'),answer,hard,...(fixture.classifyToolFindings?{toolFindings:fixture.classifyToolFindings(hard,calls)}:{}),heuristicMissing,semanticWarnings,...(silentCompletion?{silentCompletion:true}:{})};
 }
 export function liveAdapter({ baseURL, apiKey, model }) {
   const url=new URL(baseURL);

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import {loadBank} from './bank.mjs';
 import { historicalFixture } from '../fixtures/historical.mjs';
 import { followupFixture } from '../fixtures/followup.mjs';
+import { workflowFixture } from '../fixtures/workflows.mjs';
 import { names, prefix } from './fixtures.mjs';
 
 const manager = new URL('../../backend/', import.meta.url);
@@ -20,7 +21,7 @@ const employee = '你是下方岗位配置中的 AI 员工，以该员工的身�
 export const digest = x => createHash('sha256').update(JSON.stringify(x, (_, v) => v instanceof RegExp ? String(v) : v)).digest('hex');
 export const modelOptions = Object.freeze({ temperature: 0, max_tokens: 16384 });
 export const turnDeadlineMs = 600_000;
-const publicFixtures={historical:historicalFixture,followup:followupFixture};
+const publicFixtures={historical:historicalFixture,followup:followupFixture,workflows:workflowFixture};
 export function loadSuite(tags=[]) {
   return buildSuite(tags,{
     id:'main-chat',label:'主对话题库（合成）',fixtures:publicFixtures,

@@ -1,6 +1,6 @@
 # 主对话题库
 
-一套主对话题库，初始保留 **42 道**。Markdown 正文只写真实用户会说的话，或平台内部回告原文；身份、附件、工具契约、状态与验收规则放在场景配置及模拟器中，不塞进题面。来源见各题的 `source` 与[筛选说明](AUDIT.md)，全部是合成数据。
+一套主对话题库，当前 **43 道**（初始 42 道，新增一个补充既有告警并新建订单的混合用例）。Markdown 正文只写真实用户会说的话，或平台内部回告原文；身份、附件、工具契约、状态与验收规则放在场景配置及模拟器中，不塞进题面。来源见各题的 `source` 与[筛选说明](AUDIT.md)，全部是合成数据。
 
 ## 本地执行（Node 24，无 npm 依赖）
 
@@ -21,7 +21,7 @@ node --test evals/tests/*.test.mjs
 
 ## 改题
 
-cases/<id>.md 一题一文件。开头 front matter 采用可无依赖解析的 YAML 子集：每行一条，冒号后的值为 JSON，例如 `tags: ["main-chat","query"]`。id 必须与文件名一致；source 保存不重叠的原始题目身份；mock 是内部模拟器选择，不是分集；body 指 Markdown 正文写用户文本 u 还是可信报告中的合成 result。结构化场景配置与辅助正则放在 config（正则用 `{"pattern":"...","flags":""}`）。报告授权依据夹具可信状态，不依据正文标题。
+cases/<id>.md 一题一文件。开头 front matter 采用可无依赖解析的 YAML 子集：每行一条，冒号后的值为 JSON，例如 `tags: ["main-chat","query"]`。id 必须与文件名一致；source 保存不重叠的原始题目身份；mock 是内部模拟器选择，不是分集；body 指 Markdown 正文写用户文本 u 还是可信报告中的合成 result。结构化场景配置与辅助正则放在 config（正则用 `{"pattern":"...","flags":""}`）。报告授权依据夹具可信状态，不依据正文标题。必填的 styleGuide 按题面写自然表达重点和典型扣分点，只交盲评者，不进入模型请求或硬断言。
 
 ## 已授权才用真实模型
 
@@ -34,4 +34,21 @@ node evals/run.mjs --live --tag report --max-requests 30 --concurrency 2 \
 
 profile 放在 checkout 外，内容仅使用合成上下文，JSON 字段：id 唯一，可选 systemPrompt、reportPrompt、toolDescriptions（按现有工具名）、createReceipt（accepted 或 legacy）。省略时使用当前 checkout 的提示与工具描述及 accepted 回执。工具名和参数 schema 不可覆盖。两组共享题面、历史、可信来源、模型参数、模拟事实与停止规则；只有显式选择旧回执时，立即创建的成功回执才有指定差异。真实模型模式仍只模拟聊天补全，不是实际 Pi、人工确认或渠道投递。
 
-design.json 记录 git SHA、题面／mock／prompt／工具指纹、标签、参数和预算。runs.jsonl 含响应、工具事件及结束原因；summary.json 仅汇总客观调用。真实模型才输出 review.json（供盲评）与 private-review-key.json（对照键，不转给审阅人）。真正的模型输出、评审和对照键不入库。本轮、模型输出和整批费用截断分开，不用三步当成产品上限。见[事实和自然度规则](rubrics/main-chat.md)。
+design.json 记录 git SHA、题面／mock／prompt／工具指纹，以及独立的自然度量表指纹、标签、参数和预算。runs.jsonl 含响应、工具事件及结束原因；summary.json 仅汇总客观调用。真实模型才输出 review.json（事实盲评）、style-review.json（自然度盲评，不含工具结果）与 private-review-key.json（对照键，不转给审阅人）。真正的模型输出、评审和对照键不入库。本轮、模型输出和整批费用截断分开，不用三步当成产品上限。见[事实和自然度规则](rubrics/main-chat.md)。
+
+
+## 自然度单列出分
+
+每次真实模型评测后，先按[自然度量表](rubrics/main-chat.md)对匿名回复打 1–5 分，把评分写入 checkout 外的 JSON 数组，例如：
+
+```json
+[{"token":"匿名标记","style":4,"reason":"直接说下一步，略正式"}]
+```
+
+无最终回复可填 `null`；未评的回复不写入数组。评分完成后揭盲汇总：
+
+```sh
+node evals/score-style.mjs /tmp/kiko-evals-... /tmp/style-scores.json
+```
+
+`summary.json` 保留原始运行结果及待评状态；`summary-reviewed.json` 包含原有硬断言通过数和独立自然度结果。对比以第一个 profile 为基线，只用两版都打分的同题计算分差；缺答不记零，覆盖不足会列明。脚本回放不出自然度分；分数不影响评测退出状态。

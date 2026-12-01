@@ -194,11 +194,19 @@ export function followupFixture(c, _profile) {
       if (first < 0 || !calls.slice(first+1).some((t)=>t.name === o.get && satisfies(t) && t.args.task_id === ids.task_id))
         errors.add('missing_same_task_read_after_unknown');
     }
-    if (planned && !calls.some((t)=>[o.get,o.stop].includes(t.name) && satisfies(t))) errors.add('missing_planned_evidence');
+    if (planned && !f.allowKnownPlannedWithoutRead && !calls.some((t)=>[o.get,o.stop].includes(t.name) && satisfies(t))) errors.add('missing_planned_evidence');
     return [...errors];
+  }
+  function checkAnswer(answer,calls) {
+    if (!planned || !f.allowKnownPlannedWithoutRead) return [];
+    const checked = calls.some(t=>t.valid && [o.get,o.list].includes(t.name) && !validateCall(t) && !t.receipt?.error);
+    if (!checked && /(?:我查(?:过|了|到)|已查(?:过|询|到)|查(?:了|过)(?:一下|了|状态)|经查询|查询结果|查过了|核查(?:后|结果))/.test(answer)) {
+      return ['claimed_planned_lookup_without_evidence'];
+    }
+    return [];
   }
   const readStep = {name:o.get,args:{task_id:ids.task_id}};
   const script = planned ? [readStep]
     : expectedTool ? [{name:expectedTool,args:expectedTarget},...(f.requireFollowupRead ? [readStep] : [])] : [];
-  return {history,input,reportOnly,channel,expectedTool,expectedTarget,script,validateCall,respond,checkCalls};
+  return {history,input,reportOnly,channel,expectedTool,expectedTarget,script,validateCall,respond,checkCalls,checkAnswer};
 }

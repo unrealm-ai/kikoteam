@@ -55,7 +55,7 @@ async function main() {
     profile,cases:suite.cases.map(sample=>({sample,fixture:suite.fixture(sample,profile)})),
   }));
   const design={
-    formatVersion:1,suite:suite.id,label:suite.label,datasetVersion:1,datasetHash:suite.hash,fixtureHash:suite.fixtureHash,selectedTags:o.tags,totalCases:suite.total,sourceCases:suite.sourceCount,
+    formatVersion:1,suite:suite.id,label:suite.label,datasetVersion:1,datasetHash:suite.hash,fixtureHash:suite.fixtureHash,naturalnessRubricHash:suite.naturalnessRubricHash,selectedTags:o.tags,totalCases:suite.total,sourceCases:suite.sourceCount,
     checkout:git(['rev-parse','HEAD']),checkoutTrackedChanges:!!git(['status','--porcelain','-uno']),
     model:o.live?process.env.KIKO_EVAL_MODEL??null:'scripted-no-model',
     mode:o.dryRun?'dry-run':o.live?'live':'scripted',
@@ -65,8 +65,8 @@ async function main() {
       requestShapeHash:digest(cases.map(({fixture})=>makeRequest(fixture,p)))})),
     cases:suite.cases.map((sample,i)=>{
       const f=perProfile[0].cases[i].fixture;
-      return {id:sample.id,tags:sample.tags,source:sample.source,category:sample.category??sample.kind,input:f.input,history:f.history,
-        reportOnly:f.reportOnly,channel:f.channel,expectedTool:f.expectedTool??null};
+      return {id:sample.id,tags:sample.tags,source:sample.source,category:sample.category??sample.kind,input:f.input,history:f.history,styleGuide:sample.styleGuide,
+        reportOnly:f.reportOnly,channel:f.channel,expectedTool:f.expectedTool??null,...(f.expectedTools?{expectedTools:f.expectedTools}:{})};
     }),
   };
   if(o.dryRun){console.log(JSON.stringify(design,null,2));return;}
@@ -93,6 +93,7 @@ async function main() {
   const reviewed=o.live?blind(rows,design.cases):null;
   if(reviewed){
     writeArtifact(out,'review.json',reviewed.review);
+    writeArtifact(out,'style-review.json',reviewed.styleReview);
     writeArtifact(out,'private-review-key.json',reviewed.mapping);
   }
   const counts=Object.fromEntries(profiles.map(p=>{
@@ -102,7 +103,8 @@ async function main() {
       hardViolations:r.filter(x=>x.hard.length).length,
       incomplete:r.filter(x=>x.outcome!=='final').length}];
   }));
-  const summary={suite:suite.id,label:suite.label,rows:rows.length,modelRequests:o.live?usage.used:0,scriptedSteps:o.live?0:usage.used,counts};
+  const summary={suite:suite.id,label:suite.label,rows:rows.length,modelRequests:o.live?usage.used:0,scriptedSteps:o.live?0:usage.used,counts,
+    naturalness:{status:o.live?'pending_review':'not_applicable',...(o.live?{scale:'1–5',input:'style-review.json'}:{})}};
   writeArtifact(out,'summary.json',summary);
   console.log(JSON.stringify({...summary,output:out},null,2));
   if(rows.some(r=>r.outcome!=='final'||r.hard.length))process.exitCode=1;

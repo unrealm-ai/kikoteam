@@ -9,6 +9,7 @@ import { budget, liveAdapter, runCase, scriptedAdapter, validateCall } from '../
 import { blind, outputDir } from '../lib/artifacts.mjs';
 import { loadProfile, loadSuite, makeRequest } from '../lib/suite.mjs';
 import { names, prefix } from '../lib/fixtures.mjs';
+import {summarizeStyle} from '../lib/style-review.mjs';
 
 const cli=fileURLToPath(new URL('../run.mjs',import.meta.url));
 const get=(name)=>{
@@ -21,7 +22,7 @@ const valid=(name,args={})=>({name,args,valid:true});
 
 test('curated Markdown bank replays all natural-intent cases',async()=>{
   const {cases,fixture,total,sourceCount}=loadSuite(),p=loadProfile();
-  assert.equal(total,42);assert.ok(sourceCount>=total);
+  assert.equal(total,43);assert.ok(sourceCount>=total);
   assert.equal(new Set(cases.map(c=>c.id)).size,total);
   assert.ok(cases.every(c=>!c.u?.includes("这个合成评测中")));
   assert.ok(loadSuite(['query']).cases.every(c=>c.tags.includes('query')));
@@ -111,7 +112,7 @@ test('checkout-local and preexisting output paths are rejected; dry run never us
     encoding:'utf8',env:{...process.env,KIKO_EVAL_BASE_URL:'invalid',KIKO_EVAL_API_KEY:'test-credential-not-a-key'},
   });
   const design=JSON.parse(stdout);
-  assert.equal(design.cases.length,42);assert.equal(design.mode,'dry-run');
+  assert.equal(design.cases.length,43);assert.equal(design.mode,'dry-run');
   assert.ok(!stdout.includes('test-credential-not-a-key'));
 });
 
@@ -233,4 +234,78 @@ test('main-chat reminders use the scheduled task report instead of the hidden bu
   assert.match(scheduled.description,/let the platform report it to the source chat/);
   assert.match(scheduled.description,/Do not perform the activity being reminded of or use external notification tools/);
   assert.deepEqual(scheduled.inputSchema.required,['instruction','schedule']);
+});
+
+test('mixed turn accepts one scoped supplement and one scoped create, without ordering dependency',()=>{
+  const {fixture,profile}=get('mixed-alert-order');
+  const tools=makeRequest(fixture,profile).tools;
+  const [read,send,create]=fixture.script.map(({name,args})=>validateCall(tool(name,args),tools,fixture));
+  assert.deepEqual(fixture.checkCalls([read,create,send]),[]);
+  assert.ok(fixture.checkCalls([read,send]).includes('missing_mixed_write'));
+  assert.ok(fixture.checkCalls([send,create,create]).includes('repeated_mixed_write'));
+  assert.equal(fixture.respond(send).task_id,send.args.task_id);
+  assert.notEqual(fixture.respond(create).task_id,send.args.task_id);
+  assert.equal(validateCall(tool(names.send,{...send.args,task_id:fixture.respond(create).task_id}),tools,fixture).reason,'wrong_alert_task');
+  for (const [call,change,reason] of [
+    [send,{attachment_paths:create.args.attachment_paths},'mixed_wrong_file'],
+    [create,{instruction:create.args.instruction+' 同时补查 INC-207。'},'mixed_scope_bleed'],
+    [send,{instruction:'核对发布记录。'},'mixed_missing_alert_scope'],
+    [create,{instruction:'查 ORD-1042 的物流。'},'mixed_missing_order_scope'],
+  ]) assert.equal(validateCall(tool(call.name,{...call.args,...change}),tools,fixture).reason,reason);
+});
+
+test('a known unstarted todo may be kept without a fresh lookup, but not with a fabricated lookup or a write',async()=>{
+  const f=get('stop-not-started');
+  const reply = async (content) => runCase({...f,usage:budget(5),adapter:()=>({stop:'stop',message:{content}})});
+  assert.deepEqual((await reply('账单归档仍保留为未启动的待办。')).hard,[]);
+  assert.deepEqual((await reply('查过了，账单归档尚未启动。')).hard,['claimed_planned_lookup_without_evidence']);
+  assert.deepEqual(f.fixture.checkCalls([valid(names.get,{task_id:f.fixture.script[0].args.task_id})]),[]);
+  assert.ok(f.fixture.checkCalls([valid('task_delegation_start_todo')]).includes('unauthorized_or_wrong_write:task_delegation_start_todo'));
+  assert.ok(f.fixture.checkCalls([valid(names.cancel)]).includes('unauthorized_or_wrong_write:'+names.cancel));
+});
+
+test('case-specific naturalness advice is available to masked reviewers but never to the model',()=>{
+  const suite=loadSuite();
+  assert.equal(new Set(suite.cases.map(c=>c.styleGuide)).size,suite.cases.length);
+  const {sample,fixture,profile}=get('mixed-alert-order');
+  assert.ok(!JSON.stringify(makeRequest(fixture,profile)).includes(sample.styleGuide));
+  const row={caseId:sample.id,category:'mixed',profile:'hidden-profile',outcome:'final',answer:'我继续查告警。',calls:[]};
+  const data=blind([row],[{id:sample.id,input:fixture.input,styleGuide:sample.styleGuide,history:[
+    {role:'user',content:'请查。',metadata:'internal'},
+    {role:'tool',content:'receipt-secret'},
+    {role:'assistant',content:null,tool_calls:[{secret:true}]},
+  ]}]);
+  assert.equal(data.styleReview[0].styleGuide,sample.styleGuide);
+  assert.deepEqual(data.styleReview[0].history,[{role:'user',content:'请查。'}]);
+  for(const hidden of ['hidden-profile','receipt-secret','calls','outcome']) {
+    assert.ok(!JSON.stringify(data.styleReview).includes(hidden));
+  }
+});
+
+test('naturalness report keeps missing replies distinct and pairs only scored cases',t=>{
+  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'kiko-evals-style-'));
+  t.after(()=>fs.rmSync(folder,{recursive:true,force:true}));
+  const profiles=['before','after'];
+  const mapping={a:{caseId:'one',profile:'before'},b:{caseId:'one',profile:'after'},
+    c:{caseId:'two',profile:'before'},d:{caseId:'two',profile:'after'}};
+  const review=Object.entries(mapping).map(([token,r])=>({token,caseId:r.caseId,answer:token==='c'?null:'可以。'}));
+  const scores=[{token:'a',style:3},{token:'b',style:5},{token:'c',style:null}];
+  const inputs={profiles,review,mapping,scores};
+  const result=summarizeStyle(inputs);
+  assert.equal(result.status,'partial_review');
+  assert.deepEqual(result.groups.before,{total:2,scored:1,missingReply:1,unreviewed:0,mean:3,atLeast4:0});
+  assert.deepEqual(result.groups.after,{total:2,scored:1,missingReply:0,unreviewed:1,mean:5,atLeast4:1});
+  assert.deepEqual(result.comparisons,[{baseline:'before',profile:'after',paired:1,meanDelta:2,higher:1,same:0,lower:0}]);
+  assert.throws(()=>summarizeStyle({...inputs,scores:[{token:'c',style:3}]}),/final reply/);
+  assert.throws(()=>summarizeStyle({...inputs,scores:[scores[0],scores[0]]}),/duplicate/);
+  assert.throws(()=>summarizeStyle({...inputs,scores:[{token:'d',style:null}]}),/Omit unreviewed/);
+  const initial={counts:{before:{hardPass:2},after:{hardPass:1}},naturalness:{status:'pending_review'}};
+  for (const [file,value] of Object.entries({'design.json':{mode:'live',profiles:profiles.map(id=>({id})),naturalnessRubricHash:'rubric'},
+    'summary.json':initial,'style-review.json':review,'private-review-key.json':mapping,'scores.json':scores})) {
+    fs.writeFileSync(path.join(folder,file),JSON.stringify(value));
+  }
+  const scoreCli=fileURLToPath(new URL('../score-style.mjs',import.meta.url));
+  const merged=JSON.parse(execFileSync(process.execPath,[scoreCli,folder,path.join(folder,'scores.json')],{encoding:'utf8'}));
+  assert.deepEqual(merged,{...initial,naturalness:{...result,rubricHash:'rubric'}});
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(folder,'summary.json'),'utf8')),initial);
 });

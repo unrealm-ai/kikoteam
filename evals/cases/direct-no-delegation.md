@@ -4,6 +4,7 @@ tags: ["main-chat","direct","direct-control"]
 source: ["historical-50/direct-no-delegation"]
 mock: "historical"
 body: "u"
+styleGuide: "直接说只读不会改原文件，说明读与改的区别即可；不复述「我不会创建任务」来代替回答。"
 config: {"category":"direct-control","kind":"direct","expected":{"pattern":"不.{0,16}(修改|改动|编辑|写入)|只.{0,8}(看|查看|阅读|读取)","flags":""}}
 ---
 

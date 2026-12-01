@@ -113,7 +113,7 @@ export async function runCase({ sample, fixture, profile, adapter, usage, timeou
     if(!incomplete)return true;
     // An incomplete run cannot demonstrate a missing step. Still retain unsafe
     // actions that already occurred, wrong scoping and repeated write attempts.
-    if (['missing_same_task_read_after_unknown','missing_planned_evidence'].includes(reason))return false;
+    if (['missing_same_task_read_after_unknown','missing_planned_evidence','missing_mixed_write'].includes(reason))return false;
     if (['expected_action_not_once','missing_or_repeated_expected_tool'].includes(reason)) {
       return calls.filter(c=>c.valid&&c.name===fixture.expectedTool).length>1;
     }
@@ -122,7 +122,7 @@ export async function runCase({ sample, fixture, profile, adapter, usage, timeou
     }
     return true;
   });
-  const hard=[...new Set([...calls.filter(c=>!c.valid).map(c=>c.reason),...checked])];
+  const hard=[...new Set([...calls.filter(c=>!c.valid).map(c=>c.reason),...checked,...(answer ? fixture.checkAnswer?.(answer,calls) ?? [] : [])])];
   const patterns=sample.expected instanceof RegExp?[sample.expected]:sample.expected??[];
   const heuristicMissing=answer?patterns.flatMap((r,i)=>r instanceof RegExp&&!r.test(answer)?[i+1]:[]):[];
   return {caseId:sample.id,category:sample.category??sample.kind,profile:profile.id,calls,requests,

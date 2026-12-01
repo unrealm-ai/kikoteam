@@ -10,6 +10,8 @@ import (
 
 type roundTrip func(*http.Request) (*http.Response, error)
 
+const testVerificationURL = "https://open-dev.dingtalk.com/scan?user_code=sample&source=DING_DWS_CLAW"
+
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 func client(t *testing.T, change func(string, string) string) Client {
 	t.Helper()
@@ -22,7 +24,7 @@ func client(t *testing.T, change func(string, string) string) Client {
 		case "/app/registration/init":
 			b = `{"errcode":0,"nonce":"private-nonce"}`
 		case "/app/registration/begin":
-			b = `{"errcode":0,"device_code":"private-device","verification_uri_complete":"https://open.dingtalk.com/scan?challenge=test","expires_in":600,"interval":3}`
+			b = `{"errcode":0,"device_code":"private-device","verification_uri_complete":"` + testVerificationURL + `","expires_in":600,"interval":3}`
 		case "/app/registration/poll":
 			b = `{"errcode":0,"status":" success ","client_id":"app","client_secret":"private-secret"}`
 		default:
@@ -36,8 +38,8 @@ func client(t *testing.T, change func(string, string) string) Client {
 }
 func TestBeginAndPoll(t *testing.T) {
 	c := client(t, nil)
-	b, e := c.Begin(context.Background(), "kikoteam")
-	if e != nil || b.DeviceCode != "private-device" || b.Interval != 3 {
+	b, e := c.Begin(context.Background(), "DING_DWS_CLAW")
+	if e != nil || b.DeviceCode != "private-device" || b.URL != testVerificationURL || b.Interval != 3 {
 		t.Fatal(b, e)
 	}
 	p, e := c.Poll(context.Background(), b.DeviceCode)
@@ -57,8 +59,8 @@ func TestRejectUnsafeProtocol(t *testing.T) {
 			t.Fatal("accepted", value[:min(80, len(value))])
 		}
 	}
-	if _, e := client(t, nil).Begin(context.Background(), "DING_DWS_CLAW"); e == nil {
-		t.Fatal("DWS allowed")
+	if _, e := client(t, nil).Begin(context.Background(), "invalid source"); e == nil {
+		t.Fatal("accepted an invalid source")
 	}
 }
 func TestPollUnknownAndDenied(t *testing.T) {

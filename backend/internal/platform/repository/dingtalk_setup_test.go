@@ -47,7 +47,7 @@ func TestDingTalkSetupBackgroundBindsWithoutBrowser(t *testing.T) {
 	provider := &dingSetupProvider{
 		result: service.DingTalkPoll{State: "SUCCESS", AppID: "ding_background_test", Secret: "synthetic-secret"},
 		beginHook: func(source string) {
-			if source != "kikoteam" {
+			if source != "DING_DWS_CLAW" {
 				t.Fatalf("expected the source from code, got %q", source)
 			}
 		},

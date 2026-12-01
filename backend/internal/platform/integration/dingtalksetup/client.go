@@ -127,7 +127,7 @@ func verification(raw json.RawMessage, secrets ...string) (string, error) {
 }
 func (c Client) Begin(ctx context.Context, source string) (service.DingTalkBegin, error) {
 	var out service.DingTalkBegin
-	if !regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{1,63}$`).MatchString(source) || strings.EqualFold(source, "DING_DWS_CLAW") {
+	if !regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{1,63}$`).MatchString(source) {
 		return out, fail("source_invalid")
 	}
 	init, e := c.post(ctx, "init", map[string]string{"source": source})

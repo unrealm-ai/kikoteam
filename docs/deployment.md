@@ -148,7 +148,7 @@ server {
 
 **从旧版本升级**：如果 SMTP 或 GitHub OAuth 仍靠部署环境生效，先在旧版的平台管理保存到数据库并验证，再升级。GitHub 保留同一 App 和密钥，以保留可兼容的旧授权；没有迁入的老 OAuth 连接可能需要重新授权。SMTP 未迁入时，升级后验证码登录、注册和找回密码不可用，注册会回到密码模式。升级前确认至少一位平台管理员能用密码登录，同时保留原数据库与认证密钥。旧 Backend JSON 中的 `mail` 与 `auth.require_email_verification` 在升级前删除。
 
-钉钉扫码登记的来源标识由 Backend 源码配置（默认 `kikoteam`），不从环境或平台管理读取。
+钉钉扫码登记的来源标识由 [Backend 源码配置](../backend/docs/configuration.md) 定义，默认是 `DING_DWS_CLAW`。
 
 ### 3.3 存储配置变量（Backend & Agent Engine）
 

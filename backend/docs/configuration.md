@@ -41,7 +41,7 @@
 
 Engine 调用官方模型代理时默认使用 `KIKO_PUBLIC_ORIGIN`。本地 Compose 将 `KIKO_MODEL_PROXY_ORIGIN` 设为容器内 Backend 地址，浏览器仍使用 `.env` 指定的公开 Origin。
 
-钉钉扫码登记的来源标识由 [Backend 源码默认配置](../internal/config/channel_defaults.go) 定义为 `kikoteam`。创建登记时提交给钉钉；修改后仅影响新登记，扫码组织的可用范围由钉钉校验。
+钉钉扫码登记的来源标识由 [Backend 源码默认配置](../internal/config/channel_defaults.go) 定义为 `DING_DWS_CLAW`。原 `kikoteam` 来源返回的链接缺少 `source` 参数，扫码页可能提示「来源或应用无效」。升级后需重新生成二维码，已有登记仍使用生成时的链接，扫码组织的可用范围由钉钉校验。
 
 SMTP、注册策略和 GitHub 插件 OAuth仅在平台管理配置，读写数据库。升级迁移见[部署指南](../../docs/deployment.md#32-平台业务配置)。
 

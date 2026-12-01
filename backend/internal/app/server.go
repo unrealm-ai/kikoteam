@@ -43,8 +43,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"path/filepath"
-
 	"strings"
 	"syscall"
 	"time"
@@ -155,6 +153,7 @@ func Run(stderr io.Writer, version string) int {
 	videos := &videogen.Service{Store: proxyStore, Secrets: proxySecrets, HTTP: integration.PublicHTTPClient(nil, 30*time.Second, 45*time.Second), Root: assetConfig.LocalRoot, Notify: managerrepo.NotifyVideo}
 	images := &imagegen.Service{Logger: log, Store: proxyStore, Secrets: proxySecrets, HTTP: integration.PublicHTTPClient(nil, 5*time.Minute, 5*time.Minute), Root: assetConfig.LocalRoot}
 	taskLinks := &service.TaskLinkSettingsService{Store: &repository.TaskLinkSettingsStore{DB: db}}
+	landingPages := &service.LandingPageSettingsService{Store: &repository.LandingPageSettingsStore{DB: db}, PublicOrigin: origin}
 	assistantStore := &repository.HostedAssistantStore{DB: db}
 	agents := &service.AgentService{Store: &repository.AgentStore{DB: db, EnsureKey: proxySecrets.EnsureKey}}
 	xhs, xhsAccounts, xhsRuntime, err := configureXiaohongshu(db, os.Getenv("KIKO_XHS_RUNTIME_URL"), os.Getenv("KIKO_XHS_RUNTIME_TOKEN"))
@@ -163,7 +162,7 @@ func Run(stderr io.Writer, version string) int {
 		return 1
 	}
 	defer closeXiaohongshu(xhsRuntime)
-	api := (&controller.Server{Xiaohongshu: xhs, Videos: videos, Images: images, Timezone: &service.TimezoneSettingsService{Store: &repository.TimezoneSettingsStore{DB: db}}, Assistants: assistantStore, AssistantToolDescriptions: assistantToolDescriptions, TaskLinks: taskLinks, Referrals: &repository.ReferralStore{DB: db}, Catalog: &repository.ResourceCatalog{DB: db, Assets: assets, Plugins: plugins}, SharingPolicies: &service.GroupSharingService{Store: &repository.GroupSharingStore{DB: db}}, PeopleSelectors: &service.PeopleSelectorService{Secret: []byte(secret), Channels: channels, Wecom: wecomContacts, Store: repository.NewPeopleSelectorStore(db, []byte(secret))}, GroupSelectors: &service.GroupSelectorService{Store: repository.NewGroupSelectorStore(db), Secret: []byte(secret)}, WecomGroups: &service.WecomGroupRefresh{Channels: channels, Store: wecomGroupStore}, ChannelGroups: &service.ChannelGroupDiscovery{Channels: channels, Store: &repository.ChannelGroupCache{DB: db}, Provider: &feishugroups.Client{}, Secret: []byte(secret)}, AgentUsage: &service.AgentUsageService{Store: &repository.AgentUsageStore{DB: db}}, WebGroups: &service.WebGroupService{Store: &repository.WebGroupStore{DB: db}}, WecomContacts: wecomContacts, Official: official, Templates: templates, Admin: admins, Channels: channels, FeishuSetup: feishuSetup, DingTalkSetup: dingtalkSetup, Skills: skills, Plugins: plugins, Packages: packages, Agents: agents, Models: models, Auth: auth, Workspaces: ws, Origin: origin, SecureCookies: u.Scheme == "https", Logger: log, TrustedProxies: proxies, MailSettings: mailSettings, OAuthApps: oauthApps, ChannelDownloads: &service.ChannelDownloadSettingsService{Store: &repository.ChannelDownloadSettingsStore{DB: db}}}).Handler()
+	api := (&controller.Server{Xiaohongshu: xhs, Videos: videos, Images: images, Timezone: &service.TimezoneSettingsService{Store: &repository.TimezoneSettingsStore{DB: db}}, Assistants: assistantStore, AssistantToolDescriptions: assistantToolDescriptions, TaskLinks: taskLinks, LandingPage: landingPages, Referrals: &repository.ReferralStore{DB: db}, Catalog: &repository.ResourceCatalog{DB: db, Assets: assets, Plugins: plugins}, SharingPolicies: &service.GroupSharingService{Store: &repository.GroupSharingStore{DB: db}}, PeopleSelectors: &service.PeopleSelectorService{Secret: []byte(secret), Channels: channels, Wecom: wecomContacts, Store: repository.NewPeopleSelectorStore(db, []byte(secret))}, GroupSelectors: &service.GroupSelectorService{Store: repository.NewGroupSelectorStore(db), Secret: []byte(secret)}, WecomGroups: &service.WecomGroupRefresh{Channels: channels, Store: wecomGroupStore}, ChannelGroups: &service.ChannelGroupDiscovery{Channels: channels, Store: &repository.ChannelGroupCache{DB: db}, Provider: &feishugroups.Client{}, Secret: []byte(secret)}, AgentUsage: &service.AgentUsageService{Store: &repository.AgentUsageStore{DB: db}}, WebGroups: &service.WebGroupService{Store: &repository.WebGroupStore{DB: db}}, WecomContacts: wecomContacts, Official: official, Templates: templates, Admin: admins, Channels: channels, FeishuSetup: feishuSetup, DingTalkSetup: dingtalkSetup, Skills: skills, Plugins: plugins, Packages: packages, Agents: agents, Models: models, Auth: auth, Workspaces: ws, Origin: origin, SecureCookies: u.Scheme == "https", Logger: log, TrustedProxies: proxies, MailSettings: mailSettings, OAuthApps: oauthApps, ChannelDownloads: &service.ChannelDownloadSettingsService{Store: &repository.ChannelDownloadSettingsStore{DB: db}}}).Handler()
 	mux := http.NewServeMux()
 	controller.ChannelInternalRoutes(mux, channels, hubToken)
 	controller.WecomGroupRefreshInternalRoutes(mux, wecomGroupStore, hubToken)
@@ -216,9 +215,7 @@ func Run(stderr io.Writer, version string) int {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
 	static := cfg.Server.WebDir
-	if static != "" {
-		mux.Handle("/", webFiles(static))
-	}
+	mux.Handle("/", webFilesWithLanding(static, landingPages, log))
 	addr := cfg.Server.Address
 	if addr == "" {
 		addr = "127.0.0.1:8080"
@@ -378,37 +375,6 @@ func registerManagerMCP(mux *http.ServeMux, store *managerrepo.Store, mgr *manag
 		return err
 	}
 	return workitems.Register(mux, store, engineToken)
-}
-func webFiles(dir string) http.Handler {
-	files := http.FileServer(http.Dir(dir))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "GET" && r.Method != "HEAD" {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		if strings.HasPrefix(r.URL.Path, "/webhooks/") || strings.HasPrefix(r.URL.Path, "/mcp/") {
-			http.NotFound(w, r)
-			return
-		}
-		if strings.HasPrefix(r.URL.Path, "/tasks/") || strings.HasPrefix(r.URL.Path, "/r/") {
-			w.Header().Set("Cache-Control", "no-store")
-			w.Header().Set("Referrer-Policy", "no-referrer")
-			w.Header().Set("X-Robots-Tag", "noindex, nofollow, noarchive")
-			http.ServeFile(w, r, filepath.Join(dir, "index.html"))
-			return
-		}
-		path := filepath.Join(dir, filepath.Clean("/"+r.URL.Path))
-		if st, e := os.Stat(path); e == nil && !st.IsDir() {
-			files.ServeHTTP(w, r)
-			return
-		}
-		if filepath.Ext(r.URL.Path) != "" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Cache-Control", "no-cache")
-		http.ServeFile(w, r, filepath.Join(dir, "index.html"))
-	})
 }
 
 func noReferrer(next http.Handler) http.Handler {

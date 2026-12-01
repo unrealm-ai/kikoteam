@@ -46,6 +46,22 @@ const timezonePath = '/platform/timezone-settings';
 export interface TaskLinkSettings { version: number; origin: string; enabled: boolean }
 type TaskLinkSettingsWrite = Omit<TaskLinkSettings, 'version'> & { expected_version: number };
 const taskLinkPath = '/platform/task-link-settings';
+
+export interface LandingPageSettings {
+  version: number;
+  enabled: boolean;
+  path_suffix: string;
+  html: string;
+  public_origin: string;
+  url: string;
+}
+export interface LandingPageSettingsWrite {
+  expected_version: number;
+  enabled: boolean;
+  path_suffix: string;
+  html: string;
+}
+const landingPagePath = '/platform/landing-page-settings';
 const mailPath = '/platform/mail-settings';
 const githubPath = '/platform/oauth-apps/github';
 const channelDownloadPath = '/platform/channel-download-settings';
@@ -65,6 +81,8 @@ export const platformSettings = {
   saveGithub: (data: GithubOAuthWrite, signal: AbortSignal) => update<GithubOAuthApp>(githubPath, data, signal),
   taskLinks: (signal: AbortSignal) => platformRequest<TaskLinkSettings>(taskLinkPath, { signal: bounded(signal) }),
   saveTaskLinks: (data: TaskLinkSettingsWrite, signal: AbortSignal) => update<TaskLinkSettings>(taskLinkPath, data, signal),
+  landingPage: (signal: AbortSignal) => platformRequest<LandingPageSettings>(landingPagePath, { signal: bounded(signal) }),
+  saveLandingPage: (data: LandingPageSettingsWrite, signal: AbortSignal) => update<LandingPageSettings>(landingPagePath, data, signal),
   channelDownloads: (signal: AbortSignal) => platformRequest<ChannelDownloadSettings>(channelDownloadPath, { signal: bounded(signal) }),
   saveChannelDownloads: (data: ChannelDownloadSettingsWrite, signal: AbortSignal) =>
     update<ChannelDownloadSettings>(channelDownloadPath, data, signal),

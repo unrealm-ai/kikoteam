@@ -331,6 +331,8 @@ paths:
     $ref: ./modules/platform/referrals.yaml#/settings
   /api/v1/platform/task-link-settings:
     $ref: ./modules/platform/task-link-settings.yaml#/settings
+  /api/v1/platform/landing-page-settings:
+    $ref: ./modules/platform/landing-page-settings.yaml#/settings
   /api/v1/platform/mail-settings:
     $ref: ./modules/platform/mail-settings.yaml#/settings
   /api/v1/platform/mail-settings/test:

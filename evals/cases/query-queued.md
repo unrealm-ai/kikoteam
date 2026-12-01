@@ -1,6 +1,6 @@
 ---
 id: "query-queued"
-tags: ["main-chat","query"]
+tags: ["main-chat","query","synthetic-contract"]
 source: ["historical-50/query-queued"]
 mock: "historical"
 body: "u"

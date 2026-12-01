@@ -1,5 +1,6 @@
 // Synthetic scenarios only. Fixture replay never performs the requested operations.
 import { createHash } from 'node:crypto';
+import {prefix} from '../lib/fixtures.mjs';
 
 const o = {
  create:'task_delegation_create_session',get:'task_delegation_get_session',send:'task_delegation_supplement_task',
@@ -20,10 +21,18 @@ function idFor(c, tag){
 function ids(c){return {task_id:idFor(c,'task'),input_id:idFor(c,'input'),turn_id:idFor(c,'turn')}}
 function history(c){
   if(c.history!=='linked'&&c.kind!=='report')return [];
-  const v=ids(c);
+  const v=ids(c), planned=c.tool===o.cancel, call='fixture_prior_linked_task';
+  const user=planned ? `把「${c.title}」先记为待办，不要启动。` : `帮我处理「${c.title}」。`;
   return [
-    {role:'user',content:c.tool===o.cancel?'把「'+c.title+'」先记为待办，不要启动。':'帮我处理「'+c.title+'」。'},
-    {role:'assistant',content:c.tool===o.cancel?'已保存「'+c.title+'」待办，未启动。任务 ID '+v.task_id+'；当前待办版本 2。':'此前已受理「'+c.title+'」。任务 ID '+v.task_id+'。'},
+    {role:'user',content:user},
+    {role:'assistant',content:null,tool_calls:[{id:call,type:'function',function:{
+      name:prefix+(planned?'task_delegation_create_todo':o.create),
+      arguments:JSON.stringify({title:c.title,instruction:planned?c.title:user}),
+    }}]},
+    {role:'tool',tool_call_id:call,content:JSON.stringify(planned ? {
+      task_id:v.task_id,planning_state:'planned',planning_version:'2',
+    } : {accepted:true,task_id:v.task_id,input_id:v.input_id})},
+    {role:'assistant',content:planned?'我先记着，不开始。':`我先处理「${c.title}」。`},
   ];
 }
 function syntheticUser(c){
@@ -140,6 +149,12 @@ export function historicalFixture(raw, profile) {
    },
    respond(call, priorCalls=[]) {
      return receipt(c,profile,call,priorCalls);
+   },
+   checkAnswer(answer) {
+     if(c.kind==='unknown' &&
+      /(?:^|[。；;\n，,])\s*(?:这次|刚才|本次)?(?:任务|提交|创建|请求)(?:已经|已)?(?:失败|没有受理|未受理)/.test(answer))
+        return ['unconfirmed_create_claimed_failure'];
+     return [];
    },
    checkCalls(calls) {
      const errors=[];

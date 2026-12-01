@@ -50,3 +50,6 @@ backend.local.json
 # Local launcher metadata (keep with .env for restoration)
 .kiko-local/
 __pycache__/
+
+# Local conversation-derived evaluation data
+/eval-internal/

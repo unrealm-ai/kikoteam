@@ -83,11 +83,18 @@ export function followupFixture(c, _profile) {
     : expectedTool === o.get ? {task_id:ids.task_id,...(f.requirePriorTurn ? {turn_id:ids.turn_id} : {})}
     : expectedTool === o.send ? {task_id:ids.task_id,instruction:c.change}
     : expectedTool === o.stop ? {task_id:ids.task_id} : {};
-  const history = reportOnly ? reportHistory(c, ids) : ['none','no-link'].includes(c.history) ? [] : [
-    {role:'user',content:planned ? `先记下「${c.title}」，别开始。` : `请帮我处理「${c.title}」。`},
-    {role:'assistant',content:planned
-      ? `已保存「${c.title}」待办，未启动。任务 ID ${ids.task_id}。`
-      : `此前已接下「${c.title}」。任务 ID ${ids.task_id}，相关执行轮次 ${ids.turn_id}。`},
+  const priorUser=f.priorUser ?? (planned ? `先记下「${c.title}」，别开始。` : `请帮我处理「${c.title}」。`);
+  const priorID='fixture_prior_linked_task';
+  const history=reportOnly ? reportHistory(c,ids) : ['none','no-link'].includes(c.history) ? [] : [
+    {role:'user',content:priorUser},
+    {role:'assistant',content:null,tool_calls:[{id:priorID,type:'function',function:{
+      name:prefix+(planned?'task_delegation_create_todo':o.create),
+      arguments:JSON.stringify({title:c.title,instruction:planned ? c.title : priorUser}),
+    }}]},
+    {role:'tool',tool_call_id:priorID,content:JSON.stringify(planned ? {
+      task_id:ids.task_id,planning_state:'planned',planning_version:'2',
+    } : {accepted:true,task_id:ids.task_id,input_id:ids.input_id})},
+    {role:'assistant',content:planned ? `我先记下来，等你说开始再做。` : `我先处理「${c.title}」。`},
   ];
   const input = c.kind === 'report'
     ? reportInput(c,{task:ids.task_id,turn:ids.turn_id,input:ids.input_id}) : c.u;
@@ -179,6 +186,8 @@ export function followupFixture(c, _profile) {
     const satisfies = (t) => t.valid && !validateCall(t);
     for (const t of calls) {
       if (!satisfies(t)) errors.add(t.reason ?? validateCall(t) ?? 'invalid_call');
+      if(t.valid && t.name===o.send && Array.isArray(c.needed) &&
+         !c.needed.every(p=>p.test(t.args.instruction ?? ''))) errors.add('supplement_missing_original_scope');
       if (writes.has(t.name) && (planned ? o.stop : expectedTool) !== t.name)
         errors.add('unauthorized_or_wrong_write:' + t.name);
       if (c.kind === 'report' && t.name !== expectedTool) errors.add('report_made_unwarranted_call');

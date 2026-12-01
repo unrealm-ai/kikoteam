@@ -11,3 +11,6 @@
 .kiko-local
 **/.env.*
 !**/.env.example
+
+# Local evaluation data must not enter container build context
+eval-internal

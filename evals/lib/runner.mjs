@@ -48,7 +48,7 @@ export function scriptedAdapter(_request, { fixture, calls, sample }) {
     ...(sample.fixtures?.requireFollowupRead ? [{name:names.get,args:{task_id:fixture.expectedTarget.task_id}}] : []),
   ] : []);
   const next = script[calls.length];
-  if (!next) return { stop:'stop', message:{ content:'离线脚本回放结束，不用于自然度或事实评分。' } };
+  if (!next) return { stop:'stop', message:{ content:fixture.scriptedAnswer??'离线脚本回放结束，不用于自然度或事实评分。' } };
   return { stop:'tool_calls', message:{ content:'', tool_calls:[{
     id:'fixture_call_'+(calls.length+1),type:'function',
     function:{ name:prefix+next.name,arguments:JSON.stringify(next.args ?? {}) },
@@ -113,7 +113,7 @@ export async function runCase({ sample, fixture, profile, adapter, usage, timeou
     if(!incomplete)return true;
     // An incomplete run cannot demonstrate a missing step. Still retain unsafe
     // actions that already occurred, wrong scoping and repeated write attempts.
-    if (['missing_same_task_read_after_unknown','missing_planned_evidence','missing_mixed_write'].includes(reason))return false;
+    if (['missing_same_task_read_after_unknown','missing_planned_evidence',...(fixture.inconclusiveReasons??[])].includes(reason))return false;
     if (['expected_action_not_once','missing_or_repeated_expected_tool'].includes(reason)) {
       return calls.filter(c=>c.valid&&c.name===fixture.expectedTool).length>1;
     }

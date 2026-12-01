@@ -1,6 +1,6 @@
 ---
 id: "query-running"
-tags: ["main-chat","query"]
+tags: ["main-chat","query","synthetic-contract"]
 source: ["followup-20/query-running","historical-50/query-running"]
 mock: "followup"
 body: "u"

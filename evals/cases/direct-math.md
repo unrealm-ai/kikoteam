@@ -1,6 +1,6 @@
 ---
 id: "direct-math"
-tags: ["main-chat","direct","direct-control"]
+tags: ["main-chat","direct","direct-control","synthetic-contract"]
 source: ["historical-50/direct-math"]
 mock: "historical"
 body: "u"

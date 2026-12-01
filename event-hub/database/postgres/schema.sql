@@ -3854,6 +3854,7 @@ CREATE TABLE public.platform_landing_page_settings (
     html text DEFAULT ''::text NOT NULL,
     updated_by uuid,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    serve_at_root boolean DEFAULT false NOT NULL,
     CONSTRAINT platform_landing_page_settings_check CHECK (((NOT enabled) OR ((path_suffix <> ''::text) AND (html <> ''::text)))),
     CONSTRAINT platform_landing_page_settings_html_check CHECK ((octet_length(html) <= 2097152)),
     CONSTRAINT platform_landing_page_settings_path_suffix_check CHECK ((length(path_suffix) <= 128)),

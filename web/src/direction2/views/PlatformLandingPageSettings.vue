@@ -4,14 +4,14 @@ import { NAlert, NButton, NCheckbox, NForm, NFormItem, NInput, NModal } from 'na
 import { platformSettings, type LandingPageSettings } from '../api/platform-settings';
 import { useVersionedPlatformSettings } from '../composables/useVersionedPlatformSettings';
 
-type Draft = Pick<LandingPageSettings, 'enabled' | 'path_suffix' | 'html'>;
+type Draft = Pick<LandingPageSettings, 'enabled' | 'serve_at_root' | 'path_suffix' | 'html'>;
 
 const MAX_SUFFIX_LENGTH = 128;
 const MAX_HTML_BYTES = 2 * 1024 * 1024;
 const SEGMENT_PATTERN = /^[a-z0-9][a-z0-9_-]*$/;
 const RESERVED_SEGMENTS = new Set([
   'api', 'assets', 'brand', 'channel-logos', 'directory-guides', 'employee-avatars',
-  'healthz', 'invite', 'livez', 'mcp', 'model-proxy', 'r', 'readyz', 'status', 'tasks', 'webhooks',
+  'healthz', 'invite', 'livez', 'login', 'mcp', 'model-proxy', 'r', 'readyz', 'register', 'status', 'tasks', 'webhooks',
 ]);
 const encoder = new TextEncoder();
 
@@ -70,11 +70,12 @@ const { snapshot, draft, busy, error, notice, conflict, dirty, edit, load, save,
       return platformSettings.saveLandingPage({
         expected_version: current.version,
         enabled: d.enabled,
+        serve_at_root: d.serve_at_root,
         path_suffix: normalized.value,
         html: d.html.trim() ? d.html : '',
       }, signal);
     },
-    toDraft: s => ({ enabled: s.enabled, path_suffix: s.path_suffix, html: s.html }),
+    toDraft: s => ({ enabled: s.enabled, serve_at_root: s.serve_at_root, path_suffix: s.path_suffix, html: s.html }),
     validate,
     errors: {
       invalid_landing_page_suffix: '路径后缀格式无效，仅支持字母、数字、连字符、下划线与单斜杠，且不能为根路径 /。',
@@ -108,6 +109,10 @@ const currentHtmlBytes = computed(() => htmlBytes(draft.value?.html || ''));
 function editEnabled(enabled: boolean) {
   fileError.value = '';
   edit({ enabled });
+}
+function editServeAtRoot(serve_at_root: boolean) {
+  fileError.value = '';
+  edit({ serve_at_root });
 }
 function editSuffix(path_suffix: string) {
   fileError.value = '';
@@ -175,13 +180,17 @@ defineExpose({ dirty, save, discard });
     <header class="editor-card-head">
       <div class="editor-title-block">
         <h2>落地页配置</h2>
-        <p class="editor-desc">配置自定义 HTML 落地页及其访问路径后缀。启用后访客可通过平台域名加后缀直接访问，原有根路径 / 工作台与登录入口保持不变。</p>
+        <p class="editor-desc">配置自定义 HTML 落地页及其访问路径后缀。开启后访客可通过平台域名加后缀直接访问，也可选择让未登录访客打开主域名 / 时直接展示落地页。</p>
       </div>
       <div v-if="snapshot || dirty" class="editor-meta-pills">
         <span v-if="snapshot" class="mono-pill tabular-num">版本 {{ snapshot.version }}</span>
         <span v-if="snapshot" class="status-pill" :class="snapshot.enabled ? 'status-pill--success' : 'status-pill--muted'">
           <span class="status-dot" :class="snapshot.enabled ? 'dot--success' : 'dot--muted'"></span>
           <span>{{ snapshot.enabled ? '已启用' : '未启用' }}</span>
+        </span>
+        <span v-if="snapshot?.enabled && snapshot?.serve_at_root" class="status-pill status-pill--info">
+          <span class="status-dot dot--info"></span>
+          <span>主域名生效</span>
         </span>
         <span v-if="dirty" class="status-pill status-pill--warning">
           <span class="status-dot dot--warning"></span>
@@ -214,6 +223,21 @@ defineExpose({ dirty, save, discard });
           </p>
         </div>
 
+        <div class="setting-toggle-box" style="margin-top: 10px;">
+          <NCheckbox
+            :checked="draft.serve_at_root"
+            :disabled="!draft.enabled"
+            :aria-disabled="!draft.enabled"
+            aria-describedby="landing-page-root-help"
+            @update:checked="editServeAtRoot"
+          >
+            未登录访问主域名 / 时展示此落地页
+          </NCheckbox>
+          <p id="landing-page-root-help" class="setting-toggle-help">
+            开启后，未登录访客打开主域名 <code>{{ displayOrigin || 'https://kikoteam.com' }}/</code> 将直接看到此落地页；已登录（含注册完成后）用户打开主域名直接进入工作区，带 <code>invitation_token</code> 的邀请链接不受影响。请将落地页内的登录、注册按钮分别指向 <code>/login</code> 和 <code>/register</code>（勿指向 <code>/</code>），原后缀地址仍保留可直接访问。
+          </p>
+        </div>
+
         <NFormItem label="访问路径后缀" for="platform-landing-suffix" style="margin-top: 10px;">
           <NInput
             :value="draft.path_suffix"
@@ -228,7 +252,7 @@ defineExpose({ dirty, save, discard });
           </NInput>
         </NFormItem>
         <p class="setting-toggle-help">
-          例如填写 <code>landing</code>，落地页地址即为 <code>{{ displayOrigin || 'https://kikoteam.com' }}/landing</code>；也支持多级子路径（如 <code>promo/2026</code>）。仅支持小写字母、数字、连字符、下划线和单斜杠，不能使用根路径 <code>/</code>、文件扩展名或系统保留前缀（<code>api</code>、<code>assets</code>、<code>tasks</code>、<code>r</code>、<code>invite</code> 等）。
+          例如填写 <code>landing</code>，落地页地址即为 <code>{{ displayOrigin || 'https://kikoteam.com' }}/landing</code>；也支持多级子路径（如 <code>promo/2026</code>）。仅支持小写字母、数字、连字符、下划线和单斜杠，不能使用根路径 <code>/</code>、文件扩展名或系统保留前缀（<code>api</code>、<code>assets</code>、<code>login</code>、<code>register</code>、<code>tasks</code>、<code>r</code>、<code>invite</code> 等）。
         </p>
 
         <div v-if="previewUrl || liveUrl" class="invite-link-box landing-url-box">

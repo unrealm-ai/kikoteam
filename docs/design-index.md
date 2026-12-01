@@ -17,6 +17,7 @@
 | 官方文生视频 | [异步短片生成、按秒扣积分、播放与下载](proposal/platform-video-generation.md) |
 | 会话与执行底座 | [Agent 会话与执行底座产品需求](product/agent-sessions.md) |
 | 能力包、Skill 与 MCP | [资源与能力包设计](../backend/docs/platform-capabilities.md)、[插件授权与执行](../backend/docs/platform-plugins.md) |
+| CLI 接入与远程 MCP 授权扩展 | [受管 CLI 登录与远程 MCP 授权扩展提案](proposal/managed-cli-and-remote-mcp-auth.md) |
 | 选人与群共享 | [统一选人与跨渠道群共享](product/identity-selection-and-group-sharing.md) |
 | 私聊项目文件 | [会话文件契约](../backend/docs/conversation-files.md) |
 

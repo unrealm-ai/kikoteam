@@ -11,6 +11,9 @@ fi
 if [ -n "${KIKO_HUMAN_TOOLS_EXTENSION:-}" ]; then
   set -- "$@" -e "$KIKO_HUMAN_TOOLS_EXTENSION"
 fi
+if [ -n "${KIKO_CHAT_CONTEXT_EXTENSION:-}" ]; then
+  set -- "$@" -e "$KIKO_CHAT_CONTEXT_EXTENSION"
+fi
 if [ "${KIKO_PLAN_ONLY:-}" = 1 ]; then
   exec "$KIKO_PI_BINARY" --no-builtin-tools --no-skills --no-prompt-templates --no-extensions "$@"
 fi

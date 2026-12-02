@@ -13,6 +13,7 @@ check-fmt:
 lint: check-fmt check-contracts $(GOLANGCI_LINT)
 	node --check extensions/capability-policy.mjs
 	node --check extensions/human-tools.mjs
+	node --check extensions/chat-context.mjs
 	$(GOLANGCI_LINT) run --config ../.golangci.yml ./...
 check-contracts:
 	$(OPENAPI_VALIDATOR) contracts/openapi.yaml

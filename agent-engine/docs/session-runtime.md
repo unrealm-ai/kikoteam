@@ -28,6 +28,8 @@ Conversation、Task 和 Session 均由 Backend 创建，首版一 Task 一 task 
 
 遵守 [Pi 原生能力优先规则](../../AI_RULES.md#通用开发与静态检查)：未经用户明确确认，不改 Pi 源码、补丁/fork，不新增 Pi 插件、扩展或特殊桥接。Engine 负责公开协议通信、平台事件映射及旧数据迁移，不重写内部循环。`capability-policy.mjs` 负责逐调用授权及 Skill 提示。官方 builtin:mcp 继续显式加载。 找人确认经用户确认增加 `human-tools.mjs`，使用公开工具注册和调用钩子结束执行段。Engine 在收到终态前核对输入门禁及所属 Runner，详见[找人确认](../../backend/docs/human-requests.md)。
 
+经用户确认，主对话通过显式加载 `chat-context.mjs`，仅在公开 `context_with_system` 钩子中过滤出站系统消息的 `sections.cwd`。保留实际工作目录、Pi 原生历史、系统消息及工具声明；任务与整改执行不载入该扩展。升级 Pi 时用原生 RPC 的本地模型请求回归验证。异步压缩仍未接入。
+
 | 原生能力 | Engine 处理 |
 | --- | --- |
 | CLI/RPC 和 get_state | 直接启动，核验原生身份及历史路径，无 ACP initialize/new/load |

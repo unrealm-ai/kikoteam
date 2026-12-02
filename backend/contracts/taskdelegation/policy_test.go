@@ -114,7 +114,7 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 		}
 		if name == "create_todo" {
 			property := string(tool.Schema.Properties["instruction"])
-			for _, phrase := range []string{"goal, exact target and scope", "independent approvals", "Do not put the request to save or wait for an explicit start"} {
+			for _, phrase := range []string{"no fixed sections", "independent approval prerequisites", "Do not put the request to save or wait for an explicit start"} {
 				if !strings.Contains(property, phrase) {
 					t.Errorf("%s instruction missing %q", name, phrase)
 				}

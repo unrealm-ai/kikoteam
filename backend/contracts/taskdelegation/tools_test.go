@@ -25,8 +25,8 @@ func TestTaskBriefDescriptionsPreserveFullAndIncrementalContracts(t *testing.T) 
 	for _, tool := range catalog {
 		byName[tool.Name] = tool.InputSchema
 	}
-	full := []string{"without omissions or repetition", "what the user explicitly requires or rules out", "latest user-confirmed decisions", "omit superseded or rejected proposals", "keep unchanged requirements", "no fixed sections", "Do not invent requirements, acceptance criteria, or authorization", "Resolve references", "execution assumptions", "原文证据", "relevant user words verbatim", "Do not quote the assistant as the user"}
-	incremental := []string{"add, replace, withdraw", "affected prior requirement", "Preserve unchanged requirements", "execution assumptions", "Clarify if the target task"}
+	full := []string{"without omissions or repetition", "what the user explicitly requires or rules out", "latest user-confirmed decisions", "omit superseded or rejected proposals", "keep unchanged requirements", "no fixed sections", "Do not invent requirements, acceptance criteria, or authorization", "Resolve references", "execution assumptions", "原文证据", "relevant user words verbatim", "No separate section is required", "Do not present the assistant's words"}
+	incremental := []string{"add, replace, withdraw", "affected prior requirement", "Preserve unchanged requirements", "execution assumptions", "Clarify if the target task", "原文证据", "relevant user words verbatim", "No separate section is required"}
 	for _, name := range []string{"create_todo", "create_scheduled_task", "update_scheduled_task"} {
 		if !strings.HasPrefix(byName["task_delegation_"+name].Properties["instruction"].Description, byName["task_delegation_create_session"].Properties["instruction"].Description+" ") {
 			t.Errorf("%s must share the ordinary full-brief guidance", name)
@@ -46,7 +46,7 @@ func TestTaskBriefDescriptionsPreserveFullAndIncrementalContracts(t *testing.T) 
 		{"create_todo", "instruction", []string{"instruction"}, full, []string{"business deadline", "wait for an explicit start"}},
 		{"supplement_task", "instruction", []string{"task_id"}, incremental, nil},
 		{"supplement_todo", "instruction", []string{"task_id", "instruction", "expected_version"}, incremental, []string{"appends this change", "do not resend or rewrite", "does not start the todo", "原文证据"}},
-		{"update_scheduled_task", "instruction", []string{"schedule_id"}, full, []string{"read the current plan first", "preserving unchanged requirements", "replaces the entire saved brief for future runs", "Omit it if the work itself is unchanged"}},
+		{"update_scheduled_task", "instruction", []string{"schedule_id"}, full, []string{"preserving unchanged requirements", "replaces the entire saved brief for future runs", "Omit it if the work itself is unchanged"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := byName["task_delegation_"+tc.name]

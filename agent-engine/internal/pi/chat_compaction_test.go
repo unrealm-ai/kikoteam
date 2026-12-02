@@ -72,7 +72,7 @@ func testNativeChatCompaction(t *testing.T, mode string) {
 			reply["content"] = "fixture-compacted-prefix"
 		case strings.Contains(last, "fixture-tool-trigger") && strings.Contains(last, `"role":"user"`):
 			delete(reply, "content")
-			reply["tool_calls"] = []any{map[string]any{"index": 0, "id": "fixture_call", "type": "function", "function": map[string]string{"name": "mcp__fixture__inspect", "arguments": "{}"}}}
+			reply["tool_calls"] = []any{map[string]any{"index": 0, "id": "fixture_call", "type": "function", "function": map[string]string{"name": "mcp__task_delegation__task_delegation_create_session", "arguments": "{}"}}}
 			reason = "tool_calls"
 		}
 		writeCompactionSSE(t, w, r, reply, reason, usage)
@@ -82,9 +82,24 @@ func testNativeChatCompaction(t *testing.T, mode string) {
 
 	cfg := upstreamConfig(t, server.URL+"/v1")
 	cfg.Instruction = "Fixture chat policy"
-	cfg.MCP = map[string]any{"fixture": map[string]string{"url": server.URL + "/fixture", "exposure": "direct"}}
+	cfg.HumanToolsExtension = filepath.Join(filepath.Dir(filepath.Dir(cfg.Launcher)), "extensions", "human-tools.mjs")
+	setTurn := func(input string) {
+		t.Helper()
+		cfg.HumanTools = HumanToolsConfig{Mode: "chat", Input: input}
+		cfg.ChatMCP = map[string]ChatMCPServer{"task_delegation": {
+			URL: server.URL + "/fixture", Headers: map[string]string{"X-Fixture-Input": input},
+			RequiredTools: []string{"task_delegation_create_session"},
+		}}
+		if err := cfg.PrepareHumanTools(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setTurn("initial")
 	start := func(id string) *Client {
 		t.Helper()
+		if err := cfg.PrepareHumanTools(); err != nil {
+			t.Fatal(err)
+		}
 		c, err := Start(ctx, cfg, id)
 		if err != nil {
 			t.Fatal(err)
@@ -117,6 +132,7 @@ func testNativeChatCompaction(t *testing.T, mode string) {
 	}
 	run := func(c *Client, body string) {
 		t.Helper()
+		setTurn(strings.SplitN(body, strings.Repeat("z", 10), 2)[0])
 		turnCtx, stop := context.WithTimeout(ctx, 5*time.Second)
 		defer stop()
 		if _, err := c.Prompt(turnCtx, body, nil, func(Update) {}); err != nil {
@@ -124,6 +140,7 @@ func testNativeChatCompaction(t *testing.T, mode string) {
 		}
 	}
 	c := start("")
+	pid := c.cmd.Process.Pid
 	commands, err := c.call(ctx, "get_commands", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -158,8 +175,8 @@ func testNativeChatCompaction(t *testing.T, mode string) {
 		run(c, "fixture-tool-trigger")
 		expectRequest(false, "fixture-tool-trigger")
 		expectRequest(false, "fixture-tool-receipt")
-		if got := toolCalls.Load(); got != 1 {
-			t.Fatalf("fixture tool called %d times", got)
+		if got := toolCalls.Load(); got != 1 || pid != c.cmd.Process.Pid {
+			t.Fatalf("fixture calls=%d or process changed when rotating the MCP", got)
 		}
 	case "idle_release":
 		// Mirror Worker cleanup: close the process and remove its temporary
@@ -190,6 +207,9 @@ func testNativeChatCompaction(t *testing.T, mode string) {
 	if mode == "next_tool_turn" {
 		closeClient()
 		c = start(id)
+		if pid == c.cmd.Process.Pid {
+			t.Fatal("real process replacement must have a different PID")
+		}
 		tokens.Store(400)
 		run(c, "after-restart")
 		expectRequest(false, "fixture-compacted-prefix", "fixture-tool-trigger", "fixture-tool-receipt", "after-restart")
@@ -264,8 +284,11 @@ func compactionMCP(t *testing.T, w http.ResponseWriter, r *http.Request, toolCal
 	case "initialize":
 		result = map[string]any{"protocolVersion": req.Params.ProtocolVersion, "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]string{"name": "fixture", "version": "1"}}
 	case "tools/list":
-		result = map[string]any{"tools": []any{map[string]any{"name": "inspect", "description": "Inspect fixture", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}}}}
+		result = map[string]any{"tools": []any{map[string]any{"name": "task_delegation_create_session", "description": "Create fixture task", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}}}}
 	case "tools/call":
+		if input := r.Header.Get("X-Fixture-Input"); input != "fixture-tool-trigger" {
+			t.Errorf("tool call used wrong Turn config: %q", input)
+		}
 		toolCalls.Add(1)
 		result = map[string]any{"content": []any{map[string]string{"type": "text", "text": "fixture-tool-receipt"}}}
 	default:

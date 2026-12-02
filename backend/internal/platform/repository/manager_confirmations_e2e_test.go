@@ -21,7 +21,20 @@ func confirmationRuntimeRoot(t *testing.T, repo, temp string) string {
 	if err := os.MkdirAll(scripts, 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, rel := range []string{"sandbox-runner", "agent-engine/extensions", "agent-engine/node_modules"} {
+	links := []string{"agent-engine/extensions", "agent-engine/node_modules"}
+	if runner := os.Getenv("KIKO_TEST_RUNNER_BINARY"); runner != "" {
+		dest := filepath.Join(root, "sandbox-runner", "bin")
+		if err := os.MkdirAll(dest, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(runner, filepath.Join(dest, "sandbox-runner")); err != nil {
+			t.Fatal(err)
+		}
+		links = append(links, "sandbox-runner/builtin-mcp")
+	} else {
+		links = append(links, "sandbox-runner")
+	}
+	for _, rel := range links {
 		if err := os.Symlink(filepath.Join(repo, rel), filepath.Join(root, rel)); err != nil {
 			t.Fatal(err)
 		}

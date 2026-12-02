@@ -38,6 +38,7 @@ type Config struct {
 	Environment         map[string]string            `json:"-"`
 	RelayServers        map[string]RelayServer       `json:",omitempty"`
 	RelayHeaders        map[string]map[string]string `json:"-"`
+	ChatMCP             map[string]ChatMCPServer     `json:"-"`
 }
 
 type RelayServer struct {
@@ -51,8 +52,18 @@ func (c Config) systemPromptPath() string {
 }
 
 func (c Config) validPlanTools() bool {
-	return len(c.MCP) == 0 && len(c.RelayServers) == 0 && len(c.RelayHeaders) == 0 && len(c.Skills) == 0 &&
+	return len(c.MCP) == 0 && len(c.ChatMCP) == 0 && len(c.RelayServers) == 0 && len(c.RelayHeaders) == 0 && len(c.Skills) == 0 &&
 		len(c.Environment) == 0 && c.PolicyExtension == "" && c.WorkMCPRole == "" && c.HumanTools.validForPlan(c.HumanToolsExtension != "")
+}
+
+func checkChatCompactionAssets(engineRoot, extension string) error {
+	for _, path := range []string{extension, filepath.Join(engineRoot, "node_modules/pi-async-compaction/src/index.ts")} {
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			return errors.New("pi chat compaction extension missing: run npm ci in agent-engine")
+		}
+	}
+	return nil
 }
 
 func (c Config) prepare() ([]string, error) {
@@ -70,11 +81,8 @@ func (c Config) prepare() ([]string, error) {
 	engineRoot := filepath.Dir(filepath.Dir(c.Launcher))
 	compactionExtension := filepath.Join(engineRoot, "extensions/chat-compaction.mjs")
 	if chatCompaction {
-		for _, path := range []string{compactionExtension, filepath.Join(engineRoot, "node_modules/pi-async-compaction/src/index.ts")} {
-			info, err := os.Stat(path)
-			if err != nil || !info.Mode().IsRegular() {
-				return nil, errors.New("Pi chat compaction extension missing: run npm ci in agent-engine")
-			}
+		if err := checkChatCompactionAssets(engineRoot, compactionExtension); err != nil {
+			return nil, err
 		}
 	}
 	agent := filepath.Join(c.RuntimeDirectory, "agent")

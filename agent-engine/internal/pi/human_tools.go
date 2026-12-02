@@ -33,6 +33,7 @@ type HumanToolsConfig struct {
 	Token                   string `json:"token"`
 	Input                   string `json:"input"`
 	Mode                    string `json:"mode"`
+	ChatTurnInstruction     string `json:"chat_turn_instruction,omitempty"`
 	RecipientsMCP           bool   `json:"recipients_mcp,omitempty"`
 	ReapprovalOnly          bool   `json:"reapproval_only,omitempty"`
 }
@@ -41,7 +42,7 @@ func (h HumanToolsConfig) validForPlan(enabled bool) bool {
 	if !enabled {
 		return h == (HumanToolsConfig{})
 	}
-	return h.ReapprovalOnly && h.Mode == "task" && h.URL != "" && h.Token != "" && h.Input != "" && !h.RecipientsMCP &&
+	return h.ReapprovalOnly && h.Mode == "task" && h.ChatTurnInstruction == "" && h.URL != "" && h.Token != "" && h.Input != "" && !h.RecipientsMCP &&
 		h.RecipientsMCPURL == "" && h.RecipientsMCPToken == "" &&
 		h.TaskSpaceHistoryURL == "" && h.TaskSpaceHistoryToken == "" &&
 		h.WorkMCPURL == "" && h.WorkMCPToken == "" && h.WorkURL == "" && h.WorkToken == "" && h.WorkRole == "" &&

@@ -456,13 +456,14 @@
   },
   {
     "name": "select_artifacts_for_delivery",
-    "description": "Select exact candidate IDs for native attachments with this reply. Use only candidates provided by Manager. Selection is pending delivery.",
+    "description": "选择本次答复要随消息交付的文件。只使用平台提供的本轮候选。若 ID 错误且错误返回的当前候选中有明确匹配，用准确 ID 重试一次；无明确匹配或再次失败时，只回复可确认的文字结果，不称文件已发送。选择成功仅表示待投递。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "artifact_ids": {
           "type": "array",
+          "description": "按本次交付顺序排列候选产物的准确 ID。",
           "items": {
             "type": "string",
             "format": "uuid"

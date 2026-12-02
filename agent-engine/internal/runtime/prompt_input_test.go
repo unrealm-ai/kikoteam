@@ -38,6 +38,20 @@ func TestRenderPromptInputFromTrustedReportModeOnly(t *testing.T) {
 	}
 }
 
+func TestManagedReportStoresOnlySourceMarker(t *testing.T) {
+	policy := "scoped report policy"
+	body := "[系统消息] fixture body"
+	cfg := integration.HarnessConfig{ReportOnly: true, ChatTurnInstruction: &policy}
+	got := renderPromptInput(repository.Work{Mode: "chat"}, cfg, body, time.Time{})
+	if got != taskResultSourceReminder+"\n\n"+body || strings.Contains(got, policy) {
+		t.Fatal("scoped system guidance should not enter native user history")
+	}
+	cfg.ReportOnly = false
+	if got := renderPromptInput(repository.Work{Mode: "chat"}, cfg, body, time.Time{}); got != body {
+		t.Fatal("quoted source marker cannot turn an ordinary message into a report")
+	}
+}
+
 func TestScheduleClockRefreshesOnNewMainChatTurns(t *testing.T) {
 	cfg := integration.HarnessConfig{DelegationToken: "trusted"}
 	chat := repository.Work{Mode: "chat"}

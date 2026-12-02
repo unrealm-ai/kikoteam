@@ -61,7 +61,7 @@ node evals/run.mjs --live --tag report --max-requests 30 --concurrency 2 \
   --profile /tmp/profile-a.json --profile /tmp/profile-b.json
 ```
 
-profile 放在 checkout 外，内容仅使用合成上下文，JSON 字段：id 唯一，可选 systemPrompt、reportPrompt、toolDescriptions（按现有工具名）、createReceipt（accepted 或 legacy）。省略时使用当前 checkout 的提示与工具描述及 accepted 回执。工具名和参数 schema 不可覆盖。两组共享题面、历史、可信来源、模型参数、模拟事实与停止规则；只有显式选择旧回执时，立即创建的成功回执才有指定差异。真实模型模式仍只模拟聊天补全，不是实际 Pi、人工确认或渠道投递。
+profile 放在 checkout 外，内容仅使用合成上下文，JSON 字段：id 唯一，可选 systemPrompt、reportPrompt、toolDescriptions（按现有工具名）、createReceipt（accepted 或 legacy）。省略时使用当前 checkout 的提示与工具描述及 accepted 回执；主对话规则按合成夹具的可信场景选块，真实回报夹具在最新用户输入加平台来源标记。指定 systemPrompt 时替换普通轮的提示主体，指定 reportPrompt 时替换回报规则（不伪造来源）。本模拟器预加载获准的委派工具，不模拟 Pi 的工具搜索或人工确认传输；后者由原生联调覆盖。工具名和参数 schema 不可覆盖。两组共享题面、历史、可信来源、模型参数、模拟事实与停止规则；只有显式选择旧回执时，立即创建的成功回执才有指定差异。真实模型模式仍只模拟聊天补全，不是实际 Pi、人工确认或渠道投递。
 
 design.json 记录 git SHA、题面／mock／prompt／工具指纹，以及独立的自然度量表指纹、标签、参数和预算。runs.jsonl 含响应、工具事件及结束原因；summary.json 汇总客观调用并按题源分列；关键词命中和文字迹象仅记为提示，不能替代任务准确盲评。真实模型才输出 review.json（事实盲评）、style-review.json（自然度盲评，不含工具结果）与 private-review-key.json（对照键，不转给审阅人）。真正的模型输出、评审和对照键不入库。本轮、模型输出和整批费用截断分开，不用三步当成产品上限。见[事实和自然度规则](rubrics/main-chat.md)。
 

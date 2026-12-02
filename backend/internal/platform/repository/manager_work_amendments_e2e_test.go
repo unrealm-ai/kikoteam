@@ -58,12 +58,19 @@ type amendmentModelItem struct {
 func (f *workAmendmentRuntime) reply(t *testing.T, w http.ResponseWriter, r *http.Request, req runtimeRequest) bool {
 	t.Helper()
 	var user, last string
+	searched := false
 	for _, m := range req.Messages {
 		switch m.Role {
 		case "user":
 			user, last = amendmentMessageText(m.Content), ""
+			searched = false
 		case "tool":
-			last = amendmentMessageText(m.Content)
+			text := amendmentMessageText(m.Content)
+			searched = strings.Contains(text, "available from your next call")
+			// The search result is not the current business receipt.
+			if !searched {
+				last = text
+			}
 		}
 	}
 	c := f.scenario(user)
@@ -92,7 +99,7 @@ func (f *workAmendmentRuntime) reply(t *testing.T, w http.ResponseWriter, r *htt
 			humanTextStream(t, w, "已安排生成报表")
 		}
 	case strings.Contains(user, "CHANGE-AMENDMENT "):
-		f.replyChatAmendment(t, w, r, c, tool, user, last)
+		f.replyChatAmendment(t, w, r, c, tool, user, last, reportToolCatalog(req), searched)
 	case strings.Contains(user, "你收到一个事项处理任务") || strings.Contains(user, "当前事项的要求已更新"):
 		f.replyAssignee(t, w, r, c, tool, user, last)
 	case strings.Contains(user, "已收到交接事项的新成果"):
@@ -141,11 +148,28 @@ func reachAmendmentGate(ctx context.Context, ready chan struct{}, release <-chan
 	}
 }
 
-func (f *workAmendmentRuntime) replyChatAmendment(t *testing.T, w http.ResponseWriter, r *http.Request, c *workAmendmentCase, tool func(string, any), user, last string) {
+func (f *workAmendmentRuntime) replyChatAmendment(t *testing.T, w http.ResponseWriter, r *http.Request, c *workAmendmentCase, tool func(string, any), user, last string, available map[string]string, searched bool) {
 	t.Helper()
+	const get = "mcp__task_delegation__work_item_get_current"
+	const amend = "mcp__task_delegation__work_item_amend_requirements"
+	discover := func(name, query string) bool {
+		if available[name] != "" {
+			return true
+		}
+		if searched {
+			t.Errorf("search failed to load %s", name)
+			w.WriteHeader(http.StatusBadRequest)
+			return false
+		}
+		tool("tool_search", map[string]any{"query": query, "limit": 1})
+		return false
+	}
 	if last == "" {
+		if !discover(get, "查询已交接事项") {
+			return
+		}
 		_, args, _ := strings.Cut(user, "CHANGE-AMENDMENT ")
-		tool("mcp__task_delegation__work_item_get_current", map[string]string{"task_id": strings.Fields(args)[1]})
+		tool(get, map[string]string{"task_id": strings.Fields(args)[1]})
 		return
 	}
 	var state struct {
@@ -156,8 +180,8 @@ func (f *workAmendmentRuntime) replyChatAmendment(t *testing.T, w http.ResponseW
 		if state.Item.Employee.ID != f.employee || state.Item.Employee.Name != "Handoff B" || state.Item.Criteria != baseReportCriteria || state.Item.Requirements != "1" {
 			t.Errorf("chat read unexpected work projection: %s", last)
 		}
-		if reachAmendmentGate(r.Context(), c.chatReady, c.amend) {
-			tool("mcp__task_delegation__work_item_amend_requirements", map[string]string{"amendment_basis": state.Basis, "content": refundColumn})
+		if discover(amend, "修改已交接事项需求") && reachAmendmentGate(r.Context(), c.chatReady, c.amend) {
+			tool(amend, map[string]string{"amendment_basis": state.Basis, "content": refundColumn})
 		}
 		return
 	}

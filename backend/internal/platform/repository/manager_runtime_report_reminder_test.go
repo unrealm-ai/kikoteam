@@ -165,6 +165,18 @@ func (c *reportReminderCalls) assertProviderRequests(t *testing.T, persisted, qu
 			t.Fatal("the platform instruction changed or a reminder leaked into it")
 		}
 	}
+	ordinarySystem, reportSystem, quotedSystem := runtimeSystemPrompt(c.ordinary[0]), runtimeSystemPrompt(report), runtimeSystemPrompt(quoted)
+	for _, system := range []string{ordinarySystem, quotedSystem} {
+		if strings.Count(system, "## 文件边界") != 1 || !strings.Contains(system, "## 写清委派说明") ||
+			!strings.Contains(system, "## 人工确认") || strings.Contains(system, "## 主动任务回报") ||
+			strings.Contains(system, "原通知群用户追问") || strings.Contains(system, "平台输入可能把多条消息合并") {
+			t.Fatal("ordinary Web private prompt has missing or duplicated guidance")
+		}
+	}
+	if !strings.Contains(reportSystem, "## 主动任务回报") || strings.Contains(reportSystem, "## 写清委派说明") ||
+		strings.Contains(reportSystem, "## 人工确认") || strings.Contains(reportSystem, "只从本轮候选") || strings.Contains(reportSystem, "作为 text") {
+		t.Fatal("Web report should omit delegation, confirmation and delivery policy")
+	}
 	definitions := reportToolCatalog(c.ordinary[0])
 	if !maps.Equal(definitions, reportToolCatalog(quoted)) || len(reportToolCatalog(report)) != 0 {
 		t.Fatalf("unexpected or stale tool visibility: ordinary=%v quoted=%v report=%v",
@@ -188,7 +200,7 @@ func (c *reportReminderCalls) assertProviderRequests(t *testing.T, persisted, qu
 	}
 	reportUser := reminderText(report.Messages[len(report.Messages)-1].Content)
 	prefix, body, ok := strings.Cut(reportUser, "\n\n")
-	if !ok || !strings.HasPrefix(prefix, "<system-reminder>\n") || !strings.HasSuffix(prefix, "\n</system-reminder>") || body != persisted {
+	if !ok || !strings.HasPrefix(prefix, "<system-reminder>\n") || !strings.HasSuffix(prefix, "\n</system-reminder>") || body != persisted || strings.Contains(prefix, "先给本轮") {
 		t.Fatalf("provider received changed report body or incorrect reminder position: %q", reportUser)
 	}
 	ordinary := c.ordinary[0]

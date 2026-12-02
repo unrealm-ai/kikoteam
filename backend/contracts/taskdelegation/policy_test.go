@@ -25,7 +25,7 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 		"list_scheduled_tasks":          {"current actor in this conversation", "recent run receipts"},
 		"update_scheduled_task":         {"exact schedule_id", "Read the current plan first", "replaces that entire saved field", "cancel future runs only"},
 		"send_task_detail_link":         {"authorized channel conversation", "exact task_id", "explicitly asks", "once per task", "only the reported task", "No URL is returned", "never construct or guess", "Do not repeat", "does not mean the message was read or delivered"},
-		"select_artifacts_for_delivery": {"candidate IDs", "pending delivery"},
+		"select_artifacts_for_delivery": {"本轮候选", "准确 ID 重试一次", "无明确匹配或再次失败", "仅表示待投递"},
 		"supplement_todo":               {"unstarted todo", "planning_version"},
 		"work_item_get_current":         {"Read-only", "current employee"},
 		"get_trigger_run_result":        {"Read-only", "this exact destination group", "ask which one if ambiguous", "exact notified execution"},

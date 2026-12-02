@@ -232,8 +232,9 @@ test('unknown task creation permits only the same arguments in this input',()=>{
 
 test('main-chat reminders use the scheduled task report instead of the hidden business reminder', () => {
   const profile=loadProfile();
-  assert.match(profile.system,/用户要求到点提醒本人时，也用会话定时任务/);
-  assert.match(profile.system,/时间不明确先问，不猜上午或下午/);
+  const system = makeRequest(get('schedule-reschedule-only').fixture, profile).messages[0].content;
+  assert.match(system,/到点提醒本人，使用会话定时/);
+  assert.match(system,/时间不明确先问，不猜上午下午/);
   const scheduled=profile.tools.find(t=>t.name.endsWith('create_scheduled_task'));
   assert.match(scheduled.description,/the platform returns the reminder to the source chat/);
   assert.match(scheduled.inputSchema.properties.instruction.description,/Do not perform the activity being reminded of or use external notification tools/);
@@ -365,4 +366,23 @@ test('task link can complete silently only after the platform accepts it',async(
   const group=get('group-trigger-last-result');
   assert.ok(makeRequest(group.fixture,group.profile).tools.some(x=>x.function.name===prefix+'get_trigger_run_result'));
   assert.ok(!makeRequest(get('query-unknown').fixture,group.profile).tools.some(x=>x.function.name===prefix+'get_trigger_run_result'));
+});
+
+test('prompt blocks are projected only for the trusted fixture scene', () => {
+  const profile=loadProfile();
+  const ordinary=get('query-unknown').fixture;
+  const privateRequest=makeRequest(ordinary,profile);
+  const groupRequest=makeRequest({...ordinary,group:true},profile);
+  const report=get('report-copied-header').fixture;
+  const webReport=makeRequest({...ordinary,reportOnly:true},profile);
+  const imReport=makeRequest({...ordinary,channel:'feishu',reportOnly:true,taskDetail:true},profile);
+  assert.match(privateRequest.messages[0].content,/私聊中明确要求/);
+  assert.doesNotMatch(privateRequest.messages[0].content,/原通知群用户追问/);
+  assert.match(groupRequest.messages[0].content,/原通知群用户追问/);
+  assert.doesNotMatch(groupRequest.messages[0].content,/私聊中明确要求/);
+  assert.doesNotMatch(webReport.messages[0].content,/写清委派说明|只从本轮候选|作为 text/);
+  assert.match(imReport.messages[0].content,/只从本轮候选/);
+  assert.match(imReport.messages[0].content,/作为 text/);
+  assert.doesNotMatch(makeRequest(report,profile).messages[0].content,/## 主动任务回报/);
+  assert.match(webReport.messages.at(-1).content,/^<system-reminder>/);
 });

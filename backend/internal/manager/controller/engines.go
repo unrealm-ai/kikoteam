@@ -178,6 +178,7 @@ func (s *Server) harnessConfig(r *http.Request) (any, int, error) {
 		}
 	}
 	if err == nil {
+		v.ChatPromptSections = q.Get("chat_prompt_sections") == "1"
 		service.ApplyHarnessPrompt(&v)
 	}
 	return v, 200, err

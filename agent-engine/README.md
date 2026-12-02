@@ -33,7 +33,7 @@ Go 实现，可多实例部署，主动向 backend 注册、心跳和对账。ba
 - **记录与恢复**　把 Pi 原生输出映射到[平铺会话事件](../backend/docs/session-events.md)，按实际功能实现预设计类型子集；可靠状态提交后推送，临时文本增量不持久化。Pi 持久化原生历史，Engine 保存身份映射，Engine 保留目录并提交 Turn、Input 和可靠事件；故障中断旧 Turn，后续新 Input 加载原会话，不做逐轮检查点或自动续跑。
 - **依赖与授权**　领取时重验主体及配置权限，Agent 停用拒绝未开始输入。模型必需依赖有限安全重试，单插件失败由 Harness 决定是否继续，不自动重放未知副作用或换账号。
 
-chat 的后台压缩与仅追加 assistant 而不触发回复属于待评估设计，新增扩展或特殊适配须先取得用户明确确认，详见[对话与任务及扩展](docs/chat-and-task.md)。
+普通 chat 加载固定版异步压缩，task 和仅整改轮次不加载。仅追加 assistant 而不触发回复仍属待评估设计，详见[对话与任务及扩展](docs/chat-and-task.md)。
 
 原生集成遵守 [Pi 原生能力优先规则](../AI_RULES.md#通用开发与静态检查)；输入通过原生 RPC 投递，授权仍由既有扩展执行。方案与运行时接入见[Session 运行时与 Pi RPC 接入](docs/session-runtime.md)。
 

@@ -12,6 +12,9 @@ notices. See web/THIRD_PARTY_NOTICES.md, sandbox-runner/builtin-mcp/vendor/pi-to
 event-hub/third_party/goose/LICENSE, and the catalog manifest files under
 backend/internal/platform/service/catalog/.
 
+The Agent Engine packages pi-async-compaction 0.1.10 under the MIT license;
+see node_modules/pi-async-compaction/LICENSE in the Engine image.
+
 Frontend builds include generated distribution licenses and notices in
 THIRD_PARTY_NOTICES.txt and third-party-licenses.json.
 

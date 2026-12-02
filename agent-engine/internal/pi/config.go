@@ -66,6 +66,17 @@ func (c Config) prepare() ([]string, error) {
 	if !ok || c.Model.ID == "" || c.Model.BaseURL == "" {
 		return nil, errors.New("unsupported model configuration")
 	}
+	chatCompaction := c.Chat && !c.PlanOnly
+	engineRoot := filepath.Dir(filepath.Dir(c.Launcher))
+	compactionExtension := filepath.Join(engineRoot, "extensions/chat-compaction.mjs")
+	if chatCompaction {
+		for _, path := range []string{compactionExtension, filepath.Join(engineRoot, "node_modules/pi-async-compaction/src/index.ts")} {
+			info, err := os.Stat(path)
+			if err != nil || !info.Mode().IsRegular() {
+				return nil, errors.New("Pi chat compaction extension missing: run npm ci in agent-engine")
+			}
+		}
+	}
 	agent := filepath.Join(c.RuntimeDirectory, "agent")
 	for _, dir := range []string{agent, filepath.Join(c.RuntimeDirectory, "home"), filepath.Join(c.RuntimeDirectory, "work")} {
 		if err := os.MkdirAll(dir, 0700); err != nil {
@@ -74,7 +85,7 @@ func (c Config) prepare() ([]string, error) {
 	}
 	settings := map[string]any{"defaultProvider": "platform", "defaultModel": c.Model.ID, "defaultTools": []string{}, "quietStartup": true, "defaultProjectTrust": "never", "enableSkillCommands": len(c.Skills) > 0, "packages": []string{}, "cacheWarming": "off"}
 	if c.Chat {
-		settings["compaction"] = map[string]any{"enabled": false}
+		settings["compaction"] = map[string]any{"enabled": chatCompaction}
 		settings["defaultThinkingLevel"] = "off"
 	}
 	inputTypes := []string{"text"}
@@ -112,7 +123,10 @@ func (c Config) prepare() ([]string, error) {
 	env := []string{"TMPDIR=" + c.RuntimeDirectory, "HOME=" + filepath.Join(c.RuntimeDirectory, "home"), "PI_CODING_AGENT_DIR=" + agent, "PI_CODING_AGENT_SESSION_DIR=" + filepath.Join(c.Directory, "sessions"), "PI_OFFLINE=1", "PI_SKIP_VERSION_CHECK=1", "KIKO_PI_BINARY=" + c.PiCommand, "KIKO_MODEL_KEY=" + c.Model.Key}
 	env = append(env, "KIKO_SKILL_PATHS_FILE="+filepath.Join(agent, "skills.list"), "KIKO_CAPABILITY_POLICY="+filepath.Join(agent, "capability-policy.json"), "KIKO_POLICY_EXTENSION="+c.PolicyExtension)
 	if c.Chat {
-		env = append(env, "KIKO_CHAT_CONTEXT_EXTENSION="+filepath.Join(filepath.Dir(filepath.Dir(c.Launcher)), "extensions/chat-context.mjs"))
+		env = append(env, "KIKO_CHAT_CONTEXT_EXTENSION="+filepath.Join(engineRoot, "extensions/chat-context.mjs"))
+	}
+	if chatCompaction {
+		env = append(env, "KIKO_CHAT_COMPACTION_EXTENSION="+compactionExtension)
 	}
 	if c.PlanOnly {
 		env = append(env, "KIKO_PLAN_ONLY=1")

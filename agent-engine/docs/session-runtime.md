@@ -20,7 +20,7 @@ Sandbox 内的常驻进程是 sandbox-runner。它向 backend 获取配置，准
 
 Conversation、Task 和 Session 均由 Backend 创建，首版一 Task 一 task Session；追加或故障后继续不更换它们。Backend 登记 Conversation 的唯一环境及管理 Engine，首版该会话所有 task Session 固定到此 Engine/宿主，chat 独立分配。管理 Engine 只按授权创建/释放环境，其责任不随某个 Session 结束而解除，见[生命周期](../../docs/architecture/conversation-lifecycle.md)。
 
-模式与扩展的新增要求见[对话与任务 Session](chat-and-task.md)：chat 背景压缩与静默 assistant 追加不能被当作普通 prompt；当前仍待能力通道与一致性验收。
+模式与扩展的新增要求见[对话与任务 Session](chat-and-task.md)：chat 背景压缩由已固定版本的扩展触发，不使用普通 prompt；静默 assistant 追加仍待评估。
 
 ## 2. 上游版本与使用约束
 
@@ -28,7 +28,7 @@ Conversation、Task 和 Session 均由 Backend 创建，首版一 Task 一 task 
 
 遵守 [Pi 原生能力优先规则](../../AI_RULES.md#通用开发与静态检查)：未经用户明确确认，不改 Pi 源码、补丁/fork，不新增 Pi 插件、扩展或特殊桥接。Engine 负责公开协议通信、平台事件映射及旧数据迁移，不重写内部循环。`capability-policy.mjs` 负责逐调用授权及 Skill 提示。官方 builtin:mcp 继续显式加载。 找人确认经用户确认增加 `human-tools.mjs`，使用公开工具注册和调用钩子结束执行段。Engine 在收到终态前核对输入门禁及所属 Runner，详见[找人确认](../../backend/docs/human-requests.md)。
 
-经用户确认，主对话通过显式加载 `chat-context.mjs`，仅在公开 `context_with_system` 钩子中过滤出站系统消息的 `sections.cwd`。保留实际工作目录、Pi 原生历史、系统消息及工具声明；任务与整改执行不载入该扩展。升级 Pi 时用原生 RPC 的本地模型请求回归验证。异步压缩仍未接入。
+经用户确认，主对话通过显式加载 `chat-context.mjs`，仅在公开 `context_with_system` 钩子中过滤出站系统消息的 `sections.cwd`。保留实际工作目录、Pi 原生历史、系统消息及工具声明；任务与整改执行不载入该扩展。升级 Pi 时用原生 RPC 的本地模型请求回归验证。普通主对话通过 `chat-compaction.mjs` 加载固定版 MIT 异步压缩钩子，不注册手动压缩命令；阈值、释放及降级行为见[对话与任务 Session](chat-and-task.md#3-不阻塞对话的后台压缩)。
 
 | 原生能力 | Engine 处理 |
 | --- | --- |
@@ -37,7 +37,8 @@ Conversation、Task 和 Session 均由 Backend 创建，首版一 Task 一 task 
 | agent_settled | 在按序处理前序事件后，核对最后 assistant stopReason；agent_end 不代表最终结束 |
 | steer / follow_up / 两种队列模式 / clear_queue | 客户端支持；不以 Pi 内存队列替代平台持久 Input 队列 |
 | MCP、Skill、原生配置 | 继续按固定版本公开能力装配 |
-| 任意角色批量消息、静默 assistant、后台压缩 | 原生 RPC 未提供相应接口；既有设计不代表已获准新增扩展，需另行明确确认 |
+| 后台压缩 | 接入已固定版本的主对话扩展，候选摘要通过 Pi 原生 compaction 边界提交 |
+| 任意角色批量消息、静默 assistant | 原生 RPC 未提供相应接口；既有设计不代表已获准新增扩展，需另行明确确认 |
 
 依据：[RPC 协议](https://github.com/earendil-works/pi/blob/v1.5.2/packages/coding-agent/docs/rpc.md)、[RPC 命令](https://github.com/earendil-works/pi/blob/v1.5.2/packages/coding-agent/docs/rpc-commands.md)、[原生配置](https://github.com/earendil-works/pi/blob/v1.5.2/packages/coding-agent/docs/configuration.md)。升级时重验这些公开契约。
 

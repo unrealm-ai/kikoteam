@@ -110,7 +110,12 @@ func (w *Worker) configureChatTurnMCP(out *pi.Config, input string, cfg integrat
 	out.HumanToolsExtension = w.humanToolsExtension()
 	out.HumanTools.Mode, out.HumanTools.Input = "chat", input
 	out.ChatMCP = map[string]pi.ChatMCPServer{}
-	out.Instruction += "\n主对话只知道用户上传了什么文件（有名称时才显示），不会获得原文件或下载状态。主对话不能直接读取文件；用户要求处理文件且本轮获准委派时，只转交所需的文件引用。委派成功后可告知已交给后台处理，不要猜测下载状态或称系统阻塞。"
+	out.ChatPromptManaged = cfg.ChatTurnInstruction != nil
+	if cfg.ChatTurnInstruction != nil {
+		out.HumanTools.ChatTurnInstruction = *cfg.ChatTurnInstruction
+	} else {
+		out.Instruction += "\n主对话只知道用户上传了什么文件（有名称时才显示），不会获得原文件或下载状态。主对话不能直接读取文件；用户要求处理文件且本轮获准委派时，只转交所需的文件引用。委派成功后可告知已交给后台处理，不要猜测下载状态或称系统阻塞。"
+	}
 	w.configureChatHumanMCP(out, input, cfg)
 	if cfg.DelegationToken != "" || cfg.ChatDelegationCatalogToken != "" {
 		w.configureChatDelegation(out, input, cfg)

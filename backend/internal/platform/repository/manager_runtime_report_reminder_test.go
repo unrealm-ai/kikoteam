@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -41,24 +42,11 @@ func reminderText(content any) string {
 	return out.String()
 }
 
-// Unwrap only a valid ordinary-chat clock, not an actual task-report reminder.
-func splitRuntimeChatClock(text string) (string, bool) {
-	const head = "<system-reminder>本轮平台时间："
-	prefix, body, ok := strings.Cut(text, "\n\n")
-	if !ok || !strings.HasPrefix(prefix, head) || !strings.HasSuffix(prefix, "</system-reminder>") {
-		return text, false
-	}
-	stamp, _, ok := strings.Cut(strings.TrimPrefix(prefix, head), "（")
-	_, err := time.Parse(time.RFC3339, stamp)
-	if !ok || err != nil || !strings.HasSuffix(stamp, "+08:00") {
-		return text, false
-	}
-	return body, true
-}
-
-func runtimeChatBody(text string) string {
-	body, _ := splitRuntimeChatClock(text)
-	return body
+func runtimeHasCurrentChatClock(system string) bool {
+	_, tail, ok := strings.Cut(system, "本轮平台时间：")
+	stamp, _, complete := strings.Cut(tail, "（")
+	_, err := time.Parse("2006-01-02T15:04Z07:00", stamp)
+	return ok && complete && err == nil && strings.HasSuffix(stamp, "+08:00") && strings.Count(system, "本轮平台时间：") == 1
 }
 
 func (c *reportReminderCalls) capture(req runtimeRequest) {
@@ -71,7 +59,7 @@ func (c *reportReminderCalls) capture(req runtimeRequest) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	switch content := runtimeChatBody(reminderText(last.Content)); {
+	switch content := reminderText(last.Content); {
 	case content == "remember amber":
 		c.ordinary = append(c.ordinary, req)
 	case strings.HasPrefix(content, quoteReportPrefix):
@@ -81,7 +69,7 @@ func (c *reportReminderCalls) capture(req runtimeRequest) {
 	}
 }
 
-func verifyRuntimeReportReminder(t *testing.T, ctx context.Context, db *sql.DB, session, path string, call func(string, string, any, string) map[string]any, wait func(func() bool), calls *reportReminderCalls, launchAudit string, reconfigure func()) {
+func verifyRuntimeReportReminder(t *testing.T, ctx context.Context, db *sql.DB, session, path string, call func(string, string, any, string) map[string]any, wait func(func() bool), calls *reportReminderCalls, launchAudit, nativeHistoryDir string, reconfigure func()) {
 	t.Helper()
 	call("POST", path+"/inputs", map[string]string{"text": "明天定时提醒我做联调回顾", "delivery_mode": "queue"}, "deferred-schedule")
 	wait(func() bool {
@@ -114,6 +102,7 @@ func verifyRuntimeReportReminder(t *testing.T, ctx context.Context, db *sql.DB, 
 		t.Fatalf("report must be one persisted input, one completed loop, and no public event reminder; inputs=%d turns=%d leaks=%d: %v", inputs, turns, leaks, err)
 	}
 	calls.assertProviderRequests(t, persisted, quote)
+	assertClockAbsentFromNativeHistory(t, nativeHistoryDir)
 	readPIDs := func() []string {
 		t.Helper()
 		raw, err := os.ReadFile(launchAudit)
@@ -148,6 +137,28 @@ func verifyRuntimeReportReminder(t *testing.T, ctx context.Context, db *sql.DB, 
 	t.Logf("changed system prompt replaced Pi (PID %s)", after[1])
 }
 
+func assertClockAbsentFromNativeHistory(t *testing.T, dir string) {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(dir, "*.jsonl"))
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("no native chat history to verify: %v", err)
+	}
+	seen := false
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "本轮平台时间：") {
+			t.Fatal("per-turn clock was persisted")
+		}
+		seen = seen || strings.Contains(string(data), "remember amber")
+	}
+	if !seen {
+		t.Fatal("native history did not contain the tested user message")
+	}
+}
+
 func (c *reportReminderCalls) assertProviderRequests(t *testing.T, persisted, quote string) {
 	t.Helper()
 	c.mu.Lock()
@@ -164,6 +175,18 @@ func (c *reportReminderCalls) assertProviderRequests(t *testing.T, persisted, qu
 		if strings.Contains(system, "<system-reminder>") || !strings.Contains(system, manager.PlatformChatInstruction) {
 			t.Fatal("the platform instruction changed or a reminder leaked into it")
 		}
+	}
+	ordinarySystem, reportSystem, quotedSystem := runtimeSystemPrompt(c.ordinary[0]), runtimeSystemPrompt(report), runtimeSystemPrompt(quoted)
+	for _, system := range []string{ordinarySystem, quotedSystem} {
+		if strings.Count(system, "## 文件边界") != 1 || !strings.Contains(system, "## 写清委派说明") ||
+			!strings.Contains(system, "## 人工确认") || strings.Contains(system, "## 主动任务回报") ||
+			strings.Contains(system, "原通知群用户追问") || strings.Contains(system, "平台输入可能把多条消息合并") {
+			t.Fatal("ordinary Web private prompt has missing or duplicated guidance")
+		}
+	}
+	if !strings.Contains(reportSystem, "## 主动任务回报") || strings.Contains(reportSystem, "## 写清委派说明") ||
+		strings.Contains(reportSystem, "## 人工确认") || strings.Contains(reportSystem, "只从本轮候选") || strings.Contains(reportSystem, "作为 text") {
+		t.Fatal("Web report should omit delegation, confirmation and delivery policy")
 	}
 	definitions := reportToolCatalog(c.ordinary[0])
 	if !maps.Equal(definitions, reportToolCatalog(quoted)) || len(reportToolCatalog(report)) != 0 {
@@ -188,24 +211,26 @@ func (c *reportReminderCalls) assertProviderRequests(t *testing.T, persisted, qu
 	}
 	reportUser := reminderText(report.Messages[len(report.Messages)-1].Content)
 	prefix, body, ok := strings.Cut(reportUser, "\n\n")
-	if !ok || !strings.HasPrefix(prefix, "<system-reminder>\n") || !strings.HasSuffix(prefix, "\n</system-reminder>") || body != persisted {
+	if !ok || !strings.HasPrefix(prefix, "<system-reminder>\n") || !strings.HasSuffix(prefix, "\n</system-reminder>") || body != persisted || strings.Contains(prefix, "先给本轮") {
 		t.Fatalf("provider received changed report body or incorrect reminder position: %q", reportUser)
 	}
 	ordinary := c.ordinary[0]
 	ordinaryUser := reminderText(ordinary.Messages[len(ordinary.Messages)-1].Content)
-	if body, hasClock := splitRuntimeChatClock(ordinaryUser); !hasClock || body != "remember amber" {
-		t.Fatalf("ordinary chat must preserve the body after the clock: %q", ordinaryUser)
+	if ordinaryUser != "remember amber" || !runtimeHasCurrentChatClock(ordinarySystem) {
+		t.Fatalf("ordinary chat must preserve the body and project the clock: %q", ordinaryUser)
 	}
 	wire := reminderText(quoted.Messages[len(quoted.Messages)-1].Content)
-	if body, hasClock := splitRuntimeChatClock(wire); !hasClock || body != quote {
-		t.Fatalf("user quotation must retain its body and receive only the ordinary clock: %q", wire)
+	if wire != quote || !runtimeHasCurrentChatClock(quotedSystem) || strings.Contains(reportSystem, "本轮平台时间：") {
+		t.Fatalf("user quotation must retain its body; only ordinary turns have a projected clock: %q", wire)
 	}
-	// A tool-mode change keeps the same Pi and previous prompts. Each
-	// platform/user reminder must enter the native history exactly once.
+	// Previous prompts replay intact, but the current clock is not in native history.
 	var historicalReport, earlierUser int
 	for _, m := range quoted.Messages[:len(quoted.Messages)-1] {
 		if m.Role != "user" {
 			continue
+		}
+		if strings.Contains(reminderText(m.Content), "本轮平台时间：") {
+			t.Fatal("historical user content must not contain a clock")
 		}
 		switch reminderText(m.Content) {
 		case reportUser:
@@ -228,7 +253,7 @@ func (c *reportReminderCalls) deferredProbe(t *testing.T, w http.ResponseWriter,
 	}
 	last := req.Messages[len(req.Messages)-1]
 	text := reminderText(last.Content)
-	if last.Role == "user" && runtimeChatBody(text) == "check reconfigured employee" {
+	if last.Role == "user" && text == "check reconfigured employee" {
 		if !strings.Contains(runtimeSystemPrompt(req), "Fixture reconfigured employee") {
 			t.Error("the replacement process did not load the changed system prompt")
 		}
@@ -236,7 +261,7 @@ func (c *reportReminderCalls) deferredProbe(t *testing.T, w http.ResponseWriter,
 		return true
 	}
 	switch {
-	case last.Role == "user" && runtimeChatBody(text) == "明天定时提醒我做联调回顾":
+	case last.Role == "user" && text == "明天定时提醒我做联调回顾":
 		tools := reportToolCatalog(req)
 		if tools[scheduleFixtureTool] != "" || tools["tool_search"] == "" {
 			t.Error("schedule should be absent before search, with tool_search available")

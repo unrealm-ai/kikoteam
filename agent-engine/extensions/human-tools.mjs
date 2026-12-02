@@ -214,6 +214,17 @@ export default function humanTools(pi) {
     pi.on("before_provider_request", (_event, ctx) => {
       if (!current) ctx.abort();
     });
+    pi.on("context_with_system", ({ messages }) => {
+      const instruction = current?.chat_turn_instruction;
+      const clock = current?.chat_clock;
+      const [system, ...rest] = messages;
+      if ((!instruction && !clock) || system?.role !== "system") return;
+      const sections = { ...system.sections };
+      if (instruction) sections.kiko_chat_turn = instruction;
+      if (clock) sections.kiko_chat_clock = clock;
+      const projected = { ...system, sections };
+      return { messages: [projected, ...rest] };
+    });
     // Older backends used local confirmation tools rather than native MCP.
     // The existence of these local definitions affects the startup signature.
     if (!token) return;
@@ -231,7 +242,7 @@ export default function humanTools(pi) {
         association: { enum: ["current_message", "clarification", "unclear"] },
         decision: { enum: ["approve", "reject", "information", "needs_more", "revise"] },
         text: string, clarificationText: string, evidenceSegmentIds: { type: "array", items: string },
-        answers: { type: "array", maxItems: 12, items: schema({ questionId: string, values: { type: "array", minItems: 1, maxItems: 20, uniqueItems: true, description: "单选和填空恰好一项；选择题传选项 ID，数字填空传数字字符串。", items: { type: "string", minLength: 1, maxLength: 2000 } } }, ["questionId", "values"]) },
+        answers: { type: "array", maxItems: 12, description: "每道小题传实际回答。选择题用选项 ID，单选或填空一项，多选按实际填写；无小题答案传空数组。明确同意或拒绝写在 decision 中。", items: schema({ questionId: string, values: { type: "array", minItems: 1, maxItems: 20, uniqueItems: true, description: "单选和填空恰好一项；选择题传选项 ID，数字填空传数字字符串。", items: { type: "string", minLength: 1, maxLength: 2000 } } }, ["questionId", "values"]) },
       }, ["request_id", "operationId", "version", "questionDigest", "association", "decision", "answers"]),
       async (_id, { request_id, operationId, answers, ...answer }, signal) => result(await call(credentials(), "propose", { request_id, operationId, answer, modelAnswers: answers }, signal)));
     register("get_human_confirmation_receipt", "提交超时或结果未知时，按当前用户消息内的原提交标识和确认单 ID 查回执。unknown 表示暂未查到，已排队不代表任务完成。",

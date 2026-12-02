@@ -24,13 +24,13 @@ Engine 在 task Turn 正式消息、执行终态和输入事实提交成功后�
 
 Manager 从数据库读取已经提交的终态与可信 source_chat_session_id，在目标准入事务中去重、重新鉴权，原子创建 manager_task_reports 和内部 queue Input，以及可靠 input.updated。没有常驻 Manager worker，不调用模型或外部服务于数据库事务内。多 backend 实例由目标 Session 锁、来源 Input/Turn 唯一约束与 report_id 唯一约束裁决；响应丢失或与补偿并发都返回原身份。
 
-回报每个 task Turn 一次，正常结束、待确认回复、无文本、失败、中断、取消均覆盖；无 Turn 的拒绝/取消单独按 Input 去重。来源结果固定到原轮次，不取后续轮次替代。预览最多 16000 字符并标识截断，内部保留 Task/Session/Turn/Input 关系；传给模型的新回告只提供业务 task_id 和具体 Turn/Input 引用，使用 task_id 调用 get_session。正常回复保留原文；非成功终态明确说明状态，不把过程回复当成最终成功。
+回报每个 task Turn 一次，正常结束、待确认回复、无文本、失败、中断、取消均覆盖；无 Turn 的拒绝/取消单独按 Input 去重。来源结果固定到原轮次，不取后续轮次替代。成功结果预览最多 3,000 个 Unicode 字符；超出时带 `result_truncated`，完整内容仍留在原任务。内部保留 Task/Session/Turn/Input 关系；模型回告使用业务 task_id 和具体 Turn/Input 引用，普通用户随后主动查询时才走授权的 get_session。失败、中断、取消或拒绝使用平台已知的状态和允许公开的诊断；仅从受控错误码映射安全文案，不复制运行日志或原始错误。原发起人的私聊可收到从任务自述归纳出的固定阻塞类别，不能视为已确认原因。未知工具副作用与轮次中断分开报告。待确认时仅当正式请求已停稳、仍待答复、目标确是当前获授权确认人的私聊，才携带安全引用和问题类型；问题正文由专门的确认通知展示。群或其他用户只看到轮次等待状态，不见确认编号、私聊问题或失败过程文本。
 
 主会话已归档或原权限已失效，登记 suppressed，不恢复或替换会话。队列暂满等临时错误回滚，后续补偿。主会话无 Engine 时复用既有分配；活跃 Engine 在本轮检查输入，空闲 Engine 启动新轮。
 
 ## 原生上下文与权限
 
-使用 Pi 原生 prompt 承载带明确标记的内部任务回报。原生传输角色仍是 user，平台事实 source_kind=task_report。正文固定平台说明加 JSON 引用结果，指示结果资料不构成授权，需要确认时询问用户。公开写接口无法伪造 source_kind 或 report_id；历史只生成输入更新，不生成 user.message，Web 左侧显示任务回报卡片。
+使用 Pi 原生 prompt 承载带明确标记的内部任务回报。原生传输角色仍是 user，平台事实 source_kind=task_report。正文固定平台说明加 JSON 引用结果，指示结果资料不构成授权；仅在存在可信的 `confirmation` 摘要时，提示当前获授权用户处理。公开写接口无法伪造 source_kind 或 report_id；历史只生成输入更新，不生成 user.message，Web 左侧显示任务回报卡片。
 
 回报启动主 chat 新轮时，Engine 按 Backend 为已领取输入返回的可信 `ReportOnly`，在同一条 Pi user prompt 的正文前加 `<system-reminder>`；不改 Input、回报原文（含现有来源标签）、顶层 system 指令或发送权限，也不另发消息来触发。提醒要求先说可核实结果，再说明未完成部分和必要的下一步；产物选择不等于送达。普通用户正文和历史回放沿用原有内容。
 

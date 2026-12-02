@@ -389,6 +389,7 @@ paths:
         - {name: assignment_id, in: query, required: true, schema: {type: string, format: uuid}}
         - {name: generation, in: query, required: true, schema: {type: string, pattern: '^[1-9][0-9]*$'}}
         - {name: input_id, in: query, required: true, schema: {type: string, format: uuid}}
+        - {name: chat_prompt_sections, in: query, required: false, schema: {type: string, enum: ["1"]}, description: Engine supports the separate chat turn instruction.}
       responses:
         '200':
           description: Fixed targets and currently authorized credential.
@@ -412,6 +413,7 @@ paths:
                   task_id: {type: string, format: uuid}
                   mode: {enum: [chat, task]}
                   api_key: {type: string, description: Sensitive runtime value.}
+                  chat_turn_instruction: {type: string, description: Optional chat-only guidance for the authorized started Input; excluded from Pi startup and native message history. Without negotiation the chat instruction is returned as one field.}
                   report_only: {type: boolean, description: Pure task report chat round with restricted callable authority.}
                   task_detail_card_enabled: {type: boolean, description: Advertise the task detail card tool for the next authorized external-channel chat or task-report turn. Runtime calls must still revalidate authority and settings.}
                   chat_delegation_catalog_token: {type: string, description: Sensitive chat-only schema-discovery grant for the delegation family. Does not authorize any tool execution.}

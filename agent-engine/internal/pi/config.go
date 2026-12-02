@@ -38,6 +38,7 @@ type Config struct {
 	Environment         map[string]string            `json:"-"`
 	RelayServers        map[string]RelayServer       `json:",omitempty"`
 	RelayHeaders        map[string]map[string]string `json:"-"`
+	ChatPromptManaged   bool                         `json:",omitempty"`
 	ChatMCP             map[string]ChatMCPServer     `json:"-"`
 }
 
@@ -110,7 +111,7 @@ func (c Config) prepare() ([]string, error) {
 			return nil, err
 		}
 	}
-	if err := os.WriteFile(c.systemPromptPath(), []byte(c.Instruction+"\n\n"+inputContextInstruction), 0600); err != nil {
+	if err := os.WriteFile(c.systemPromptPath(), []byte(c.systemPrompt()), 0600); err != nil {
 		return nil, err
 	}
 	for _, path := range c.Skills {
@@ -157,6 +158,15 @@ func (c Config) prepare() ([]string, error) {
 		}
 	}
 	return env, nil
+}
+
+// Manager owns the full chat policy after negotiation. Task and older chat
+// backends still rely on the original Pi input-source guidance.
+func (c Config) systemPrompt() string {
+	if c.Chat && c.ChatPromptManaged {
+		return c.Instruction
+	}
+	return c.Instruction + "\n\n" + inputContextInstruction
 }
 
 // This policy is application-owned; message labels and text never grant rights.

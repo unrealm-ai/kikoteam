@@ -1,0 +1,62 @@
+package taskdelegation
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/google/jsonschema-go/jsonschema"
+)
+
+func TestAttachmentSelectionSchema(t *testing.T) {
+	var tools []struct {
+		Name   string            `json:"name"`
+		Schema jsonschema.Schema `json:"inputSchema"`
+	}
+	if err := json.Unmarshal(Tools, &tools); err != nil {
+		t.Fatal(err)
+	}
+	resolved := make(map[string]*jsonschema.Resolved)
+	for i := range tools {
+		tool := &tools[i]
+		if tool.Name == "task_delegation_supplement_task" {
+			for _, branch := range tool.Schema.AnyOf {
+				if len(branch.Required) != 1 || len(branch.Properties) != 1 || branch.Properties[branch.Required[0]] == nil {
+					t.Fatal("each supplement alternative must constrain only the field it requires")
+				}
+			}
+		}
+		schema, err := tool.Schema.Resolve(nil)
+		if err != nil {
+			t.Fatalf("%s: %v", tool.Name, err)
+		}
+		resolved[tool.Name] = schema
+	}
+	const taskID = "12a623f1-b371-4d97-98e0-38ae9eda557b"
+	const attachmentID = "27c714b0-fdb4-4ce4-89c8-e63058868e5e"
+	for _, tc := range []struct {
+		name, tool, fields string
+		valid              bool
+	}{
+		{"ordinary with path only", "supplement_task", `,"attachment_paths":["报表.csv"]`, true},
+		{"ordinary with ID only", "supplement_task", `,"attachment_ids":["` + attachmentID + `"]`, true},
+		{"ordinary with path and empty IDs", "supplement_task", `,"attachment_paths":["报表.csv"],"attachment_ids":[]`, true},
+		{"ordinary with empty path only", "supplement_task", `,"attachment_paths":[]`, false},
+		{"ordinary with both lists empty", "supplement_task", `,"attachment_ids":[],"attachment_paths":[]`, false},
+		{"ordinary with text and empty lists", "supplement_task", `,"instruction":"补充要求","attachment_ids":[],"attachment_paths":[]`, true},
+		{"ordinary with opt-out only", "supplement_task", `,"source_files_unused":true`, false},
+		{"todo with text and empty lists", "supplement_todo", `,"instruction":"补充要求","expected_version":"1","attachment_ids":[],"attachment_paths":[]`, true},
+		{"todo still requires text", "supplement_todo", `,"expected_version":"1","attachment_paths":["报表.csv"]`, false},
+		{"todo still requires version", "supplement_todo", `,"instruction":"补充要求","attachment_paths":[]`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var args map[string]any
+			if err := json.Unmarshal([]byte(`{"task_id":"`+taskID+`"`+tc.fields+`}`), &args); err != nil {
+				t.Fatal(err)
+			}
+			err := resolved["task_delegation_"+tc.tool].Validate(args)
+			if (err == nil) != tc.valid {
+				t.Fatalf("want valid=%v, got %v", tc.valid, err)
+			}
+		})
+	}
+}

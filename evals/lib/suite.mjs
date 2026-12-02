@@ -9,13 +9,17 @@ import { names, prefix } from './fixtures.mjs';
 const manager = new URL('../../backend/', import.meta.url);
 const engine = new URL('../../agent-engine/', import.meta.url);
 const catalog = JSON.parse(fs.readFileSync(new URL('contracts/taskdelegation/tools.json', manager)));
-const goPrompt = fs.readFileSync(new URL('internal/manager/service/prompts.go', manager), 'utf8')
-  .match(/const PlatformChatInstruction = `([^\x60]+)`/)?.[1];
-const engineCopy = fs.readFileSync(new URL('internal/runtime/configuration.go', engine), 'utf8');
-const attach = engineCopy.match(/out\.Instruction \+= "\\n(主对话只知道用户上传了什么文件[^"\n]+)"/)?.[1];
-const report = engineCopy.match(/const reportOnlyResponseInstruction = `([^\x60]+)`/)?.[1]
-  ?? '从本轮任务回报的候选清单中选取需要交付的产物。没有候选时只回复文字。';
-if (!goPrompt || !attach) throw Error('Unable to read checkout prompt; provide a supported profile');
+const managerCopy = fs.readFileSync(new URL('internal/manager/service/prompts.go', manager), 'utf8');
+const engineCopy = fs.readFileSync(new URL('internal/runtime/prompt_input.go', engine), 'utf8');
+function goConstant(source, name) {
+  const value = source.split('const ' + name + ' = `')[1]?.split('`')[0];
+  if (!value) throw Error('Unable to read checkout prompt block: ' + name);
+  return value;
+}
+const goPrompt = goConstant(managerCopy, 'PlatformChatInstruction');
+const blocks = Object.fromEntries(['Delegation', 'Attachment', 'PrivateDelegation', 'Group', 'Report', 'ReportArtifacts', 'ReportLink']
+  .map(name => [name, goConstant(managerCopy, 'chat' + name + 'Instruction')]));
+const reportSource = goConstant(engineCopy, 'taskResultSourceReminder');
 
 const employee = '你是下方岗位配置中的 AI 员工，以该员工的身份工作。岗位规范约束职责、表达和协作，平台规则优先。岗位配置不授予操作或数据访问权限。\n名称 "SRE（合成评测）"\n职责 "协助查询和总结内部运维任务"';
 export const digest = x => createHash('sha256').update(JSON.stringify(x, (_, v) => v instanceof RegExp ? String(v) : v)).digest('hex');
@@ -53,10 +57,13 @@ export function loadProfile(spec = {}) {
   if (Object.entries(overrides).some(([n,v]) => !known.has(n)||!copy(v))) throw Error('Invalid tool description override');
   const createReceipt = spec.createReceipt ?? 'accepted';
   if (!['legacy', 'accepted'].includes(createReceipt)) throw Error('Invalid create receipt');
-  const system = spec.systemPrompt ?? goPrompt, reportCopy = spec.reportPrompt ?? report;
+  const system = spec.systemPrompt ?? goPrompt, reportCopy = spec.reportPrompt ?? blocks.Report;
   const tools = catalog.map(t => ({...t, description: Object.hasOwn(overrides,t.name) ? overrides[t.name] : t.description}));
-  return { id, system, reportCopy, tools, createReceipt,
-    systemHash:digest(system), reportHash:digest(reportCopy), toolsHash:digest(tools) };
+  const checkout = spec.systemPrompt === undefined;
+  const checkoutReport = spec.reportPrompt === undefined;
+  return { id, system, reportCopy, checkout, checkoutReport, tools, createReceipt,
+    systemHash:digest(checkout ? [system, blocks.Attachment, blocks.Delegation, blocks.PrivateDelegation, blocks.Group] : system),
+    reportHash:digest(checkoutReport ? [reportCopy, reportSource, blocks.ReportArtifacts, blocks.ReportLink] : reportCopy), toolsHash:digest(tools) };
 }
 export function makeRequest(fixture, profile) {
   const channel = fixture.channel !== 'web';
@@ -68,9 +75,19 @@ export function makeRequest(fixture, profile) {
     if (t.name === 'get_trigger_run_result') return fixture.group === true;
     return true;
   });
+  const system = [fixture.employeePrompt ?? employee, profile.system];
+  if (fixture.reportOnly) {
+    system.push(profile.reportCopy);
+    if (profile.checkoutReport && channel) {
+      system.push(blocks.ReportArtifacts);
+      if (detail) system.push(blocks.ReportLink);
+    }
+  } else if (profile.checkout) {
+    system.push(blocks.Attachment, blocks.Delegation, fixture.group ? blocks.Group : blocks.PrivateDelegation);
+  }
   return {
-    messages:[{ role:'system', content:(fixture.employeePrompt??employee) + '\n\n' + profile.system + '\n' + (fixture.reportOnly ? profile.reportCopy : attach) },
-      ...fixture.history, { role:'user', content:fixture.input }],
+    messages:[{ role:'system', content:system.join('\n\n') },
+      ...fixture.history, { role:'user', content:fixture.reportOnly ? reportSource + '\n\n' + fixture.input : fixture.input }],
     tools:allowed.map(t => ({ type:'function', function: { name:prefix + t.name, description:t.description, parameters:t.inputSchema } })),
   };
 }

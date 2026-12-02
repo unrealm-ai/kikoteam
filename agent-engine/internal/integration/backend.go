@@ -59,9 +59,10 @@ type HarnessConfig struct {
 		Instruction string `json:"instruction"`
 	} `json:"configuration"`
 
-	ChatDelegationCatalogToken string `json:"chat_delegation_catalog_token"`
-	ChatHumanCatalogToken      string `json:"chat_human_catalog_token"`
-	ChatCatalogChannel         *bool  `json:"chat_catalog_channel"`
+	ChatDelegationCatalogToken string  `json:"chat_delegation_catalog_token"`
+	ChatHumanCatalogToken      string  `json:"chat_human_catalog_token"`
+	ChatCatalogChannel         *bool   `json:"chat_catalog_channel"`
+	ChatTurnInstruction        *string `json:"chat_turn_instruction"`
 }
 type WebhookFile struct {
 	EventID string `json:"event_id"`
@@ -111,6 +112,9 @@ func (b *Backend) Assignments(ctx context.Context) ([]repository.Assignment, err
 }
 func (b *Backend) Config(ctx context.Context, w repository.Work, input string) (HarnessConfig, error) {
 	q := url.Values{"engine_id": {b.EngineID}, "assignment_id": {w.AssignmentID}, "generation": {strconv.FormatInt(w.Generation, 10)}, "input_id": {input}}
+	if w.Mode == "chat" {
+		q.Set("chat_prompt_sections", "1")
+	}
 	var out HarnessConfig
 	err := b.Call(ctx, "GET", "/sessions/"+w.SessionID+"/harness-config?"+q.Encode(), nil, &out)
 	return out, err

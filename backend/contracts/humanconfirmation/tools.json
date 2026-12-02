@@ -33,7 +33,7 @@
     },
     {
       "name": "submit_human_confirmation",
-      "description": "按当前用户真实消息，为一张确认单提交结构化答复。先查询题目和选项。每题统一传 values 字符串数组：选择题填选项 ID，单选及填空恰好一项，多选按实际选择传一项或多项。没有小题答案时传 answers: []。明确同意或拒绝用 decision，不用选项 ID。用 current_message 表示本条已明确指向该题，clarification 表示接续唯一可信引用或实际送达的澄清，unclear 表示不明。题目不明直接询问；题目已知但缺信息、有条件、意思不明确时，提交 needs_more 和 clarificationText，并在最终回复中原样发出该追问。返回 explicit_decision_required 时，登记并发出是否批准的追问。approve 或 reject 的 text 只填用户明确提供的说明，没有就省略，不替用户写理由。revise 的 text 填入用户的修改意见。多个确认单分开提交，可用本条真实片段 ID。为每次提交指定 operationId；超时用原标识查回执，原样重试沿用原标识，变更内容用新标识。按实际回执告知用户结果。",
+      "description": "按当前用户真实消息，为一张确认单提交结构化答复。先查询题目和选项；题目不明直接询问，多张单分开提交。已定位但缺信息、有条件或意思不明确时，或回执提示缺必答项或明确批准（explicit_decision_required），登记 needs_more 后在最终答复原样发出追问。超时先用原标识查询回执，仍未知如实说明；如原样重试必须保持同一标识和内容。按实际回执告知用户结果。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -44,7 +44,7 @@
           "operationId": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_-]{1,64}$",
-            "description": "本条用户消息内每次提交的唯一标识，例如 submit-1。原样重试沿用同一标识。"
+            "description": "本条用户消息内每次提交的唯一标识，例如 submit-1。原样重试沿用同一标识，内容变化用新标识。"
           },
           "version": {
             "type": "string",
@@ -52,6 +52,7 @@
             "maxLength": 19
           },
           "decision": {
+            "description": "明确同意或拒绝填 approve 或 reject，不用选项 ID；收集信息填 information；提出修改填 revise；答案不完整、有条件或需澄清填 needs_more。提交信息不等于批准。",
             "type": "string",
             "enum": [
               "approve",
@@ -62,6 +63,7 @@
             ]
           },
           "text": {
+            "description": "approve 或 reject 只填用户明确给出的说明，没有就省略，不代写理由；revise 填用户的修改意见。保留用户给出的条件。",
             "type": "string",
             "maxLength": 4000
           },
@@ -70,6 +72,7 @@
             "pattern": "^[a-f0-9]{64}$"
           },
           "association": {
+            "description": "本条明确关联填 current_message；承接唯一可信引用或已证实送达的追问填 clarification；关联不明填 unclear，不能当成明确批准。",
             "type": "string",
             "enum": [
               "current_message",
@@ -78,10 +81,12 @@
             ]
           },
           "clarificationText": {
+            "description": "登记 needs_more 时填写确切追问，最终答复要原样发出去；只问缺少的必答项或决定。",
             "type": "string",
             "maxLength": 2000
           },
           "evidenceSegmentIds": {
+            "description": "从本条真实用户消息中选支持当前确认单答复的证据片段 ID，不借用别的确认单或历史发言。",
             "type": "array",
             "maxItems": 32,
             "uniqueItems": true,
@@ -90,6 +95,7 @@
             }
           },
           "answers": {
+            "description": "每道小题传实际回答。选择题用选项 ID，单选或填空一项，多选按实际填写；无小题答案传空数组。明确同意或拒绝写在 decision 中。",
             "type": "array",
             "maxItems": 12,
             "items": {

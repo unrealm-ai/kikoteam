@@ -66,12 +66,14 @@ type HarnessConfig struct {
 	Configuration              Configuration             `json:"configuration"`
 	APIKey                     string                    `json:"api_key"`
 
-	ChatDelegationCatalogToken string `json:"chat_delegation_catalog_token,omitempty"`
-	ChatHumanCatalogToken      string `json:"chat_human_catalog_token,omitempty"`
-	TaskDetailCardEnabled      bool   `json:"task_detail_card_enabled,omitempty"`
-	ChatCatalogChannel         bool   `json:"chat_catalog_channel"`
-	ChatCatalogPrivate         bool   `json:"-"`
-	ChatCatalogGroup           bool   `json:"-"`
+	ChatDelegationCatalogToken string  `json:"chat_delegation_catalog_token,omitempty"`
+	ChatHumanCatalogToken      string  `json:"chat_human_catalog_token,omitempty"`
+	TaskDetailCardEnabled      bool    `json:"task_detail_card_enabled,omitempty"`
+	ChatCatalogChannel         bool    `json:"chat_catalog_channel"`
+	ChatCatalogPrivate         bool    `json:"-"`
+	ChatCatalogGroup           bool    `json:"-"`
+	ChatPromptSections         bool    `json:"-"`
+	ChatTurnInstruction        *string `json:"chat_turn_instruction,omitempty"`
 }
 type WebhookFile struct {
 	EventID string `json:"event_id"`

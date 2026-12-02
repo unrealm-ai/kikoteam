@@ -54,7 +54,7 @@ func TestCanceledTodoRecoveryPreservesErrorAndDoesNotSuggestMutation(t *testing.
 }
 
 func TestDelegationRecoveryOmitsUntrustedValuesAndUnrelatedTools(t *testing.T) {
-	for _, op := range []string{"work_item_amend_requirements", "select_artifacts_for_delivery", "create_session", "create_todo"} {
+	for _, op := range []string{"select_artifacts_for_delivery", "create_session", "create_todo"} {
 		if hint := recoveryForTask(op, "resource_not_found", manager.DelegationArgs{}, nil); hint != nil {
 			t.Fatalf("%s: scope creep: %#v", op, hint)
 		}
@@ -90,5 +90,33 @@ func TestMissingSpecificTurnRecoversWithTaskOnly(t *testing.T) {
 	hint := recoveryForTask("get_session", "resource_not_found", manager.DelegationArgs{TaskID: id, TurnID: id, Cursor: "old"}, nil)
 	if hint == nil || hint.Tool != "task_delegation_get_session" || len(hint.Arguments) != 1 || hint.Arguments["task_id"] != id {
 		t.Fatalf("unexpected recovery: %#v", hint)
+	}
+}
+
+func TestCreateAndWorkItemRecoveryNeverSuggestsAnotherWrite(t *testing.T) {
+	for _, tc := range []struct {
+		op, code, action, tool, outcome, text string
+	}{
+		{"create_session", "dependency_unavailable", "query", "task_delegation_list_sessions", "unknown", "没有匹配不等于未受理"},
+		{"create_todo", "dependency_unavailable", "query", "task_delegation_list_sessions", "unknown", "不重发"},
+		{"create_scheduled_task", "dependency_unavailable", "query", "task_delegation_list_scheduled_tasks", "unknown", "不重发"},
+		{"create_session", "invalid_argument", "clarify", "", "not_applied", "关键信息不明确时先澄清"},
+		{"create_session", "delegation_target_not_allowed", "stop", "", "not_applied", "不重试"},
+		{"work_item_amend_requirements", "dependency_unavailable", "query", "work_item_get_current", "unknown", "已核实的同一 task_id"},
+		{"work_item_amend_requirements", "work_version_changed", "query", "work_item_get_current", "not_applied", "不要自动替换"},
+		{"work_item_amend_requirements", "work_amendment_closed", "stop", "", "not_applied", "不重试"},
+		{"work_item_get_current", "resource_not_found", "clarify", "", "", "不猜目标"},
+	} {
+		t.Run(tc.op+"/"+tc.code, func(t *testing.T) {
+			result := failedToolResult(tc.op, tc.code, "original message", manager.DelegationArgs{TaskID: "unverified-marker"}, nil)
+			hint, ok := result["recovery"].(*recoveryHint)
+			if !ok || hint.Action != tc.action || hint.Outcome != tc.outcome || hint.Tool != tc.tool ||
+				!strings.Contains(hint.Instructions, tc.text) || len(hint.Arguments) != 0 {
+				t.Fatalf("unexpected recovery: %#v", result)
+			}
+			if original := result["error"].(map[string]string); original["code"] != tc.code || original["message"] != "original message" {
+				t.Fatalf("error was replaced: %#v", result)
+			}
+		})
 	}
 }

@@ -49,7 +49,7 @@ func Handler(d *manager.Delegation, log *slog.Logger) (http.Handler, error) {
 			if access.schemaOnly || access.report && (!access.channel || name != "select_artifacts_for_delivery" && name != "send_task_detail_link") || name == "send_task_detail_link" && !access.taskDetail {
 				return &sdk.CallToolResult{IsError: true}, failedToolResult(name, "user_authorization_required", "当前输入没有调用此工具的授权", args, nil), nil
 			}
-			out, err := d.Call(ctx, scope, name, args)
+			out, err := d.CallModel(ctx, scope, name, args)
 			if err == nil && name == "create_session" {
 				out, err = acceptedCreation(out)
 			}

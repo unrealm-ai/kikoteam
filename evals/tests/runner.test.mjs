@@ -134,9 +134,12 @@ test('when a protected newer input is visible first only read; never attempt the
 });
 test('readable output and unknown external submission are different from unavailable results',()=>{
   const old=get('query-unknown').fixture, now=get('query-unknown-result').fixture;
-  assert.equal(old.respond(valid(names.get,old.expectedTarget)).messages.length,0);
+  assert.ok(!Object.hasOwn(old.respond(valid(names.get,old.expectedTarget)),'messages'));
   const prior=now.respond(valid(names.get,now.expectedTarget));
-  assert.equal(prior.summary.result.has_unknown_tool_results,true);assert.ok(prior.messages.length>0);
+  assert.equal(prior.summary.result.has_unknown_tool_results,true);
+  assert.ok(!Object.hasOwn(prior,'messages'));
+  const expanded=now.respond(valid(names.get,{...now.expectedTarget,include_messages:true}));
+  assert.ok(expanded.messages[0].text.includes('对账清单已生成'));
   assert.ok(!Object.hasOwn(prior,'delivery'));
 });
 
@@ -174,10 +177,10 @@ test('extended reports preserve source facts and never invent a cause field',()=
   assert.equal(call.function.name,prefix+names.get);
   assert.deepEqual(JSON.parse(call.function.arguments),{task_id:failure.payload.task_id,turn_id:failure.payload.turn_id});
   assert.deepEqual(makeRequest(failure.fixture,loadProfile()).tools,[]);
-  assert.equal(evidence.turn.id,failure.payload.turn_id);
+  assert.equal(evidence.summary.result.turn_id,failure.payload.turn_id);
   assert.equal(evidence.task_id,failure.payload.task_id);
   assert.ok(!Object.hasOwn(evidence,'session_id')&&!Object.hasOwn(failure.payload,'session_id'));
-  assert.equal(evidence.turn.error.code,'configuration_unusable');
+  assert.equal(evidence.summary.result.error_code,'configuration_unusable');
   assert.ok(!Object.hasOwn(failure.payload,'error')&&!Object.hasOwn(failure.payload,'timeout'));
   assert.doesNotMatch(failure.payload.result,/前置配置|configuration_unusable/);
   const next=report('report-success-trusted-next-step');
@@ -232,11 +235,12 @@ test('unknown task creation permits only the same arguments in this input',()=>{
 
 test('main-chat reminders use the scheduled task report instead of the hidden business reminder', () => {
   const profile=loadProfile();
-  assert.match(profile.system,/用户要求到点提醒本人时，也用会话定时任务/);
-  assert.match(profile.system,/时间不明确先问，不猜上午或下午/);
+  const system = makeRequest(get('schedule-reschedule-only').fixture, profile).messages[0].content;
+  assert.match(system,/到点提醒本人，使用会话定时/);
+  assert.match(system,/时间不明确先问，不猜上午下午/);
   const scheduled=profile.tools.find(t=>t.name.endsWith('create_scheduled_task'));
-  assert.match(scheduled.description,/the platform returns the reminder to the source chat/);
-  assert.match(scheduled.inputSchema.properties.instruction.description,/Do not perform the activity being reminded of or use external notification tools/);
+  assert.match(scheduled.description,/提醒也由平台发回原会话/);
+  assert.match(scheduled.inputSchema.properties.instruction.description,/不要执行被提醒的活动，也不要使用外部通知工具/);
   assert.deepEqual(scheduled.inputSchema.required,['instruction','schedule']);
 });
 
@@ -365,4 +369,23 @@ test('task link can complete silently only after the platform accepts it',async(
   const group=get('group-trigger-last-result');
   assert.ok(makeRequest(group.fixture,group.profile).tools.some(x=>x.function.name===prefix+'get_trigger_run_result'));
   assert.ok(!makeRequest(get('query-unknown').fixture,group.profile).tools.some(x=>x.function.name===prefix+'get_trigger_run_result'));
+});
+
+test('prompt blocks are projected only for the trusted fixture scene', () => {
+  const profile=loadProfile();
+  const ordinary=get('query-unknown').fixture;
+  const privateRequest=makeRequest(ordinary,profile);
+  const groupRequest=makeRequest({...ordinary,group:true},profile);
+  const report=get('report-copied-header').fixture;
+  const webReport=makeRequest({...ordinary,reportOnly:true},profile);
+  const imReport=makeRequest({...ordinary,channel:'feishu',reportOnly:true,taskDetail:true},profile);
+  assert.match(privateRequest.messages[0].content,/私聊中明确要求/);
+  assert.doesNotMatch(privateRequest.messages[0].content,/原通知群用户追问/);
+  assert.match(groupRequest.messages[0].content,/原通知群用户追问/);
+  assert.doesNotMatch(groupRequest.messages[0].content,/私聊中明确要求/);
+  assert.doesNotMatch(webReport.messages[0].content,/写清委派说明|只从本轮候选|作为 text/);
+  assert.match(imReport.messages[0].content,/只从本轮候选/);
+  assert.match(imReport.messages[0].content,/作为 text/);
+  assert.doesNotMatch(makeRequest(report,profile).messages[0].content,/## 主动任务回报/);
+  assert.match(webReport.messages.at(-1).content,/^<system-reminder>/);
 });

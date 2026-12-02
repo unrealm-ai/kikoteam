@@ -15,6 +15,7 @@ import (
 	controller "github.com/unrealm-ai/kikoteam/backend/internal/manager/controller"
 	repo "github.com/unrealm-ai/kikoteam/backend/internal/manager/repository"
 	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
+	platform "github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 )
 
 func TestTaskReportsAtomicCallbackRecoveryAndSuppression(t *testing.T) {
@@ -135,6 +136,105 @@ func TestTaskReportsAtomicCallbackRecoveryAndSuppression(t *testing.T) {
 	}
 }
 
+func TestTaskReportPublishesSafeDiagnosticsAndBoundedPreview(t *testing.T) {
+	db, managerService, _, workspace, actor, agent, _ := managerFixture(t)
+	ctx := t.Context()
+	store := &repo.Store{DB: db}
+	conversation, err := managerService.ResolveWebConversation(ctx, workspace, actor, agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, _, err := managerService.CreateSession(ctx, workspace, actor, "", manager.CreateSession{ConversationID: conversation.ID, Mode: "chat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules, err := store.HumanRecipients(ctx, workspace, actor, agent, &manager.HumanRecipients{
+		Version: 1, Recipients: []manager.HumanRecipient{{IsDefault: true, Ref: platform.SelectionRef{
+			Kind: "user", Provider: "web", WorkspaceID: workspace, AgentID: agent, ExternalID: actor,
+		}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipient, err := json.Marshal(rules.Recipients[0].Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := func(name, status, code, summary string, unknown bool) (manager.Session, string) {
+		t.Helper()
+		task, _, e := managerService.CreateSession(ctx, workspace, actor, name, manager.CreateSession{ConversationID: conversation.ID, Mode: "task", Input: &struct {
+			Text string `json:"text"`
+		}{Text: name}})
+		if e != nil {
+			t.Fatal(e)
+		}
+		turn := manager.NewID()
+		reviewExec(t, db, `UPDATE manager_tasks SET source_chat_session_id=$2 WHERE id=$1`, *task.TaskID, chat.ID)
+		reviewExec(t, db, `INSERT INTO manager_turns(id,workspace_id,session_id,input_id,turn_no,assignment_id,generation,status,result_summary,error,has_unknown_tool_results,finished_at)
+ VALUES($1,$2,$3,$4,1,$5,1,$6,$7,jsonb_build_object('code',$8::text,'message','PRIVATE_STACK_TRACE'),$9,now())`,
+			turn, workspace, task.ID, *task.InitialInputID, manager.NewID(), status, summary, code, unknown)
+		reviewExec(t, db, `UPDATE manager_inputs SET status='processed',turn_id=$2,finished_at=now() WHERE id=$1`, *task.InitialInputID, turn)
+		return task, turn
+	}
+	read := func(turn string) map[string]any {
+		t.Helper()
+		report, e := store.ReportTaskResult(ctx, manager.TaskResult{TurnID: turn})
+		if e != nil || report.TargetInputID == nil {
+			t.Fatal(report, e)
+		}
+		var raw string
+		if e = db.QueryRowContext(ctx, `SELECT text FROM manager_inputs WHERE id=$1`, *report.TargetInputID).Scan(&raw); e != nil {
+			t.Fatal(e)
+		}
+		last := raw[strings.LastIndexByte(raw, '\n')+1:]
+		var data map[string]any
+		if e = json.Unmarshal([]byte(last), &data); e != nil {
+			t.Fatal(e)
+		}
+		if strings.Contains(raw, "PRIVATE_STACK_TRACE") || strings.Contains(raw, "PRIVATE_FILE_NAME") || strings.Contains(raw, "PRIVATE_QUESTION") {
+			t.Fatal("report forwarded private source text", raw)
+		}
+		return data
+	}
+	t.Run("unverified task context", func(t *testing.T) {
+		_, turn := create("missing-file", "failed", "execution_failed", "找不到文件 /PRIVATE_FILE_NAME", false)
+		got := read(turn)
+		if got["unverified_blocker"] != "任务输出提示可能找不到所需文件。" || got["error_code"] != nil || got["outcome"] != "failed" {
+			t.Fatal(got)
+		}
+	})
+	t.Run("known interruption not a known external outcome", func(t *testing.T) {
+		_, turn := create("restart-unknown", "interrupted", "engine_restarted", "", true)
+		got := read(turn)
+		if got["outcome"] != "interrupted" || got["error_code"] != "engine_restarted" || got["has_unknown_tool_results"] != true {
+			t.Fatal(got)
+		}
+	})
+	t.Run("preview is rune bounded", func(t *testing.T) {
+		_, turn := create("long-multibyte-result", "completed", "", strings.Repeat("测", 3100), false)
+		got := read(turn)
+		if got["result"] != strings.Repeat("测", 3000) || got["result_truncated"] != true {
+			t.Fatal("invalid preview", got["result_truncated"])
+		}
+	})
+	t.Run("formal pending recipient only", func(t *testing.T) {
+		task, turn := create("confirmed-fence", "interrupted", "awaiting_confirmation", "PRIVATE_QUESTION", false)
+		id := manager.NewID()
+		reviewExec(t, db, `INSERT INTO manager_human_requests(id,workspace_id,agent_id,session_id,turn_id,input_id,authority_input_id,recipient,rules_version,question,stop_revision,fenced_at,state)
+ VALUES($1,$2,$3,$4,$5,$6,$6,$7,1,jsonb_build_object('recipient_id',$8::text,'question','PRIVATE_QUESTION','answer_type','decision'),0,now(),'pending')`,
+			id, workspace, agent, task.ID, turn, *task.InitialInputID, recipient, rules.Recipients[0].ID)
+		got := read(turn)
+		confirmation, ok := got["confirmation"].(map[string]any)
+		if !ok || got["outcome"] != "awaiting_confirmation" || confirmation["reference"] != manager.HumanShortCode(id, 1) || confirmation["kind"] != "decision" {
+			t.Fatal(got)
+		}
+		_, noRequest := create("missing-formal-confirmation", "interrupted", "awaiting_confirmation", "PRIVATE_QUESTION", false)
+		if got := read(noRequest); got["confirmation"] != nil {
+			t.Fatal("no formal confirmation to act on", got)
+		}
+	})
+}
+
 func TestChannelUsersWaitBehindQueuedOrActiveTaskReport(t *testing.T) {
 	db, sessions, store, workspace, _, _, binding := channelManagerFixture(t)
 	ctx := t.Context()
@@ -178,9 +278,17 @@ func TestChannelUsersWaitBehindQueuedOrActiveTaskReport(t *testing.T) {
 	taskSession, taskInput := task["session_id"].(string), *task["input_id"].(*string)
 	taskTurn := reviewStartTurn(t, db, workspace, taskSession, taskInput, manager.NewID(), 1)
 	reviewFinishTurn(t, db, taskSession, taskInput, taskTurn)
+	reviewExec(t, db, `UPDATE manager_turns SET status='failed',result_summary='缺少权限 SECRET_FOR_GROUP_TEST' WHERE id=$1`, taskTurn)
 	report, err := store.ReportTaskResult(ctx, manager.TaskResult{TurnID: taskTurn})
 	if err != nil || report.TargetInputID == nil {
 		t.Fatal(report, err)
+	}
+	var reportText string
+	if err = db.QueryRowContext(ctx, `SELECT text FROM manager_inputs WHERE id=$1`, *report.TargetInputID).Scan(&reportText); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(reportText, `"outcome":"failed"`) || strings.Contains(reportText, "SECRET_FOR_GROUP_TEST") || strings.Contains(reportText, `"unverified_blocker":`) {
+		t.Fatal("unexpected group failure report", reportText)
 	}
 	queuedUser := intake("while-queued", "second-user")
 	reviewFinishTurn(t, db, chat, first, firstTurn)

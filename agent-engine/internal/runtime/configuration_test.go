@@ -426,3 +426,38 @@ func TestChatDiscoveryTracksCurrentAuthorityWithoutChangingPi(t *testing.T) {
 		}
 	}
 }
+
+func TestScopedChatInstructionDoesNotChangePiSignature(t *testing.T) {
+	t.Setenv("KIKO_RUNTIME_TEMP_ROOT", t.TempDir())
+	w := Worker{Root: t.TempDir(), Launcher: "/fixture/bin/pi-launcher", Backend: &integration.Backend{URL: "https://manager.invalid"}}
+	chat := repository.Work{Assignment: repository.Assignment{SessionID: NewID()}, WorkspaceID: "w", AgentID: "a", ConversationID: "conv", Mode: "chat"}
+	cfg := integration.HarnessConfig{WorkspaceID: "w", AgentID: "a", SessionID: chat.SessionID, ConversationID: "conv", Mode: "chat"}
+	channel := false
+	cfg.ChatCatalogChannel = &channel
+	cfg.ChatDelegationCatalogToken = "scoped-catalog"
+	cfg.Configuration.Instruction = "stable employee and platform"
+	var initial string
+	for _, tc := range []struct {
+		input, prompt, delegation, human string
+		report                           bool
+	}{
+		{"ordinary", "ordinary private instructions", "delegation", "per-input", false},
+		{"report", "web report instructions", "delegation", "", true},
+		{"confirmation", "restricted confirmation instructions", "", "per-input-second", false},
+	} {
+		cfg.ChatTurnInstruction, cfg.DelegationToken, cfg.HumanMCPToken, cfg.ReportOnly = &tc.prompt, tc.delegation, tc.human, tc.report
+		turn := repository.Turn{Input: repository.Input{ID: tc.input}}
+		out, signature, err := w.prepareConfiguration(t.Context(), chat, turn, cfg, integration.Endpoint{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.Instruction != cfg.Configuration.Instruction || !out.ChatPromptManaged || out.HumanTools.ChatTurnInstruction != tc.prompt {
+			t.Fatalf("misplaced per-turn prompting for %s", tc.input)
+		}
+		if initial == "" {
+			initial = signature
+		} else if signature != initial {
+			t.Fatalf("turn %s would restart Pi", tc.input)
+		}
+	}
+}

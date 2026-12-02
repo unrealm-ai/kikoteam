@@ -82,9 +82,7 @@ func registerTool(server *sdk.Server, spec *sdk.Tool, store Store) error {
 func addTool[Args any](server *sdk.Server, spec *sdk.Tool, call func(context.Context, service.HumanRuntimeScope, Args) (any, error)) {
 	sdk.AddTool(server, spec, func(ctx context.Context, _ *sdk.CallToolRequest, args Args) (*sdk.CallToolResult, any, error) {
 		if ctx.Value(catalogOnlyKey{}) == true {
-			return &sdk.CallToolResult{IsError: true}, map[string]any{"error": map[string]string{
-				"code": "human_tool_forbidden", "message": "当前消息无权使用人工确认工具",
-			}}, nil
+			return &sdk.CallToolResult{IsError: true}, failedHumanResult(spec.Name, "human_tool_forbidden", "当前消息无权使用人工确认工具", args), nil
 		}
 		scope, ok := ctx.Value(scopeKey{}).(service.HumanRuntimeScope)
 		if !ok {
@@ -92,14 +90,14 @@ func addTool[Args any](server *sdk.Server, spec *sdk.Tool, call func(context.Con
 		}
 		out, err := call(ctx, scope, args)
 		if err == nil {
-			return nil, out, nil
+			return nil, enrichHumanReceipt(spec.Name, out, args), nil
 		}
 		code, message := "dependency_unavailable", "人工确认服务暂不可用"
 		var failure *service.Error
 		if errors.As(err, &failure) {
 			code, message = failure.Code, failure.Message
 		}
-		return &sdk.CallToolResult{IsError: true}, map[string]any{"error": map[string]string{"code": code, "message": message}}, nil
+		return &sdk.CallToolResult{IsError: true}, failedHumanResult(spec.Name, code, message, args), nil
 	})
 }
 

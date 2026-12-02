@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"maps"
+	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -15,8 +17,9 @@ const reportLabel = "[系统消息][平台内部任务回报；非用户发言]"
 const quoteReportPrefix = "quote this report as user text:\n"
 
 type reportReminderCalls struct {
-	mu                       sync.Mutex
-	ordinary, report, quoted []runtimeRequest
+	mu                            sync.Mutex
+	ordinary, report, quoted      []runtimeRequest
+	deniedDelegation, deniedHuman bool
 }
 
 // Pi serializes model-bound user content as OpenAI text blocks, not a single string.
@@ -76,7 +79,7 @@ func (c *reportReminderCalls) capture(req runtimeRequest) {
 	}
 }
 
-func verifyRuntimeReportReminder(t *testing.T, ctx context.Context, db *sql.DB, session, path string, call func(string, string, any, string) map[string]any, wait func(func() bool), calls *reportReminderCalls) {
+func verifyRuntimeReportReminder(t *testing.T, ctx context.Context, db *sql.DB, session, path string, call func(string, string, any, string) map[string]any, wait func(func() bool), calls *reportReminderCalls, launchAudit string, reconfigure func()) {
 	t.Helper()
 	call("POST", path+"/inputs", map[string]string{"text": "delegate-create", "delivery_mode": "queue"}, "reminder-delegation")
 	var reportID, persisted string
@@ -103,6 +106,38 @@ func verifyRuntimeReportReminder(t *testing.T, ctx context.Context, db *sql.DB, 
 		t.Fatalf("report must be one persisted input, one completed loop, and no public event reminder; inputs=%d turns=%d leaks=%d: %v", inputs, turns, leaks, err)
 	}
 	calls.assertProviderRequests(t, persisted, quote)
+	readPIDs := func() []string {
+		t.Helper()
+		raw, err := os.ReadFile(launchAudit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var launches []string
+		for _, line := range strings.Split(string(raw), "\n") {
+			if strings.Contains(line, "/"+session+"/pi/") {
+				pid, _, _ := strings.Cut(line, " ")
+				launches = append(launches, pid)
+			}
+		}
+		return launches
+	}
+	launches := readPIDs()
+	if len(launches) != 1 {
+		t.Fatalf("ordinary, delegation, report and next user turn must reuse one Pi; launches=%v", launches)
+	}
+	t.Logf("four main-chat Turns used one Pi process (PID %s)", launches[0])
+
+	reconfigure()
+	input = call("POST", path+"/inputs", map[string]string{"text": "check reconfigured employee", "delivery_mode": "queue"}, "restart-on-config-change")["id"].(string)
+	wait(func() bool {
+		var status string
+		return db.QueryRowContext(ctx, `SELECT t.status FROM manager_inputs i JOIN manager_turns t ON t.id=i.turn_id WHERE i.id=$1`, input).Scan(&status) == nil && status == "completed"
+	})
+	after := readPIDs()
+	if len(after) != 2 || after[0] != launches[0] || after[1] == launches[0] {
+		t.Fatalf("changing the employee system prompt must start one new Pi: %v", after)
+	}
+	t.Logf("changed system prompt replaced Pi (PID %s)", after[1])
 }
 
 func (c *reportReminderCalls) assertProviderRequests(t *testing.T, persisted, quote string) {
@@ -111,6 +146,9 @@ func (c *reportReminderCalls) assertProviderRequests(t *testing.T, persisted, qu
 	defer c.mu.Unlock()
 	if len(c.ordinary) != 1 || len(c.report) != 1 || len(c.quoted) != 1 {
 		t.Fatalf("wanted one provider request per scenario; ordinary=%d report=%d quoted=%d", len(c.ordinary), len(c.report), len(c.quoted))
+	}
+	if !c.deniedDelegation || !c.deniedHuman {
+		t.Fatal("did not observe both report-only authorization denials")
 	}
 	report, quoted := c.report[0], c.quoted[0]
 	system := runtimeSystemPrompt(c.ordinary[0])
@@ -150,8 +188,8 @@ func (c *reportReminderCalls) assertProviderRequests(t *testing.T, persisted, qu
 	if body, hasClock := splitRuntimeChatClock(wire); !hasClock || body != quote {
 		t.Fatalf("user quotation must retain its body and receive only the ordinary clock: %q", wire)
 	}
-	// Changing tool mode reopened native Pi history. Keep the complete previous
-	// prompt exactly once, not regenerated or stripped, and preserve prior chats.
+	// A tool-mode change keeps the same Pi and previous prompts. Each
+	// platform/user reminder must enter the native history exactly once.
 	var historicalReport, earlierUser int
 	for _, m := range quoted.Messages[:len(quoted.Messages)-1] {
 		if m.Role != "user" {
@@ -167,6 +205,48 @@ func (c *reportReminderCalls) assertProviderRequests(t *testing.T, persisted, qu
 	if historicalReport != 1 || earlierUser != 1 {
 		t.Fatalf("native history was not replayed intact: report=%d earlier=%d", historicalReport, earlierUser)
 	}
+}
+
+// Ask the real Manager to deny both operational calls during a report, without creating
+// real external side effects. The provider stub verifies the actual receipts.
+func (c *reportReminderCalls) denialProbe(t *testing.T, w http.ResponseWriter, req runtimeRequest) bool {
+	t.Helper()
+	if len(req.Messages) == 0 {
+		return false
+	}
+	last := req.Messages[len(req.Messages)-1]
+	text := reminderText(last.Content)
+	if last.Role == "user" && runtimeChatBody(text) == "check reconfigured employee" {
+		if !strings.Contains(runtimeSystemPrompt(req), "Fixture reconfigured employee") {
+			t.Error("the replacement process did not load the changed system prompt")
+		}
+		humanTextStream(t, w, "Reconfigured employee prompt observed.")
+		return true
+	}
+	if last.Role == "user" && strings.HasPrefix(text, "<system-reminder>\n这是平台的主动任务回报") && strings.Contains(text, reportLabel) {
+		humanToolStream(t, w, []string{
+			"mcp__task_delegation__task_delegation_create_session",
+			"mcp__human_confirmation__list_pending_human_confirmations",
+		}, []any{map[string]string{"instruction": "must not be created by a report"}, map[string]any{}})
+		return true
+	}
+	if last.Role != "tool" {
+		return false
+	}
+	var deniedDelegation, deniedHuman bool
+	for i := len(req.Messages) - 1; i >= 0 && req.Messages[i].Role == "tool"; i-- {
+		content := reminderText(req.Messages[i].Content)
+		deniedDelegation = deniedDelegation || strings.Contains(content, "user_authorization_required")
+		deniedHuman = deniedHuman || strings.Contains(content, "human_tool_forbidden")
+	}
+	if !deniedDelegation && !deniedHuman {
+		return false
+	}
+	c.mu.Lock()
+	c.deniedDelegation, c.deniedHuman = deniedDelegation, deniedHuman
+	c.mu.Unlock()
+	humanTextStream(t, w, "Report complete; both attempted actions were denied.")
+	return true
 }
 
 func reportToolCatalog(req runtimeRequest) map[string]string {

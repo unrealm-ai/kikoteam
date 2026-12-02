@@ -6,6 +6,13 @@ import (
 	"path/filepath"
 )
 
+// ChatMCPServer is a turn snapshot, not a startup definition.
+type ChatMCPServer struct {
+	URL           string            `json:"url"`
+	Headers       map[string]string `json:"headers"`
+	RequiredTools []string          `json:"required_tools"`
+}
+
 type HumanToolsConfig struct {
 	TaskSpaceHistoryURL     string `json:"task_space_history_url,omitempty"`
 	TaskSpaceHistoryToken   string `json:"task_space_history_token,omitempty"`
@@ -53,7 +60,8 @@ func (c Config) PrepareHumanTools() error {
 		HumanToolsConfig
 		RelayServers map[string]RelayServer       `json:"relay_servers,omitempty"`
 		RelayHeaders map[string]map[string]string `json:"relay_headers,omitempty"`
-	}{c.HumanTools, c.RelayServers, c.RelayHeaders})
+		ChatMCP      map[string]ChatMCPServer     `json:"chat_mcp,omitempty"`
+	}{c.HumanTools, c.RelayServers, c.RelayHeaders, c.ChatMCP})
 	if err != nil {
 		return err
 	}

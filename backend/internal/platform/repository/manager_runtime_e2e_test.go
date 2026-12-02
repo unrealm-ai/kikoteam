@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -123,6 +124,9 @@ func testManagerRuntime(t *testing.T, mode string) {
 		}
 		if mode == "report" {
 			reportCalls.capture(body)
+			if reportCalls.denialProbe(t, w, body) {
+				return
+			}
 		}
 		if mode == "prompts" && employeePromptModelReply(t, w, body) {
 			return
@@ -498,8 +502,21 @@ func testManagerRuntime(t *testing.T, mode string) {
 	q.Set("search_path", schema)
 	dsn.RawQuery = q.Encode()
 	fixtureRoot := root
-	if mode != "events" && mode != "report" && mode != "video" && !imageMode && !videoGenMode {
+	if mode != "events" && mode != "video" && !imageMode && !videoGenMode {
 		fixtureRoot = confirmationRuntimeRoot(t, root, temp)
+	}
+	var launchAudit string
+	if mode == "report" {
+		launchAudit = filepath.Join(temp, "pi-launches.log")
+		launcherPath := filepath.Join(fixtureRoot, "agent-engine", "scripts", "pi.sh")
+		script, e := os.ReadFile(launcherPath)
+		if e != nil {
+			t.Fatal(e)
+		}
+		audit := fmt.Sprintf("#!/bin/sh\nprintf '%%s %%s\\n' \"$$\" \"$*\" >> %s\n", strconv.Quote(launchAudit))
+		if e = os.WriteFile(launcherPath, append([]byte(audit), script...), 0700); e != nil {
+			t.Fatal(e)
+		}
 	}
 	binary := os.Getenv("KIKO_TEST_ENGINE_BINARY")
 	if binary == "" {
@@ -512,6 +529,11 @@ func testManagerRuntime(t *testing.T, mode string) {
 	}
 	stopSignal := os.Interrupt
 	host := "runtime-test"
+	idleTimeout := "2s"
+	if mode == "report" {
+		// Keep the source chat warm while its separate task produces the report.
+		idleTimeout = "30s"
+	}
 	startEngine := func() func() {
 		t.Helper()
 		logs, err := os.CreateTemp(temp, "engine-*.log")
@@ -519,7 +541,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 			t.Fatal(err)
 		}
 		cmd := exec.CommandContext(ctx, binary)
-		cmd.Env = append(os.Environ(), "DATABASE_URL="+dsn.String(), "KIKO_BACKEND_URL="+backend.URL, "KIKO_ENGINE_TOKEN="+engineToken, "KIKO_REPO_ROOT="+fixtureRoot, "KIKO_STORAGE_LOCAL_ROOT="+store.RuntimeRoot, "KIKO_ENGINE_HOST_ID="+host, "KIKO_ENGINE_IDLE_TIMEOUT=2s")
+		cmd.Env = append(os.Environ(), "DATABASE_URL="+dsn.String(), "KIKO_BACKEND_URL="+backend.URL, "KIKO_ENGINE_TOKEN="+engineToken, "KIKO_REPO_ROOT="+fixtureRoot, "KIKO_STORAGE_LOCAL_ROOT="+store.RuntimeRoot, "KIKO_ENGINE_HOST_ID="+host, "KIKO_ENGINE_IDLE_TIMEOUT="+idleTimeout)
 		cmd.Stderr = logs
 		if err = cmd.Start(); err != nil {
 			t.Fatal(err)
@@ -629,7 +651,12 @@ func testManagerRuntime(t *testing.T, mode string) {
 		return
 	}
 	if mode == "report" {
-		verifyRuntimeReportReminder(t, ctx, db, session, sessionPath, call, wait, &reportCalls)
+		verifyRuntimeReportReminder(t, ctx, db, session, sessionPath, call, wait, &reportCalls, launchAudit, func() {
+			name := "Fixture reconfigured employee"
+			if _, e := agents.Update(ctx, workspace, actor, agent.ID, service.AgentPatch{Version: agent.Version, Name: &name}); e != nil {
+				t.Fatal(e)
+			}
+		})
 		return
 	}
 	if mode == "capabilities" {

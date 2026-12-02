@@ -269,7 +269,10 @@ test("legacy chat exposes the same model values and forwards them for Manager va
   try {
     writeFileSync(path, JSON.stringify({ mode: "chat", token: "test-only", input: "fixture", url: "https://example.test/human" }), { mode: 0o600 });
     const tools = new Map();
-    registerHumanTools({ registerTool(tool) { tools.set(tool.name, tool); } });
+    const handlers = new Map();
+    registerHumanTools({ on(name, handler) { handlers.set(name, handler); }, registerTool(tool) { tools.set(tool.name, tool); },
+      unregisterMcpServer() {}, getActiveTools() { return []; }, getAllTools() { return []; } });
+    await handlers.get("before_agent_start")({}, {});
     const tool = tools.get("submit_human_confirmation");
     const contract = JSON.parse(readFileSync(new URL("../../backend/contracts/humanconfirmation/tools.json", import.meta.url), "utf8"));
     const published = contract.chat.find(({ name }) => name === tool.name).inputSchema.properties.answers;
@@ -284,6 +287,56 @@ test("legacy chat exposes the same model values and forwards them for Manager va
     assert.equal(JSON.parse(result.content[0].text).state, "approved");
   } finally {
     globalThis.fetch = priorFetch;
+    if (prior === undefined) delete process.env.KIKO_HUMAN_TOOLS_CONFIG;
+    else process.env.KIKO_HUMAN_TOOLS_CONFIG = prior;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("chat refresh removes revoked or failed turn grants before the model runs", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "kiko-chat-turn-"));
+  const path = join(dir, "config.json");
+  const prior = process.env.KIKO_HUMAN_TOOLS_CONFIG;
+  process.env.KIKO_HUMAN_TOOLS_CONFIG = path;
+  const handlers = new Map(), active = new Map(), requests = [];
+  const name = "task_delegation";
+  const tool = "task_delegation_create_session";
+  const write = (input, expected = [tool]) => writeFileSync(path, JSON.stringify({
+    mode: "chat", input, chat_mcp: { [name]: {
+      url: "https://example.test/mcp", headers: { Authorization: "Bearer " + input }, required_tools: expected,
+    } },
+  }), { mode: 0o600 });
+  try {
+    write("first");
+    registerHumanTools({
+      on(event, handler) { handlers.set(event, handler); },
+      unregisterMcpServer(server) { active.delete(server); },
+      registerMcpServer(server, config) {
+        active.set(server, "mcp__" + server + "__" + tool);
+        requests.push(config.headers.Authorization);
+      },
+      getActiveTools() { return [...active.values()]; },
+      getAllTools() { return [...active.values()].map((name) => ({ name, exposure: "direct" })); },
+    });
+    const start = handlers.get("before_agent_start"), provider = handlers.get("before_provider_request");
+    let aborted = 0;
+    const abort = () => { aborted++; };
+    await start({}, { abort });
+    assert.equal(active.size, 1);
+    write("failed");
+    await assert.rejects(start({}, { signal: AbortSignal.abort(), abort }), /kiko_chat_mcp_unavailable/);
+    assert.equal(active.size, 0);
+    provider({}, { abort });
+    assert.equal(aborted, 2);
+    write("recovered");
+    await start({}, { abort });
+    provider({}, { abort });
+    assert.equal(aborted, 2);
+    assert.deepEqual(requests, ["Bearer first", "Bearer recovered"]);
+    writeFileSync(path, JSON.stringify({ mode: "chat", input: "revoked" }));
+    await start({}, { abort });
+    assert.equal(active.size, 0);
+  } finally {
     if (prior === undefined) delete process.env.KIKO_HUMAN_TOOLS_CONFIG;
     else process.env.KIKO_HUMAN_TOOLS_CONFIG = prior;
     rmSync(dir, { recursive: true, force: true });

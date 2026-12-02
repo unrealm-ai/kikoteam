@@ -64,9 +64,6 @@ func (w *Worker) prepareConfiguration(ctx context.Context, current repository.Wo
 		cfg.HumanMCPToken = ""
 		cfg.HumanToolsToken = ""
 	}
-	if current.Mode == "chat" {
-		w.configureChatHumanMCP(&out, turn.Input.ID, cfg)
-	}
 	if cfg.HumanToolsToken != "" && (current.Mode == "task" || cfg.HumanMCPToken == "") {
 		w.configureHumanTools(&out, turn, cfg, cfg.HumanMCPToken != "")
 	}
@@ -86,8 +83,8 @@ func (w *Worker) prepareConfiguration(ctx context.Context, current repository.Wo
 		}
 		w.configureAssistantTurnMCP(&out, turn.Input.ID, cfg)
 	}
-	if current.Mode == "chat" && (cfg.DelegationToken != "" || cfg.ChatDelegationCatalogToken != "") {
-		w.configureChatDelegation(&out, turn.Input.ID, cfg)
+	if current.Mode == "chat" {
+		w.configureChatTurnMCP(&out, turn.Input.ID, cfg)
 	}
 	if current.Mode == "task" && endpoint.URL != "" {
 		out.MCP["builtin"] = map[string]any{"url": endpoint.URL, "headers": map[string]string{"Authorization": "Bearer " + endpoint.Token}, "exposure": "direct"}
@@ -108,25 +105,32 @@ func (w *Worker) prepareConfiguration(ctx context.Context, current repository.Wo
 	return configurationSignature(out, cfg.APIKey, cfg.Resources.Skills...)
 }
 
-func (w *Worker) configureChatHumanMCP(out *pi.Config, input string, cfg integration.HarnessConfig) {
-	if cfg.ChatHumanCatalogToken != "" {
-		headers := chatCatalogHeaders(cfg.ChatHumanCatalogToken, input)
-		if cfg.HumanMCPToken != "" {
-			headers = map[string]string{"Authorization": "Bearer " + cfg.HumanMCPToken, "X-Kiko-Human-Input": input}
-		}
-		out.MCP[humanMCPServer] = map[string]any{
-			"url": w.Backend.URL + "/mcp/human-confirmations/chat?catalog=stable", "headers": headers, "exposure": "direct",
-		}
-	} else if cfg.HumanMCPToken != "" {
-		out.MCP[humanMCPServer] = map[string]any{
-			"url": w.Backend.URL + "/mcp/human-confirmations/chat",
-			"headers": map[string]string{
-				"Authorization":      "Bearer " + cfg.HumanMCPToken,
-				"X-Kiko-Human-Input": input,
-			},
-			"exposure": "direct",
-		}
+// Rotate chat MCP transports at settled prompt boundaries without replacing Pi.
+func (w *Worker) configureChatTurnMCP(out *pi.Config, input string, cfg integration.HarnessConfig) {
+	out.HumanToolsExtension = w.humanToolsExtension()
+	out.HumanTools.Mode, out.HumanTools.Input = "chat", input
+	out.ChatMCP = map[string]pi.ChatMCPServer{}
+	out.Instruction += "\n主对话只知道用户上传了什么文件（有名称时才显示），不会获得原文件或下载状态。主对话不能直接读取文件；用户要求处理文件且本轮获准委派时，只转交所需的文件引用。委派成功后可告知已交给后台处理，不要猜测下载状态或称系统阻塞。"
+	w.configureChatHumanMCP(out, input, cfg)
+	if cfg.DelegationToken != "" || cfg.ChatDelegationCatalogToken != "" {
+		w.configureChatDelegation(out, input, cfg)
 	}
+}
+
+func (w *Worker) configureChatHumanMCP(out *pi.Config, input string, cfg integration.HarnessConfig) {
+	if cfg.ChatHumanCatalogToken == "" && cfg.HumanMCPToken == "" {
+		return
+	}
+	route := w.Backend.URL + "/mcp/human-confirmations/chat"
+	if cfg.ChatHumanCatalogToken != "" {
+		route += "?catalog=stable"
+	}
+	headers := chatCatalogHeaders(cfg.ChatHumanCatalogToken, input)
+	if cfg.HumanMCPToken != "" {
+		headers = map[string]string{"Authorization": "Bearer " + cfg.HumanMCPToken, "X-Kiko-Human-Input": input}
+	}
+	out.ChatMCP[humanMCPServer] = pi.ChatMCPServer{URL: route, Headers: headers,
+		RequiredTools: []string{"list_pending_human_confirmations", "submit_human_confirmation", "get_human_confirmation_receipt"}}
 }
 
 func chatCatalogHeaders(token, input string) map[string]string {
@@ -148,10 +152,14 @@ func (w *Worker) configureChatDelegation(out *pi.Config, input string, cfg integ
 			headers = chatCatalogHeaders(cfg.ChatDelegationCatalogToken, input)
 		}
 	} else if cfg.ReportOnly {
-		route += "?mode=report"
+		// Older Managers can expose an empty report catalogue (Web) or a
+		// selection-only catalogue (IM). Without the stable-catalogue grant,
+		// keep the legacy startup path: availability cannot be inferred from
+		// visible tool names when the authorized catalogue may be empty.
+		out.MCP["task_delegation"] = map[string]any{"url": route + "?mode=report", "headers": headers, "exposure": "direct"}
+		return
 	}
-	out.Instruction += "\n主对话只知道用户上传了什么文件（有名称时才显示），不会获得原文件或下载状态。主对话不能直接读取文件；用户要求处理文件且本轮获准委派时，只转交所需的文件引用。委派成功后可告知已交给后台处理，不要猜测下载状态或称系统阻塞。"
-	out.MCP["task_delegation"] = map[string]any{"url": route, "headers": headers, "exposure": "direct"}
+	out.ChatMCP["task_delegation"] = pi.ChatMCPServer{URL: route, Headers: headers, RequiredTools: []string{"task_delegation_create_session"}}
 }
 
 func (w *Worker) configureTaskResources(ctx context.Context, out *pi.Config, current repository.Work, cfg integration.HarnessConfig) error {
@@ -266,9 +274,11 @@ func configurationSignature(out pi.Config, key string, skills ...integration.Ski
 		Environment map[string]string
 		// Local definitions are registered at startup. Only their shape and
 		// endpoint belong here; the input and bearer rotate between prompts.
-		HasHumanTools    bool
-		RecipientsMCPURL string
-	}{out, skills, key, out.Environment, out.HumanTools.Token != "", out.HumanTools.RecipientsMCPURL})
+		HasHumanTools       bool
+		RecipientsMCPURL    string
+		RecipientsMCP       bool
+		TaskSpaceHistoryURL string
+	}{out, skills, key, out.Environment, out.HumanTools.Token != "", out.HumanTools.RecipientsMCPURL, out.HumanTools.RecipientsMCP, out.HumanTools.TaskSpaceHistoryURL})
 	if err != nil {
 		return out, "", err
 	}

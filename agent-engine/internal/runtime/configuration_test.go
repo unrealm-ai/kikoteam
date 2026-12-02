@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
 )
 
@@ -91,8 +92,8 @@ func TestReportChatOnlyUsesSelectionEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	server, ok := out.MCP["task_delegation"].(map[string]any)
-	if !ok || len(out.MCP) != 1 || server["url"] != "http://manager.invalid/mcp/task-delegation?mode=report" || out.HumanToolsExtension != "" {
-		t.Fatal("report exposed other tools", out.MCP)
+	if !ok || len(out.MCP) != 1 || len(out.ChatMCP) != 0 || server["url"] != "http://manager.invalid/mcp/task-delegation?mode=report" {
+		t.Fatal("legacy report exposed other tools", out.MCP)
 	}
 	cfg.ReportOnly = false
 	ordinary, _, err := w.prepareConfiguration(t.Context(), chat, turn, cfg, integration.Endpoint{})
@@ -162,7 +163,7 @@ func TestChatPassesAttachmentReferencesToTaskWithoutExposingReader(t *testing.T)
 	chat := repository.Work{Assignment: repository.Assignment{SessionID: NewID()}, WorkspaceID: "w", AgentID: "a", ConversationID: "conv", Mode: "chat"}
 	cfg := integration.HarnessConfig{WorkspaceID: "w", AgentID: "a", SessionID: chat.SessionID, ConversationID: "conv", Mode: "chat", DelegationToken: "delegation"}
 	out, _, err := w.prepareConfiguration(t.Context(), chat, repository.Turn{}, cfg, integration.Endpoint{})
-	if err != nil || len(out.MCP) != 1 || out.MCP["task_delegation"] == nil || out.MCP[attachmentMCPServer] != nil ||
+	if err != nil || len(out.MCP) != 0 || out.ChatMCP["task_delegation"].URL == "" ||
 		!strings.Contains(out.Instruction, "只转交所需的文件引用") || strings.Contains(out.Instruction, "attachment_ids") || strings.Contains(out.Instruction, "attachment_paths") {
 		t.Fatal("chat should delegate references without being granted an attachment reader", err)
 	}
@@ -198,16 +199,16 @@ func TestStableChatCatalogKeepsCredentialsSeparate(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			delegation := out.MCP["task_delegation"].(map[string]any)
+			delegation := out.ChatMCP["task_delegation"]
 			expect := "http://manager.invalid/mcp/task-delegation?catalog=stable"
 			if tc.report {
 				expect += "&mode=report"
 			}
-			if delegation["url"] != expect {
+			if delegation.URL != expect {
 				t.Fatal("stable catalog did not retain report routing restriction")
 			}
 			assertCatalogHeaders(t, delegation, tc.delegation, turn.Input.ID)
-			human, exists := out.MCP[humanMCPServer].(map[string]any)
+			human, exists := out.ChatMCP[humanMCPServer]
 			if exists != tc.private {
 				t.Fatal("human tool family depends on conversation, not current turn")
 			}
@@ -218,9 +219,9 @@ func TestStableChatCatalogKeepsCredentialsSeparate(t *testing.T) {
 	}
 }
 
-func assertCatalogHeaders(t *testing.T, m map[string]any, token, input string) {
+func assertCatalogHeaders(t *testing.T, m pi.ChatMCPServer, token, input string) {
 	t.Helper()
-	h := m["headers"].(map[string]string)
+	h := m.Headers
 	if strings.HasSuffix(token, "-catalog") {
 		if h["X-Kiko-Chat-Catalog"] != token || h["X-Kiko-Catalog-Input"] != input || h["Authorization"] != "" {
 			t.Fatal("schema-only credential was used as callable authorization")
@@ -300,5 +301,78 @@ func TestAssistantTurnSetupErrorIsNotSuccessfulModelTurn(t *testing.T) {
 	}
 	if e := promptSetupFailure(map[string]any{"type": "message_update", "event": "before_agent_start", "error": "[kiko_assistant_mcp_unavailable]"}); e != nil {
 		t.Fatal("ordinary message content was treated as a trusted failure marker")
+	}
+}
+
+// Signatures are what Worker compares before deciding whether to replace Pi.
+func TestChatSignatureOnlyChangesForStartupConfiguration(t *testing.T) {
+	t.Setenv("KIKO_RUNTIME_TEMP_ROOT", t.TempDir())
+	w := Worker{Root: t.TempDir(), Backend: &integration.Backend{URL: "http://manager.invalid"}}
+	chat := repository.Work{Assignment: repository.Assignment{SessionID: NewID()}, WorkspaceID: "w", AgentID: "a", ConversationID: "conv", Mode: "chat"}
+	cfg := integration.HarnessConfig{WorkspaceID: "w", AgentID: "a", SessionID: chat.SessionID, ConversationID: "conv", Mode: "chat"}
+	var prior string
+	for i, input := range []string{"user-1", "user-2", "report", "user-3"} {
+		cfg.ReportOnly = input == "report"
+		cfg.HumanMCPToken = "human-" + input
+		cfg.HumanToolsToken = "local-" + input
+		cfg.ChatHumanCatalogToken = "catalog-" + input
+		cfg.ChatDelegationCatalogToken = "delegation-schema-" + input
+		cfg.DelegationToken = "delegation-" + input
+		out, signature, err := w.prepareConfiguration(t.Context(), chat, repository.Turn{Input: repository.Input{ID: input}}, cfg, integration.Endpoint{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(out.MCP) != 0 || signature == "" || i > 0 && signature != prior {
+			t.Fatalf("%s changed the startup signature or leaked into static MCP", input)
+		}
+		prior = signature
+		human := out.ChatMCP[humanMCPServer]
+		if cfg.ReportOnly {
+			if human.Headers["Authorization"] != "" || human.Headers["X-Kiko-Catalog-Input"] != input || !strings.Contains(out.ChatMCP["task_delegation"].URL, "mode=report") {
+				t.Fatal("wrong report permissions")
+			}
+		} else if human.Headers["Authorization"] != "Bearer human-"+input || human.Headers["X-Kiko-Human-Input"] != input {
+			t.Fatal("wrong human credentials")
+		}
+	}
+	cfg.Configuration.Instruction = "changed startup settings"
+	_, next, err := w.prepareConfiguration(t.Context(), chat, repository.Turn{Input: repository.Input{ID: "user-4"}}, cfg, integration.Endpoint{})
+	if err != nil || next == prior {
+		t.Fatal("a changed system prompt must replace Pi", err)
+	}
+}
+
+func TestTaskSignatureSeparatesRoundGrantsFromStartupModes(t *testing.T) {
+	t.Setenv("KIKO_RUNTIME_TEMP_ROOT", t.TempDir())
+	w := Worker{Root: t.TempDir(), Backend: &integration.Backend{URL: "http://manager.invalid"}}
+	work := repository.Work{Assignment: repository.Assignment{SessionID: NewID()}, WorkspaceID: "w", AgentID: "a", TaskID: NewID(), TaskSpaceID: NewID(), Mode: "task"}
+	cfg := integration.HarnessConfig{WorkspaceID: "w", AgentID: "a", SessionID: work.SessionID, TaskID: work.TaskID, TaskSpaceID: work.TaskSpaceID, Mode: "task", WorkRole: "assignee"}
+	var original string
+	for _, input := range []string{"first", "next"} {
+		cfg.HumanToolsToken = "ask-" + input
+		cfg.HumanMCPToken = "recipients-" + input
+		cfg.WorkLocalToken = "local-" + input
+		cfg.WorkMCPToken = "work-" + input
+		cfg.TaskProgressToken = "progress-" + input
+		cfg.TaskSpaceHistoryToken = "history-" + input
+		out, signature, err := w.prepareConfiguration(t.Context(), work, repository.Turn{Input: repository.Input{ID: input}}, cfg, integration.Endpoint{})
+		if err != nil || signature == "" || (original != "" && original != signature) {
+			t.Fatalf("per-turn task grants changed the startup signature: %v", err)
+		}
+		if out.HumanTools.Input != input || out.HumanTools.RecipientsMCPToken != cfg.HumanMCPToken ||
+			out.HumanTools.WorkMCPToken != cfg.WorkMCPToken || out.HumanTools.TaskSpaceHistoryToken != cfg.TaskSpaceHistoryToken ||
+			out.RelayHeaders["task_progress"]["Authorization"] != "Bearer "+cfg.TaskProgressToken {
+			t.Fatal("task snapshot did not carry this Turn's grants")
+		}
+		original = signature
+	}
+	cfg.WorkRole = "review"
+	_, reviewSignature, err := w.prepareConfiguration(t.Context(), work, repository.Turn{Input: repository.Input{ID: "review"}}, cfg, integration.Endpoint{})
+	if err != nil || reviewSignature == original {
+		t.Fatal("a changed work role must reload tool definitions", err)
+	}
+	correction, signature, err := w.prepareConfiguration(t.Context(), work, repository.Turn{Input: repository.Input{ID: "correction", CorrectionOnly: true}}, cfg, integration.Endpoint{})
+	if err != nil || signature == original || signature == reviewSignature || !correction.PlanOnly || len(correction.ChatMCP) != 0 || len(correction.RelayServers) != 0 {
+		t.Fatal("correction-only must replace Pi with its restricted configuration", err)
 	}
 }

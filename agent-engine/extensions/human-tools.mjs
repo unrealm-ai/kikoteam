@@ -121,6 +121,33 @@ async function refreshAssistantMCP(pi, credentials, signal) {
   ), signal, assistantUnavailable);
 }
 
+const chatServers = [recipientsServer, "task_delegation"];
+const chatUnavailable = "[kiko_chat_mcp_unavailable]";
+
+function hasRequiredChatTools(pi, server, required) {
+  const visible = visibleMCP(pi, server);
+  const active = new Set(pi.getActiveTools());
+  return required.length > 0 && required.every((tool) =>
+    [createMcpToolName(server, tool), createMcpToolName(server, tool, () => true)]
+      .some((name) => visible.has(name) && active.has(name)));
+}
+
+async function refreshChatMCP(pi, managed, credentials, signal) {
+  const turn = credentials.chat_mcp ?? {};
+  for (const server of managed) pi.unregisterMcpServer(server);
+  await waitForMCP(() => [...managed].every((server) => visibleMCP(pi, server).size === 0), signal, chatUnavailable);
+  managed.clear();
+  for (const server of chatServers) {
+    const spec = turn[server];
+    if (!spec) continue;
+    if (!credentials.input || !spec.url || !spec.headers || !Array.isArray(spec.required_tools)) throw new Error(chatUnavailable);
+    managed.add(server);
+    pi.registerMcpServer(server, { url: spec.url, headers: spec.headers, exposure: "direct" });
+  }
+  await waitForMCP(() => [...managed].every((server) =>
+    hasRequiredChatTools(pi, server, turn[server].required_tools)), signal, chatUnavailable);
+}
+
 export default function humanTools(pi) {
   const config = () => JSON.parse(readFileSync(process.env.KIKO_HUMAN_TOOLS_CONFIG, "utf8"));
   const initial = config();
@@ -155,11 +182,38 @@ export default function humanTools(pi) {
   };
 
   if (mode === "chat") {
+    const managed = new Set();
+    let current;
+    pi.on("before_agent_start", async (_event, ctx) => {
+      current = undefined;
+      try {
+        const next = config();
+        await refreshChatMCP(pi, managed, next, ctx.signal);
+        current = Object.freeze(next);
+      } catch {
+        try {
+          for (const server of managed) pi.unregisterMcpServer(server);
+        } finally {
+          await ctx.abort();
+          throw new Error(chatUnavailable);
+        }
+      }
+    });
+    pi.on("before_provider_request", (_event, ctx) => {
+      if (!current) ctx.abort();
+    });
+    // Older backends used local confirmation tools rather than native MCP.
+    // The existence of these local definitions affects the startup signature.
+    if (!token) return;
+    const credentials = () => {
+      if (!current?.token) throw new Error(chatUnavailable);
+      return current;
+    };
     const operationId = { type: "string", pattern: "^[A-Za-z0-9_-]{1,64}$" };
     register("list_pending_human_confirmations", "按创建时间倒序分页查询当前用户的确认单及当前消息证据。不带编号默认查 pending；提供编号但不传 status 时，精确查该单的待确认或已处理状态。明确传 status 时只查指定状态。已处理结果仅供查询。可传完整 ID 或短码精确定位。", schema({
         requestId: string, status: { enum: ["pending", "resolved"] }, page: { type: "integer", minimum: 1 }, pageSize: { type: "integer", minimum: 1, maximum: 50 },
       }), async (_id, { requestId, status, page, pageSize }, signal) =>
-        result(await call(config(), "pending", { request_id: requestId, status, page, pageSize }, signal)));
+        result(await call(credentials(), "pending", { request_id: requestId, status, page, pageSize }, signal)));
     register("submit_human_confirmation", "提交当前消息中明确对应一张确认单的答复。先查询问题。每题统一传 values 字符串数组：选择题填选项 ID，单选及填空恰好一项，多选按实际选择传一项或多项。没有小题答案时传 answers: []。题目不明确就直接追问；若答复不完整或回执返回 explicit_decision_required，提交 needs_more 和 clarificationText，最终回复原样发出追问。approve 或 reject 的 text 只填用户明确提供的说明，没有就省略，不替用户写理由。revise 的 text 填入用户修改意见。每次提交指定当前消息内唯一的 operationId，例如 submit-1；超时用原标识查回执，原样重试沿用，变更内容用新标识。",
       schema({ request_id: string, operationId, version: string, questionDigest: string,
         association: { enum: ["current_message", "clarification", "unclear"] },
@@ -167,10 +221,10 @@ export default function humanTools(pi) {
         text: string, clarificationText: string, evidenceSegmentIds: { type: "array", items: string },
         answers: { type: "array", maxItems: 12, items: schema({ questionId: string, values: { type: "array", minItems: 1, maxItems: 20, uniqueItems: true, description: "单选和填空恰好一项；选择题传选项 ID，数字填空传数字字符串。", items: { type: "string", minLength: 1, maxLength: 2000 } } }, ["questionId", "values"]) },
       }, ["request_id", "operationId", "version", "questionDigest", "association", "decision", "answers"]),
-      async (_id, { request_id, operationId, answers, ...answer }, signal) => result(await call(config(), "propose", { request_id, operationId, answer, modelAnswers: answers }, signal)));
+      async (_id, { request_id, operationId, answers, ...answer }, signal) => result(await call(credentials(), "propose", { request_id, operationId, answer, modelAnswers: answers }, signal)));
     register("get_human_confirmation_receipt", "提交超时或结果未知时，按当前用户消息内的原提交标识和确认单 ID 查回执。unknown 表示暂未查到，已排队不代表任务完成。",
       schema({ request_id: string, operationId }, ["request_id", "operationId"]),
-      async (_id, { request_id, operationId }, signal) => result(await call(config(), "receipt", { request_id, operationId }, signal)));
+      async (_id, { request_id, operationId }, signal) => result(await call(credentials(), "receipt", { request_id, operationId }, signal)));
     return;
   }
 

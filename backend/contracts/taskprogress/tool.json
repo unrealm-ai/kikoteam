@@ -1,6 +1,6 @@
 {
   "name": "update_task_progress",
-  "description": "更新当前任务本轮向用户展示的进展。首次版本为 0，之后使用回执 plan_version。提供简明摘要，计划变化时传完整步骤。只记录可公开的进展，不包含凭据、原文或工具输出。",
+  "description": "开工、计划步骤有变化或取得实质阶段成果时，更新当前任务本轮向用户展示的进展。不要为每个小动作上报。",
   "inputSchema": {
     "type": "object",
     "additionalProperties": false,
@@ -11,16 +11,19 @@
     "properties": {
       "base_plan_version": {
         "type": "string",
-        "pattern": "^(0|[1-9][0-9]*)$"
+        "pattern": "^(0|[1-9][0-9]*)$",
+        "description": "本轮第一次上报填字符串 0（不是数字）；后续使用最新回执中的 plan_version。"
       },
       "summary": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 200
+        "maxLength": 200,
+        "description": "一句面向用户、已核实的业务进展。不要放凭据、私有材料、原始对话、日志或工具输出。"
       },
       "steps": {
         "type": "array",
         "maxItems": 12,
+        "description": "多步骤任务首次给出计划；步骤变化时提交调整后的完整步骤，而非只传有变化的项。步骤不变或简单任务无需计划时省略；省略保留已有步骤。不要放私有材料。",
         "items": {
           "type": "object",
           "additionalProperties": false,

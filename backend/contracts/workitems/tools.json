@@ -1,8 +1,8 @@
 {
   "artifact_publish": {
     "name": "artifact_publish",
-    "description": "将本任务项目内指定文件的当前版本发布为本轮产物，返回 artifact_id 与版本。需要交付文件时使用。",
-    "inputSchema": {"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1,"maxLength":4096}}}
+    "description": "需要把文件交付给用户时使用，将指定文件的当前版本发布为本轮产物并返回 artifact_id 与版本。保存文件不等于发布，发布也不代表渠道已送达。只向事项下一环节移交文件时，用事项交接或提交的文件参数。",
+    "inputSchema": {"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1,"maxLength":4096,"description":"本任务项目内要交付的文件的相对路径；不传附件 ID、产物 ID 或事项文件 ID。"}}}
   },
   "work_item_list_handoff_employees": {
     "name": "work_item_list_handoff_employees",

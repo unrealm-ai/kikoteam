@@ -243,8 +243,8 @@ export default function humanTools(pi) {
     const fields = work_role === "ordinary" ? { title: text(200), goal: text(4000), criteria: text(4000) }
       : { expected_version: version };
     const files = {
-      file_paths: {type:"array",maxItems:32,items:text(4096),description:"明确选给下一环节的本任务项目相对路径，固定为本次版本。"},
-      file_ids: {type:"array",maxItems:32,items:identifier,description:"从本环节获准的 files 中选取要继续移交的版本。"}
+      file_paths: {type:"array",maxItems:32,items:text(4096),description:"选择本任务项目内要移交给下一环节的文件，填写项目相对路径。系统固定为提交时的版本；不传文件 ID。"},
+      file_ids: {type:"array",maxItems:32,items:identifier,description:"从 work_item_get_current 返回的本环节获准 files 中，复制要继续移交的文件 ID；不传项目路径或用户附件 ID。"}
     };
     const handoff = { target_employee_id: identifier, summary: text(4000), ...fields };
     register("work_item_handoff", work_role === "ordinary"

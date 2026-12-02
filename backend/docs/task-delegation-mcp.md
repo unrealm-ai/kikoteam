@@ -156,13 +156,13 @@ supplement_task 将补充文字、有序 attachment_paths 或二者作为原任�
 
 ### 查询与分页
 
-list_sessions 的摘要包含 task_id、title、Session lifecycle、execution、最近轮次及活动时间，不新增 session_completed 状态或推测性进度百分比。Task 业务完成由 Manager 的业务规则确认，不从最后一次 Turn completed 推断。
+主对话 MCP 与 Web API 的返回独立。list_sessions 只返回本对话委派任务的 task_id、标题、当前状态、待办状态/版本及创建时间，不返回内部 Session、配置或正文。每页最多 20 项；更多用 next_cursor，不把分页用于轮询。
 
-get_session 返回 task_id、Session lifecycle 和 execution、所选 Turn 的状态 / 错误 / 已有摘要，以及该轮正式 agent.message 内容及 next_cursor。默认选择最近的已开始 Turn；没有 Turn 时返回 null 和空消息，Input 排队事实仍可见。显式 turn_id 必须属于该目标 Session。工具状态只能附已有的安全摘要，不另调用模型总结进度，不默认返回完整工具参数、思考正文或无限日志。
+get_session 默认不读取消息事件。summary.status 与 summary.status_text 是当前任务状态，summary.result 仅对应所选轮次，包含 turn_id、turn_status 与可能的未知工具结果标记。已完成且无未知结果时可有一份安全预览，最多 1200 字符且受编码字节预算限制，截断有标记。还返回必要输入修订、输入回执、当前执行/停稳状态、所选轮次的补充回执，以及当前获准交付的产物候选；不返回原始 Session/Turn/Input、内部配置、工具事件或日志。待办仍可读取原要求、planning_version 和可用操作，较长要求用 next_cursor 继续。
 
-`summary.status` 与 `summary.status_text` 概括当前执行、排队、待处理动作、后台进程或停止状态，以及未启动待办的状态。`summary.result` 只对应所选轮次，包含 `turn_id`、`turn_status` 及可能的未知工具结果标记。仅已结束且状态为 `completed`、没有未知工具结果的轮次可附 `preview`，从已有结果取最多 1200 字符，截断时标记 `preview_truncated`。无所选轮次时 `result` 为 null。历史结果和当前状态可同时出现，交付状态和业务完成需各自的事实。
+明确需要所选轮次的正文时传 include_messages=true；续页直接传 next_cursor（仍支持此前签发的结果游标）。正文只含已提交的 agent.message，省略重复的摘要预览。每页最多 20 条，正文预算 12 KiB、单次投影预算 32 KiB。单条超长文本按 Unicode 边界跨页，按同一 seq 与 continued/continues 重组。游标绑定主体、来源对话、目标任务、轮次与事件高水位，每页重新鉴权，不与 SSE 游标互换。旧轮次结果不能当成当前执行结果，当前无回执不代表未写入。
 
-较长消息集合按 cursor / limit 分页，候选默认 50、范围 1–200，并受总输出字节预算限制；首次读取固定所选 Turn 和可靠历史高水位，后续页沿用，避免过程中切换到新一轮。分页游标绑定主体、来源 chat、目标 Session、所选 Turn 和读取范围，不与 SSE 游标互换，每页重新鉴权。state 是当前查询点的概况，历史页是已固定范围，不把旧轮次回复冒充最新结果。无法在预算内交付单条全文时明确说明详情过大、正文未完整返回，不静默截断后宣称完整；具体响应大小与降级方式在契约验收时固定，不预设文件下载入口。
+新建回执未知时，先用 list_sessions 或 list_scheduled_tasks 在当前范围查找，不因查无匹配就另建。事项变更未知且目标已核对时，先用 work_item_get_current 查询；明确版本冲突仍保留原结构化冲突回执。
 
 ### 停止
 

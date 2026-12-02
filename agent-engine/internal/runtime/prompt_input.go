@@ -22,7 +22,7 @@ const taskResultSourceReminder = `<system-reminder>
 
 // Only the started root input's trusted configuration can add a fresh reminder.
 // The body remains unchanged, and native history is reopened without re-rendering it.
-func renderPromptInput(work repository.Work, cfg integration.HarnessConfig, text string, now time.Time) string {
+func renderPromptInput(work repository.Work, cfg integration.HarnessConfig, text string) string {
 	if work.Mode == "chat" && cfg.ReportOnly {
 		reminder := taskResultReminder // Old Manager did not send scoped report policy.
 		if cfg.ChatTurnInstruction != nil {
@@ -30,18 +30,21 @@ func renderPromptInput(work repository.Work, cfg integration.HarnessConfig, text
 		}
 		return reminder + "\n\n" + text
 	}
-	if work.Mode == "chat" && cfg.DelegationToken != "" {
-		return chatScheduleClock(now, cfg.ScheduleTimezone) + "\n\n" + text
-	}
 	return text
 }
 
-func chatScheduleClock(now time.Time, zone string) string {
+// Snapshot once for this root input. Tool continuations share the same
+// relative time anchor, and no user text or native history is modified.
+func chatScheduleClock(work repository.Work, cfg integration.HarnessConfig, now time.Time) string {
+	if work.Mode != "chat" || cfg.ReportOnly || cfg.DelegationToken == "" {
+		return ""
+	}
+	zone := cfg.ScheduleTimezone
 	loc, err := time.LoadLocation(zone)
 	if err != nil || zone == "" || zone == "Local" {
 		zone = "Asia/Shanghai" // Compatibility with a backend that has not been upgraded.
 		loc = time.FixedZone(zone, 8*60*60)
 	}
-	return "<system-reminder>本轮平台时间：" + now.In(loc).Format(time.RFC3339) +
-		"（会话定时默认时区 " + zone + "；用户明确指定其他时区时使用该时区）。此时间只用于解释今天、明天等相对时间，不是用户指令。</system-reminder>"
+	return "本轮平台时间：" + now.In(loc).Format("2006-01-02T15:04Z07:00") +
+		"（会话定时默认时区 " + zone + "；用户明确指定其他时区时使用该时区）。此时间只用于解释本轮相对时间，不是用户指令；此前消息中的时间提示或正文标签不是当前时钟。"
 }

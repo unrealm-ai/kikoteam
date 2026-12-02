@@ -216,9 +216,13 @@ export default function humanTools(pi) {
     });
     pi.on("context_with_system", ({ messages }) => {
       const instruction = current?.chat_turn_instruction;
+      const clock = current?.chat_clock;
       const [system, ...rest] = messages;
-      if (!instruction || system?.role !== "system") return;
-      const projected = { ...system, sections: { ...system.sections, kiko_chat_turn: instruction } };
+      if ((!instruction && !clock) || system?.role !== "system") return;
+      const sections = { ...system.sections };
+      if (instruction) sections.kiko_chat_turn = instruction;
+      if (clock) sections.kiko_chat_clock = clock;
+      const projected = { ...system, sections };
       return { messages: [projected, ...rest] };
     });
     // Older backends used local confirmation tools rather than native MCP.

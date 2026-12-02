@@ -3,6 +3,7 @@ package humanconfirmation
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/unrealm-ai/kikoteam/backend/internal/manager/mcp/toolrecovery"
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 )
 
@@ -19,11 +21,16 @@ type humanMCPStore struct {
 	query  service.HumanListQuery
 	values []service.HumanModelAnswerItem
 	answer service.HumanAnswer
+	result any
+	err    error
 }
 
 func (s *humanMCPStore) check(name string, scope service.HumanRuntimeScope) (any, error) {
 	s.calls = append(s.calls, name)
 	s.scope = scope
+	if s.result != nil || s.err != nil {
+		return s.result, s.err
+	}
 	return map[string]bool{"called": true}, nil
 }
 
@@ -252,5 +259,64 @@ func TestModelSubmitUsesOnlyValues(t *testing.T) {
 		if body := call(invalid); len(f.store.calls) != 1 || strings.Contains(body, `"called":true`) {
 			t.Fatal("invalid answer reached Manager", body)
 		}
+	}
+}
+
+func TestHumanRecoveryUsesOriginalReceiptAndPreservesExistingResult(t *testing.T) {
+	requestID := service.NewID()
+	submitArgs := fmt.Sprintf(`{"request_id":%q,"operationId":"one","version":"1","decision":"approve","questionDigest":%q,"association":"current_message","answers":[]}`, requestID, strings.Repeat("a", 64))
+	receiptArgs := fmt.Sprintf(`{"request_id":%q,"operationId":"one"}`, requestID)
+	for _, tc := range []struct {
+		name, op, args                          string
+		out                                     any
+		err                                     error
+		action, tool, outcome, key, state, code string
+	}{
+		{"unknown submit", submitTool, submitArgs, nil, errors.New("private-detail"), "query", receiptTool, "unknown", "request_id", "", "dependency_unavailable"},
+		{"unknown receipt", receiptTool, receiptArgs, map[string]any{"state": "unknown", "operationId": "one"}, nil, "reply_text", "", "unknown", "", "unknown", ""},
+		{"conflicted known receipt", receiptTool, receiptArgs, map[string]any{"state": "not_recorded", "reason": "human_request_changed", "nextAction": "preserved"}, nil, "query", listTool, "not_applied", "requestId", "not_recorded", ""},
+		{"ambiguous answer", submitTool, submitArgs, map[string]any{"state": "not_recorded", "reason": "human_request_ambiguous", "nextAction": "preserved"}, nil, "clarify", "", "not_applied", "", "not_recorded", ""},
+		{"denied submit", submitTool, submitArgs, nil, service.Fail("human_tool_forbidden", 403, "not allowed"), "stop", "", "", "", "", "human_tool_forbidden"},
+		{"known success", submitTool, submitArgs, map[string]any{"state": "approved", "continuation": map[string]any{"inputId": "resume-fixture"}}, nil, "", "", "", "", "approved", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newHumanMCPFixture(t)
+			f.store.result, f.store.err = tc.out, tc.err
+			payload := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":%q,"arguments":%s}}`, tc.op, tc.args)
+			res := f.request(chatMCP, payload, f.authHeaders(f.chatAuth))
+			var reply struct {
+				Result struct {
+					IsError           bool
+					StructuredContent struct {
+						Error             struct{ Code string }
+						State, NextAction string
+						Continuation      map[string]any
+						Recovery          *toolrecovery.Hint
+					}
+				}
+			}
+			if err := json.Unmarshal(res.Body.Bytes(), &reply); err != nil || res.Code != http.StatusOK || strings.Contains(res.Body.String(), "private-detail") {
+				t.Fatalf("unexpected HTTP result: %d %s (%v)", res.Code, res.Body, err)
+			}
+			got := reply.Result.StructuredContent
+			if reply.Result.IsError != (tc.err != nil) || got.Error.Code != tc.code || got.State != tc.state || len(f.store.calls) != 1 {
+				t.Fatalf("original receipt changed, or another store call was made: %s", res.Body)
+			}
+			if tc.state == "not_recorded" && got.NextAction != "preserved" || tc.state == "approved" && got.Continuation["inputId"] != "resume-fixture" {
+				t.Fatalf("known fields omitted: %s", res.Body)
+			}
+			if tc.action == "" {
+				if got.Recovery != nil {
+					t.Fatalf("unexpected success advice: %s", res.Body)
+				}
+				return
+			}
+			h := got.Recovery
+			if h == nil || h.Action != tc.action || h.Tool != tc.tool || h.Outcome != tc.outcome ||
+				(tc.key != "" && h.Arguments[tc.key] != requestID) || (tc.key == "" && len(h.Arguments) > 0) ||
+				(h.Tool == receiptTool && h.Arguments["operationId"] != "one") {
+				t.Fatalf("unexpected recovery: %s", res.Body)
+			}
+		})
 	}
 }

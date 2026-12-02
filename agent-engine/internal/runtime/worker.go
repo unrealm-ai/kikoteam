@@ -231,6 +231,7 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 	var signature string
 	if err == nil {
 		prepared, signature, err = w.prepareConfiguration(ctx, current, turn, cfg, endpoint)
+		prepared.HumanTools.ChatClock = chatScheduleClock(current, cfg, time.Now())
 	}
 	starting := err == nil && (client == nil || !client.Alive() || prior != signature)
 	if starting {
@@ -270,7 +271,7 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 		err = prepared.PrepareHumanTools()
 	}
 	if err == nil {
-		status, code, summary = w.prompt(ctx, current, turn, client, runner, renderPromptInput(current, cfg, turn.Input.Text, time.Now()), prepared.HumanTools.Token != "", prepared.HumanTools.WorkToken != "", current.Mode == "chat" && cfg.HumanMCPToken != "")
+		status, code, summary = w.prompt(ctx, current, turn, client, runner, renderPromptInput(current, cfg, turn.Input.Text), prepared.HumanTools.Token != "", prepared.HumanTools.WorkToken != "", current.Mode == "chat" && cfg.HumanMCPToken != "")
 	}
 	if ctx.Err() != nil {
 		status = "interrupted"

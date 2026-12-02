@@ -123,7 +123,7 @@ func (d *Delegation) Call(ctx context.Context, scope DelegationScope, name strin
 	}
 	scope = current
 	scope.SourceFilesUnused = args.SourceFilesUnused
-	if scope.ReportOnly && name != "artifact_select" && name != "send_task_detail_link" {
+	if scope.ReportOnly && name != "select_artifacts_for_delivery" && name != "send_task_detail_link" {
 		return nil, Fail("user_authorization_required", 403, "任务回报只能说明结果或询问用户，业务操作需要用户输入")
 	}
 	if scope.WebGroup != nil {
@@ -135,9 +135,9 @@ func (d *Delegation) Call(ctx context.Context, scope DelegationScope, name strin
 	switch name {
 	case "send_task_detail_link":
 		return d.taskDetailDispatch(ctx, scope, args.TaskID, args.Text)
-	case "trigger_task_get_result":
+	case "get_trigger_run_result":
 		return d.triggerTaskResults(ctx, scope, args)
-	case "artifact_select":
+	case "select_artifacts_for_delivery":
 		artifacts, ok := d.Store.(ArtifactStore)
 		if !ok {
 			return nil, Fail("artifacts_unavailable", 503, "产物存储不可用")
@@ -211,7 +211,7 @@ func (d *Delegation) delegatedTaskTarget(ctx context.Context, scope DelegationSc
 }
 
 func pinsDelegationInput(name string, args DelegationArgs) bool {
-	return len(args.AttachmentIDs) > 0 || (strings.HasSuffix(name, "_todo") || strings.HasSuffix(name, "_scheduled_task")) || name == "create_session" || name == "supplement_task" || name == "artifact_select" || name == "trigger_task_get_result" || name == "send_task_detail_link"
+	return len(args.AttachmentIDs) > 0 || (strings.HasSuffix(name, "_todo") || strings.HasSuffix(name, "_scheduled_task")) || name == "create_session" || name == "supplement_task" || name == "select_artifacts_for_delivery" || name == "get_trigger_run_result" || name == "send_task_detail_link"
 }
 
 func (d *Delegation) supplementTask(ctx context.Context, scope DelegationScope, v Session, args DelegationArgs) (any, error) {

@@ -124,7 +124,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 		}
 		if mode == "report" {
 			reportCalls.capture(body)
-			if reportCalls.denialProbe(t, w, body) {
+			if reportCalls.deferredProbe(t, w, body) {
 				return
 			}
 		}
@@ -205,7 +205,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 			// owner. Manager allows the recipient-side confirmation
 			// tools here, not task-side confirmation tools or arbitrary MCPs.
 			switch tool.Function.Name {
-			case "mcp__human_confirmation__list_pending_human_confirmations", "mcp__human_confirmation__submit_human_confirmation", "mcp__human_confirmation__get_human_confirmation_receipt":
+			case "tool_search", "mcp__human_confirmation__list_pending_human_confirmations", "mcp__human_confirmation__submit_human_confirmation", "mcp__human_confirmation__get_human_confirmation_receipt":
 			default:
 				if !strings.HasPrefix(tool.Function.Name, "mcp__task_delegation__") {
 					t.Errorf("chat exposed an unapproved tool: %s", tool.Function.Name)

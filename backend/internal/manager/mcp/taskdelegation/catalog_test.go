@@ -33,6 +33,10 @@ func (s *catalogDelegationStore) SelectArtifacts(_ context.Context, scope manage
 	return map[string]any{"artifact_ids": ids}, nil
 }
 
+func (s *catalogDelegationStore) ChatTriggerTaskResults(context.Context, manager.DelegationScope, manager.TriggerTaskResultFilter) ([]manager.TriggerTaskResult, error) {
+	return []manager.TriggerTaskResult{}, nil
+}
+
 func TestStableDelegationCatalogPreservesScope(t *testing.T) {
 	secret := strings.Repeat("s", 32)
 	id := manager.DelegationIdentity{SessionID: manager.NewID(), EngineID: manager.NewID(), AssignmentID: manager.NewID(), Generation: 1}
@@ -81,7 +85,7 @@ func TestStableDelegationCatalogPreservesScope(t *testing.T) {
 	}
 	const list = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
 	const call = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_delegation_create_session","arguments":{"instruction":"test only"}}}`
-	const triggerQuery = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"trigger_task_get_result","arguments":{}}}`
+	const triggerQuery = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_trigger_run_result","arguments":{}}}`
 	for _, audience := range []chatAudience{{}, {channel: true}, {group: true}, {channel: true, group: true}} {
 		isChannel := audience.channel
 		store.scope = manager.DelegationScope{Group: audience.group}
@@ -100,10 +104,15 @@ func TestStableDelegationCatalogPreservesScope(t *testing.T) {
 			t.Fatalf("catalog mismatch: ordinary=%d report=%d legacy=%d", len(ordinary), len(report), len(legacy))
 		}
 		hasTriggerQuery := slices.ContainsFunc(ordinary, func(tool json.RawMessage) bool {
-			return strings.Contains(string(tool), `"name":"trigger_task_get_result"`)
+			return strings.Contains(string(tool), `"name":"get_trigger_run_result"`)
 		})
 		if hasTriggerQuery != audience.group {
 			t.Fatalf("trigger task query visibility mismatch for %+v", audience)
+		}
+		for _, tool := range ordinary {
+			if strings.Contains(string(tool), `"name":"trigger_task_get_result"`) || strings.Contains(string(tool), `"name":"artifact_select"`) {
+				t.Fatal("legacy alias must not appear in tools/list")
+			}
 		}
 		if audience.group {
 			if denied := request("?catalog=stable", token, "", "", triggerQuery, 200); !denied.Result.IsError || !catalogDenied(denied.Result.Structured) {
@@ -111,14 +120,24 @@ func TestStableDelegationCatalogPreservesScope(t *testing.T) {
 			}
 		}
 		if isChannel {
-			callArtifact := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"artifact_select","arguments":{"artifact_ids":["` + manager.NewID() + `"]}}}`
+			callArtifact := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"select_artifacts_for_delivery","arguments":{"artifact_ids":["` + manager.NewID() + `"]}}}`
 			before := store.artifactCalls
 			result := request("?catalog=stable&mode=report", token, "", "", callArtifact, 200).Result
 			if result.IsError || result.Structured["artifact_ids"] == nil || store.artifactCalls != before+1 {
 				t.Fatal("authorized channel report artifact call was not routed to the existing store")
 			}
+			oldCall := strings.Replace(callArtifact, "select_artifacts_for_delivery", "artifact_select", 1)
+			alias := request("?catalog=stable&mode=report", token, "", "", oldCall, 200).Result
+			if alias.IsError || !reflect.DeepEqual(alias.Structured, result.Structured) || store.artifactCalls != before+2 {
+				t.Fatal("legacy artifact alias did not preserve the same result and authorization")
+			}
 		}
 		store.scope.ReportOnly = false // A committed user steer must not widen the report endpoint.
+		oldTrigger := strings.Replace(triggerQuery, "get_trigger_run_result", "trigger_task_get_result", 1)
+		if newReply, oldReply := request("?catalog=stable", token, "", "", triggerQuery, 200),
+			request("?catalog=stable", token, "", "", oldTrigger, 200); !reflect.DeepEqual(newReply, oldReply) {
+			t.Fatal("legacy trigger alias changed lookup semantics")
+		}
 		reportCalls := []string{call}
 		if audience.group {
 			reportCalls = append(reportCalls, triggerQuery)

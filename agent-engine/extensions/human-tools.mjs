@@ -142,10 +142,22 @@ async function refreshChatMCP(pi, managed, credentials, signal) {
     if (!spec) continue;
     if (!credentials.input || !spec.url || !spec.headers || !Array.isArray(spec.required_tools)) throw new Error(chatUnavailable);
     managed.add(server);
-    pi.registerMcpServer(server, { url: spec.url, headers: spec.headers, exposure: "direct" });
+    pi.registerMcpServer(server, {
+      url: spec.url, headers: spec.headers, exposure: spec.exposure ?? "direct",
+      ...(spec.tool_exposure ? { toolExposure: spec.tool_exposure } : {}),
+      ...(spec.description ? { description: spec.description } : {}),
+    });
   }
+  const deferred = new Set(Object.entries(turn).flatMap(([server, spec]) =>
+    Object.entries(spec.tool_exposure ?? {}).filter(([, exposure]) => exposure === "deferred")
+      .flatMap(([tool]) => [createMcpToolName(server, tool), createMcpToolName(server, tool, () => true)])));
   await waitForMCP(() => [...managed].every((server) =>
-    hasRequiredChatTools(pi, server, turn[server].required_tools)), signal, chatUnavailable);
+    hasRequiredChatTools(pi, server, turn[server].required_tools)) &&
+    (deferred.size === 0 || pi.getActiveTools().includes("tool_search")), signal, chatUnavailable);
+  // Search activation is stored in Pi history. It must not leak over a Turn boundary.
+  const active = pi.getActiveTools();
+  const scoped = active.filter((name) => !deferred.has(name) && (name !== "tool_search" || deferred.size > 0));
+  if (scoped.length !== active.length) pi.setActiveTools(scoped);
 }
 
 export default function humanTools(pi) {

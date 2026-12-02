@@ -9,7 +9,7 @@ export const names = Object.freeze({
   cancel: 'task_delegation_cancel_todo',
   create: 'task_delegation_create_session',
   work: 'work_item_get_current',
-  artifact: 'artifact_select',
+  artifact: 'select_artifacts_for_delivery',
 });
 export const writeNames = new Set([
   names.send, names.stop, names.cancel, names.create, names.artifact, 'send_task_detail_link',

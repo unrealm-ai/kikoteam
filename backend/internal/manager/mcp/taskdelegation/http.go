@@ -46,7 +46,7 @@ func Handler(d *manager.Delegation, log *slog.Logger) (http.Handler, error) {
 				return nil, nil, errors.New("unauthenticated")
 			}
 			scope := access.scope
-			if access.schemaOnly || access.report && (!access.channel || name != "artifact_select" && name != "send_task_detail_link") || name == "send_task_detail_link" && !access.taskDetail {
+			if access.schemaOnly || access.report && (!access.channel || name != "select_artifacts_for_delivery" && name != "send_task_detail_link") || name == "send_task_detail_link" && !access.taskDetail {
 				return &sdk.CallToolResult{IsError: true}, failedToolResult(name, "user_authorization_required", "当前输入没有调用此工具的授权", args, nil), nil
 			}
 			out, err := d.Call(ctx, scope, name, args)
@@ -70,11 +70,11 @@ func Handler(d *manager.Delegation, log *slog.Logger) (http.Handler, error) {
 			}
 			return &sdk.CallToolResult{IsError: true}, failedToolResult(name, code, message, args, err), nil
 		}
-		if name == "artifact_select" {
+		if name == "select_artifacts_for_delivery" {
 			sdk.AddTool[manager.DelegationArgs, any](report, &spec, call)
 		}
 		for audience, server := range catalogs {
-			if name == "artifact_select" && !audience.channel || name == "trigger_task_get_result" && !audience.group || name == "send_task_detail_link" && !audience.taskDetail {
+			if name == "select_artifacts_for_delivery" && !audience.channel || name == "get_trigger_run_result" && !audience.group || name == "send_task_detail_link" && !audience.taskDetail {
 				continue
 			}
 			sdk.AddTool[manager.DelegationArgs, any](server, &spec, call)
@@ -106,7 +106,7 @@ func Handler(d *manager.Delegation, log *slog.Logger) (http.Handler, error) {
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		r = r.WithContext(context.WithValue(ctx, scopeKey{}, access))
-		if err = translateLegacyTaskSelector(r, d, access); err != nil {
+		if err = translateLegacyToolCall(r, d, access); err != nil {
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			return
 		}

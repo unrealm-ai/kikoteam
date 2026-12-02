@@ -210,9 +210,9 @@ test('current task selectors and receipts use task identity, never native sessio
   assert.deepEqual(Object.keys(created.respond(valid(names.create,created.expectedTarget))).sort(),
     ['accepted','input_id','task_id']);
   const namesFor = f => makeRequest(f,p).tools.map(t=>t.function.name);
-  assert.ok(!namesFor(fixture).includes(prefix+'trigger_task_get_result'));
+  assert.ok(!namesFor(fixture).includes(prefix+'get_trigger_run_result'));
   assert.ok(!namesFor(fixture).includes(prefix+'send_task_detail_link'));
-  assert.ok(namesFor({...fixture,channel:'wecom',group:true}).includes(prefix+'trigger_task_get_result'));
+  assert.ok(namesFor({...fixture,channel:'wecom',group:true}).includes(prefix+'get_trigger_run_result'));
   assert.deepEqual(namesFor({...fixture,channel:'wecom',reportOnly:true}),[prefix+names.artifact]);
   assert.ok(namesFor({...fixture,channel:'wecom',reportOnly:true,taskDetail:true}).includes(prefix+'send_task_detail_link'));
 });
@@ -363,6 +363,6 @@ test('task link can complete silently only after the platform accepts it',async(
   const empty=await runCase({...f,adapter:()=>({stop:'stop',message:{content:''}}),usage:budget(5)});
   assert.equal(empty.outcome,'empty_answer');assert.equal(empty.silentCompletion,undefined);
   const group=get('group-trigger-last-result');
-  assert.ok(makeRequest(group.fixture,group.profile).tools.some(x=>x.function.name===prefix+'trigger_task_get_result'));
-  assert.ok(!makeRequest(get('query-unknown').fixture,group.profile).tools.some(x=>x.function.name===prefix+'trigger_task_get_result'));
+  assert.ok(makeRequest(group.fixture,group.profile).tools.some(x=>x.function.name===prefix+'get_trigger_run_result'));
+  assert.ok(!makeRequest(get('query-unknown').fixture,group.profile).tools.some(x=>x.function.name===prefix+'get_trigger_run_result'));
 });

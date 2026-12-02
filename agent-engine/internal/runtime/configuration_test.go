@@ -376,3 +376,53 @@ func TestTaskSignatureSeparatesRoundGrantsFromStartupModes(t *testing.T) {
 		t.Fatal("correction-only must replace Pi with its restricted configuration", err)
 	}
 }
+
+func TestChatDiscoveryTracksCurrentAuthorityWithoutChangingPi(t *testing.T) {
+	t.Setenv("KIKO_RUNTIME_TEMP_ROOT", t.TempDir())
+	w := Worker{Root: t.TempDir(), Backend: &integration.Backend{URL: "http://manager.invalid"}}
+	chat := repository.Work{Assignment: repository.Assignment{SessionID: NewID()}, WorkspaceID: "w", AgentID: "a", ConversationID: "conv", Mode: "chat"}
+	for _, channel := range []bool{false, true} {
+		var startup string
+		for _, mode := range []string{"ordinary", "report", "confirmation", "new user"} {
+			cfg := integration.HarnessConfig{
+				WorkspaceID: "w", AgentID: "a", SessionID: chat.SessionID, ConversationID: "conv", Mode: "chat",
+				ChatCatalogChannel: &channel, ChatDelegationCatalogToken: "schema", ChatHumanCatalogToken: "schema-human",
+				DelegationToken: "live", HumanMCPToken: "confirmation-live", TaskDetailCardEnabled: channel,
+			}
+			if mode == "report" {
+				cfg.ReportOnly = true
+			}
+			if mode == "confirmation" {
+				cfg.DelegationToken = ""
+				cfg.TaskDetailCardEnabled = false
+			}
+			out, signature, err := w.prepareConfiguration(t.Context(), chat, repository.Turn{Input: repository.Input{ID: mode}}, cfg, integration.Endpoint{})
+			if err != nil || startup != "" && startup != signature {
+				t.Fatalf("channel=%v %s unexpectedly triggered a restart: %v", channel, mode, err)
+			}
+			startup = signature
+			delegation, hasDelegation := out.ChatMCP["task_delegation"]
+			_, hasHuman := out.ChatMCP[humanMCPServer]
+			switch mode {
+			case "report":
+				if hasHuman || hasDelegation != channel {
+					t.Fatal("report offered more than authorized channel tools")
+				}
+				if channel && (delegation.Exposure != "hidden" || len(delegation.ToolExposure) != 2 ||
+					delegation.ToolExposure["select_artifacts_for_delivery"] != "direct" || delegation.ToolExposure["send_task_detail_link"] != "direct") {
+					t.Fatal("IM report must only see eligible delivery tools")
+				}
+			case "confirmation":
+				if hasDelegation || !hasHuman {
+					t.Fatal("confirmation-only offered ordinary tasks or hid the confirmation tools")
+				}
+			default:
+				if !hasHuman || !hasDelegation || delegation.ToolExposure["task_delegation_create_session"] != "" ||
+					delegation.ToolExposure["task_delegation_create_scheduled_task"] != "deferred" ||
+					delegation.ToolExposure["get_trigger_run_result"] != "deferred" || delegation.ToolExposure["send_task_detail_link"] != "deferred" {
+					t.Fatal("ordinary turn must directly expose core tools and defer optional operations")
+				}
+			}
+		}
+	}
+}

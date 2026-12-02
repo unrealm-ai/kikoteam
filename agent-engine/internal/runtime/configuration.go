@@ -118,7 +118,9 @@ func (w *Worker) configureChatTurnMCP(out *pi.Config, input string, cfg integrat
 }
 
 func (w *Worker) configureChatHumanMCP(out *pi.Config, input string, cfg integration.HarnessConfig) {
-	if cfg.ChatHumanCatalogToken == "" && cfg.HumanMCPToken == "" {
+	// A schema-only grant cannot be used by the model. Older Managers
+	// still support the original catalogue-only compatibility path.
+	if cfg.HumanMCPToken == "" && (cfg.ChatCatalogChannel != nil || cfg.ChatHumanCatalogToken == "") {
 		return
 	}
 	route := w.Backend.URL + "/mcp/human-confirmations/chat"
@@ -159,7 +161,41 @@ func (w *Worker) configureChatDelegation(out *pi.Config, input string, cfg integ
 		out.MCP["task_delegation"] = map[string]any{"url": route + "?mode=report", "headers": headers, "exposure": "direct"}
 		return
 	}
-	out.ChatMCP["task_delegation"] = pi.ChatMCPServer{URL: route, Headers: headers, RequiredTools: []string{"task_delegation_create_session"}}
+	spec := pi.ChatMCPServer{URL: route, Headers: headers, RequiredTools: []string{"task_delegation_create_session"}}
+	if cfg.ChatCatalogChannel != nil && !configureChatDiscovery(&spec, cfg) {
+		return
+	}
+	out.ChatMCP["task_delegation"] = spec
+}
+
+func configureChatDiscovery(spec *pi.ChatMCPServer, cfg integration.HarnessConfig) bool {
+	if cfg.DelegationToken == "" {
+		return false // Only a schema grant: never offer business tools for discovery.
+	}
+	if cfg.ReportOnly {
+		if !*cfg.ChatCatalogChannel {
+			return false
+		}
+		spec.Exposure = "hidden"
+		spec.RequiredTools = []string{"select_artifacts_for_delivery"}
+		spec.ToolExposure = map[string]string{"select_artifacts_for_delivery": "direct"}
+		if cfg.TaskDetailCardEnabled {
+			spec.ToolExposure["send_task_detail_link"] = "direct"
+			spec.RequiredTools = append(spec.RequiredTools, "send_task_detail_link")
+		}
+		return true
+	}
+	spec.Description = "任务委派；另可搜索待办、定时执行、事项变更及当前渠道支持的结果交付工具"
+	spec.ToolExposure = map[string]string{
+		"task_delegation_create_todo": "deferred", "task_delegation_start_todo": "deferred",
+		"task_delegation_cancel_todo": "deferred", "task_delegation_supplement_todo": "deferred",
+		"task_delegation_create_scheduled_task": "deferred", "task_delegation_list_scheduled_tasks": "deferred",
+		"task_delegation_update_scheduled_task": "deferred",
+		"work_item_get_current":                 "deferred", "work_item_amend_requirements": "deferred",
+		"get_trigger_run_result": "deferred", "send_task_detail_link": "deferred",
+		"select_artifacts_for_delivery": "direct",
+	}
+	return true
 }
 
 func (w *Worker) configureTaskResources(ctx context.Context, out *pi.Config, current repository.Work, cfg integration.HarnessConfig) error {

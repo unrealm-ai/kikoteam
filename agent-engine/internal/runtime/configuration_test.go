@@ -113,6 +113,9 @@ func TestAttachmentToolUsesStableAssignmentCredentialForConversationTasks(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.Contains(first.Instruction, "没有实际读取文件，不要声称已看到内容") || strings.Contains(first.Instruction, "attachment_get") {
+		t.Fatal("keep truthful reporting in the prompt and attachment lookup guidance in the tool")
+	}
 	server, ok := first.MCP[attachmentMCPServer].(map[string]any)
 	if !ok || server["url"] != "http://manager.invalid/mcp/input-attachments" || server["exposure"] != "direct" {
 		t.Fatalf("unexpected attachment MCP: %#v", server)

@@ -113,6 +113,8 @@ test("current assignment and submission IDs are not model inputs; genuine choice
     assert.deepEqual(tool.parameters.required, required);
     assert.deepEqual(Object.keys(tool.parameters.properties).sort(), [...required, ...optional].sort());
     assert.equal(tool.parameters.additionalProperties, false);
+    assert.match(tool.parameters.properties.file_paths.description, /项目相对路径.*不传文件 ID/);
+    assert.match(tool.parameters.properties.file_ids.description, /work_item_get_current.*文件 ID.*不传项目路径/);
     if (required.includes("expected_version")) {
       assert.deepEqual(tool.parameters.properties.expected_version, { type: "string", pattern: "^[1-9][0-9]*$" });
     }

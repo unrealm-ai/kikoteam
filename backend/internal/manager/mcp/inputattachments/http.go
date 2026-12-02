@@ -14,12 +14,12 @@ import (
 
 type identityKey struct{}
 type query struct {
-	AttachmentID string `json:"attachment_id" jsonschema:"附件 ID，来自任务输入的附件引用"`
+	AttachmentID string `json:"attachment_id" jsonschema:"从任务输入的附件引用复制完整的 attachment_id；不传文件名、路径或猜测的 ID"`
 }
 
 func Register(mux *http.ServeMux, reader service.InputAttachmentReader, manager *service.Service, secret string) {
 	server := sdk.NewServer(&sdk.Implementation{Name: "input_attachments", Version: "1.0.0"}, nil)
-	sdk.AddTool(server, &sdk.Tool{Name: "attachment_get", Description: "查询已授权的输入附件。ID 错误时可返回当前任务的候选；先确认目标，再复制完整 ID，不自动换用其他文件。downloading 或 failed 不返回路径；ready 返回项目相对路径。不要立即反复调用。"}, func(ctx context.Context, _ *sdk.CallToolRequest, args query) (*sdk.CallToolResult, any, error) {
+	sdk.AddTool(server, &sdk.Tool{Name: "attachment_get", Description: "任务输入给了附件 ID、需要读取该附件时，查询已授权引用的当前状态。输入已给出明确的项目相对路径时直接使用项目工具读取，不用本工具。仅在 ready 且返回项目相对路径后，才用项目工具读取该附件；downloading 或 failed 无路径，不要立即反复调用。ID 错误时可返回当前任务的候选；先确认目标，再复制完整 ID，不自动换用其他文件。"}, func(ctx context.Context, _ *sdk.CallToolRequest, args query) (*sdk.CallToolResult, any, error) {
 		id, ok := ctx.Value(identityKey{}).(service.DelegationIdentity)
 		if !ok {
 			return nil, nil, errors.New("unauthenticated")

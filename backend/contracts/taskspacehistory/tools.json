@@ -38,7 +38,7 @@
   },
   {
     "name": "task_space_history_save_summary",
-    "description": "Save a short semantic progress or result summary for this running task and turn. Sibling tasks in this TaskSpace can read progress now and successful results once this turn has finished. Provide only relevant facts and outcomes in your own words; never include credentials, original prompts/transcripts, raw tool output, or private-file contents. Omitted properties leave their previous value unchanged.",
+    "description": "Save a short summary when verified progress will help other tasks in this TaskSpace. Before ending a successful task, record a verified result if it is useful to those tasks. Sibling tasks in this TaskSpace can read progress now and successful results once this turn has finished. Provide only relevant facts and outcomes in your own words; never include credentials, original prompts/transcripts, raw tool output, or private-file contents. Omitted properties leave their previous value unchanged.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -47,12 +47,14 @@
         "progress": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 600
+          "maxLength": 600,
+          "description": "What has been verified or completed so far, plus the useful next step or blocker if known."
         },
         "result": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 1600
+          "maxLength": 1600,
+          "description": "The verified outcome and any material remaining limitations. Do not mark unfinished work as complete."
         }
       }
     }

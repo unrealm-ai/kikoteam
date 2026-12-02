@@ -13,6 +13,7 @@ type DelegatedTaskSummary struct {
 }
 
 type delegatedTurnResult struct {
+	ErrorCode             string `json:"error_code,omitempty"`
 	TurnID                string `json:"turn_id"`
 	TurnStatus            string `json:"turn_status"`
 	Preview               string `json:"preview,omitempty"`

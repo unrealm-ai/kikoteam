@@ -302,7 +302,7 @@ test("chat refresh removes revoked or failed turn grants before the model runs",
   const name = "task_delegation";
   const tool = "task_delegation_create_session";
   const write = (input, expected = [tool]) => writeFileSync(path, JSON.stringify({
-    mode: "chat", input, chat_mcp: { [name]: {
+    mode: "chat", input, chat_clock: "clock for " + input, chat_mcp: { [name]: {
       url: "https://example.test/mcp", headers: { Authorization: "Bearer " + input }, required_tools: expected,
     } },
   }), { mode: 0o600 });
@@ -321,21 +321,32 @@ test("chat refresh removes revoked or failed turn grants before the model runs",
     const start = handlers.get("before_agent_start"), provider = handlers.get("before_provider_request");
     let aborted = 0;
     const abort = () => { aborted++; };
+    const project = handlers.get("context_with_system");
+    const system = { role: "system", sections: { preamble: "stable" } };
+    const user = { role: "user", content: "relative date" };
+    const messages = [system, user];
     await start({}, { abort });
     assert.equal(active.size, 1);
+    assert.deepEqual(project({ messages }).messages, [
+      { role: "system", sections: { preamble: "stable", kiko_chat_clock: "clock for first" } }, user,
+    ]);
+    assert.deepEqual(system.sections, { preamble: "stable" });
     write("failed");
     await assert.rejects(start({}, { signal: AbortSignal.abort(), abort }), /kiko_chat_mcp_unavailable/);
     assert.equal(active.size, 0);
+    assert.equal(project({ messages }), undefined);
     provider({}, { abort });
     assert.equal(aborted, 2);
     write("recovered");
     await start({}, { abort });
     provider({}, { abort });
+    assert.equal(project({ messages }).messages[0].sections.kiko_chat_clock, "clock for recovered");
     assert.equal(aborted, 2);
     assert.deepEqual(requests, ["Bearer first", "Bearer recovered"]);
     writeFileSync(path, JSON.stringify({ mode: "chat", input: "revoked" }));
     await start({}, { abort });
     assert.equal(active.size, 0);
+    assert.equal(project({ messages }), undefined);
   } finally {
     if (prior === undefined) delete process.env.KIKO_HUMAN_TOOLS_CONFIG;
     else process.env.KIKO_HUMAN_TOOLS_CONFIG = prior;

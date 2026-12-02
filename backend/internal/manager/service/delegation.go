@@ -74,6 +74,8 @@ type Delegation struct {
 	Secret  string
 }
 type DelegationArgs struct {
+	IncludeMessages   bool `json:"include_messages,omitempty"`
+	modelQuery        bool
 	Enabled           *bool             `json:"enabled,omitempty"`
 	Schedule          *ChatScheduleRule `json:"schedule,omitempty"`
 	ScheduleID        string            `json:"schedule_id,omitempty"`
@@ -110,6 +112,13 @@ func (d *Delegation) Authorize(ctx context.Context, raw string) (DelegationScope
 	}
 	return d.Store.DelegationSource(ctx, v)
 }
+
+// CallModel selects the bounded projection only at the MCP boundary.
+func (d *Delegation) CallModel(ctx context.Context, scope DelegationScope, name string, args DelegationArgs) (any, error) {
+	args.modelQuery = true
+	return d.Call(ctx, scope, name, args)
+}
+
 func (d *Delegation) Call(ctx context.Context, scope DelegationScope, name string, args DelegationArgs) (any, error) {
 	current, err := d.Store.DelegationSource(ctx, scope.Identity)
 	if err != nil {
@@ -159,7 +168,11 @@ func (d *Delegation) Call(ctx context.Context, scope DelegationScope, name strin
 	case "create_session":
 		return d.createTask(ctx, scope, args)
 	case "list_sessions":
-		return d.Manager.ListSessions(ctx, scope.WorkspaceID, scope.ActorID, args.Cursor, SessionFilter{Conversation: scope.ConversationID, Mode: "task", SourceChat: scope.Identity.SessionID, Limit: args.Limit, PlanningState: args.PlanningState, ExecutionState: args.ExecutionState, LatestTurnStatus: args.LatestTurnStatus})
+		filter := SessionFilter{Conversation: scope.ConversationID, Mode: "task", SourceChat: scope.Identity.SessionID, Limit: args.Limit, PlanningState: args.PlanningState, ExecutionState: args.ExecutionState, LatestTurnStatus: args.LatestTurnStatus}
+		if args.modelQuery {
+			return d.modelTaskList(ctx, scope, args.Cursor, filter)
+		}
+		return d.Manager.ListSessions(ctx, scope.WorkspaceID, scope.ActorID, args.Cursor, filter)
 	}
 	v, err := d.delegatedTaskTarget(ctx, scope, args)
 	if err != nil {
@@ -167,6 +180,9 @@ func (d *Delegation) Call(ctx context.Context, scope DelegationScope, name strin
 	}
 	switch name {
 	case "get_session":
+		if args.modelQuery {
+			return d.modelTaskResult(ctx, scope, v, args)
+		}
 		if v.PlanningState == "planned" || v.PlanningState == "canceled" {
 			if st, ok := d.Store.(PlannedTaskStore); ok {
 				planned, err := st.PlannedTaskRead(ctx, scope, v.ID)

@@ -651,7 +651,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 		return
 	}
 	if mode == "report" {
-		verifyRuntimeReportReminder(t, ctx, db, session, sessionPath, call, wait, &reportCalls, launchAudit, func() {
+		verifyRuntimeReportReminder(t, ctx, db, session, sessionPath, call, wait, &reportCalls, launchAudit, filepath.Join(store.RuntimeRoot, "workspaces", workspace, "sessions", session, "pi", "sessions"), func() {
 			name := "Fixture reconfigured employee"
 			if _, e := agents.Update(ctx, workspace, actor, agent.ID, service.AgentPatch{Version: agent.Version, Name: &name}); e != nil {
 				t.Fatal(e)

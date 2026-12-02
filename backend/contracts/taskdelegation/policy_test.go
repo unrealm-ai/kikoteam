@@ -34,8 +34,8 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 		"start_todo":                    {"Rechecks current permissions", "planning_version", "Acceptance is not completion"},
 		"cancel_todo":                   {"only an unstarted todo", "not stop", "already_started"},
 		"create_session":                {"for the current employee only", "read-only", "Not for supplementing, querying or stopping", "without polling", "automatic round-result callback", "identical arguments within the same authorized source input", "does not authorize running scripts", "not new user authorization", "Never bypass a permission denial"},
-		"list_sessions":                 {"only tasks delegated by this source chat", "clarify", "Do not repeatedly list"},
-		"get_session":                   {"explicit user progress/result query", "no match was found in the visible scope", "if the read failed", "summary.status", "summary.result describes the selected Turn only", "pagination is not polling", "Do not loop", "completed Turn is not business-task completion"},
+		"list_sessions":                 {"只查询本会话委派的任务", "先请用户澄清", "不要反复查询", "每页最多 20 项"},
+		"get_session":                   {"当前可见范围内没有匹配", "查询失败", "summary.status", "summary.result 仅描述所选轮次", "默认不读取正文", "include_messages=true", "分页不是轮询", "不证明已执行或生效"},
 		"supplement_task":               {"not a new task", "Earlier restrictions remain", "Default steer attempts to guide", "Say briefly what was recorded", "only when the receipt proves it", "does not prove execution started or the change was applied", "Do not poll", "same authorized source input", "does not authorize running scripts", "not new user authorization", "Never bypass a permission denial"},
 		"stop_session":                  {"explicitly intends to stop", "Not pause/resume", "not confirmed stopped", "does not stop delegated tasks", "a repeat can stop newer inputs", "only query the same task", "never issue another stop without a new explicit user request", "New running inputs do not establish what happened to the earlier stop"},
 	}

@@ -354,3 +354,82 @@ func TestDelegationCreateDedupUsesAuthorizedSourceInput(t *testing.T) {
 		t.Fatalf("delegated dedup key leaked into public creation: duplicate=%t, err=%v", duplicate, err)
 	}
 }
+
+func TestDelegationModelQueryBoundsAndPreservesHistoryCursors(t *testing.T) {
+	db, _, d, scope := plannedFixture(t)
+	ctx := context.Background()
+	raw, err := d.Call(ctx, scope, "create_session", manager.DelegationArgs{Instruction: "private input text"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := raw.(map[string]any)
+	session := created["session_id"].(string)
+	input := *created["input_id"].(*string)
+	task := *created["task_id"].(*string)
+	turn := manager.NewID()
+	reviewExec(t, db, `INSERT INTO manager_turns(id,workspace_id,session_id,input_id,turn_no,assignment_id,generation,status,result_summary,finished_at)
+VALUES($1,$2,$3,$4,1,$5,$6,'completed','only one preview',now())`, turn, scope.WorkspaceID, session, input, scope.Identity.AssignmentID, scope.Identity.Generation)
+	reviewExec(t, db, `UPDATE manager_inputs SET status='processed',turn_id=$2,finished_at=now() WHERE id=$1`, input, turn)
+	large := strings.Repeat("原文<>&💬\n", 2200)
+	for _, line := range []string{large, "第二条消息"} {
+		reviewExec(t, db, `WITH next AS (UPDATE manager_sessions SET last_event_seq=last_event_seq+1 WHERE id=$1 RETURNING last_event_seq)
+INSERT INTO manager_session_events(workspace_id,session_id,seq,event)
+SELECT $2,$1,last_event_seq,jsonb_build_object('type','agent.message','seq',last_event_seq::text,'turn_id',$3::text,
+'message_id',$4::text,'status','completed','stop_revision','do not expose','content',jsonb_build_array(jsonb_build_object('type','text','text',$5::text))) FROM next`, session, scope.WorkspaceID, turn, manager.NewID(), line)
+	}
+	read := func(args manager.DelegationArgs) (map[string]any, int) {
+		t.Helper()
+		model, err := d.CallModel(ctx, scope, "get_session", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := json.Marshal(model)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]any
+		if err = json.Unmarshal(encoded, &out); err != nil {
+			t.Fatal(err)
+		}
+		for _, forbidden := range []string{"private input text", "stop_revision", "session_id", "result_summary"} {
+			if strings.Contains(string(encoded), forbidden) {
+				t.Fatalf("projection leaked %s", forbidden)
+			}
+		}
+		return out, len(encoded)
+	}
+	args := manager.DelegationArgs{TaskID: task, TurnID: turn}
+	quick, _ := read(args)
+	if quick["messages"] != nil || quick["turn"] != nil || quick["summary"].(map[string]any)["result"].(map[string]any)["preview"] != "only one preview" {
+		t.Fatalf("summary query is not a lightweight projection: %v", quick)
+	}
+	legacy, err := d.Call(ctx, scope, "get_session", manager.DelegationArgs{TaskID: task, TurnID: turn, Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldCursor := *legacy.(map[string]any)["next_cursor"].(*string)
+	second, _ := read(manager.DelegationArgs{TaskID: task, Cursor: oldCursor})
+	if second["messages"].([]any)[0].(map[string]any)["text"] != "第二条消息" {
+		t.Fatal("old signed cursor did not resume the same history")
+	}
+	var rebuilt strings.Builder
+	args.IncludeMessages = true
+	for i := 0; i < 16; i++ {
+		page, size := read(args)
+		if size > 32<<10 || page["summary"].(map[string]any)["result"].(map[string]any)["preview"] != nil {
+			t.Fatal("message page duplicated preview or exceeded budget")
+		}
+		for _, item := range page["messages"].([]any) {
+			rebuilt.WriteString(item.(map[string]any)["text"].(string))
+		}
+		next, _ := page["next_cursor"].(string)
+		if next == "" {
+			if rebuilt.String() != large+"第二条消息" {
+				t.Fatal("query did not preserve the complete original messages")
+			}
+			return
+		}
+		args = manager.DelegationArgs{TaskID: task, Cursor: next}
+	}
+	t.Fatal("history did not finish")
+}

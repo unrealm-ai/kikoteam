@@ -11,15 +11,17 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 )
 
 const reportLabel = "[系统消息][平台内部任务回报；非用户发言]"
 const quoteReportPrefix = "quote this report as user text:\n"
 
 type reportReminderCalls struct {
-	mu                            sync.Mutex
-	ordinary, report, quoted      []runtimeRequest
-	deniedDelegation, deniedHuman bool
+	mu                               sync.Mutex
+	ordinary, report, quoted         []runtimeRequest
+	searchedSchedule, loadedSchedule bool
 }
 
 // Pi serializes model-bound user content as OpenAI text blocks, not a single string.
@@ -81,6 +83,12 @@ func (c *reportReminderCalls) capture(req runtimeRequest) {
 
 func verifyRuntimeReportReminder(t *testing.T, ctx context.Context, db *sql.DB, session, path string, call func(string, string, any, string) map[string]any, wait func(func() bool), calls *reportReminderCalls, launchAudit string, reconfigure func()) {
 	t.Helper()
+	call("POST", path+"/inputs", map[string]string{"text": "明天定时提醒我做联调回顾", "delivery_mode": "queue"}, "deferred-schedule")
+	wait(func() bool {
+		var n int
+		err := db.QueryRowContext(ctx, `SELECT count(*) FROM manager_chat_schedules WHERE source_session_id=$1 AND title='deferred fixture'`, session).Scan(&n)
+		return err == nil && n == 1
+	})
 	call("POST", path+"/inputs", map[string]string{"text": "delegate-create", "delivery_mode": "queue"}, "reminder-delegation")
 	var reportID, persisted string
 	wait(func() bool {
@@ -125,7 +133,7 @@ func verifyRuntimeReportReminder(t *testing.T, ctx context.Context, db *sql.DB, 
 	if len(launches) != 1 {
 		t.Fatalf("ordinary, delegation, report and next user turn must reuse one Pi; launches=%v", launches)
 	}
-	t.Logf("four main-chat Turns used one Pi process (PID %s)", launches[0])
+	t.Logf("five main-chat Turns used one Pi process (PID %s)", launches[0])
 
 	reconfigure()
 	input = call("POST", path+"/inputs", map[string]string{"text": "check reconfigured employee", "delivery_mode": "queue"}, "restart-on-config-change")["id"].(string)
@@ -147,32 +155,36 @@ func (c *reportReminderCalls) assertProviderRequests(t *testing.T, persisted, qu
 	if len(c.ordinary) != 1 || len(c.report) != 1 || len(c.quoted) != 1 {
 		t.Fatalf("wanted one provider request per scenario; ordinary=%d report=%d quoted=%d", len(c.ordinary), len(c.report), len(c.quoted))
 	}
-	if !c.deniedDelegation || !c.deniedHuman {
-		t.Fatal("did not observe both report-only authorization denials")
+	if !c.searchedSchedule || !c.loadedSchedule {
+		t.Fatal("did not observe the first request and the search-loaded schedule schema")
 	}
 	report, quoted := c.report[0], c.quoted[0]
-	system := runtimeSystemPrompt(c.ordinary[0])
-	if system == "" || strings.Contains(system, "<system-reminder>") || system != runtimeSystemPrompt(report) || system != runtimeSystemPrompt(quoted) {
-		t.Fatal("provider top-level system instruction differs between ordinary and report mode")
-	}
-	definitions := reportToolCatalog(c.ordinary[0])
-	if len(definitions) != 17 || !maps.Equal(definitions, reportToolCatalog(quoted)) || !maps.Equal(definitions, reportToolCatalog(report)) {
-		t.Fatalf("private Web chat catalog disagreed: ordinary=%v report=%v quoted=%v",
-			slices.Sorted(maps.Keys(definitions)), slices.Sorted(maps.Keys(reportToolCatalog(report))), slices.Sorted(maps.Keys(reportToolCatalog(quoted))))
-	}
-	for _, name := range []string{
-		"mcp__task_delegation__task_delegation_list_sessions",
-		"mcp__human_confirmation__list_pending_human_confirmations",
-		"mcp__task_delegation__task_delegation_create_scheduled_task",
-		"mcp__task_delegation__task_delegation_list_scheduled_tasks",
-		"mcp__task_delegation__task_delegation_update_scheduled_task",
-	} {
-		if definitions[name] == "" {
-			t.Fatalf("missing expected chat tool %s", name)
+	for _, req := range []runtimeRequest{c.ordinary[0], report, quoted} {
+		system := runtimeSystemPrompt(req)
+		if strings.Contains(system, "<system-reminder>") || !strings.Contains(system, manager.PlatformChatInstruction) {
+			t.Fatal("the platform instruction changed or a reminder leaked into it")
 		}
 	}
-	if definitions["mcp__task_delegation__artifact_select"] != "" {
-		t.Fatal("Web chat should not advertise the IM-only artifact selection tool")
+	definitions := reportToolCatalog(c.ordinary[0])
+	if !maps.Equal(definitions, reportToolCatalog(quoted)) || len(reportToolCatalog(report)) != 0 {
+		t.Fatalf("unexpected or stale tool visibility: ordinary=%v quoted=%v report=%v",
+			slices.Sorted(maps.Keys(definitions)), slices.Sorted(maps.Keys(reportToolCatalog(quoted))), slices.Sorted(maps.Keys(reportToolCatalog(report))))
+	}
+	for _, name := range []string{
+		"tool_search", "mcp__task_delegation__task_delegation_list_sessions",
+		"mcp__task_delegation__task_delegation_create_session", "mcp__human_confirmation__list_pending_human_confirmations",
+	} {
+		if definitions[name] == "" {
+			t.Fatalf("missing upfront chat tool %s", name)
+		}
+	}
+	for _, name := range []string{
+		scheduleFixtureTool, "mcp__task_delegation__task_delegation_create_todo",
+		"mcp__task_delegation__work_item_amend_requirements", "mcp__task_delegation__select_artifacts_for_delivery", "bash", "codemode",
+	} {
+		if definitions[name] != "" {
+			t.Fatalf("unexpected upfront tool %s", name)
+		}
 	}
 	reportUser := reminderText(report.Messages[len(report.Messages)-1].Content)
 	prefix, body, ok := strings.Cut(reportUser, "\n\n")
@@ -207,9 +219,9 @@ func (c *reportReminderCalls) assertProviderRequests(t *testing.T, persisted, qu
 	}
 }
 
-// Ask the real Manager to deny both operational calls during a report, without creating
-// real external side effects. The provider stub verifies the actual receipts.
-func (c *reportReminderCalls) denialProbe(t *testing.T, w http.ResponseWriter, req runtimeRequest) bool {
+const scheduleFixtureTool = "mcp__task_delegation__task_delegation_create_scheduled_task"
+
+func (c *reportReminderCalls) deferredProbe(t *testing.T, w http.ResponseWriter, req runtimeRequest) bool {
 	t.Helper()
 	if len(req.Messages) == 0 {
 		return false
@@ -223,29 +235,33 @@ func (c *reportReminderCalls) denialProbe(t *testing.T, w http.ResponseWriter, r
 		humanTextStream(t, w, "Reconfigured employee prompt observed.")
 		return true
 	}
-	if last.Role == "user" && strings.HasPrefix(text, "<system-reminder>\n这是平台的主动任务回报") && strings.Contains(text, reportLabel) {
-		humanToolStream(t, w, []string{
-			"mcp__task_delegation__task_delegation_create_session",
-			"mcp__human_confirmation__list_pending_human_confirmations",
-		}, []any{map[string]string{"instruction": "must not be created by a report"}, map[string]any{}})
-		return true
-	}
-	if last.Role != "tool" {
+	switch {
+	case last.Role == "user" && runtimeChatBody(text) == "明天定时提醒我做联调回顾":
+		tools := reportToolCatalog(req)
+		if tools[scheduleFixtureTool] != "" || tools["tool_search"] == "" {
+			t.Error("schedule should be absent before search, with tool_search available")
+		}
+		c.mu.Lock()
+		c.searchedSchedule = true
+		c.mu.Unlock()
+		humanToolStream(t, w, []string{"tool_search"}, []any{map[string]any{"query": "创建定时任务", "limit": 2}})
+	case last.Role == "tool" && strings.Contains(text, scheduleFixtureTool) && strings.Contains(text, "available from your next call"):
+		if reportToolCatalog(req)[scheduleFixtureTool] == "" {
+			t.Error("tool_search result did not add the schedule schema")
+		}
+		c.mu.Lock()
+		c.loadedSchedule = true
+		c.mu.Unlock()
+		at := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Minute)
+		humanToolStream(t, w, []string{scheduleFixtureTool}, []any{map[string]any{
+			"title": "deferred fixture", "instruction": "回报提醒：做联调回顾",
+			"schedule": map[string]string{"frequency": "once", "at": at.Format(time.RFC3339)},
+		}})
+	case last.Role == "tool" && strings.Contains(text, "deferred fixture"):
+		humanTextStream(t, w, "Schedule fixture completed.")
+	default:
 		return false
 	}
-	var deniedDelegation, deniedHuman bool
-	for i := len(req.Messages) - 1; i >= 0 && req.Messages[i].Role == "tool"; i-- {
-		content := reminderText(req.Messages[i].Content)
-		deniedDelegation = deniedDelegation || strings.Contains(content, "user_authorization_required")
-		deniedHuman = deniedHuman || strings.Contains(content, "human_tool_forbidden")
-	}
-	if !deniedDelegation && !deniedHuman {
-		return false
-	}
-	c.mu.Lock()
-	c.deniedDelegation, c.deniedHuman = deniedDelegation, deniedHuman
-	c.mu.Unlock()
-	humanTextStream(t, w, "Report complete; both attempted actions were denied.")
 	return true
 }
 

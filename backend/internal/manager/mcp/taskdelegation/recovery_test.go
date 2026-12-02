@@ -54,7 +54,7 @@ func TestCanceledTodoRecoveryPreservesErrorAndDoesNotSuggestMutation(t *testing.
 }
 
 func TestDelegationRecoveryOmitsUntrustedValuesAndUnrelatedTools(t *testing.T) {
-	for _, op := range []string{"work_item_amend_requirements", "artifact_select", "create_session", "create_todo"} {
+	for _, op := range []string{"work_item_amend_requirements", "select_artifacts_for_delivery", "create_session", "create_todo"} {
 		if hint := recoveryForTask(op, "resource_not_found", manager.DelegationArgs{}, nil); hint != nil {
 			t.Fatalf("%s: scope creep: %#v", op, hint)
 		}
@@ -73,13 +73,13 @@ func TestArtifactRecoveryProjectsOnlyCurrentCandidates(t *testing.T) {
 		Err:        manager.Fail("artifact_forbidden", 403, "产物不属于这次回复的候选清单"),
 		Candidates: []manager.ArtifactSelectionCandidate{{ID: id, Name: "test.pdf"}},
 	}
-	got := failedToolResult("artifact_select", "artifact_forbidden", failure.Error(), args, failure)
+	got := failedToolResult("select_artifacts_for_delivery", "artifact_forbidden", failure.Error(), args, failure)
 	b, err := json.Marshal(got)
 	if err != nil || !strings.Contains(string(b), `"artifact_id":"`+id+`"`) ||
 		!strings.Contains(string(b), `"action":"retry_or_reply_text"`) || strings.Contains(string(b), "fake-or-foreign") {
 		t.Fatalf("unexpected artifact recovery: %s (%v)", b, err)
 	}
-	got = failedToolResult("artifact_select", "dependency_unavailable", "unavailable", args, errors.New("database unavailable"))
+	got = failedToolResult("select_artifacts_for_delivery", "dependency_unavailable", "unavailable", args, errors.New("database unavailable"))
 	if _, exists := got["artifact_candidates"]; exists || got["recovery"].(*recoveryHint).Outcome != "unknown" {
 		t.Fatalf("operational error is not a safe candidate response: %#v", got)
 	}

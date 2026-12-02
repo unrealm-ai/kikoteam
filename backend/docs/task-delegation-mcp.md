@@ -92,10 +92,10 @@ list_targets 已移除，主对话只能操作当前员工。list_sessions 只�
 | `task_delegation_create_session` | instruction、title?、attachment_ids?、attachment_paths?、source_files_unused? | `accepted: true` 与原 Task / 首条 Input 的已受理身份 |
 | `task_delegation_list_sessions` | cursor?、limit?、planning_state?、execution_state?、latest_turn_status? | 当前主会话委派的 Task 摘要，{items, next_cursor} |
 | `task_delegation_get_session` | task_id、turn_id?、cursor?、limit?、input_id? | 简明状态及结果摘要、当前执行事实、所选轮次的正式回复分页与输入回执 |
-| `trigger_task_get_result` | notification_id? 或 cursor? | [同一目的群已送达的定时任务和 Hook 执行记录](trigger-notifications.md#在群里追问一次执行) |
+| `get_trigger_run_result` | notification_id? 或 cursor? | [同一目的群已送达的定时任务和 Hook 执行记录](trigger-notifications.md#在群里追问一次执行) |
 | `task_delegation_supplement_task` | task_id、instruction?、attachment_ids?、attachment_paths?、source_files_unused?，文字和附件至少提供一项 | 原 Session 新 Input 的身份及当前状态 |
 | `send_task_detail_link` | task_id、可选 text | 平台生成授权链接并发往当前外部渠道；只返回投递状态。用户轮限本对话任务、不做业务去重，回告轮限本次任务、检查有效链接与待确认投递 |
-| `artifact_select` | 有序 artifact_ids | 将获准版本绑定到本轮回复和各自原渠道目标 |
+| `select_artifacts_for_delivery` | 有序 artifact_ids | 将获准版本绑定到本轮回复和各自原渠道目标 |
 | `task_delegation_supplement_todo` | task_id、instruction、expected_version、attachment_paths? | 补充未启动待办 |
 | `task_delegation_stop_session` | task_id | 目标 Session 当前执行概况，沿现有 stop 语义受理与收尾 |
 | `task_delegation_create_todo` | instruction、title? | 保存未启动待办，无执行Input |
@@ -229,3 +229,6 @@ MCP 的创建响应与异步执行结果是两次不同事实。create_session �
 本次仅调整 package 归属，仍使用同一 Backend 进程和 HTTP listener，`/mcp/task-delegation`、六工具契约及授权行为不变。目录分离不提供网络隔离；公网代理应排除此路径与 `/api/internal/v1/`，内部 Engine 保持可达。独立内部 listener 尚未实施，详见[系统模块边界](../../docs/architecture/system-modules.md#远程-mcp-接入边界)。
 
 对话中明确要求按时间自动执行的工作另见[主对话定时任务](chat-schedules.md)，不应保存为手动待办。
+
+
+`get_trigger_run_result` 与 `select_artifacts_for_delivery` 是当前 MCP 公布的名称。旧名称 `trigger_task_get_result` 和 `artifact_select` 不再列出，已有 MCP 调用仍映射到新名称，并应用同一参数校验和授权。

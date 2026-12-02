@@ -2,7 +2,7 @@ import {idFor,names as o,prefix,reject} from '../lib/fixtures.mjs';
 
 const todo='task_delegation_create_todo', start='task_delegation_start_todo', editTodo='task_delegation_supplement_todo';
 const schedule='task_delegation_create_scheduled_task', plans='task_delegation_list_scheduled_tasks', editPlan='task_delegation_update_scheduled_task';
-const amend='work_item_amend_requirements', trigger='trigger_task_get_result', detail='send_task_detail_link';
+const amend='work_item_amend_requirements', trigger='get_trigger_run_result', detail='send_task_detail_link';
 const brief='盘点差异复核，只核对，不修改原表。';
 const inspect='只读查上周超过两天还未关闭的工单，把结果回到本对话。';
 const weekly=(day)=>({frequency:'weekly',times:['09:00'],weekdays:[day],timezone:'Asia/Shanghai'});

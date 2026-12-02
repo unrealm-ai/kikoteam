@@ -11,6 +11,9 @@ type ChatMCPServer struct {
 	URL           string            `json:"url"`
 	Headers       map[string]string `json:"headers"`
 	RequiredTools []string          `json:"required_tools"`
+	Exposure      string            `json:"exposure,omitempty"`
+	ToolExposure  map[string]string `json:"tool_exposure,omitempty"`
+	Description   string            `json:"description,omitempty"`
 }
 
 type HumanToolsConfig struct {

@@ -65,7 +65,7 @@ export function makeRequest(fixture, profile) {
     if (t.name === 'send_task_detail_link') return detail;
     if (t.name === names.artifact) return channel;
     if (fixture.reportOnly) return false;
-    if (t.name === 'trigger_task_get_result') return fixture.group === true;
+    if (t.name === 'get_trigger_run_result') return fixture.group === true;
     return true;
   });
   return {

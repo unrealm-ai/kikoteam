@@ -61,6 +61,7 @@ type HarnessConfig struct {
 
 	ChatDelegationCatalogToken string `json:"chat_delegation_catalog_token"`
 	ChatHumanCatalogToken      string `json:"chat_human_catalog_token"`
+	ChatCatalogChannel         *bool  `json:"chat_catalog_channel"`
 }
 type WebhookFile struct {
 	EventID string `json:"event_id"`

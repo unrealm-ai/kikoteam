@@ -13,8 +13,13 @@ import (
 // Old in-flight tool calls may still submit a session_id from model history.
 // Translate only the well-known task selectors and only after the original
 // chat's authority has resolved it. The catalog and all replies stay task-only.
-func translateLegacyTaskSelector(r *http.Request, d *manager.Delegation, a toolAccess) error {
-	if r.Method != http.MethodPost || a.report || a.schemaOnly {
+const oldTriggerResultTool = "trigger_task_get_result"
+const triggerResultTool = "get_trigger_run_result"
+const oldArtifactSelectTool = "artifact_select"
+const artifactSelectTool = "select_artifacts_for_delivery"
+
+func translateLegacyToolCall(r *http.Request, d *manager.Delegation, a toolAccess) error {
+	if r.Method != http.MethodPost {
 		return nil
 	}
 	raw, err := io.ReadAll(r.Body)
@@ -26,18 +31,40 @@ func translateLegacyTaskSelector(r *http.Request, d *manager.Delegation, a toolA
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		r.ContentLength = int64(len(body))
 	}()
-	if !bytes.Contains(raw, []byte(`"session_id"`)) {
+	if !bytes.Contains(raw, []byte(`"session_id"`)) && !bytes.Contains(raw, []byte(oldTriggerResultTool)) && !bytes.Contains(raw, []byte(oldArtifactSelectTool)) {
 		return nil
 	}
 	var req map[string]json.RawMessage
 	var params map[string]json.RawMessage
-	var args map[string]json.RawMessage
 	if json.Unmarshal(raw, &req) != nil || string(req["method"]) != `"tools/call"` ||
-		json.Unmarshal(req["params"], &params) != nil || json.Unmarshal(params["arguments"], &args) != nil || args["task_id"] != nil {
+		json.Unmarshal(req["params"], &params) != nil {
 		return nil
 	}
-	var name, session string
-	if json.Unmarshal(params["name"], &name) != nil || !legacyTaskSelector(name) ||
+	var name string
+	if json.Unmarshal(params["name"], &name) != nil {
+		return nil
+	}
+	replacement := ""
+	switch name {
+	case oldTriggerResultTool:
+		replacement = triggerResultTool
+	case oldArtifactSelectTool:
+		replacement = artifactSelectTool
+	}
+	if replacement != "" {
+		// Keep old clients working without listing the old name. SDK dispatch
+		// still runs the new name through the same audience, report and grant gates.
+		params["name"], err = json.Marshal(replacement)
+		if err != nil {
+			return err
+		}
+		body, err = replaceToolCallParams(req, params)
+		return err
+	}
+	var args map[string]json.RawMessage
+	var session string
+	if a.report || a.schemaOnly || !legacyTaskSelector(name) ||
+		json.Unmarshal(params["arguments"], &args) != nil || args["task_id"] != nil ||
 		json.Unmarshal(args["session_id"], &session) != nil || !manager.ValidID(session) {
 		return nil
 	}
@@ -63,12 +90,17 @@ func translateLegacyTaskSelector(r *http.Request, d *manager.Delegation, a toolA
 	if err != nil {
 		return err
 	}
-	req["params"], err = json.Marshal(params)
-	if err != nil {
-		return err
-	}
-	body, err = json.Marshal(req)
+	body, err = replaceToolCallParams(req, params)
 	return err
+}
+
+func replaceToolCallParams(req, params map[string]json.RawMessage) ([]byte, error) {
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return nil, err
+	}
+	req["params"] = raw
+	return json.Marshal(req)
 }
 
 func legacyTaskSelector(name string) bool {

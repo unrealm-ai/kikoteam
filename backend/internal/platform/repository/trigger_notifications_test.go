@@ -216,7 +216,7 @@ func TestChatTriggerTaskResultScope(t *testing.T) {
 	}
 	call := func(token, args string) string {
 		t.Helper()
-		body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"trigger_task_get_result","arguments":%s}}`, args)
+		body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_trigger_run_result","arguments":%s}}`, args)
 		r := httptest.NewRequest(http.MethodPost, "/mcp/task-delegation?catalog=stable", strings.NewReader(body))
 		r.Header.Set("Accept", "application/json, text/event-stream")
 		r.Header.Set("Content-Type", "application/json")

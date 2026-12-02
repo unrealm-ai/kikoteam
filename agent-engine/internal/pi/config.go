@@ -132,6 +132,9 @@ func (c Config) prepare() ([]string, error) {
 	env = append(env, "KIKO_SKILL_PATHS_FILE="+filepath.Join(agent, "skills.list"), "KIKO_CAPABILITY_POLICY="+filepath.Join(agent, "capability-policy.json"), "KIKO_POLICY_EXTENSION="+c.PolicyExtension)
 	if c.Chat {
 		env = append(env, "KIKO_CHAT_CONTEXT_EXTENSION="+filepath.Join(engineRoot, "extensions/chat-context.mjs"))
+		if !c.PlanOnly {
+			env = append(env, "KIKO_CHAT_TOOL_SEARCH=1")
+		}
 	}
 	if chatCompaction {
 		env = append(env, "KIKO_CHAT_COMPACTION_EXTENSION="+compactionExtension)

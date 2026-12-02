@@ -242,7 +242,7 @@ func TestChannelMediaOnlyAppendAndMergedReportTargets(t *testing.T) {
 		Result struct{ Tools []struct{ Name string } }
 	}
 	must(json.Unmarshal(rec.Body.Bytes(), &inventory))
-	if len(inventory.Result.Tools) != 1 || inventory.Result.Tools[0].Name != "artifact_select" {
+	if len(inventory.Result.Tools) != 1 || inventory.Result.Tools[0].Name != "select_artifacts_for_delivery" {
 		t.Fatal("unexpected report tools", rec.Body.String())
 	}
 	if _, e = d.Call(ctx, scope, "create_session", manager.DelegationArgs{Instruction: "invalid report write"}); e == nil {
@@ -268,14 +268,14 @@ func TestChannelMediaOnlyAppendAndMergedReportTargets(t *testing.T) {
 			}
 		}
 	}
-	_, e = d.Call(ctx, scope, "artifact_select", manager.DelegationArgs{ArtifactIDs: []string{foreign.ID}})
+	_, e = d.Call(ctx, scope, "select_artifacts_for_delivery", manager.DelegationArgs{ArtifactIDs: []string{foreign.ID}})
 	assertCandidates(e, "artifact_forbidden", a) // The second same-actor report is still queued.
 	reviewExec(t, db, `UPDATE manager_inputs SET status='started',turn_id=$2,context_state='committed' WHERE id=$1`, *q.TargetInputID, chatTurn)
-	_, e = d.Call(ctx, scope, "artifact_select", manager.DelegationArgs{ArtifactIDs: []string{a.ID, foreign.ID}})
+	_, e = d.Call(ctx, scope, "select_artifacts_for_delivery", manager.DelegationArgs{ArtifactIDs: []string{a.ID, foreign.ID}})
 	assertCandidates(e, "artifact_forbidden", a, b)
-	_, e = d.Call(ctx, scope, "artifact_select", manager.DelegationArgs{ArtifactIDs: []string{"not-an-artifact-id"}})
+	_, e = d.Call(ctx, scope, "select_artifacts_for_delivery", manager.DelegationArgs{ArtifactIDs: []string{"not-an-artifact-id"}})
 	assertCandidates(e, "invalid_artifact_selection", a, b)
-	_, e = d.Call(ctx, scope, "artifact_select", manager.DelegationArgs{ArtifactIDs: []string{a.ID, a.ID}})
+	_, e = d.Call(ctx, scope, "select_artifacts_for_delivery", manager.DelegationArgs{ArtifactIDs: []string{a.ID, a.ID}})
 	assertChannelError(t, e, "invalid_artifact_selection")
 	var noDuplicates *manager.ArtifactSelectionError
 	if errors.As(e, &noDuplicates) {
@@ -292,7 +292,7 @@ func TestChannelMediaOnlyAppendAndMergedReportTargets(t *testing.T) {
 		t.Fatal("stale reply authority recovered candidates")
 	}
 	for range 2 {
-		_, e = d.Call(ctx, scope, "artifact_select", manager.DelegationArgs{ArtifactIDs: []string{b.ID, a.ID}})
+		_, e = d.Call(ctx, scope, "select_artifacts_for_delivery", manager.DelegationArgs{ArtifactIDs: []string{b.ID, a.ID}})
 		must(e)
 	}
 	finish(x.chat, *r.TargetInputID, chatTurn)
@@ -355,9 +355,9 @@ func TestChannelMediaOnlyAppendAndMergedReportTargets(t *testing.T) {
 		t.Fatal("valid same-conversation offer missing", offered)
 	}
 	reviewExec(t, db, `INSERT INTO manager_artifact_offers VALUES($1,$2,$3)`, resendTurn, resend.input, foreign.ID)
-	_, e = d.Call(ctx, resendScope, "artifact_select", manager.DelegationArgs{ArtifactIDs: []string{foreign.ID}})
+	_, e = d.Call(ctx, resendScope, "select_artifacts_for_delivery", manager.DelegationArgs{ArtifactIDs: []string{foreign.ID}})
 	assertCandidates(e, "artifact_forbidden", a)
-	_, e = d.Call(ctx, resendScope, "artifact_select", manager.DelegationArgs{ArtifactIDs: []string{a.ID}})
+	_, e = d.Call(ctx, resendScope, "select_artifacts_for_delivery", manager.DelegationArgs{ArtifactIDs: []string{a.ID}})
 	must(e)
 
 }

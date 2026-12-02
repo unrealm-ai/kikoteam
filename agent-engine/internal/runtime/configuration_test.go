@@ -160,7 +160,7 @@ func TestChatPassesAttachmentReferencesToTaskWithoutExposingReader(t *testing.T)
 	cfg := integration.HarnessConfig{WorkspaceID: "w", AgentID: "a", SessionID: chat.SessionID, ConversationID: "conv", Mode: "chat", DelegationToken: "delegation"}
 	out, _, err := w.prepareConfiguration(t.Context(), chat, repository.Turn{}, cfg, integration.Endpoint{})
 	if err != nil || len(out.MCP) != 1 || out.MCP["task_delegation"] == nil || out.MCP[attachmentMCPServer] != nil ||
-		!strings.Contains(out.Instruction, "attachment_ids") || !strings.Contains(out.Instruction, "attachment_paths") {
+		!strings.Contains(out.Instruction, "只转交所需的文件引用") || strings.Contains(out.Instruction, "attachment_ids") || strings.Contains(out.Instruction, "attachment_paths") {
 		t.Fatal("chat should delegate references without being granted an attachment reader", err)
 	}
 }

@@ -152,7 +152,7 @@ func (w *Worker) configureChatDelegation(out *pi.Config, input string, cfg integ
 	} else if cfg.ReportOnly {
 		route += "?mode=report"
 	}
-	out.Instruction += "\n主对话只知道用户上传了什么文件（有名称时才显示），不会获得原文件或下载状态。仅在实际用户要求读取或处理附件且当前有权委派时，用任务委派工具的 attachment_ids 传入原始引用 ID；已有项目文件路径仍用 attachment_paths。委派成功后可告知已交给后台处理，不要猜测下载状态或称系统阻塞。"
+	out.Instruction += "\n主对话只知道用户上传了什么文件（有名称时才显示），不会获得原文件或下载状态。主对话不能直接读取文件；用户要求处理文件且本轮获准委派时，只转交所需的文件引用。委派成功后可告知已交给后台处理，不要猜测下载状态或称系统阻塞。"
 	out.MCP["task_delegation"] = map[string]any{"url": route, "headers": headers, "exposure": "direct"}
 }
 

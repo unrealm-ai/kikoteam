@@ -235,8 +235,8 @@ test('main-chat reminders use the scheduled task report instead of the hidden bu
   assert.match(profile.system,/用户要求到点提醒本人时，也用会话定时任务/);
   assert.match(profile.system,/时间不明确先问，不猜上午或下午/);
   const scheduled=profile.tools.find(t=>t.name.endsWith('create_scheduled_task'));
-  assert.match(scheduled.description,/let the platform report it to the source chat/);
-  assert.match(scheduled.description,/Do not perform the activity being reminded of or use external notification tools/);
+  assert.match(scheduled.description,/the platform returns the reminder to the source chat/);
+  assert.match(scheduled.inputSchema.properties.instruction.description,/Do not perform the activity being reminded of or use external notification tools/);
   assert.deepEqual(scheduled.inputSchema.required,['instruction','schedule']);
 });
 

@@ -16,6 +16,7 @@ const (
 type LandingPageSettings struct {
 	Version      int64  `json:"version"`
 	Enabled      bool   `json:"enabled"`
+	ServeAtRoot  bool   `json:"serve_at_root"`
 	PathSuffix   string `json:"path_suffix"`
 	HTML         string `json:"html"`
 	PublicOrigin string `json:"public_origin"`
@@ -25,6 +26,7 @@ type LandingPageSettings struct {
 type LandingPageSettingsPatch struct {
 	ExpectedVersion *int64  `json:"expected_version"`
 	Enabled         *bool   `json:"enabled"`
+	ServeAtRoot     *bool   `json:"serve_at_root"`
 	PathSuffix      *string `json:"path_suffix"`
 	HTML            *string `json:"html"`
 }
@@ -38,8 +40,9 @@ type PublicLandingPage struct {
 
 type LandingPageSettingsRepository interface {
 	ReadAdmin(context.Context, string) (LandingPageSettings, error)
-	SaveAdmin(context.Context, string, int64, bool, string, string) (LandingPageSettings, error)
+	SaveAdmin(context.Context, string, int64, bool, *bool, string, string) (LandingPageSettings, error)
 	ResolvePublic(context.Context, string) (PublicLandingPage, bool, error)
+	ResolveRoot(context.Context) (PublicLandingPage, bool, error)
 }
 
 type LandingPageSettingsService struct {
@@ -75,7 +78,7 @@ func (s *LandingPageSettingsService) Save(ctx context.Context, actor string, p L
 			return LandingPageSettings{}, Fail("landing_page_incomplete", 400, "启用落地页前请先填写或上传 HTML 内容")
 		}
 	}
-	out, err := s.Store.SaveAdmin(ctx, actor, *p.ExpectedVersion, *p.Enabled, suffix, html)
+	out, err := s.Store.SaveAdmin(ctx, actor, *p.ExpectedVersion, *p.Enabled, p.ServeAtRoot, suffix, html)
 	if err != nil {
 		return LandingPageSettings{}, err
 	}
@@ -84,6 +87,10 @@ func (s *LandingPageSettingsService) Save(ctx context.Context, actor string, p L
 
 func (s *LandingPageSettingsService) ResolvePublic(ctx context.Context, suffix string) (PublicLandingPage, bool, error) {
 	return s.Store.ResolvePublic(ctx, suffix)
+}
+
+func (s *LandingPageSettingsService) ResolveRoot(ctx context.Context) (PublicLandingPage, bool, error) {
+	return s.Store.ResolveRoot(ctx)
 }
 
 func (s *LandingPageSettingsService) decorate(v LandingPageSettings) LandingPageSettings {
@@ -109,17 +116,19 @@ var reservedLandingPageSegments = map[string]struct{}{
 	"healthz":          {},
 	"invite":           {},
 	"livez":            {},
+	"login":            {},
 	"mcp":              {},
 	"model-proxy":      {},
 	"r":                {},
 	"readyz":           {},
+	"register":         {},
 	"status":           {},
 	"tasks":            {},
 	"webhooks":         {},
 }
 
 // IsReservedLandingPageSegment reports whether the first path segment belongs
-// to KIKO's own API, protocol, health, static asset, or SPA entry routes.
+// to KIKO's own API, protocol, health, static asset, auth, or SPA entry routes.
 func IsReservedLandingPageSegment(segment string) bool {
 	_, reserved := reservedLandingPageSegments[strings.ToLower(segment)]
 	return reserved

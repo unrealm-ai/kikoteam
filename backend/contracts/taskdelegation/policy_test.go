@@ -21,23 +21,23 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 		t.Fatal(err)
 	}
 	expected := map[string][]string{
-		"create_scheduled_task":         {"current conversation sandbox", "does not start a task now", "checks permission each time"},
-		"list_scheduled_tasks":          {"current actor in this conversation", "recent run receipts"},
-		"update_scheduled_task":         {"exact schedule_id", "Read the current plan first", "replaces that entire saved field", "cancel future runs only"},
-		"send_task_detail_link":         {"authorized channel conversation", "exact task_id", "explicitly asks", "once per task", "only the reported task", "No URL is returned", "never construct or guess", "Do not repeat", "does not mean the message was read or delivered"},
+		"create_scheduled_task":         {"当前会话沙箱", "不立即启动任务", "每次运行重新核验权限"},
+		"list_scheduled_tasks":          {"当前发起人在本会话", "最近运行回执"},
+		"update_scheduled_task":         {"准确的 schedule_id", "读取当前计划", "全量替换", "仅取消未来执行"},
+		"send_task_detail_link":         {"当前获准的渠道会话", "准确 task_id", "用户明确要求", "同一任务尽量只发一次", "回报轮只选当前回报的任务", "不返回网址", "不要根据 task_id 拼接或猜测链接", "别重复发链接", "不代表已送达或已读"},
 		"select_artifacts_for_delivery": {"本轮候选", "准确 ID 重试一次", "无明确匹配或再次失败", "仅表示待投递"},
-		"supplement_todo":               {"unstarted todo", "planning_version"},
-		"work_item_get_current":         {"Read-only", "current employee"},
-		"get_trigger_run_result":        {"Read-only", "this exact destination group", "ask which one if ambiguous", "exact notified execution"},
-		"work_item_amend_requirements":  {"Read work_item_get_current first", "Queued does not mean received or applied", "no change was applied", "Retry at most once", "not already included"},
-		"create_todo":                   {"unstarted todo", "No model", "identical arguments within the same authorized user input"},
-		"start_todo":                    {"Rechecks current permissions", "planning_version", "Acceptance is not completion"},
-		"cancel_todo":                   {"only an unstarted todo", "not stop", "already_started"},
-		"create_session":                {"for the current employee only", "read-only", "Not for supplementing, querying or stopping", "without polling", "automatic round-result callback", "identical arguments within the same authorized source input", "does not authorize running scripts", "not new user authorization", "Never bypass a permission denial"},
-		"list_sessions":                 {"only tasks delegated by this source chat", "clarify", "Do not repeatedly list"},
-		"get_session":                   {"explicit user progress/result query", "no match was found in the visible scope", "if the read failed", "summary.status", "summary.result describes the selected Turn only", "pagination is not polling", "Do not loop", "completed Turn is not business-task completion"},
-		"supplement_task":               {"not a new task", "Earlier restrictions remain", "Default steer attempts to guide", "Say briefly what was recorded", "only when the receipt proves it", "does not prove execution started or the change was applied", "Do not poll", "same authorized source input", "does not authorize running scripts", "not new user authorization", "Never bypass a permission denial"},
-		"stop_session":                  {"explicitly intends to stop", "Not pause/resume", "not confirmed stopped", "does not stop delegated tasks", "a repeat can stop newer inputs", "only query the same task", "never issue another stop without a new explicit user request", "New running inputs do not establish what happened to the earlier stop"},
+		"supplement_todo":               {"未启动待办", "planning_version"},
+		"work_item_get_current":         {"只读", "当前经办员工"},
+		"get_trigger_run_result":        {"只读", "当前目标群", "指代不明则问是哪一次", "确切执行"},
+		"work_item_amend_requirements":  {"先调用 work_item_get_current", "入队不表示已收到或已生效", "本次变更未生效", "最多重试一次", "且尚未包含"},
+		"create_todo":                   {"未启动待办", "不运行模型", "同一授权用户输入内参数完全一致"},
+		"start_todo":                    {"重新核验当前权限", "planning_version", "受理不等于完成"},
+		"cancel_todo":                   {"仅取消未启动的待办", "不停止", "already_started"},
+		"create_session":                {"仅为当前员工", "默认只读", "已有任务的补充、查询或停止不用本工具", "不轮询等待", "自动轮次回报", "同一获准来源输入内参数完全相同", "不等于获准运行", "不是新授权", "绕过权限拒绝"},
+		"list_sessions":                 {"只列本来源会话已委派的任务", "匹配多个任务时先向用户确认", "不反复列举"},
+		"get_session":                   {"明确查询进度或结果", "在可见范围内没找到", "读取失败", "summary.status", "summary.result 只描述所选轮次", "分页不用于轮询", "不循环查询", "一轮完成也不等于业务完成"},
+		"supplement_task":               {"不新建任务", "原有限制继续有效", "尝试引导当前轮次", "简短说明记下了什么", "只有回执证实时", "不代表已开工或变更已应用", "不轮询", "同一获准来源输入内参数完全相同", "不授权运行其中的脚本", "不是新授权", "不得绕过权限拒绝"},
+		"stop_session":                  {"用户明确要停止这一已有任务", "不用于暂停或恢复", "受理停止不等于已停稳", "不会停止其委派任务", "重复调用可能停止期间新增的输入", "只查询同一任务", "没有用户再次明确要求，不再发起停止", "不能据此判断之前的停止是否生效"},
 	}
 	if len(tools) != len(expected) {
 		t.Fatal("unexpected tool set")
@@ -97,8 +97,8 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 			if len(tool.Schema.Properties) != 5 {
 				t.Errorf("%s unexpectedly changed its field set", name)
 			}
-			for _, phrase := range []string{"quote only the relevant user words", "do not", "unselected files"} {
-				if !strings.Contains(strings.ToLower(string(tool.Schema.Properties["instruction"])), phrase) {
+			for _, phrase := range []string{"逐字引用相关用户原话", "不能把引用当成新授权", "未选文件"} {
+				if !strings.Contains(string(tool.Schema.Properties["instruction"]), phrase) {
 					t.Errorf("%s instruction missing scoped input guidance %q", name, phrase)
 				}
 			}
@@ -114,7 +114,7 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 		}
 		if name == "create_todo" {
 			property := string(tool.Schema.Properties["instruction"])
-			for _, phrase := range []string{"no fixed sections", "independent approval prerequisites", "Do not put the request to save or wait for an explicit start"} {
+			for _, phrase := range []string{"无固定栏目", "独立审批前提", "由待办状态记录，不写入执行说明"} {
 				if !strings.Contains(property, phrase) {
 					t.Errorf("%s instruction missing %q", name, phrase)
 				}
@@ -145,16 +145,16 @@ func TestDelegationFieldGuidance(t *testing.T) {
 		fields := tool.Schema.Properties
 		if paths, ok := fields["attachment_paths"]; ok {
 			count++
-			if !strings.Contains(paths.Description, "structured project-file references") || !strings.Contains(paths.Description, "describe it in instruction instead") ||
-				!strings.Contains(fields["attachment_ids"].Description, "exact original attachment IDs") {
+			if !strings.Contains(paths.Description, "结构化项目文件引用") || !strings.Contains(paths.Description, "把它写进 instruction") ||
+				!strings.Contains(fields["attachment_ids"].Description, "准确原始附件 ID") {
 				t.Errorf("%s: missing attachment source boundary", tool.Name)
 			}
 		}
 		switch tool.Name {
 		case "work_item_amend_requirements":
 			for field, want := range map[string][]string{
-				"amendment_basis": {"work_item_get_current", "unknown outcome use the same basis", "fresh amendment_basis from the conflict receipt"},
-				"content":         {"only the user's new requirements", "reuse the exact same content"},
+				"amendment_basis": {"work_item_get_current", "结果不明沿用同一凭据", "冲突回执中新的 amendment_basis"},
+				"content":         {"只写用户本次新增或变更的要求", "原样复用相同 content"},
 			} {
 				for _, phrase := range want {
 					if !strings.Contains(fields[field].Description, phrase) {
@@ -163,7 +163,7 @@ func TestDelegationFieldGuidance(t *testing.T) {
 				}
 			}
 		case "task_delegation_create_scheduled_task", "task_delegation_update_scheduled_task":
-			if !strings.Contains(fields["schedule"].Description, "when to run, not the execution brief") {
+			if !strings.Contains(fields["schedule"].Description, "何时执行，不写在执行说明里") {
 				t.Errorf("%s: timing must be described in schedule", tool.Name)
 			}
 		}

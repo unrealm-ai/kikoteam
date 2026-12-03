@@ -100,6 +100,10 @@ func TestReportChatOnlyUsesSelectionEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	legacy := ordinary.ChatMCP["task_delegation"]
+	if legacy.ToolExposure[chatCapabilityDirectoryTool] != "hidden" || len(legacy.ToolExposure) != 1 {
+		t.Fatal("legacy ordinary chat must hide only the capability directory", legacy.ToolExposure)
+	}
 	if out.Instruction != ordinary.Instruction || strings.Contains(out.Instruction, "<system-reminder>") {
 		t.Fatal("task report changed the stable system instruction")
 	}
@@ -418,7 +422,7 @@ func TestChatDiscoveryTracksCurrentAuthorityWithoutChangingPi(t *testing.T) {
 				}
 			default:
 				if !hasHuman || !hasDelegation || delegation.ToolExposure["task_delegation_create_session"] != "" ||
-					delegation.ToolExposure["task_delegation_list_delegatable_capabilities"] != "direct" ||
+					delegation.ToolExposure[chatCapabilityDirectoryTool] != "hidden" ||
 					delegation.ToolExposure["task_delegation_create_scheduled_task"] != "deferred" ||
 					delegation.ToolExposure["get_trigger_run_result"] != "deferred" || delegation.ToolExposure["send_task_detail_link"] != "deferred" {
 					t.Fatal("ordinary turn must directly expose core tools and defer optional operations")

@@ -144,6 +144,8 @@ func chatCatalogHeaders(token, input string) map[string]string {
 	return map[string]string{"X-Kiko-Chat-Catalog": token, "X-Kiko-Catalog-Input": input}
 }
 
+const chatCapabilityDirectoryTool = "task_delegation_list_delegatable_capabilities"
+
 func (w *Worker) configureChatDelegation(out *pi.Config, input string, cfg integration.HarnessConfig) {
 	route := w.Backend.URL + "/mcp/task-delegation"
 	headers := map[string]string{"Authorization": "Bearer " + cfg.DelegationToken}
@@ -170,6 +172,12 @@ func (w *Worker) configureChatDelegation(out *pi.Config, input string, cfg integ
 	if cfg.ChatCatalogChannel != nil && !configureChatDiscovery(&spec, cfg) {
 		return
 	}
+	if !cfg.ReportOnly {
+		if spec.ToolExposure == nil {
+			spec.ToolExposure = map[string]string{}
+		}
+		spec.ToolExposure[chatCapabilityDirectoryTool] = "hidden"
+	}
 	out.ChatMCP["task_delegation"] = spec
 }
 
@@ -190,11 +198,10 @@ func configureChatDiscovery(spec *pi.ChatMCPServer, cfg integration.HarnessConfi
 		}
 		return true
 	}
-	spec.Description = "任务委派和可委派能力查询；另可搜索待办、定时执行、事项变更及当前渠道支持的结果交付工具"
+	spec.Description = "任务委派；另可搜索待办、定时执行、事项变更及当前渠道支持的结果交付工具"
 	spec.ToolExposure = map[string]string{
-		"task_delegation_list_delegatable_capabilities": "direct",
-		"task_delegation_list_todos":                    "deferred",
-		"task_delegation_create_todo":                   "deferred", "task_delegation_start_todo": "deferred",
+		"task_delegation_list_todos":  "deferred",
+		"task_delegation_create_todo": "deferred", "task_delegation_start_todo": "deferred",
 		"task_delegation_cancel_todo": "deferred", "task_delegation_supplement_todo": "deferred",
 		"task_delegation_create_scheduled_task": "deferred", "task_delegation_list_scheduled_tasks": "deferred",
 		"task_delegation_update_scheduled_task": "deferred",

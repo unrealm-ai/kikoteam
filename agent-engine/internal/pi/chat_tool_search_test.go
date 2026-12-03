@@ -15,6 +15,7 @@ import (
 
 func TestNativeChatSearchLoadsAndCallsDeferredTools(t *testing.T) {
 	const direct = "task_delegation_create_session"
+	const hidden = "task_delegation_list_delegatable_capabilities"
 	const prefix = "mcp__task_delegation__"
 	var requests []struct {
 		name, input string
@@ -39,13 +40,13 @@ func TestNativeChatSearchLoadsAndCallsDeferredTools(t *testing.T) {
 		"修改已交接事项需求": "work_item_amend_requirements", "查询群里通知过的执行结果": "get_trigger_run_result",
 		"发送任务详情链接": "send_task_detail_link",
 	}
-	exposure := map[string]string{}
+	exposure := map[string]string{hidden: "hidden"}
 	for _, name := range searches {
 		exposure[name] = "deferred"
 	}
 	var offered []map[string]any
 	for _, spec := range specs {
-		if spec.Name == direct || exposure[spec.Name] == "deferred" {
+		if spec.Name == direct || exposure[spec.Name] != "" {
 			offered = append(offered, map[string]any{"name": spec.Name, "description": spec.Description,
 				"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}})
 		}
@@ -125,6 +126,20 @@ func TestNativeChatSearchLoadsAndCallsDeferredTools(t *testing.T) {
 			reply()
 			return
 		}
+		if query == prefix+hidden {
+			if active[prefix+hidden] || active[hidden] {
+				t.Errorf("hidden directory reached the model: %v", active)
+			}
+			if last.Role == "user" {
+				call("tool_search", string(fixtureJSON(t, map[string]any{"query": query, "limit": 3})))
+				return
+			}
+			if last.Role != "tool" || strings.Contains(assistantFixtureInputText(last.Content), hidden) {
+				t.Errorf("exact search reached hidden directory or returned no tool receipt: %+v", last)
+			}
+			reply()
+			return
+		}
 		name := searches[query]
 		if name == "" {
 			t.Errorf("unmatched user query %q", query)
@@ -182,6 +197,10 @@ func TestNativeChatSearchLoadsAndCallsDeferredTools(t *testing.T) {
 		if _, err := c.Prompt(ctx, "搜索："+query, nil, func(Update) {}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	setTurn("hidden-directory-search", false)
+	if _, err := c.Prompt(ctx, "搜索："+prefix+hidden, nil, func(Update) {}); err != nil {
+		t.Fatal(err)
 	}
 	setTurn("report", true)
 	if _, err := c.Prompt(ctx, "report fixture", nil, func(Update) {}); err != nil {

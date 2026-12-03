@@ -14,11 +14,33 @@ function scene(key:'private'|'group',patch:Partial<PackageSceneScope>){if(props.
 function mode(key:'private'|'group',value:PackageSceneScope['mode']){const s=props.conversation?.[key];if(!s)return; // Never silently discard a populated opposite list.
  if((value==='allowlist'?s.deny:s.allow).length)return;
  scene(key,{mode:value});}
-function picked(key:'private'|'group',candidate:SelectionCandidate,descendants:boolean){const s=props.conversation?.[key];if(!s||!s.enabled||key==='private'&&candidate.ref.kind==='group')return;const side=s.mode==='allowlist'?'allow':'deny',ref=toUsageSelector(candidate.ref,descendants);if(!s[side].some(x=>JSON.stringify(x)===JSON.stringify(ref)))scene(key,{[side]:[...s[side],ref]});}
-function remove(key:'private'|'group',index:number){const s=props.conversation?.[key];if(!s)return;const side=s.mode==='allowlist'?'allow':'deny';scene(key,{[side]:s[side].filter((_,i)=>i!==index)});}
-function templateValues(key:'private'|'group'){const scope=props.conversation![key];return scope[scope.mode==='allowlist'?'allow':'deny'];}
-function templateOptions(key:'private'|'group'){const result=props.members.map(m=>({label:`${m.name} (${m.email})`,value:m.id,disabled:m.status!=='active'}));for(const s of templateValues(key))if(!result.some(m=>m.value===s.id))result.push({label:`不可见或已失效：${s.id}`,value:s.id,disabled:true});return result;}
-function templateSelect(key:'private'|'group',ids:string[]){const s=props.conversation?.[key];if(!s)return;const side=s.mode==='allowlist'?'allow':'deny';scene(key,{[side]:ids.map(id=>templateValues(key).find(v=>v.id===id)||{channel:'web',kind:'user',id})});}
+function picked(key:'private'|'group',candidate:SelectionCandidate,descendants:boolean){
+ const s=props.conversation?.[key];
+ if(!s?.enabled || (candidate.ref.kind==='group')!==(key==='group'))return;
+ const side=s.mode==='allowlist'?'allow':'deny',ref=toUsageSelector(candidate.ref,descendants);
+ if(!s[side].some(x=>JSON.stringify(x)===JSON.stringify(ref)))scene(key,{[side]:[...s[side],ref]});
+}
+function activeList(key:'private'|'group'){
+ const scope=props.conversation![key];
+ return scope[scope.mode==='allowlist'?'allow':'deny'];
+}
+function remove(key:'private'|'group',index:number){
+ const s=props.conversation?.[key];
+ if(!s)return;
+ const side=s.mode==='allowlist'?'allow':'deny';
+ scene(key,{[side]:s[side].filter((_,i)=>i!==index)});
+}
+function templateOptions(){
+ const result=props.members.map(m=>({label:`${m.name} (${m.email})`,value:m.id,disabled:m.status!=='active'}));
+ for(const s of activeList('private'))if(!result.some(m=>m.value===s.id))result.push({label:`不可见或已失效：${s.id}`,value:s.id,disabled:true});
+ return result;
+}
+function templateSelect(ids:string[]){
+ const s=props.conversation?.private;
+ if(!s)return;
+ const side=s.mode==='allowlist'?'allow':'deny';
+ scene('private',{[side]:ids.map(id=>activeList('private').find(v=>v.id===id)||{channel:'web',kind:'user',id})});
+}
 function triggerMode(mode:PackageTriggerScope['mode']) {
  if(mode===props.trigger.mode || (mode==='allowlist'?props.trigger.deny_trigger_ids:props.trigger.allow_trigger_ids).length)return;
  updateTrigger({mode,allow_trigger_ids:[],deny_trigger_ids:[]});
@@ -36,15 +58,26 @@ function updateTrigger(patch:Partial<PackageTriggerScope>){if(!props.disabled)em
    <p class="resource-hint-sm">三个场景独立启停；关闭后保留草稿规则，但不允许在该场景使用此包。能力包不能扩大员工本身的使用权限。</p>
    <fieldset v-for="s in scenes.filter(s=>conversation![s.key].enabled)" :key="s.key" class="resource-fieldset" :data-scene="s.key">
     <legend>{{s.label}}使用范围</legend>
-    <NSelect :virtual-scroll="false" :value="conversation[s.key].mode" :disabled="disabled" :options="[{label:'继承员工使用范围 + 黑名单',value:'inherit_with_blacklist',disabled:conversation[s.key].allow.length>0},{label:'白名单',value:'allowlist',disabled:conversation[s.key].deny.length>0}]" @update:value="v=>mode(s.key,v)" />
+    <NSelect :virtual-scroll="false" :value="conversation[s.key].mode" :disabled="disabled" :options="[{label:s.key==='group'?'继承员工使用范围 + 群黑名单':'继承员工使用范围 + 黑名单',value:'inherit_with_blacklist',disabled:conversation[s.key].allow.length>0},{label:s.key==='group'?'群白名单':'白名单',value:'allowlist',disabled:conversation[s.key].deny.length>0}]" @update:value="v=>mode(s.key,v)" />
     <p class="resource-hint-sm">切换模式前请明确移除原名单；不会自动丢弃已有授权规则。</p>
-    <p v-if="s.key==='group'" class="resource-hint-sm">群聊白名单同时配置人员（含部门）和群时，必须同时满足人员范围与群范围；同类别内部任一匹配即可。</p>
-    <PlatformIdentityPicker v-if="employeeId" :key="`${s.key}:${conversation[s.key].mode}:people`" :workspace="workspace" :employee-id="employeeId" kind="people" purpose="capability" include-departments :disabled="disabled" @pick="(c,d)=>picked(s.key,c,d)" @revoked="emit('revoked')" />
-    <PlatformIdentityPicker v-if="employeeId && s.key==='group'" :key="`${s.key}:${conversation[s.key].mode}:groups`" :workspace="workspace" :employee-id="employeeId" kind="groups" purpose="capability" :disabled="disabled" @pick="(c,d)=>picked(s.key,c,d)" @revoked="emit('revoked')" />
-    <p v-if="!employeeId" class="resource-hint-sm">模板可选择当前工作区 Web 成员；渠道人员、部门和群请复制给员工后配置。空白名单不允许任何人。</p>
-    <NSelect :virtual-scroll="false" v-if="!employeeId" :value="templateValues(s.key).map(v=>v.id)" :disabled="disabled" multiple filterable :options="templateOptions(s.key)" @update:value="v=>templateSelect(s.key,v)" />
-    <h4 class="resource-subhead">{{conversation[s.key].mode==='allowlist'?'允许名单':'拒绝名单'}}</h4>
-    <PlatformSelectedSubjects v-if="employeeId" :workspace="workspace" :employee-id="employeeId" :items="conversation[s.key][conversation[s.key].mode==='allowlist'?'allow':'deny']" purpose="capability" :disabled="disabled" @remove="i=>remove(s.key,i)" />
+    <template v-if="s.key==='private'">
+     <PlatformIdentityPicker v-if="employeeId" :key="`private:${conversation.private.mode}:people`" :workspace="workspace" :employee-id="employeeId" kind="people" purpose="capability" include-departments :disabled="disabled" @pick="(c,d)=>picked('private',c,d)" @revoked="emit('revoked')" />
+     <template v-else>
+      <p class="resource-hint-sm">模板可选择当前工作区 Web 成员；渠道人员和部门请复制给员工后配置。空白名单不允许任何人。</p>
+      <NSelect :virtual-scroll="false" :value="activeList('private').map(v=>v.id)" :disabled="disabled" multiple filterable :options="templateOptions()" @update:value="templateSelect" />
+     </template>
+     <h4 class="resource-subhead">{{conversation.private.mode==='allowlist'?'允许名单':'拒绝名单'}}</h4>
+     <PlatformSelectedSubjects v-if="employeeId" :workspace="workspace" :employee-id="employeeId" :items="activeList('private')" purpose="capability" :disabled="disabled" @remove="i=>remove('private',i)" />
+    </template>
+    <template v-else>
+     <p class="resource-hint-sm">新增规则只选择群，仍需满足员工使用范围。空群白名单不授权。</p>
+     <template v-if="employeeId">
+      <PlatformIdentityPicker :key="`group:${conversation.group.mode}:groups`" :workspace="workspace" :employee-id="employeeId" kind="groups" purpose="capability" :disabled="disabled" @pick="(c,d)=>picked('group',c,d)" @revoked="emit('revoked')" />
+      <h4 class="resource-subhead">{{conversation.group.mode==='allowlist'?'允许的群':'排除的群'}}</h4>
+      <PlatformSelectedSubjects :workspace="workspace" :employee-id="employeeId" :items="activeList('group')" purpose="capability" :disabled="disabled" @remove="i=>remove('group',i)" />
+     </template>
+     <p v-else class="resource-hint-sm">群名单请在模板复制给员工后配置。</p>
+    </template>
    </fieldset>
   </template>
   <NAlert v-else type="warning">此包仍使用旧版统一使用范围，不能自动转换为三个独立场景。旧规则会保留。请核对下方旧规则后，明确重新配置私聊和群聊；触发器范围保持不变。重新配置后旧私聊/群聊限制不再生效，可能扩大权限；请逐项核对后保存，取消编辑可恢复旧规则。

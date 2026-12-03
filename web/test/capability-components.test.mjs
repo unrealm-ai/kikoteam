@@ -256,13 +256,39 @@ test('Workspace template scene retains Web member selection without channel sele
  try{button('配置能力包').click();await pause();await pause();const field=document.querySelector('[data-scene="private"]');assert.ok(field);const picker=field.querySelectorAll('.n-base-selection')[1];picker.click();await pause();const option=[...document.querySelectorAll('.n-base-select-option')].find(e=>e.textContent.includes('you@example.test'));assert.ok(option);option.click();document.body.click();await pause();button('保存能力包').click();await pause();const request=m.calls.find(c=>c.init.method==='PATCH');assert.deepEqual(request.body.conversation_scope.private.allow,[{channel:'web',kind:'user',id:'member'}]);assert.equal(request.body.scope,undefined);assert.equal(m.calls.some(c=>c.url.includes('/selectors/')),false);}finally{await m.cleanup()}
 });
 
-test('Group scene can select a scoped group while private scene never queries groups',async()=>{
+test('Group whitelist only offers the group picker and saves a scoped group',async()=>{
  const ref={kind:'group',provider:'web',workspace_id:'w',agent_id:'employee',external_id:'group-1',candidate_id:'candidate-1'};
  const row={ref,display_name:'项目讨论群',status:'active',selectable:true};
  const conversation_scope=conversationScopes();conversation_scope.group={enabled:true,mode:'allowlist',allow:[],deny:[]};
  const saved={...packageItem,conversation_scope,trigger_scope:{enabled:false,mode:'all',allow_trigger_ids:[],deny_trigger_ids:[]}};
  const m=await mount(PlatformPackagesPanel,{props:{employeeId:'employee'},handle:(url,init,body)=>url.includes('/capability-packages?')?Response.json(page([saved])):url.includes('/selectors/groups?')?Response.json({items:[row],next_cursor:null}):url.endsWith('/selectors/groups/resolve')?Response.json({items:[row]}):init.method==='PATCH'?Response.json({...saved,...body}):undefined});
- try{button('配置能力包').click();await pause();await pause();assert.match(document.body.textContent,/必须同时满足人员范围与群范围/);button('选择').click();await pause();button('保存能力包').click();await pause();const request=m.calls.find(c=>c.init.method==='PATCH');assert.deepEqual(request.body.conversation_scope.group.allow,[{channel:'web',kind:'group',id:'group-1'}]);assert.equal(request.body.conversation_scope.private.enabled,false);assert.equal(request.body.scope,undefined);}finally{await m.cleanup()}
+ try{button('配置能力包').click();await pause();await pause();assert.match(document.body.textContent,/群白名单/);assert.equal(m.calls.some(c=>c.url.includes('/selectors/people')),false);assert.equal([...document.querySelectorAll('button')].filter(b=>b.textContent.trim()==='选择').length,1);button('选择').click();await pause();button('保存能力包').click();await pause();const request=m.calls.find(c=>c.init.method==='PATCH');assert.deepEqual(request.body.conversation_scope.group.allow,[{channel:'web',kind:'group',id:'group-1'}]);assert.equal(request.body.conversation_scope.private.enabled,false);assert.equal(request.body.scope,undefined);}finally{await m.cleanup()}
+});
+test('Group blacklist submits only groups without changing private or trigger rules',async()=>{
+ const ref={kind:'group',provider:'web',workspace_id:'w',agent_id:'employee',external_id:'group-2',candidate_id:'candidate-2'};
+ const row={ref,display_name:'售后群',status:'active',selectable:true};
+ const conversation_scope=conversationScopes();
+ conversation_scope.private.deny=[{channel:'web',kind:'user',id:'private-person'}];
+ conversation_scope.group={enabled:true,mode:'inherit_with_blacklist',allow:[],deny:[{channel:'web',kind:'user',id:'old-group-person'}]};
+ const saved={...packageItem,conversation_scope,trigger_scope:{enabled:false,mode:'all',allow_trigger_ids:[],deny_trigger_ids:[]}};
+ const m=await mount(PlatformPackagesPanel,{props:{employeeId:'employee'},handle:(url,init,body)=>{
+   if(url.includes('/capability-packages?'))return Response.json(page([saved]));
+   if(url.includes('/selectors/groups?'))return Response.json({items:[row],next_cursor:null});
+   if(url.endsWith('/selectors/groups/resolve'))return Response.json({items:[row]});
+   if(init.method==='PATCH')return Response.json({...saved,...body});
+ }});
+ try{
+   button('配置能力包').click();await pause();await pause();
+   assert.match(document.querySelector('[data-scene="group"]').textContent,/群黑名单/);
+   assert.doesNotMatch(document.body.textContent,/old-group-person/);
+   assert.equal(m.calls.some(c=>c.init.method==='PATCH'||c.url.includes('/selectors/people')),false);
+   button('选择').click();await pause();
+   button('保存能力包').click();await pause();
+   const {body}=m.calls.find(c=>c.init.method==='PATCH');
+   assert.deepEqual(body.conversation_scope.group,{enabled:true,mode:'inherit_with_blacklist',allow:[],deny:[{channel:'web',kind:'group',id:'group-2'}]});
+   assert.deepEqual(body.conversation_scope.private,saved.conversation_scope.private);
+   assert.equal(body.trigger_scope,undefined);
+ }finally{await m.cleanup()}
 });
 test('A populated scene list cannot be silently discarded by switching its mode',async()=>{
  const conversation_scope=conversationScopes();conversation_scope.private={enabled:true,mode:'inherit_with_blacklist',allow:[],deny:[{channel:'web',kind:'user',id:'restricted'}]};

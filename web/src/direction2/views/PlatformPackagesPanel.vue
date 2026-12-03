@@ -125,12 +125,23 @@ async function loadResources() {
   } catch (e) { if (current === epoch) resourcesError.value = e instanceof Error ? e.message : '资源读取失败'; }
   finally { if (current === epoch) resourcesLoading.value = false; }
 }
+function onlyGroupSelectors(scope: CapabilityPackage['conversation_scope']) {
+  if (!scope) return scope;
+  return {
+    ...scope,
+    group: {
+      ...scope.group,
+      allow: scope.group.allow.filter(ref => ref.kind === 'group'),
+      deny: scope.group.deny.filter(ref => ref.kind === 'group'),
+    },
+  };
+}
 function open(item?: CapabilityPackage) {
   discard(); selectorDenied.value = false; existing.value = item;
   xhsBefore.value = (item?.xiaohongshu_binding_ids || []).map(binding_id => ({binding_id}));
   xhsSelection.value = [...xhsBefore.value];
   xhsAdded.value = xhsSelection.value.length > 0;
-  form.value = item ? JSON.parse(JSON.stringify({ name: item.name, description: item.description, enabled: item.enabled, scope: item.scope, work_scope:item.work_scope, conversation_scope:item.conversation_scope, trigger_scope: item.trigger_scope || defaultTriggerScope(), skills: item.skills, plugins: item.plugins })) : fresh();
+  form.value = item ? JSON.parse(JSON.stringify({ name: item.name, description: item.description, enabled: item.enabled, scope: item.scope, work_scope:item.work_scope, conversation_scope:onlyGroupSelectors(item.conversation_scope), trigger_scope: item.trigger_scope || defaultTriggerScope(), skills: item.skills, plugins: item.plugins })) : fresh();
   baseline.value = JSON.stringify(form.value); show.value = true; void loadResources();
 }
 const skillDefinition = (id: string) => skills.value.find(s => s.id === id);
@@ -190,7 +201,7 @@ function copyTemplate() {
     enabled: t.enabled,
     scope: JSON.parse(JSON.stringify(t.scope)),
     ...(t.work_scope ? {work_scope: JSON.parse(JSON.stringify(t.work_scope))} : {}),
-    conversation_scope: t.conversation_scope ? JSON.parse(JSON.stringify(t.conversation_scope)) : null,
+    conversation_scope: t.conversation_scope ? JSON.parse(JSON.stringify(onlyGroupSelectors(t.conversation_scope))) : null,
     trigger_scope: JSON.parse(JSON.stringify(t.trigger_scope || defaultTriggerScope())),
     skills: t.skills.map(b => ({ skill_id: b.skill_id, version_id: skillPins.value[b.skill_id] || skillDefinition(b.skill_id)?.current_version_id || b.version_id })),
     plugins: t.plugins.map(b => ({ plugin_id: b.plugin_id, version_id: pluginPins.value[b.plugin_id] || pluginDefinition(b.plugin_id)?.version_id || b.version_id }))

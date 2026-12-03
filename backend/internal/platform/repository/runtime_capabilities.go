@@ -26,49 +26,11 @@ func SnapshotCapabilities(ctx context.Context, tx *sql.Tx, w, actor, employee st
 			return out, err
 		}
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT v.snapshot FROM platform_capability_packages p JOIN platform_capability_package_versions v ON v.workspace_id=p.workspace_id AND v.package_id=p.id AND v.version=p.version WHERE p.workspace_id=$1 AND p.agent_id=$2 ORDER BY p.id`, w, employee)
+	evaluator := &packageTx{model: &modelTx{tx: tx, workspace: w}}
+	out.Packages, err = evaluator.admittedPackages(ctx, actor, employee, selectedIDs, debug)
 	if err != nil {
 		return out, err
 	}
-	defer func() { _ = rows.Close() }() //nolint:errcheck // Iteration and explicit close errors are checked.
-	for rows.Next() {
-		var raw []byte
-		if err = rows.Scan(&raw); err != nil {
-			return out, err
-		}
-		var p service.CapabilityPackage
-		if err = json.Unmarshal(raw, &p); err != nil {
-			return out, err
-		}
-		if !debug || selectedIDs[p.ID] && p.Enabled {
-			out.Packages = append(out.Packages, p)
-		}
-	}
-	if err = rows.Err(); err != nil {
-		return out, err
-	}
-	if err = rows.Close(); err != nil {
-		return out, err
-	}
-	if debug && len(out.Packages) != len(selectedIDs) {
-		return out, service.Fail("debug_packages_changed", 409, "所选能力包已停用、移除或不属于此员工")
-	}
-	selected := []service.CapabilityPackage{}
-	evaluator := &packageTx{model: &modelTx{tx: tx, workspace: w}}
-	for _, p := range out.Packages {
-		allowed := debug
-		var e error
-		if !debug {
-			allowed, e = evaluator.PackageScopeAllows(ctx, p, actor)
-		}
-		if e != nil {
-			return out, e
-		}
-		if allowed {
-			selected = append(selected, p)
-		}
-	}
-	out.Packages = selected
 	for i, p := range out.Packages {
 		filtered, e := snapshotUsableResources(ctx, evaluator, p)
 		if e != nil {
@@ -76,7 +38,7 @@ func SnapshotCapabilities(ctx context.Context, tx *sql.Tx, w, actor, employee st
 		}
 		out.Packages[i] = filtered
 	}
-	rows, err = tx.QueryContext(ctx, `SELECT c.plugin_id,c.id,c.version,c.plugin_version_id,c.owner_type,COALESCE(s.revision,0) FROM platform_plugin_connections c LEFT JOIN platform_agent_plugin_connection_settings s ON s.workspace_id=c.workspace_id AND s.agent_id=$2 AND s.plugin_id=c.plugin_id WHERE c.workspace_id=$1 AND c.agent_id IS NOT DISTINCT FROM platform_plugin_connection_owner($1,$2,c.plugin_id) AND c.enabled AND (c.validated OR EXISTS (SELECT FROM platform_plugin_versions v WHERE v.id=c.plugin_version_id AND v.auth_type='none')) ORDER BY c.plugin_id,c.plugin_version_id`, w, employee)
+	rows, err := tx.QueryContext(ctx, `SELECT c.plugin_id,c.id,c.version,c.plugin_version_id,c.owner_type,COALESCE(s.revision,0) FROM platform_plugin_connections c LEFT JOIN platform_agent_plugin_connection_settings s ON s.workspace_id=c.workspace_id AND s.agent_id=$2 AND s.plugin_id=c.plugin_id WHERE c.workspace_id=$1 AND c.agent_id IS NOT DISTINCT FROM platform_plugin_connection_owner($1,$2,c.plugin_id) AND c.enabled AND (c.validated OR EXISTS (SELECT FROM platform_plugin_versions v WHERE v.id=c.plugin_version_id AND v.auth_type='none')) ORDER BY c.plugin_id,c.plugin_version_id`, w, employee)
 	if err != nil {
 		return out, err
 	}
@@ -101,6 +63,53 @@ func SnapshotCapabilities(ctx context.Context, tx *sql.Tx, w, actor, employee st
 		}
 	}
 	return out, rows.Err()
+}
+
+// admittedPackages shares the execution scope checks with read-only capability discovery.
+func (t *packageTx) admittedPackages(ctx context.Context, actor, employee string, selectedIDs map[string]bool, debug bool) ([]service.CapabilityPackage, error) {
+	packs := []service.CapabilityPackage{}
+	rows, err := t.model.tx.QueryContext(ctx, `SELECT v.snapshot FROM platform_capability_packages p JOIN platform_capability_package_versions v ON v.workspace_id=p.workspace_id AND v.package_id=p.id AND v.version=p.version WHERE p.workspace_id=$1 AND p.agent_id=$2 ORDER BY p.id`, t.model.workspace, employee)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }() //nolint:errcheck // Iteration and explicit close errors are checked.
+	for rows.Next() {
+		var raw []byte
+		if err = rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var p service.CapabilityPackage
+		if err = json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		if !debug || selectedIDs[p.ID] && p.Enabled {
+			packs = append(packs, p)
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	if err = rows.Close(); err != nil {
+		return nil, err
+	}
+	if debug && len(packs) != len(selectedIDs) {
+		return nil, service.Fail("debug_packages_changed", 409, "所选能力包已停用、移除或不属于此员工")
+	}
+	selected := []service.CapabilityPackage{}
+	for _, p := range packs {
+		allowed := debug
+		var e error
+		if !debug {
+			allowed, e = t.PackageScopeAllows(ctx, p, actor)
+		}
+		if e != nil {
+			return nil, e
+		}
+		if allowed {
+			selected = append(selected, p)
+		}
+	}
+	return selected, nil
 }
 
 func authorizeSnapshotSource(ctx context.Context, tx *sql.Tx, w, actor, employee string) error {

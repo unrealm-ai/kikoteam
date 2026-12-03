@@ -19,6 +19,7 @@ func TestWebGroupHarnessPromptsUseEachTaskActor(t *testing.T) {
 	db, m, store, workspace, owner, employee, group := webMessageFixture(t)
 	ctx := context.Background()
 	store.SnapshotCapabilities = SnapshotCapabilities
+	store.ReadCapabilityMetadata = ReadCapabilityDirectory
 	member := manager.NewID()
 	insertWorkspaceAccount(t, db, member, "prompt-member@example.test")
 	reviewExec(t, db, `INSERT INTO platform_members(workspace_id,user_id,role,status) VALUES($1,$2,'member','active')`, workspace, member)
@@ -69,7 +70,7 @@ func TestWebGroupHarnessPromptsUseEachTaskActor(t *testing.T) {
 		}
 		return id, turn, cfg.Configuration.Instruction
 	}
-	d := &manager.Delegation{Manager: m, Store: store}
+	d := &manager.Delegation{Manager: m, Store: store, Secret: secret}
 	var sharedChat, sharedPrompt string
 	for n, actor := range actors {
 		msg, _, err := m.PostWebGroupMessage(ctx, workspace, actor, group, "package-prompt", manager.WebGroupPost{Text: "prepare my report", MentionAgentIDs: []string{employee}})
@@ -93,6 +94,11 @@ func TestWebGroupHarnessPromptsUseEachTaskActor(t *testing.T) {
 		scope, err := store.DelegationSource(ctx, id)
 		if err != nil || scope.ActorID != actor {
 			t.Fatal("wrong delegation actor", err)
+		}
+		page, err := d.CallModel(ctx, scope, "list_delegatable_capabilities", manager.DelegationArgs{})
+		raw, marshalErr := json.Marshal(page)
+		if err != nil || marshalErr != nil || !strings.Contains(string(raw), packageNames[n]) || strings.Contains(string(raw), packageNames[1-n]) {
+			t.Fatalf("wrong current speaker capability metadata: %s, %v / %v", raw, err, marshalErr)
 		}
 		result, err := d.Call(ctx, scope, "create_session", manager.DelegationArgs{Instruction: "Read fixture data"})
 		if err != nil {

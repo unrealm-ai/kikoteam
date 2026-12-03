@@ -418,6 +418,7 @@ func TestChatDiscoveryTracksCurrentAuthorityWithoutChangingPi(t *testing.T) {
 				}
 			default:
 				if !hasHuman || !hasDelegation || delegation.ToolExposure["task_delegation_create_session"] != "" ||
+					delegation.ToolExposure["task_delegation_list_delegatable_capabilities"] != "direct" ||
 					delegation.ToolExposure["task_delegation_create_scheduled_task"] != "deferred" ||
 					delegation.ToolExposure["get_trigger_run_result"] != "deferred" || delegation.ToolExposure["send_task_detail_link"] != "deferred" {
 					t.Fatal("ordinary turn must directly expose core tools and defer optional operations")

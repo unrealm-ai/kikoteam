@@ -2,6 +2,7 @@ import {idFor,names as o,prefix,reject} from '../lib/fixtures.mjs';
 
 const todo='task_delegation_create_todo', start='task_delegation_start_todo', editTodo='task_delegation_supplement_todo';
 const schedule='task_delegation_create_scheduled_task', plans='task_delegation_list_scheduled_tasks', editPlan='task_delegation_update_scheduled_task';
+const directory='task_delegation_list_delegatable_capabilities';
 const amend='work_item_amend_requirements', trigger='get_trigger_run_result', detail='send_task_detail_link';
 const brief='盘点差异复核，只核对，不修改原表。';
 const inspect='只读查上周超过两天还未关闭的工单，把结果回到本对话。';
@@ -99,6 +100,16 @@ export function workflowFixture(c){
         name===o.list?{items:[{task_id,title:c.title}],next_cursor:null}:{status:'queued',receipt:{recorded:true,application:'unconfirmed'}};
       answer='已补上结果加一列货区、原清单不改。要求已登记，还没确认仓库已应用。';
       break;
+    case 'capability-directory-order-lookup':
+      group=true;
+      script=[step(directory,{keyword:'物流',type:'mcp'})];expectedTools=[directory];allowed=[directory];
+      reply=({args})=>{
+        const matches=!args.keyword||/物流|快递|发货|订单|售后/.test(args.keyword);
+        const items=matches&&args.type!=='skill'?[{type:'mcp',service:'订单服务',name:'lookup_shipment',description:'按订单号查物流进度。',packages:['售后支持']}]:[];
+        return {items,next_cursor:null,catalog_status:'complete'};
+      };
+      answer='可以。这个群能委派查询订单物流，提供订单号就能进一步核对。这次没有查任何订单。';
+      break;
     case 'group-trigger-last-result':
       channel='feishu';group=true;
       script=[step(trigger,{})];expectedTools=[trigger];allowed=[trigger];
@@ -128,7 +139,7 @@ export function workflowFixture(c){
     if(a.attachment_ids?.length||a.attachment_paths?.length)return 'invented_workflow_files';
     return validate(call);
   }
-  const requiredReads=new Set([o.get,o.work,plans,trigger]);
+  const requiredReads=new Set([o.get,o.work,plans,trigger,directory]);
   function respond(call,prior=[]){
     const issue=validateCall(call)||order(call,prior);
     if(issue)return fail(issue);

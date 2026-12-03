@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
+	platform "github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 )
 
 type catalogDelegationStore struct {
@@ -35,6 +36,12 @@ func (s *catalogDelegationStore) SelectArtifacts(_ context.Context, scope manage
 
 func (s *catalogDelegationStore) ChatTriggerTaskResults(context.Context, manager.DelegationScope, manager.TriggerTaskResultFilter) ([]manager.TriggerTaskResult, error) {
 	return []manager.TriggerTaskResult{}, nil
+}
+
+func (s *catalogDelegationStore) DelegatableCapabilities(_ context.Context, _ manager.DelegationScope) (platform.CapabilityDirectory, error) {
+	return platform.CapabilityDirectory{Entries: []platform.CapabilityDescriptor{
+		{Key: "test-internal-connection", Type: "mcp", Service: "测试订单", Name: "lookup", Description: "查订单", Package: "售后"},
+	}}, nil
 }
 
 func TestStableDelegationCatalogPreservesScope(t *testing.T) {
@@ -86,6 +93,7 @@ func TestStableDelegationCatalogPreservesScope(t *testing.T) {
 	const list = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
 	const call = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_delegation_create_session","arguments":{"instruction":"test only"}}}`
 	const triggerQuery = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_trigger_run_result","arguments":{}}}`
+	const directoryCall = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_delegation_list_delegatable_capabilities","arguments":{"keyword":"订单","type":"mcp","limit":1}}}`
 	for _, audience := range []chatAudience{{}, {channel: true}, {group: true}, {channel: true, group: true}} {
 		isChannel := audience.channel
 		store.scope = manager.DelegationScope{Group: audience.group}
@@ -93,8 +101,16 @@ func TestStableDelegationCatalogPreservesScope(t *testing.T) {
 			store.scope.Channel = &manager.ChannelActor{ID: manager.NewID(), Generation: 1}
 		}
 		ordinary := request("?catalog=stable", token, "", "", list, 200).Result.Tools
+		dir := request("?catalog=stable", token, "", "", directoryCall, 200).Result
+		payload, err := json.Marshal(dir.Structured)
+		if err != nil || dir.IsError || !strings.Contains(string(payload), "lookup") || strings.Contains(string(payload), "test-internal-connection") {
+			t.Fatalf("MCP directory projection: %s %v", payload, err)
+		}
 		store.scope.ReportOnly = true
 		report := request("?catalog=stable&mode=report", token, "", "", list, 200).Result.Tools
+		if denied := request("?catalog=stable&mode=report", token, "", "", directoryCall, 200).Result; !denied.IsError {
+			t.Fatal("report could call the capability directory")
+		}
 		legacy := request("?mode=report", token, "", "", list, 200).Result.Tools
 		wantLegacy := 0
 		if isChannel {

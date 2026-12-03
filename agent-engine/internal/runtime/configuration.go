@@ -190,9 +190,10 @@ func configureChatDiscovery(spec *pi.ChatMCPServer, cfg integration.HarnessConfi
 		}
 		return true
 	}
-	spec.Description = "任务委派；另可搜索待办、定时执行、事项变更及当前渠道支持的结果交付工具"
+	spec.Description = "任务委派和可委派能力查询；另可搜索待办、定时执行、事项变更及当前渠道支持的结果交付工具"
 	spec.ToolExposure = map[string]string{
-		"task_delegation_create_todo": "deferred", "task_delegation_start_todo": "deferred",
+		"task_delegation_list_delegatable_capabilities": "direct",
+		"task_delegation_create_todo":                   "deferred", "task_delegation_start_todo": "deferred",
 		"task_delegation_cancel_todo": "deferred", "task_delegation_supplement_todo": "deferred",
 		"task_delegation_create_scheduled_task": "deferred", "task_delegation_list_scheduled_tasks": "deferred",
 		"task_delegation_update_scheduled_task": "deferred",

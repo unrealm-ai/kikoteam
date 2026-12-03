@@ -206,7 +206,7 @@ func TestManagerRuntimeLiveDeepSeek(t *testing.T) {
 	if err = db.QueryRowContext(ctx, `SELECT count(*) FROM manager_session_events WHERE session_id=$1 AND event->>'type'='agent.tool_result' AND event->>'status'='completed' AND event->>'name' IN ('write','bash_start')`, task).Scan(&calls); err != nil || calls < 2 {
 		t.Fatal("real model did not complete both file and Bash tool calls")
 	}
-	call("POST", chatPath+"/inputs", map[string]string{"text": "请立即调用 task_delegation_create_session 委派当前员工，instruction 为：实际使用 write 工具在项目根目录创建 delegated-proof.txt，内容为 " + nonce + "，完成后回复 LIVE_DELEGATED_OK。创建成功后立刻返回委派的 task_id，不要等待或轮询，不要直接操作文件。"}, "live-delegation")
+	call("POST", chatPath+"/inputs", map[string]string{"text": "请立即调用 task_delegation_create_session 委派当前员工，user_requirements 为：实际使用 write 工具在项目根目录创建 delegated-proof.txt，内容为 " + nonce + "，完成后回复 LIVE_DELEGATED_OK。创建成功后立刻返回委派的 task_id，不要等待或轮询，不要直接操作文件。"}, "live-delegation")
 	await(chatPath, 3)
 	var delegated, delegatedTask string
 	if err = db.QueryRowContext(ctx, `SELECT s.id,t.id FROM manager_sessions s JOIN manager_tasks t ON t.id=s.task_id WHERE t.source_chat_session_id=$1`, chat).Scan(&delegated, &delegatedTask); err != nil {

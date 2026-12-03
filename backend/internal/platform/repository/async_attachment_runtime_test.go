@@ -83,7 +83,7 @@ func asyncAttachmentModelReply(t *testing.T, w http.ResponseWriter, body runtime
 		humanTextStream(t, w, "fixture failure")
 		return true
 	}
-	args := map[string]any{"instruction": asyncTaskRequest, "attachment_ids": []string{id[1]}}
+	args := map[string]any{"user_requirements": asyncTaskRequest, "attachment_ids": []string{id[1]}}
 	tool := "mcp__task_delegation__task_delegation_create_session"
 	if isAppend {
 		tool = "mcp__task_delegation__task_delegation_supplement_task"
@@ -94,7 +94,7 @@ func asyncAttachmentModelReply(t *testing.T, w http.ResponseWriter, body runtime
 			humanTextStream(t, w, "fixture failure")
 			return true
 		}
-		args = map[string]any{"task_id": fields[0], "instruction": asyncRetry, "attachment_ids": []string{id[1]}}
+		args = map[string]any{"task_id": fields[0], "user_requirements": asyncRetry, "attachment_ids": []string{id[1]}}
 	}
 	switch {
 	case last.Role != "tool":

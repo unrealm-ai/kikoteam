@@ -249,7 +249,7 @@ func runtimeDelegationReply(t *testing.T, w http.ResponseWriter, body runtimeReq
 	reason := "stop"
 	if results == 0 {
 		suffix := "task_delegation_create_session"
-		args := map[string]any{"instruction": "task-delegated execute a command"}
+		args := map[string]any{"user_requirements": "task-delegated execute a command"}
 		switch {
 		case strings.Contains(text, "delegate-list"):
 			suffix = "task_delegation_list_sessions"
@@ -259,7 +259,7 @@ func runtimeDelegationReply(t *testing.T, w http.ResponseWriter, body runtimeReq
 			args = map[string]any{"task_id": target}
 		case strings.Contains(text, "delegate-send"):
 			suffix = "task_delegation_supplement_task"
-			args = map[string]any{"task_id": target, "instruction": "task-delegated followup"}
+			args = map[string]any{"task_id": target, "user_requirements": "task-delegated followup"}
 		case strings.Contains(text, "delegate-stop"):
 			suffix = "task_delegation_stop_session"
 			args = map[string]any{"task_id": target}

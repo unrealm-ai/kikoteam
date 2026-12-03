@@ -40,7 +40,7 @@ func TestCapabilityDirectoryPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer tx.Rollback() //nolint:errcheck // Best effort after commit.
-		dir, err := ReadCapabilityDirectory(ctx, tx, workspace, owner, agent.ID)
+		dir, err := readCapabilityDirectory(ctx, tx, workspace, owner, agent.ID, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -86,4 +86,75 @@ VALUES($1,$2,platform_plugin_connection_owner($2,$3,$4),$4,$5,'Fixture connectio
 	if revoked := read(); len(revoked.Entries) != 1 || len(revoked.Unverified) != 0 {
 		t.Fatalf("revoked connection affected the directory: %+v", revoked)
 	}
+}
+
+func TestCapabilityDirectoryOfficialMediaWithoutEmployeePackages(t *testing.T) {
+	db, models, w, owner := modelFixture(t)
+	ctx := t.Context()
+	model := saveTestModel(t, models, w, owner)
+	a, err := (&service.AgentService{Store: NewAgentStore(db)}).Create(ctx, w, owner, service.AgentCreate{Name: "Directory media", ModelProfileID: model.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := runtimeCapabilityServices(t, db)
+	disableDefaultEmployeePackage(t, rt.Packages, w, owner, a.ID)
+	catalog, err := service.BuiltinCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = SyncCatalog(ctx, db, catalog, rt.Skills.Assets); err != nil {
+		t.Fatal(err)
+	}
+	image := service.CatalogID("plugin", "image-generation")
+	video := service.CatalogID("plugin", "video-generation")
+	reviewExec(t, db, `INSERT INTO platform_image_generation_config_versions
+(plugin_id,version,provider,base_url,upstream_model_id,credential_ciphertext,unit_price_units,supported_sizes,max_concurrent_generations,workspace_daily_image_limit,timeout_seconds,validated_at,created_by,edit_validated_at,edit_enabled)
+VALUES($1,1,'openai_images_b64_json','https://example.test','test','fixture',1,'[]'::jsonb,1,5,30,now(),$2,now(),true)`, image, owner)
+	reviewExec(t, db, `INSERT INTO platform_video_generation_configs
+(plugin_id,version,base_url,upstream_model_id,credential_ciphertext,unit_price_units,max_concurrent_generations,workspace_daily_seconds,created_by)
+VALUES($1,1,'https://example.test','test','fixture',1,1,5,$2)`, video, owner)
+	reviewExec(t, db, "UPDATE platform_default_plugin_settings SET enabled=true,version=1,active_config_version=1 WHERE plugin_id IN ($1,$2)", image, video)
+	want := func(names ...string) {
+		t.Helper()
+		dir := testReadDirectory(t, db, w, owner, a.ID, nil)
+		if len(dir.Entries) != len(names) || len(dir.Unverified) != 0 {
+			t.Fatalf("wrong media catalogue: %+v want %v", dir, names)
+		}
+		actual := map[string]bool{}
+		for _, v := range dir.Entries {
+			if v.Source != service.CapabilitySourcePlatform || v.Type != "mcp" || v.Package != "" || v.Description == "" {
+				t.Fatalf("expected registered platform metadata, got %+v", v)
+			}
+			actual[v.Name] = true
+		}
+		for _, name := range names {
+			if !actual[name] {
+				t.Fatalf("%s absent: %+v", name, actual)
+			}
+		}
+	}
+	want("generate_image", "edit_image", "generate_video")
+	reviewExec(t, db, "UPDATE platform_image_generation_config_versions SET edit_enabled=false WHERE plugin_id=$1", image)
+	want("generate_image", "generate_video")
+	reviewExec(t, db, `UPDATE platform_plugin_versions SET default_scenes='["group"]'::jsonb WHERE plugin_id=$1`, video)
+	want("generate_image")
+	reviewExec(t, db, "UPDATE platform_default_plugin_settings SET enabled=false WHERE plugin_id=$1", image)
+	want()
+}
+
+func testReadDirectory(t *testing.T, db *sql.DB, w, actor, employee string, demo []service.AssistantToolDescription) service.CapabilityDirectory {
+	t.Helper()
+	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback() //nolint:errcheck // Best effort after commit.
+	out, err := CapabilityDirectoryReader(demo)(t.Context(), tx, w, actor, employee)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	return out
 }

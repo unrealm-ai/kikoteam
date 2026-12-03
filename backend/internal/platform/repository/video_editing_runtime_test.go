@@ -56,7 +56,7 @@ func videoEditingReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) {
 	for _, entry := range b.Tools {
 		if entry.Function.Name == "mcp__task_delegation__task_delegation_create_session" {
 			if len(results) == 0 {
-				tool(entry.Function.Name, map[string]any{"instruction": videoInstruction, "attachment_ids": ids})
+				tool(entry.Function.Name, map[string]any{"user_requirements": videoInstruction, "attachment_ids": ids})
 			} else {
 				humanTextStream(t, w, "已安排剪辑")
 			}

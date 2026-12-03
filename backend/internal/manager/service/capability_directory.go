@@ -16,6 +16,7 @@ type capabilityDirectoryStore interface {
 }
 
 type capabilityDirectoryItem struct {
+	Source      string   `json:"source"`
 	Type        string   `json:"type"`
 	Service     string   `json:"service,omitempty"`
 	Name        string   `json:"name"`
@@ -24,9 +25,11 @@ type capabilityDirectoryItem struct {
 }
 
 type capabilityDirectoryPage struct {
-	Items         []capabilityDirectoryItem `json:"items"`
-	NextCursor    *string                   `json:"next_cursor"`
-	CatalogStatus string                    `json:"catalog_status"`
+	Items                    []capabilityDirectoryItem `json:"items"`
+	NextCursor               *string                   `json:"next_cursor"`
+	Coverage                 string                    `json:"coverage"`
+	ScopeNote                string                    `json:"scope_note"`
+	HasUnverifiedMCPCatalogs bool                      `json:"has_unverified_mcp_catalogs"`
 }
 
 func (d *Delegation) listDelegatableCapabilities(ctx context.Context, scope DelegationScope, args DelegationArgs) (capabilityDirectoryPage, error) {
@@ -91,9 +94,10 @@ type directoryEntry struct {
 }
 
 func (q *capabilityQuery) page(dir platform.CapabilityDirectory) (capabilityDirectoryPage, error) {
-	out := capabilityDirectoryPage{Items: []capabilityDirectoryItem{}, CatalogStatus: "complete"}
-	if q.kind != "skill" && len(dir.Unverified) != 0 {
-		out.CatalogStatus = "partial"
+	out := capabilityDirectoryPage{
+		Items: []capabilityDirectoryItem{}, Coverage: "registered_mcp_and_skills",
+		ScopeNote:                "本结果仅列举获准的已登记能力，执行环境的其他能力未核实。",
+		HasUnverifiedMCPCatalogs: q.kind != "skill" && len(dir.Unverified) != 0,
 	}
 	rows := q.sortedMatches(dir.Entries)
 	for _, entry := range rows {
@@ -139,13 +143,17 @@ func (q *capabilityQuery) sortedMatches(items []platform.CapabilityDescriptor) [
 		key := strings.Join([]string{v.Type, strings.ToLower(server), strings.ToLower(name), directoryDigest(v.Key, v.Name)}, "\x00")
 		row := entries[key]
 		if row.sortKey == "" {
+			source := v.Source
+			if source == "" {
+				source = platform.CapabilitySourceEmployeePackage
+			}
 			row = directoryEntry{sortKey: key, item: capabilityDirectoryItem{
-				Type: v.Type, Service: server, Name: name, Description: directoryText(v.Description, 350),
+				Source: source, Packages: []string{}, Type: v.Type, Service: server, Name: name, Description: directoryText(v.Description, 350),
 			}}
 		}
 		row.match = row.match || q.matches(v)
 		pack := directoryText(v.Package, 120)
-		if !slices.Contains(row.item.Packages, pack) {
+		if pack != "" && !slices.Contains(row.item.Packages, pack) {
 			row.item.Packages = append(row.item.Packages, pack)
 		}
 		entries[key] = row

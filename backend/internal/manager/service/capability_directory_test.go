@@ -26,7 +26,7 @@ func TestCapabilityDirectorySearchAndStableCursor(t *testing.T) {
 		t.Fatal(err)
 	}
 	empty, err := query.page(dir)
-	if err != nil || len(empty.Items) != 0 || empty.CatalogStatus != "partial" {
+	if err != nil || len(empty.Items) != 0 || !empty.HasUnverifiedMCPCatalogs || empty.Coverage != "registered_mcp_and_skills" {
 		t.Fatalf("empty search must preserve uncertainty: %+v %v", empty, err)
 	}
 	args.Keyword, args.Limit = " ORDER api ", 1
@@ -60,7 +60,7 @@ func TestCapabilityDirectorySearchAndStableCursor(t *testing.T) {
 	}
 	args.Keyword, args.CapabilityType = "订单", "skill"
 	skill := directoryTestPage(t, secret, scope, args, dir)
-	if len(skill.Items) != 1 || skill.Items[0].Service != "" || skill.CatalogStatus != "complete" {
+	if len(skill.Items) != 1 || skill.Items[0].Service != "" || skill.HasUnverifiedMCPCatalogs {
 		t.Fatalf("skill-only results=%+v", skill)
 	}
 	args.Keyword = strings.Repeat("词", 121)

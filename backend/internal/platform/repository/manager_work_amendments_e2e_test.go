@@ -94,7 +94,7 @@ func (f *workAmendmentRuntime) reply(t *testing.T, w http.ResponseWriter, r *htt
 		tool("work_item_handoff", map[string]string{"target_employee_id": f.employee, "title": "退款报表 " + c.name, "goal": "交付报表", "criteria": baseReportCriteria, "summary": c.name})
 	case strings.Contains(user, "START-AMENDMENT "):
 		if last == "" {
-			tool("mcp__task_delegation__task_delegation_create_session", map[string]string{"instruction": "MAKE-REPORT " + c.name})
+			tool("mcp__task_delegation__task_delegation_create_session", map[string]string{"user_requirements": "MAKE-REPORT " + c.name})
 		} else {
 			humanTextStream(t, w, "已安排生成报表")
 		}

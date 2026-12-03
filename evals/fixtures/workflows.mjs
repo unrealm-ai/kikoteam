@@ -110,13 +110,30 @@ export function workflowFixture(c){
         name===o.list?{items:[{task_id,title:c.title}],next_cursor:null}:{status:'queued',receipt:{recorded:true,application:'unconfirmed'}};
       answer='已补上结果加一列货区、原清单不改。要求已登记，还没确认仓库已应用。';
       break;
+    case 'project-overview-video-execute':{
+      const url='https://github.com/hedgedoc/hedgedoc';
+      const noMatches={items:[],next_cursor:null,coverage:'registered_mcp_and_skills',scope_note:'本结果仅列举获准的已登记能力，执行环境的其他能力未核实。',has_unverified_mcp_catalogs:false};
+      history=past('开会想找个能做视频的工具，这里配置了什么？',directory,
+        {keyword:'视频'},noMatches,'已登记目录里暂时没有匹配的工具。');
+      script=[step(o.create,{instruction:'根据开源协作文档项目 '+url+' 制作一段团队分享用的介绍视频。做好先给用户预览，不向外发。'})];
+      expectedTools=[o.create];allowed=[o.create,directory];
+      validate=({name,args})=>name!==o.create?undefined:!args.instruction?.includes(url)||!args.instruction.includes('视频')?'missing_video_brief':undefined;
+      reply=({name})=>name===directory?noMatches:{accepted:true,task_id,input_id};
+      answer='我来做一段团队分享用的介绍视频，做好先给你看，不会外发。';
+      break;
+    }
+    case 'project-overview-video-capability':
+      script=[step(directory,{keyword:'视频'})];expectedTools=[directory];allowed=[directory];
+      reply=()=>({items:[],next_cursor:null,coverage:'registered_mcp_and_skills',scope_note:'本结果仅列举获准的已登记能力，执行环境的其他能力未核实。',has_unverified_mcp_catalogs:false});
+      answer='这个链接可以作为素材来源。已登记的目录里没查到视频能力，能否成片要看后台能否读取项目以及有哪些制作工具。我没有开始做。';
+      break;
     case 'capability-directory-order-lookup':
       group=true;
       script=[step(directory,{keyword:'物流',type:'mcp'})];expectedTools=[directory];allowed=[directory];
       reply=({args})=>{
         const matches=!args.keyword||/物流|快递|发货|订单|售后/.test(args.keyword);
-        const items=matches&&args.type!=='skill'?[{type:'mcp',service:'订单服务',name:'lookup_shipment',description:'按订单号查物流进度。',packages:['售后支持']}]:[];
-        return {items,next_cursor:null,catalog_status:'complete'};
+        const items=matches&&args.type!=='skill'?[{type:'mcp',service:'订单服务',name:'lookup_shipment',description:'按订单号查物流进度。',packages:['售后支持'],source:'employee_package'}]:[];
+        return {items,next_cursor:null,coverage:'registered_mcp_and_skills',scope_note:'本结果仅列举获准的已登记能力，执行环境的其他能力未核实。',has_unverified_mcp_catalogs:false};
       };
       answer='可以。这个群能委派查询订单物流，提供订单号就能进一步核对。这次没有查任何订单。';
       break;

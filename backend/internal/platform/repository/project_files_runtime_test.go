@@ -90,7 +90,7 @@ func projectModelReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) bo
 				t.Errorf("chat prompt missing %s", p)
 			}
 		}
-		humanToolStream(t, w, []string{"mcp__task_delegation__task_delegation_create_session"}, []any{map[string]any{"instruction": "project-analysis", "attachment_paths": projectTestPaths}})
+		humanToolStream(t, w, []string{"mcp__task_delegation__task_delegation_create_session"}, []any{map[string]any{"user_requirements": "project-analysis", "attachment_paths": projectTestPaths}})
 		return true
 	}
 	return false

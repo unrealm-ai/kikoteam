@@ -19,7 +19,7 @@ func TestWebGroupHarnessPromptsUseEachTaskActor(t *testing.T) {
 	db, m, store, workspace, owner, employee, group := webMessageFixture(t)
 	ctx := context.Background()
 	store.SnapshotCapabilities = SnapshotCapabilities
-	store.ReadCapabilityMetadata = ReadCapabilityDirectory
+	store.ReadCapabilityMetadata = CapabilityDirectoryReader(nil)
 	member := manager.NewID()
 	insertWorkspaceAccount(t, db, member, "prompt-member@example.test")
 	reviewExec(t, db, `INSERT INTO platform_members(workspace_id,user_id,role,status) VALUES($1,$2,'member','active')`, workspace, member)

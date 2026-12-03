@@ -4,37 +4,117 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 )
 
-// ReadCapabilityDirectory uses task admission, but not SnapshotCapabilities,
-// which may install connections. This path reads metadata only.
-func ReadCapabilityDirectory(ctx context.Context, tx *sql.Tx, workspace, actor, employee string) (service.CapabilityDirectory, error) {
+// CapabilityDirectoryReader reuses task admission, not SnapshotCapabilities,
+// which can install connections. The injected descriptions share the real
+// assistant MCP registration, without importing the Manager protocol layer.
+func CapabilityDirectoryReader(demo []service.AssistantToolDescription) func(context.Context, *sql.Tx, string, string, string) (service.CapabilityDirectory, error) {
+	return func(ctx context.Context, tx *sql.Tx, workspace, actor, employee string) (service.CapabilityDirectory, error) {
+		return readCapabilityDirectory(ctx, tx, workspace, actor, employee, demo)
+	}
+}
+
+func readCapabilityDirectory(ctx context.Context, tx *sql.Tx, workspace, actor, employee string, demo []service.AssistantToolDescription) (service.CapabilityDirectory, error) {
 	var out service.CapabilityDirectory
 	if err := authorizeSnapshotSource(ctx, tx, workspace, actor, employee); err != nil {
 		return out, err
 	}
-	t := &packageTx{model: &modelTx{tx: tx, workspace: workspace}}
-	packs, err := t.admittedPackages(ctx, actor, employee, nil, false)
+	pins, err := defaultPluginPins(ctx, tx)
 	if err != nil {
 		return out, err
 	}
-	ids := []string{}
+	out.Entries = platformCapabilityEntries(pins)
+	t := &packageTx{model: &modelTx{tx: tx, workspace: workspace}}
+	packs, err := t.admittedPackages(ctx, actor, employee, nil, false)
+	if err != nil || len(packs) == 0 {
+		return out, err
+	}
+	err = t.appendPackageCapabilities(ctx, employee, packs, demo, &out)
+	return out, err
+}
+
+func (t *packageTx) appendPackageCapabilities(ctx context.Context, employee string, packs []service.CapabilityPackage, demo []service.AssistantToolDescription, out *service.CapabilityDirectory) error {
+	ids := make([]string, 0, len(packs))
 	for _, p := range packs {
 		ids = append(ids, p.ID)
 	}
-	if len(ids) == 0 {
-		return out, nil
-	}
-	out.Entries, err = t.directorySkillMetadata(ctx, ids)
+	skills, err := t.directorySkillMetadata(ctx, ids)
 	if err != nil {
-		return out, err
+		return err
 	}
-	if err = t.directoryPluginMetadata(ctx, employee, ids, &out); err != nil {
-		return out, err
+	out.Entries = append(out.Entries, skills...)
+	if err = t.directoryPluginMetadata(ctx, employee, ids, out); err != nil {
+		return err
 	}
-	return out, t.directoryXiaohongshuMetadata(ctx, employee, ids, &out)
+	if err = t.directoryXiaohongshuMetadata(ctx, employee, ids, out); err != nil {
+		return err
+	}
+	return t.appendAssistantDemoCapabilities(ctx, employee, packs, demo, out)
+}
+
+func (t *packageTx) appendAssistantDemoCapabilities(ctx context.Context, employee string, packs []service.CapabilityPackage, specs []service.AssistantToolDescription, out *service.CapabilityDirectory) error {
+	if len(specs) == 0 {
+		return nil
+	}
+	for _, p := range packs {
+		if p.AssistantToolSet != "demo" {
+			continue
+		}
+		id, err := assistantToolPackageID(ctx, t.model.tx, t.model.workspace, employee, "demo")
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if id != p.ID {
+			continue
+		}
+		for _, spec := range specs {
+			out.Entries = append(out.Entries, service.CapabilityDescriptor{
+				Key: p.ID, Type: "mcp", Service: "助手体验", Name: spec.Name,
+				Description: "模拟数据：" + spec.Description, Package: p.Name, Source: service.CapabilitySourceAssistantDemo,
+			})
+		}
+		return nil
+	}
+	return nil
+}
+
+// List the default media MCP tools that ordinary tasks can actually mount.
+// Project their purpose, not task-side invocation, pricing or delivery guidance.
+func platformCapabilityEntries(pins []service.DefaultPluginPin) []service.CapabilityDescriptor {
+	out := []service.CapabilityDescriptor{}
+	for _, pin := range pins {
+		for _, tool := range pin.Tools {
+			name, description := platformCapabilitySummary(pin.Handler, tool.Name)
+			if name == "" {
+				continue
+			}
+			out = append(out, service.CapabilityDescriptor{
+				Key: pin.VersionID, Type: "mcp", Service: name, Name: tool.Name,
+				Description: description, Source: service.CapabilitySourcePlatform,
+			})
+		}
+	}
+	return out
+}
+
+func platformCapabilitySummary(handler, tool string) (string, string) {
+	switch handler + "/" + tool {
+	case "image_generation/generate_image":
+		return "官方文生图", "根据文字描述生成图片。"
+	case "image_generation/edit_image":
+		return "官方文生图", "根据用户要求编辑已授权的参考图片。"
+	case "video_generation/generate_video":
+		return "官方文生视频", "根据文字描述生成 AI 短片，完成后交付视频。"
+	default:
+		return "", ""
+	}
 }
 
 func (t *packageTx) directorySkillMetadata(ctx context.Context, packages []string) ([]service.CapabilityDescriptor, error) {

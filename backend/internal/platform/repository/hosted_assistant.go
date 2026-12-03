@@ -104,11 +104,7 @@ func (s *HostedAssistantStore) ToolAllowed(ctx context.Context, w, actor, agent,
 	}
 	err := (&ModelStore{DB: s.DB}).WithWorkspace(ctx, w, func(raw service.ModelTx) error {
 		m := raw.(*modelTx)
-		var id string
-		err := m.tx.QueryRowContext(ctx, `SELECT p.id FROM platform_capability_packages p
- JOIN platform_workspaces w ON w.id=p.workspace_id AND w.assistant_agent_id=p.agent_id
- JOIN platform_agents a ON a.id=p.agent_id AND a.enabled
- WHERE p.workspace_id=$1 AND p.agent_id=$2 AND p.assistant_tool_set=$3 AND p.enabled`, w, agent, key).Scan(&id)
+		id, err := assistantToolPackageID(ctx, m.tx, w, agent, key)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -139,4 +135,13 @@ func (s *HostedAssistantStore) ToolAllowed(ctx context.Context, w, actor, agent,
 		return err
 	})
 	return allowed, err
+}
+
+func assistantToolPackageID(ctx context.Context, tx *sql.Tx, w, agent, key string) (string, error) {
+	var id string
+	err := tx.QueryRowContext(ctx, `SELECT p.id FROM platform_capability_packages p
+ JOIN platform_workspaces w ON w.id=p.workspace_id AND w.assistant_agent_id=p.agent_id
+ JOIN platform_agents a ON a.id=p.agent_id AND a.enabled
+ WHERE p.workspace_id=$1 AND p.agent_id=$2 AND p.assistant_tool_set=$3 AND p.enabled`, w, agent, key).Scan(&id)
+	return id, err
 }

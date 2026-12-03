@@ -103,7 +103,8 @@ func TestStableDelegationCatalogPreservesScope(t *testing.T) {
 		ordinary := request("?catalog=stable", token, "", "", list, 200).Result.Tools
 		dir := request("?catalog=stable", token, "", "", directoryCall, 200).Result
 		payload, err := json.Marshal(dir.Structured)
-		if err != nil || dir.IsError || !strings.Contains(string(payload), "lookup") || strings.Contains(string(payload), "test-internal-connection") {
+		if err != nil || dir.IsError || !strings.Contains(string(payload), "lookup") || strings.Contains(string(payload), "test-internal-connection") ||
+			dir.Structured["coverage"] != "registered_mcp_and_skills" || dir.Structured["has_unverified_mcp_catalogs"] != false || dir.Structured["catalog_status"] != nil || !strings.Contains(string(payload), "执行环境的其他能力未核实") {
 			t.Fatalf("MCP directory projection: %s %v", payload, err)
 		}
 		store.scope.ReportOnly = true

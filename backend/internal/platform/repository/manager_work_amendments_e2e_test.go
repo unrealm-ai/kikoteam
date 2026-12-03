@@ -152,7 +152,8 @@ func (f *workAmendmentRuntime) replyChatAmendment(t *testing.T, w http.ResponseW
 	t.Helper()
 	const get = "mcp__task_delegation__work_item_get_current"
 	const amend = "mcp__task_delegation__work_item_amend_requirements"
-	discover := func(name, query string) bool {
+	// This scripted model verifies the write path, not natural-language ranking.
+	discover := func(name string) bool {
 		if available[name] != "" {
 			return true
 		}
@@ -161,11 +162,11 @@ func (f *workAmendmentRuntime) replyChatAmendment(t *testing.T, w http.ResponseW
 			w.WriteHeader(http.StatusBadRequest)
 			return false
 		}
-		tool("tool_search", map[string]any{"query": query, "limit": 1})
+		tool("tool_search", map[string]any{"query": name, "limit": 1})
 		return false
 	}
 	if last == "" {
-		if !discover(get, "查询已交接事项") {
+		if !discover(get) {
 			return
 		}
 		_, args, _ := strings.Cut(user, "CHANGE-AMENDMENT ")
@@ -180,7 +181,7 @@ func (f *workAmendmentRuntime) replyChatAmendment(t *testing.T, w http.ResponseW
 		if state.Item.Employee.ID != f.employee || state.Item.Employee.Name != "Handoff B" || state.Item.Criteria != baseReportCriteria || state.Item.Requirements != "1" {
 			t.Errorf("chat read unexpected work projection: %s", last)
 		}
-		if discover(amend, "修改已交接事项需求") && reachAmendmentGate(r.Context(), c.chatReady, c.amend) {
+		if discover(amend) && reachAmendmentGate(r.Context(), c.chatReady, c.amend) {
 			tool(amend, map[string]string{"amendment_basis": state.Basis, "content": refundColumn})
 		}
 		return

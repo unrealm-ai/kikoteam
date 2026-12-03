@@ -295,25 +295,30 @@ func Run(stderr io.Writer, version string) int {
 			log.Error("Invitation dispatcher shutdown timed out", "event", "shutdown.delivery_timeout", "error_code", "shutdown_timeout")
 		}
 	}()
+	return serveHTTP(ctx, server, listener, log)
+}
+
+func serveHTTP(ctx context.Context, server *http.Server, listener net.Listener, log *slog.Logger) int {
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()
-	log.Info("Backend listening", "event", "startup.ready", "address", addr)
+	log.Info("Backend listening", "event", "startup.ready", "address", server.Addr)
 	select {
-	case e = <-done:
-		if !errors.Is(e, http.ErrServerClosed) {
+	case err := <-done:
+		if !errors.Is(err, http.ErrServerClosed) {
 			log.Error("HTTP listener failed", "event", "server.failed", "error_code", "listen_failed")
 			return 1
 		}
 	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
-		if e = server.Shutdown(shutdown); e != nil {
+		if err := server.Shutdown(shutdown); err != nil {
 			log.Error("HTTP shutdown failed", "event", "shutdown.failed", "error_code", "shutdown_timeout")
 			return 1
 		}
 	}
 	return 0
 }
+
 func configureXiaohongshu(db *sql.DB, url, token string) (*service.XiaohongshuBindingService, *repository.XiaohongshuBindingStore, *xiaohongshu.RuntimeClient, error) {
 	if url == "" && token == "" {
 		return nil, nil, nil, nil

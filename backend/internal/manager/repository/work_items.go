@@ -210,7 +210,7 @@ type workHandoffHistoryEntry struct {
 	Summary string `json:"summary"`
 }
 
-func readWorkHandoffHistory(ctx context.Context, tx *sql.Tx, w workItem) ([]workHandoffHistoryEntry, bool, error) {
+func readWorkHandoffHistory(ctx context.Context, tx *sql.Tx, w workItem) (history []workHandoffHistoryEntry, truncated bool, err error) {
 	// currentWorkItem has locked the authorized working assignment's item.
 	// Anchor to the event of its committed boundary; old assignments have no
 	// boundary link, but migration 73 rebuilt their events in chain order.
@@ -227,8 +227,12 @@ func readWorkHandoffHistory(ctx context.Context, tx *sql.Tx, w workItem) ([]work
 	if err != nil {
 		return nil, false, err
 	}
-	defer func() { _ = rows.Close() }() // Rows.Err reports read failures.
-	history := make([]workHandoffHistoryEntry, 0, workHandoffHistoryLimit+1)
+	defer func() {
+		if closeErr := rows.Close(); closeErr != nil && err == nil {
+			history, truncated, err = nil, false, closeErr
+		}
+	}()
+	history = make([]workHandoffHistoryEntry, 0, workHandoffHistoryLimit+1)
 	for rows.Next() {
 		var hop workHandoffHistoryEntry
 		if err := rows.Scan(&hop.Kind, &hop.Summary); err != nil {
@@ -239,7 +243,7 @@ func readWorkHandoffHistory(ctx context.Context, tx *sql.Tx, w workItem) ([]work
 	if err := rows.Err(); err != nil {
 		return nil, false, err
 	}
-	truncated := len(history) > workHandoffHistoryLimit
+	truncated = len(history) > workHandoffHistoryLimit
 	if truncated {
 		history = history[:workHandoffHistoryLimit]
 	}

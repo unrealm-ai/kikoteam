@@ -8,6 +8,11 @@ schemas:
       avatar: *id001
       role: *id001
       category: *id001
+      industry: *id001
+      tags:
+        type: array
+        maxItems: 10
+        items: *id001
       audience: *id001
       deliverables: *id001
       model_requirements: *id001
@@ -223,6 +228,9 @@ schemas:
         type: integer
         minimum: 1
         maximum: 100
+      available_tags:
+        type: array
+        items: *id001
     required:
     - items
     - total
@@ -458,6 +466,15 @@ workspaceCollection:
     - name: category
       in: query
       schema: *id001
+    - name: industry
+      in: query
+      schema: *id001
+    - name: tag
+      in: query
+      schema:
+        type: array
+        maxItems: 10
+        items: *id001
     - name: sort_by
       in: query
       schema: *id001
@@ -817,6 +834,15 @@ officialCollection:
     - name: category
       in: query
       schema: *id001
+    - name: industry
+      in: query
+      schema: *id001
+    - name: tag
+      in: query
+      schema:
+        type: array
+        maxItems: 10
+        items: *id001
     - name: sort_by
       in: query
       schema: *id001

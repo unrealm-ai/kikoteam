@@ -22,6 +22,10 @@ func (s *Server) templateRoutes(m *http.ServeMux) {
 func templateQuery(r *http.Request) (service.TemplateQuery, error) {
 	q := service.TemplateQuery{Page: 1, PageSize: 20}
 	for k, v := range r.URL.Query() {
+		if k == "tag" {
+			q.Tags = append(q.Tags, v...)
+			continue
+		}
 		if len(v) != 1 {
 			return q, service.Fail("invalid_query", 400, "查询参数重复")
 		}
@@ -30,6 +34,8 @@ func templateQuery(r *http.Request) (service.TemplateQuery, error) {
 			q.Q = v[0]
 		case "category":
 			q.Category = v[0]
+		case "industry":
+			q.Industry = v[0]
 		case "sort_by":
 			q.SortBy = v[0]
 		case "sort_order":

@@ -15,7 +15,7 @@ const emit=defineEmits<{navigate:[target:string,param?:string,targetId?:string];
 const message=useMessage();
 type TemplateStatus = 'published' | 'draft' | 'unlisted';
 const startsInDrafts=props.initialTab==='workspace-drafts';
-const official=ref(!startsInDrafts),status=ref<TemplateStatus>(startsInDrafts?'draft':'published'),q=ref(''),search=ref(''),category=ref(''),sort=ref('recommended'),page=ref(1),total=ref(0),role=ref('');
+const official=ref(!startsInDrafts),status=ref<TemplateStatus>(startsInDrafts?'draft':'published'),q=ref(''),search=ref(''),category=ref(''),industry=ref(''),selectedTags=ref<string[]>([]),availableTags=ref<string[]>([]),sort=ref('recommended'),page=ref(1),total=ref(0),role=ref('');
 const items=ref<AgentTemplate[]>([]),selected=ref<AgentTemplate>(),content=ref<Content>(emptyContent()),history=ref<TemplateVersion[]>([]);
 const loading=ref(false),busy=ref(false),error=ref(''),panel=ref<'detail'|'edit'|'create'|''>(''),step=ref(1);
 const models=ref<ModelChoice[]>([]),packages=ref<CapabilityPackage[]>([]),packageChoice=ref<string|null>(null);
@@ -27,7 +27,25 @@ const canCreate=computed(()=>['owner','admin','member'].includes(role.value));
 const canManageWorkspaceTemplates=computed(()=>['owner','admin'].includes(role.value));
 const statusOptions=[{label:'已发布',value:'published'},{label:'未发布',value:'draft'},{label:'已下架',value:'unlisted'}];
 const categories=[{label:'全部分类',value:''},{label:'研发协作',value:'engineering'},{label:'运营营销',value:'marketing'},{label:'销售服务',value:'sales'},{label:'业务分析',value:'analytics'},{label:'通用办公',value:'office'}];
+const industries=[{label:'全部行业',value:''},{label:'通用',value:'general'},{label:'互联网',value:'internet'},{label:'金融',value:'finance'},{label:'零售电商',value:'retail'},{label:'制造',value:'manufacturing'},{label:'医疗健康',value:'healthcare'},{label:'教育',value:'education'},{label:'企业服务',value:'enterprise_service'}];
 function categoryLabel(value: string) { return value ? categories.find(c => c.value === value)?.label : undefined; }
+function industryLabel(value?: string) { return value ? industries.find(i => i.value === value)?.label : undefined; }
+const tagFilterOptions=computed(()=>{
+ const seen=new Set<string>(), out:string[]=[];
+ for(const tag of [...availableTags.value,...selectedTags.value]){
+  const key=tag.toLowerCase();
+  if(!seen.has(key)){seen.add(key);out.push(tag);}
+ }
+ return out;
+});
+const hasActiveFilters=computed(()=>Boolean(search.value.trim()||category.value||industry.value||selectedTags.value.length));
+function isTagSelected(tag:string){const key=tag.toLowerCase();return selectedTags.value.some(t=>t.toLowerCase()===key);}
+function toggleTag(tag:string){
+ const key=tag.toLowerCase();
+ if(isTagSelected(tag)){selectedTags.value=selectedTags.value.filter(t=>t.toLowerCase()!==key);}
+ else{selectedTags.value=[...selectedTags.value,tag];}
+}
+function clearTags(){if(selectedTags.value.length)selectedTags.value=[];}
 const rendered=computed(()=>selected.value?renderInstruction(selected.value.content,params.value):'');
 const dirty=computed(()=>panel.value==='edit'&&JSON.stringify(content.value)!==baseline.value||panel.value==='create');
 const guard=inject<{register:(v:typeof draft)=>void;unregister:(v:typeof draft)=>void}>('d2DraftGuard');
@@ -44,21 +62,24 @@ async function load(){
     if(current!==epoch)return;
     if(!allowed){status.value='published';return;}
    }
-   return templatesApi.list(w,source,new URLSearchParams({q:search.value,category:category.value,sort_by:sort.value,page:String(page.value),page_size:'20',...(requestedStatus!=='published'?{view:'manage',status:requestedStatus}:{})}),signal);
+   const query=new URLSearchParams({q:search.value,category:category.value,industry:industry.value,sort_by:sort.value,page:String(page.value),page_size:'20',...(requestedStatus!=='published'?{view:'manage',status:requestedStatus}:{})});
+   for(const tag of selectedTags.value)query.append('tag',tag);
+   return templatesApi.list(w,source,query,signal);
   };
   const [ws,result]=await Promise.all([workspace,list()]);
   if(current!==epoch||!result)return;role.value=ws.role;items.value=result.items;total.value=result.total;
+  availableTags.value=Array.isArray(result.available_tags)?result.available_tags:[...new Set(result.items.flatMap(item=>item.content.tags||[]))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
  }catch(e){if(current===epoch)error.value=e instanceof Error?e.message:'读取失败'}finally{if(current===epoch)loading.value=false}
 }
 async function action(fn:()=>Promise<void>){if(busy.value)return;busy.value=true;formError.value='';const context=activeWorkspaceId.value+':'+official.value;try{await fn()}catch(e){if(context===activeWorkspaceId.value+':'+official.value)formError.value=e instanceof Error?e.message:'操作失败'}finally{if(context===activeWorkspaceId.value+':'+official.value)busy.value=false}}
 function setScope(nextOfficial:boolean){
  if(official.value===nextOfficial)return;
- status.value='published';official.value=nextOfficial;formError.value='';
+ status.value='published';selectedTags.value=[];official.value=nextOfficial;formError.value='';
 }
 function applySearch(){if(search.value===q.value&&page.value===1){void load();return;}search.value=q.value;page.value=1;}
 async function showTemplateStatus(next:TemplateStatus,{resetFilters=false}={}){
- const reload=status.value===next&&page.value===1&&(!resetFilters||(!search.value&&!category.value));
- if(resetFilters){q.value='';search.value='';category.value='';}
+ const reload=status.value===next&&page.value===1&&(!resetFilters||(!search.value&&!category.value&&!industry.value&&!selectedTags.value.length));
+ if(resetFilters){q.value='';search.value='';category.value='';industry.value='';selectedTags.value=[];}
  status.value=next;page.value=1;
  if(reload)await load();
 }
@@ -81,7 +102,7 @@ async function copyToWorkspace() {
   panel.value = '';
   official.value = false;
   q.value = ''; search.value = '';
-  category.value = '';
+  category.value = ''; industry.value = ''; selectedTags.value = [];
   status.value = 'draft';
   message.success('已复制到工作区草稿，可编辑后发布');
  });
@@ -185,9 +206,9 @@ async function create(requiredPackagesOnly=false){
  if(current!==epoch)return;panel.value='';busy.value=false;message.success('员工已创建，请完成账号接入并试用');emit('navigate','employees',undefined,employee.id)
  })
 }
-watch([official,status,search,category,sort],()=>{page.value=1},{flush:'sync'});
-watch([activeWorkspaceId,official,status,search,category,sort,page],()=>void load(),{immediate:true});
-watch(activeWorkspaceId,()=>{++epoch;panel.value='';formError.value='';status.value='published';q.value='';search.value='';category.value='';role.value='';busy.value=false;page.value=1;},{flush:'sync'});
+watch([official,status,search,category,industry,selectedTags,sort],()=>{page.value=1},{flush:'sync'});
+watch([activeWorkspaceId,official,status,search,category,industry,selectedTags,sort,page],()=>void load(),{immediate:true});
+watch(activeWorkspaceId,()=>{++epoch;panel.value='';formError.value='';status.value='published';q.value='';search.value='';category.value='';industry.value='';selectedTags.value=[];availableTags.value=[];role.value='';busy.value=false;page.value=1;},{flush:'sync'});
 watch(canManage,allowed=>{if(!allowed&&status.value!=='published')status.value='published';});
 onUnmounted(()=>{++epoch;abort?.abort();guard?.unregister(draft)});
 </script>
@@ -229,17 +250,26 @@ onUnmounted(()=>{++epoch;abort?.abort();guard?.unregister(draft)});
 <div class="filters">
   <NInput v-model:value="q" :disabled="busy" placeholder="搜索岗位、职责或交付物" @keyup.enter="applySearch" />
   <NButton :disabled="busy" @click="applySearch">搜索</NButton>
-  <NSelect v-model:value="category" :disabled="busy" :options="categories"/>
+  <NSelect v-model:value="category" :disabled="busy" :options="categories" :input-props="{ 'aria-label':'按分类筛选' }"/>
+  <NSelect v-model:value="industry" :disabled="busy" :options="industries" :input-props="{ 'aria-label':'按行业筛选' }"/>
   <NSelect v-if="status==='published'" v-model:value="sort" :disabled="busy" :options="[{label:'推荐排序',value:'recommended'},{label:'最近发布',value:'published_at'}]"/>
   <NSelect v-if="canManage" v-model:value="status" :disabled="busy" :options="statusOptions" :input-props="{ 'aria-label':'模板状态' }"/>
 </div>
+<div v-if="tagFilterOptions.length" class="tag-filter-bar" role="group" aria-label="按标签筛选">
+  <span class="tag-filter-label">标签</span>
+  <button type="button" class="tag-pill" :class="{ active: !selectedTags.length }" :aria-pressed="!selectedTags.length" :disabled="busy" @click="clearTags">全部</button>
+  <button v-for="tag in tagFilterOptions" :key="tag" type="button" class="tag-pill" :class="{ active: isTagSelected(tag) }" :aria-pressed="isTagSelected(tag)" :disabled="busy" @click="toggleTag(tag)">{{ tag }}</button>
+</div>
 <NAlert v-if="formError && !panel" type="error">{{formError}}</NAlert>
-<NAlert v-if="error" type="error">{{error}}<NButton @click="load">重试</NButton></NAlert><p v-else-if="loading">正在读取模板…</p><div v-else-if="!items.length" class="empty"><h2>{{ search.trim() || category ? '没有匹配的模板' : '暂无模板' }}</h2></div>
+<NAlert v-if="error" type="error">{{error}}<NButton @click="load">重试</NButton></NAlert><p v-else-if="loading">正在读取模板…</p><div v-else-if="!items.length" class="empty"><h2>{{ hasActiveFilters ? '没有匹配的模板' : '暂无模板' }}</h2></div>
 <div v-else class="grid">
   <article v-for="t in items" :key="t.id" class="template-card">
-    <TemplateIdentity :template="t" :category="categoryLabel(t.content.category)" />
+    <TemplateIdentity :template="t" :category="categoryLabel(t.content.category)" :industry="industryLabel(t.content.industry)" />
     <div class="card-body">
       <p v-if="t.content.role" class="role">{{ t.content.role }}</p>
+      <div v-if="t.content.tags?.length" class="template-tags">
+        <button v-for="tag in t.content.tags" :key="tag" type="button" class="template-tag" :class="{ active: isTagSelected(tag) }" :disabled="busy" @click="toggleTag(tag)">#{{ tag }}</button>
+      </div>
       <div v-if="t.content.deliverables" class="deliverables">
         <h3>主要交付物</h3>
         <p>{{ t.content.deliverables }}</p>
@@ -259,10 +289,13 @@ onUnmounted(()=>{++epoch;abort?.abort();guard?.unregister(draft)});
 <NDrawer :show="!!panel" :width="'min(900px,96vw)'" :mask-closable="!busy" :close-on-esc="!busy" @update:show="open=>{if(!open)close()}"><NDrawerContent :title="panel==='edit'?'制作 AI 员工模板':panel==='create'?'创建 AI 员工':(selected?.content.name||'模板详情')"><template #header><strong>{{panel==='edit'?'制作模板':panel==='create'?'创建员工':'模板详情'}}</strong><NButton quaternary :disabled="busy" @click="close">关闭</NButton></template>
 <NAlert v-if="formError" type="error">{{formError}}</NAlert>
 <template v-if="panel==='detail'&&selected">
-  <TemplateIdentity class="detail-identity" :template="selected" :category="categoryLabel(selected.content.category)" />
+  <TemplateIdentity class="detail-identity" :template="selected" :category="categoryLabel(selected.content.category)" :industry="industryLabel(selected.content.industry)" />
+  <div v-if="selected.content.tags?.length" class="detail-tags">
+    <span v-for="tag in selected.content.tags" :key="tag" class="template-tag is-static">#{{ tag }}</span>
+  </div>
   <p class="detail-role">{{ selected.content.role }}</p><p v-if="selected.builtin_key"><NButton v-if="canManageWorkspaceTemplates" size="small" :disabled="busy" @click="copyToWorkspace">复制为工作区模板</NButton></p><div v-if="selected.content.deliverables" class="deliverables"><h3>主要交付物</h3><p>{{ selected.content.deliverables }}</p></div>
   <h3 v-if="selected.content.packages.length">预设能力</h3><article v-for="p in selected.content.packages" :key="p.package_key"><h4>{{p.name}}</h4><p>{{p.description}}</p><small>{{p.onboarding_requirement==='deferred'?'相关系统可稍后接入':'使用此能力前需完成相关接入'}}</small></article><h3>创建前需要</h3><p>{{selected.content.model_requirements||'选择工作区中已验证且启用的模型。'}}</p><h3 v-if="selected.content.examples.length">试着交给它</h3><article v-for="ex in selected.content.examples" :key="ex.key"><h4>{{ex.title}}</h4><pre>{{ex.text}}</pre><h4 v-if="ex.output">交付示例</h4><pre v-if="ex.output" class="example-output">{{ex.output}}</pre></article><details><summary>查看岗位指令</summary><pre>{{selected.content.instruction_template}}</pre></details><NAlert type="info">模板更新不会影响已创建的员工。所需业务账号可在创建后连接。</NAlert><NButton v-if="selected.builtin_key==='market-reporter' && canCreate && selected.is_listed" :disabled="busy" @click="tryMarket">一键创建行情简报员</NButton><NButton type="primary" :disabled="!canCreate||!selected.is_listed||busy" @click="start()">{{canCreate?'用此模板创建':'创建员工需要有效工作区成员身份'}}</NButton></template>
-<template v-if="panel==='edit'"><p v-if="selected">当前编辑 v{{selected.sequence}} · {{selected.published_version_id?'已有线上版本':'尚未发布'}}，保存后仍需点击发布。</p><NForm :disabled="busy" label-placement="top"><NFormItem label="岗位名称"><NInput v-model:value="content.name" maxlength="100"/></NFormItem><NFormItem label="职责简介"><NInput v-model:value="content.role" type="textarea"/></NFormItem><NFormItem label="分类"><NSelect v-model:value="content.category" :options="categories.slice(1)"/></NFormItem><NFormItem label="适用对象"><NInput v-model:value="content.audience"/></NFormItem><NFormItem label="主要交付物"><NInput v-model:value="content.deliverables"/></NFormItem><NFormItem label="岗位指令"><NInput v-model:value="content.instruction_template" type="textarea" :autosize="{minRows:6}"/></NFormItem>
+<template v-if="panel==='edit'"><p v-if="selected">当前编辑 v{{selected.sequence}} · {{selected.published_version_id?'已有线上版本':'尚未发布'}}，保存后仍需点击发布。</p><NForm :disabled="busy" label-placement="top"><NFormItem label="岗位名称"><NInput v-model:value="content.name" maxlength="100"/></NFormItem><NFormItem label="职责简介"><NInput v-model:value="content.role" type="textarea"/></NFormItem><NFormItem label="分类"><NSelect v-model:value="content.category" :options="categories.slice(1)"/></NFormItem><NFormItem label="行业"><NSelect :value="content.industry || null" @update:value="v => content.industry = v || ''" :options="industries.slice(1)" clearable placeholder="选择适用行业（可选）"/></NFormItem><NFormItem label="标签"><NSelect :value="content.tags || []" @update:value="v => content.tags = v" multiple filterable tag placeholder="输入标签后回车添加（最多 10 个）"/></NFormItem><NFormItem label="适用对象"><NInput v-model:value="content.audience"/></NFormItem><NFormItem label="主要交付物"><NInput v-model:value="content.deliverables"/></NFormItem><NFormItem label="岗位指令"><NInput v-model:value="content.instruction_template" type="textarea" :autosize="{minRows:6}"/></NFormItem>
 <h3>岗位参数</h3><p>参数标识可在岗位指令中作为双花括号占位符使用。</p><article v-for="(p,i) in content.parameters" :key="i"><NInput v-model:value="p.key" placeholder="参数标识，例如 project_scope"/><NInput v-model:value="p.label" placeholder="显示名称"/><NInput v-model:value="p.description" placeholder="填写说明"/><NSelect v-model:value="p.type" :options="[{label:'短文本',value:'short_text'},{label:'长文本',value:'long_text'},{label:'单选',value:'single_select'},{label:'多选',value:'multi_select'}]"/><NSelect v-if="p.type.includes('select')" :value="p.options||[]" @update:value="v=>p.options=v" multiple filterable tag placeholder="输入可选值"/><NInput v-if="!p.type.includes('select')" :value="typeof p.default==='string'?p.default:''" @update:value="v=>{if(v)p.default=v;else delete p.default}" placeholder="默认值（可选）"/><NCheckbox v-model:checked="p.required">必填</NCheckbox><NButton size="small" @click="content.parameters.splice(i,1)">移除参数</NButton></article><NButton @click="content.parameters.push({key:'',label:'',description:'',type:'short_text',required:true})">添加参数</NButton>
 <h3>模板预设能力</h3>
 <p>新建能力包并添加技能或插件，也可以复用工作区能力包模板。</p>
@@ -339,7 +372,42 @@ onUnmounted(()=>{++epoch;abort?.abort();guard?.unregister(draft)});
 .onboarding-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex-shrink: 0; }
 p { color: #526071; line-height: 1.65; }
 .filters, footer { display: flex; gap: 12px; margin: 20px 0; }
-.filters .n-select { min-width: 150px; max-width: 230px; }
+.filters { flex-wrap: wrap; align-items: center; }
+.filters > .n-input { flex: 1 1 220px; min-width: 180px; }
+.filters .n-select { min-width: 140px; max-width: 210px; }
+.tag-filter-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: -6px 0 18px; }
+.tag-filter-label { font-size: 12px; font-weight: 600; color: #596575; margin-right: 2px; }
+.tag-pill {
+  appearance: none;
+  border: 1px solid #d7e0ea;
+  background: #ffffff;
+  color: #3a4a5e;
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.tag-pill:hover:not(:disabled) { border-color: #93b4f5; color: #1d4ed8; background: #f4f8ff; }
+.tag-pill.active { background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; }
+.tag-pill:disabled { opacity: 0.6; cursor: not-allowed; }
+.template-tags, .detail-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+.template-tag {
+  appearance: none;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #475569;
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.template-tag:hover:not(:disabled):not(.is-static) { border-color: #93b4f5; color: #1d4ed8; background: #eff6ff; }
+.template-tag.active { background: #eff6ff; border-color: #3b82f6; color: #1d4ed8; font-weight: 500; }
+.template-tag.is-static { cursor: default; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 18px; }
 article { border: 1px solid #dfe5ec; border-radius: 14px; background: white; padding: 20px; margin: 12px 0; }
 .template-card { display: flex; flex-direction: column; min-width: 0; margin: 0; padding: 0; overflow: hidden; box-shadow: 0 2px 6px #19304808; }

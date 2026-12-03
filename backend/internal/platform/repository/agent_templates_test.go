@@ -356,3 +356,56 @@ func TestOfficialTemplateImportsFixedAssetsAndReusesMapping(t *testing.T) {
 		t.Fatal("disabled imported asset revived")
 	}
 }
+
+func TestTemplateFilterByIndustryAndTags(t *testing.T) {
+	db, _, w, owner := modelFixture(t)
+	ctx := context.Background()
+	s := &service.TemplateService{Store: &TemplateStore{DB: db}}
+
+	createPublished := func(name, industry string, tags []string) service.AgentTemplate {
+		t.Helper()
+		c := testTemplateContent()
+		c.Name = name
+		c.Industry = industry
+		c.Tags = tags
+		v, err := s.Create(ctx, w, owner, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err = s.Publish(ctx, w, owner, v.ID, service.TemplatePublish{Version: v.Version, TemplateVersionID: v.LatestVersionID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+
+	fin := createPublished("金融简报员", "finance", []string{"A股", "简报"})
+	eng := createPublished("研发助理", "internet", []string{"PR评审", "周报"})
+	legacy := createPublished("旧模板", "", nil)
+
+	all, err := s.List(ctx, w, owner, service.TemplateQuery{Page: 1, PageSize: 20})
+	if err != nil || all.Total != 3 || len(all.AvailableTags) != 4 {
+		t.Fatalf("unexpected full list: %+v %v", all, err)
+	}
+
+	byIndustry, err := s.List(ctx, w, owner, service.TemplateQuery{Page: 1, PageSize: 20, Industry: "finance"})
+	if err != nil || byIndustry.Total != 1 || byIndustry.Items[0].ID != fin.ID || len(byIndustry.AvailableTags) != 4 {
+		t.Fatalf("unexpected industry filter result: %+v %v", byIndustry, err)
+	}
+
+	bySingleTag, err := s.List(ctx, w, owner, service.TemplateQuery{Page: 1, PageSize: 20, Tags: []string{"pr评审"}})
+	if err != nil || bySingleTag.Total != 1 || bySingleTag.Items[0].ID != eng.ID {
+		t.Fatalf("unexpected single tag filter result: %+v %v", bySingleTag, err)
+	}
+
+	byMultiTag, err := s.List(ctx, w, owner, service.TemplateQuery{Page: 1, PageSize: 20, Tags: []string{"A股", "周报"}})
+	if err != nil || byMultiTag.Total != 2 {
+		t.Fatalf("unexpected multi tag OR filter result: %+v %v", byMultiTag, err)
+	}
+
+	combined, err := s.List(ctx, w, owner, service.TemplateQuery{Page: 1, PageSize: 20, Industry: "finance", Tags: []string{"周报"}})
+	if err != nil || combined.Total != 0 {
+		t.Fatalf("expected empty combined industry+tag filter, got %+v %v", combined, err)
+	}
+	_ = legacy
+}

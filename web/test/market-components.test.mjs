@@ -269,3 +269,40 @@ test('market template details close when the backdrop is clicked', async () => {
   assert.equal(drawerButton('用此模板创建'), undefined);
  } finally { await m.cleanup(); }
 });
+
+test('market displays industry and tags and filters by tag pills and card tags', async () => {
+ const taggedTemplate = {
+  ...fixture,
+  content: {
+   ...fixture.content,
+   industry: 'finance',
+   tags: ['A股', '行情简报']
+  }
+ };
+ const m = await mount('member', undefined, taggedTemplate);
+ try {
+  const card = document.querySelector('.template-card');
+  assert.match(card.querySelector('.identity .industry').textContent, /金融/);
+  const tagBar = document.querySelector('.tag-filter-bar');
+  assert.ok(tagBar);
+  const stockPill = button('A股', tagBar);
+  assert.ok(stockPill);
+  stockPill.click();
+  await pause();
+  const listCalls = m.calls.filter(c => c.url.includes('/official-agent-templates?'));
+  const afterFirstClick = new URL(listCalls.at(-1).url, 'https://test.invalid');
+  assert.deepEqual(afterFirstClick.searchParams.getAll('tag'), ['A股']);
+
+  const cardTag = button('#行情简报', card);
+  assert.ok(cardTag);
+  cardTag.click();
+  await pause();
+  const afterSecondClick = new URL(m.calls.filter(c => c.url.includes('/official-agent-templates?')).at(-1).url, 'https://test.invalid');
+  assert.deepEqual(afterSecondClick.searchParams.getAll('tag'), ['A股', '行情简报']);
+
+  button('全部', tagBar).click();
+  await pause();
+  const afterClear = new URL(m.calls.filter(c => c.url.includes('/official-agent-templates?')).at(-1).url, 'https://test.invalid');
+  assert.deepEqual(afterClear.searchParams.getAll('tag'), []);
+ } finally { await m.cleanup(); }
+});

@@ -30,6 +30,7 @@ type HarnessConfig struct {
 	AssistantToolSet           string                    `json:"assistant_tool_set,omitempty"`
 	AssistantMCPToken          string                    `json:"assistant_mcp_token,omitempty"`
 	AttachmentToken            string                    `json:"attachment_token,omitempty"`
+	ChatExecution              bool                      `json:"chat_execution,omitempty"`
 	ReportOnly                 bool                      `json:"report_only,omitempty"`
 	WebhookFile                *WebhookFile              `json:"webhook_file,omitempty"`
 	Employee                   EmployeePrompt            `json:"-"`
@@ -75,6 +76,12 @@ type HarnessConfig struct {
 	ChatPromptSections         bool    `json:"-"`
 	ChatTurnInstruction        *string `json:"chat_turn_instruction,omitempty"`
 }
+
+// EmployeeResourcesAllowed is evaluated from the trusted source of the active Input.
+func (c HarnessConfig) EmployeeResourcesAllowed() bool {
+	return c.Mode == "task" || (c.Mode == "chat" && c.ChatExecution && !c.ReportOnly && !c.ConfirmationOnly)
+}
+
 type WebhookFile struct {
 	EventID string `json:"event_id"`
 	SHA256  string `json:"sha256"`
@@ -107,6 +114,8 @@ type Sandbox struct {
 	Sessions       []SandboxSession `json:"sessions"`
 }
 type SandboxSession struct {
+	Chat           bool    `json:"chat,omitempty"`
+	ChatTurnID     *string `json:"chat_turn_id,omitempty"`
 	ConversationID string  `json:"conversation_id,omitempty"`
 	TaskSpaceID    string  `json:"task_space_id,omitempty"`
 	TaskID         string  `json:"task_id,omitempty"`

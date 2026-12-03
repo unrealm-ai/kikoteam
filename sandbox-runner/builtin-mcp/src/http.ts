@@ -114,6 +114,7 @@ export async function startHttp(options: {
   if (!source) throw new Error('Managed activity source is required.');
   const scope = callScope();
   let window: Readonly<Window> | undefined;
+  let stopped = false;
   let closing = false;
   let managing = false;
   let admissions = 0;
@@ -207,6 +208,7 @@ export async function startHttp(options: {
         return json(response, 400, { error: 'invalid_window' });
       const failure = await applyWindow(next);
       if (failure) return json(response, 409, { error: failure });
+      stopped = request.url === '/stop' || (stopped && !next.open);
       let state = await activity();
       if (request.url === '/stop') {
         await processes.stopAll();
@@ -248,7 +250,8 @@ export async function startHttp(options: {
 
   function sameOwner(next: Window): boolean {
     return (
-      window?.open === true &&
+      window !== undefined &&
+      !stopped &&
       next.assignment_id === window.assignment_id &&
       next.generation === window.generation &&
       next.harness_instance_id === window.harness_instance_id

@@ -86,8 +86,15 @@ func (w *Worker) prepareConfiguration(ctx context.Context, current repository.Wo
 	if current.Mode == "chat" {
 		w.configureChatTurnMCP(&out, turn.Input.ID, cfg)
 	}
-	if current.Mode == "task" && endpoint.URL != "" {
-		out.MCP["builtin"] = map[string]any{"url": endpoint.URL, "headers": map[string]string{"Authorization": "Bearer " + endpoint.Token}, "exposure": "direct"}
+	configureBuiltin(&out, cfg, endpoint)
+	if cfg.EmployeeResourcesAllowed() {
+		if err := w.configureEmployeeResources(ctx, &out, current, cfg); err != nil {
+			return out, "", err
+		}
+	} else if current.Mode == "chat" {
+		if _, _, err := w.linkSkills(ctx, current, nil); err != nil {
+			return out, "", err
+		}
 	}
 	if current.Mode == "task" {
 		w.configureAttachmentLookup(&out, current, cfg)
@@ -98,11 +105,21 @@ func (w *Worker) prepareConfiguration(ctx context.Context, current repository.Wo
 		if cfg.GroupHistoryToken != "" && current.ConversationID != "" {
 			out.MCP["group_history"] = map[string]any{"url": w.Backend.URL + "/mcp/group-history", "headers": map[string]string{"Authorization": "Bearer " + cfg.GroupHistoryToken}, "exposure": "direct"}
 		}
-		if err := w.configureTaskResources(ctx, &out, current, cfg); err != nil {
-			return out, "", err
-		}
+		w.configureTaskTools(&out, cfg)
 	}
 	return configurationSignature(out, cfg.APIKey, cfg.Resources.Skills...)
+}
+
+func configureBuiltin(out *pi.Config, cfg integration.HarnessConfig, endpoint integration.Endpoint) {
+	if endpoint.URL == "" || !cfg.EmployeeResourcesAllowed() {
+		return
+	}
+	headers := map[string]string{"Authorization": "Bearer " + endpoint.Token}
+	if cfg.Mode == "chat" {
+		out.ChatMCP["builtin"] = pi.ChatMCPServer{URL: endpoint.URL, Headers: headers, RequiredTools: []string{"read"}}
+	} else {
+		out.MCP["builtin"] = map[string]any{"url": endpoint.URL, "headers": headers, "exposure": "direct"}
+	}
 }
 
 // Rotate chat MCP transports at settled prompt boundaries without replacing Pi.
@@ -114,7 +131,7 @@ func (w *Worker) configureChatTurnMCP(out *pi.Config, input string, cfg integrat
 	if cfg.ChatTurnInstruction != nil {
 		out.HumanTools.ChatTurnInstruction = *cfg.ChatTurnInstruction
 	} else {
-		out.Instruction += "\n主对话只知道用户上传了什么文件（有名称时才显示），不会获得原文件或下载状态。主对话不能直接读取文件；用户要求处理文件且本轮获准委派时，只转交所需的文件引用。委派成功后可告知已交给后台处理，不要猜测下载状态或称系统阻塞。"
+		out.Instruction += "\n主对话只收到上传附件的引用和已知名称，无法从引用读取原文件或判断下载状态。若需委派处理附件，只转交所需的文件引用。委派成功后可告知已交给后台处理，不要猜测下载状态或称系统阻塞。"
 	}
 	w.configureChatHumanMCP(out, input, cfg)
 	if cfg.DelegationToken != "" || cfg.ChatDelegationCatalogToken != "" {
@@ -212,7 +229,7 @@ func configureChatDiscovery(spec *pi.ChatMCPServer, cfg integration.HarnessConfi
 	return true
 }
 
-func (w *Worker) configureTaskResources(ctx context.Context, out *pi.Config, current repository.Work, cfg integration.HarnessConfig) error {
+func (w *Worker) configureEmployeeResources(ctx context.Context, out *pi.Config, current repository.Work, cfg integration.HarnessConfig) error {
 	dir, missing, err := w.linkSkills(ctx, current, cfg.Resources.Skills)
 	if err != nil {
 		return err
@@ -220,7 +237,26 @@ func (w *Worker) configureTaskResources(ctx context.Context, out *pi.Config, cur
 	if dir != "" {
 		out.Skills = []string{dir}
 	}
-	w.configureRemotePlugins(out, current, cfg)
+	if current.Mode == "task" || len(cfg.Resources.Plugins) > 0 || dir != "" {
+		w.configureRemotePlugins(out, current, cfg)
+	}
+	problems := append(cfg.Resources.Problems, missing...)
+	if len(problems) != 0 {
+		data, err := json.Marshal(problems)
+		if err != nil {
+			return err
+		}
+		message := "\nSome configured capabilities are unavailable; do not claim to have used them: " + string(data) + "\n"
+		if out.ChatPromptManaged {
+			out.HumanTools.ChatTurnInstruction += message
+		} else {
+			out.Instruction += message
+		}
+	}
+	return nil
+}
+
+func (w *Worker) configureTaskTools(out *pi.Config, cfg integration.HarnessConfig) {
 	if cfg.TaskProgressToken != "" && !cfg.ReportOnly {
 		out.RelayServers["task_progress"] = pi.RelayServer{URL: w.Backend.URL + "/mcp/task-progress", ToolExposure: map[string]string{"update_task_progress": "direct"}}
 		out.RelayHeaders["task_progress"] = map[string]string{"Authorization": "Bearer " + cfg.TaskProgressToken, "X-Kiko-Progress-Input": out.HumanTools.Input}
@@ -237,15 +273,6 @@ func (w *Worker) configureTaskResources(ctx context.Context, out *pi.Config, cur
 		out.RelayServers["xiaohongshu"] = pi.RelayServer{URL: w.Backend.URL + "/mcp/platform-plugins/xiaohongshu", Timeout: 465, ToolExposure: exposure}
 		out.RelayHeaders["xiaohongshu"] = map[string]string{"Authorization": "Bearer " + cfg.XiaohongshuToken}
 	}
-	problems := append(cfg.Resources.Problems, missing...)
-	if len(problems) != 0 {
-		data, err := json.Marshal(problems)
-		if err != nil {
-			return err
-		}
-		out.Instruction += "\nSome configured capabilities are unavailable; do not claim to have used them: " + string(data) + "\n"
-	}
-	return nil
 }
 
 func (w *Worker) configureAttachmentLookup(out *pi.Config, current repository.Work, cfg integration.HarnessConfig) {
@@ -316,6 +343,9 @@ func (w *Worker) humanToolsExtension() string {
 }
 
 func configurationSignature(out pi.Config, key string, skills ...integration.Skill) (pi.Config, string, error) {
+	if len(skills) == 0 {
+		skills = nil
+	}
 	// The key is included only in this in-memory hash, never in a public event.
 	data, err := json.Marshal(struct {
 		Config      pi.Config
@@ -364,6 +394,14 @@ func (w *Worker) configureRemotePlugins(out *pi.Config, current repository.Work,
 			exposure[tool.Name] = "direct"
 		}
 		if strings.HasPrefix(plugin.Endpoint, "/mcp/plugin-connections/") {
+			if current.Mode == "chat" {
+				tools := make([]string, 0, len(plugin.Tools))
+				for _, tool := range plugin.Tools {
+					tools = append(tools, tool.Name)
+				}
+				out.ChatMCP[name] = pi.ChatMCPServer{URL: w.Backend.URL + plugin.Endpoint, Headers: plugin.Headers, Exposure: "hidden", ToolExposure: exposure, RequiredTools: tools}
+				continue
+			}
 			out.RelayServers[name] = pi.RelayServer{URL: w.Backend.URL + plugin.Endpoint, ToolExposure: exposure}
 			out.RelayHeaders[name] = plugin.Headers
 			continue
@@ -382,6 +420,11 @@ func (w *Worker) configureRemotePlugins(out *pi.Config, current repository.Work,
 		for _, p := range cfg.Resources.Plugins {
 			policyPlugins = append(policyPlugins, map[string]any{"plugin_id": p.PluginID, "account_id": p.AccountID, "server": serverNames[p.AccountID], "tools": p.Tools, "relay": strings.HasPrefix(p.Endpoint, "/mcp/plugin-connections/")})
 		}
-		out.Policy = map[string]any{"url": w.Backend.URL + "/api/internal/v1/sessions/" + current.SessionID + "/capability-calls", "token": cfg.CapabilityToken, "plugins": policyPlugins}
+		token := cfg.CapabilityToken
+		if current.Mode == "chat" {
+			out.HumanTools.CapabilityToken = token
+			token = ""
+		}
+		out.Policy = map[string]any{"url": w.Backend.URL + "/api/internal/v1/sessions/" + current.SessionID + "/capability-calls", "token": token, "plugins": policyPlugins}
 	}
 }

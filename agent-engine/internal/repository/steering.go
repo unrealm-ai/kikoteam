@@ -30,6 +30,7 @@ func (s *Store) ClaimSteering(ctx context.Context, w Work, t Turn) (*Input, erro
  WHERE i.session_id=$1 AND i.status='queued' AND i.delivery_mode='steer' AND i.trigger_agent_loop AND i.source_kind<>'task_report'
  AND NOT EXISTS (SELECT 1 FROM manager_inputs held WHERE held.session_id=i.session_id AND held.status='queued' AND held.trigger_agent_loop AND held.seq<i.seq)
  AND NOT EXISTS (SELECT 1 FROM manager_inputs i WHERE i.session_id=$1 AND i.status='queued' AND (i.admission_epoch<>a.admission_epoch OR NOT manager_input_admission_allowed(i.id)))
+ AND NOT EXISTS(SELECT FROM manager_human_chat_inputs restricted WHERE restricted.input_id IN (i.id,root.id))
  AND i.trigger_event_id IS NOT DISTINCT FROM root.trigger_event_id AND i.submitted_by IS NOT DISTINCT FROM root.submitted_by
  AND i.channel_principal_id IS NOT DISTINCT FROM root.channel_principal_id AND i.channel_generation IS NOT DISTINCT FROM root.channel_generation
  AND i.admission_epoch=a.admission_epoch AND manager_input_actor_allowed(i.id) ORDER BY i.seq LIMIT 1`, w.SessionID, t.Input.ID, w.AgentID).Scan(&v.ID, &v.Seq, &v.Text, &v.SubmittedBy, &v.ChannelPrincipalID, &v.PrincipalType, &v.NeedsContextReceipt, &v.CreatedAt)

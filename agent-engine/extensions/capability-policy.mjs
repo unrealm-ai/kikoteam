@@ -16,7 +16,11 @@ export function installPolicy(pi, policy, request = fetch) {
     }
   }
 
+  let token = policy.token;
   pi.on("before_agent_start", (event) => {
+    if (!policy.token && process.env.KIKO_HUMAN_TOOLS_CONFIG) {
+      token = JSON.parse(readFileSync(process.env.KIKO_HUMAN_TOOLS_CONFIG, "utf8")).capability_token;
+    }
     pi.setActiveTools(pi.getActiveTools().filter((name) => !name.startsWith("mcp__plugin_") || permitted.has(name)));
     const options = event?.systemPromptOptions;
     if (options) {
@@ -33,7 +37,7 @@ export function installPolicy(pi, policy, request = fetch) {
     if (signal) signals.push(signal);
     const response = await request(policy.url, {
       method: "POST",
-      headers: { Authorization: `Bearer ${policy.token}`, "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify(body),
       signal: AbortSignal.any(signals),
       redirect: "error",

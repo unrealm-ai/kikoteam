@@ -137,7 +137,7 @@ async function refreshChatMCP(pi, managed, credentials, signal) {
   for (const server of managed) pi.unregisterMcpServer(server);
   await waitForMCP(() => [...managed].every((server) => visibleMCP(pi, server).size === 0), signal, chatUnavailable);
   managed.clear();
-  for (const server of chatServers) {
+  for (const server of [...chatServers, "builtin", ...Object.keys(turn).filter((name) => name.startsWith("plugin_"))]) {
     const spec = turn[server];
     if (!spec) continue;
     if (!credentials.input || !spec.url || !spec.headers || !Array.isArray(spec.required_tools)) throw new Error(chatUnavailable);
@@ -151,9 +151,20 @@ async function refreshChatMCP(pi, managed, credentials, signal) {
   const deferred = new Set(Object.entries(turn).flatMap(([server, spec]) =>
     Object.entries(spec.tool_exposure ?? {}).filter(([, exposure]) => exposure === "deferred")
       .flatMap(([tool]) => [createMcpToolName(server, tool), createMcpToolName(server, tool, () => true)])));
-  await waitForMCP(() => [...managed].every((server) =>
-    hasRequiredChatTools(pi, server, turn[server].required_tools)) &&
-    (deferred.size === 0 || pi.getActiveTools().includes("tool_search")), signal, chatUnavailable);
+  const ready = (server) => hasRequiredChatTools(pi, server, turn[server].required_tools);
+  const toolsReady = () => [...managed].every(ready) && (deferred.size === 0 || pi.getActiveTools().includes("tool_search"));
+  try {
+    await waitForMCP(toolsReady, signal, chatUnavailable);
+  } catch (err) {
+    const missing = [...managed].filter((server) => server.startsWith("plugin_") && !ready(server));
+    if (signal?.aborted || missing.length === 0) throw err;
+    for (const server of missing) {
+      pi.unregisterMcpServer(server);
+      managed.delete(server);
+    }
+    await waitForMCP(() => toolsReady() && missing.every((server) => visibleMCP(pi, server).size === 0), signal, chatUnavailable);
+    credentials.chat_turn_instruction = [credentials.chat_turn_instruction, "部分员工业务工具本轮连接不可用。仅使用当前可用工具，须后台办理时按原委派规则处理。"].filter(Boolean).join("\n");
+  }
   // Search activation is stored in Pi history. It must not leak over a Turn boundary.
   const active = pi.getActiveTools();
   const scoped = active.filter((name) => !deferred.has(name) && (name !== "tool_search" || deferred.size > 0));

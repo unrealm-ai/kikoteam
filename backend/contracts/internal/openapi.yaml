@@ -414,6 +414,8 @@ paths:
                   mode: {enum: [chat, task]}
                   api_key: {type: string, description: Sensitive runtime value.}
                   chat_turn_instruction: {type: string, description: Optional chat-only guidance for the authorized started Input; excluded from Pi startup and native message history. Without negotiation the chat instruction is returned as one field.}
+                  chat_execution: {type: boolean, description: Ordinary authorized user chat Input eligible for project tools and employee resources.}
+                  confirmation_only: {type: boolean, description: Only recipient-side confirmation tools may be used.}
                   report_only: {type: boolean, description: Pure task report chat round with restricted callable authority.}
                   task_detail_card_enabled: {type: boolean, description: Advertise the task detail card tool for the next authorized external-channel chat or task-report turn. Runtime calls must still revalidate authority and settings.}
                   chat_delegation_catalog_token: {type: string, description: Sensitive chat-only schema-discovery grant for the delegation family. Does not authorize any tool execution.}
@@ -439,7 +441,7 @@ paths:
                   work_local_token: {type: string, description: Sensitive credential for local work-item boundary calls.}
                   work_mcp_token: {type: string, description: Sensitive work-item MCP credential bound to the Input and role.}
                   human_mcp_token: {type: string, description: Sensitive human confirmation MCP credential bound to the current Input and Session role.}
-                  capability_token: {type: string, description: Sensitive task-only assignment-bound policy credential. Not an Engine deployment or third-party credential.}
+                  capability_token: {type: string, description: Sensitive assignment-bound policy credential, additionally bound to the Input for chat. Not an Engine deployment or third-party credential.}
                   resources: {$ref: './capabilities.yaml#/Resources'}
                   configuration:
                     type: object
@@ -512,6 +514,8 @@ components:
               - required: [task_space_id, task_id]
                 not: {required: [conversation_id]}
             properties:
+              chat: {type: boolean, description: Session requires a verified ordinary chat turn to open its execution window.}
+              chat_turn_id: {type: string, format: uuid, description: Active authorized chat Turn eligible to open a window.}
               session_id: {type: string, format: uuid}
               conversation_id: {type: string, format: uuid}
               task_space_id: {type: string, format: uuid}

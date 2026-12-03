@@ -91,6 +91,10 @@ func (r *Runner) Prepare(ctx context.Context, id string) (Endpoint, error) {
 func (r *Runner) Open(ctx context.Context, w repository.Work, turn, harness string) error {
 	return r.Call(ctx, "POST", "/sessions/"+w.SessionID+"/execution-window", map[string]string{"assignment_id": w.AssignmentID, "generation": strconv.FormatInt(w.Generation, 10), "turn_id": turn, "harness_instance_id": harness}, nil)
 }
+func (r *Runner) CloseWindow(ctx context.Context, id, turn string) error {
+	return r.Call(ctx, "POST", "/sessions/"+id+"/close-window", map[string]string{"turn_id": turn}, nil)
+}
+
 func (r *Runner) State(ctx context.Context, id string) (Activity, error) {
 	var v Activity
 	err := r.Call(ctx, "GET", "/sessions/"+id+"/state", nil, &v)

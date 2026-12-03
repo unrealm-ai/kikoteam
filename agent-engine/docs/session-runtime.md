@@ -16,9 +16,9 @@ backend 分配 Session 并登记执行代次；Engine 为每个活跃 Session �
 
 Sandbox 内的常驻进程是 sandbox-runner。它向 backend 获取配置，准备环境并启动 builtin MCP / 本地 stdio MCP。Pi 直接连接 builtin MCP、Runner 的 stdio MCP 代理端点以及获准的远程 HTTP MCP；Engine 不实现 MCP Gateway，也不成为每次工具调用的中转站。
 
-创建空 Session 不启动进程。chat 固定 Pi、创建时使用 AI 员工所选模型并关闭思考，不创建 Sandbox；task 使用 AI 员工快照及业务会话共享 Sandbox，不开放特殊模板参数。进程驻留、Turn 结束、Sandbox 回收和 Session 归档分别管理。
+创建空 Session 不启动进程。chat 使用员工所选模型，关闭思考。首次处理输入时准备 Conversation 共享 Sandbox，task 依其配置快照接入同一环境。进程驻留、Turn 结束、Sandbox 回收和 Session 归档分别管理。
 
-Conversation、Task 和 Session 均由 Backend 创建，首版一 Task 一 task Session；追加或故障后继续不更换它们。Backend 登记 Conversation 的唯一环境及管理 Engine，首版该会话所有 task Session 固定到此 Engine/宿主，chat 独立分配。管理 Engine 只按授权创建/释放环境，其责任不随某个 Session 结束而解除，见[生命周期](../../docs/architecture/conversation-lifecycle.md)。
+Conversation、Task 和 Session 均由 Backend 创建，首版一 Task 一 task Session；追加或故障后继续不更换它们。Backend 登记 Conversation 的唯一环境及管理 Engine，同会话 chat 与 task Session 都固定到此 Engine/宿主。管理 Engine 只按授权创建/释放环境，其责任不随某个 Session 结束而解除，见[生命周期](../../docs/architecture/conversation-lifecycle.md)。
 
 模式与扩展的新增要求见[对话与任务 Session](chat-and-task.md)：chat 背景压缩由已固定版本的扩展触发，不使用普通 prompt；静默 assistant 追加仍待评估。
 
@@ -48,7 +48,7 @@ Conversation、Task 和 Session 均由 Backend 创建，首版一 Task 一 task 
 
 | 阶段 | 行为 |
 | --- | --- |
-| preparing | 核验分配、隔离旧执行、领取配置、仅 task 准备 Sandbox，chat 只准备 Engine 侧原生资源 |
+| preparing | 核验分配、隔离旧执行、领取配置，chat 与 task 准备所属共享 Sandbox 和各自的 Pi 运行环境 |
 | ready | get_state 已核验原生会话就绪，可按会话队列领取输入 |
 | busy | 单个 prompt 执行，保留活动 Input / Turn 的绑定 |
 | closing | 等待本轮 RPC 排空、取消或停止收尾及可靠事件提交，禁止下一条 prompt；正常换轮可保留已确认的 Session 后台进程 |
@@ -71,7 +71,7 @@ Backend 在获准的 HarnessConfig 响应中提供本轮指令。主 chat 组合
 
 Pi 的配置中每个 MCP 单独登记名称、HTTP 地址和当前认证：builtin MCP 直连 Sandbox 服务；stdio MCP 指向 Runner 对应 binding 的 HTTP 代理入口；远程 HTTP MCP 直连远端。不把第三方 stdio 的 command 写入 Engine 配置，否则进程会运行到 Engine。
 
-主 chat 的平台预设挂载[task_delegation](../../backend/docs/task-delegation-mcp.md)，指向 Backend `/mcp/task-delegation`，凭据绑定来源 Session/Engine/assignment/generation，不复用 Sandbox Token 或 PluginAuth。Backend 每次从当前 started Input 核验主体和权限，写用例在事务内再次核验。Engine 通过原生配置挂载，不创建 chat Sandbox；task 不挂此工具集。该路径已通过真实供应商验收，自动回报/唤醒另行实现。
+主 chat 的平台预设挂载[task_delegation](../../backend/docs/task-delegation-mcp.md)，指向 Backend `/mcp/task-delegation`，凭据绑定来源 Session/Engine/assignment/generation，不复用 Sandbox Token 或 PluginAuth。Backend 每次从当前 started Input 核验主体和权限，写用例在事务内再次核验。Engine 为主 chat 按轮次挂载委派工具，并接入 Conversation 的共享 Sandbox。该路径已通过真实供应商验收，自动回报/唤醒另行实现。
 
 Sandbox MCP Token 在环境首次授权绑定时生成，跟随 Sandbox 实例生命周期，换 Turn、Pi 或 Runner 重启均不轮换；同一执行 Session、同一授权范围的 builtin 与 Runner MCP 代理可共用。业务会话共享 Sandbox 时，不同 Session/授权范围各有独立固定 Token，入口从凭据解析可信调用范围，不能按 URL 或模型字段冒充其他 Session。管理及配置领取凭据独立，远程 MCP 的第三方认证仍按 PluginAuth 管理。具体约束见[Runner 认证与停止](../../sandbox-runner/docs/runtime-and-mcp.md#5-身份认证与停止)。
 
@@ -79,7 +79,7 @@ Sandbox MCP Token 在环境首次授权绑定时生成，跟随 Sandbox 实例�
 
 ### Skill 资源与加载
 
-**当前实现**　Skill 保持标准目录及 SKILL.md。Engine 根据 Backend 返回的授权版本建立 Session 链接，通过一个 `--skill` 入口供 Pi 加载和显式 `/skill:name` 使用。本机 Runner/builtin 通过同一绝对路径读取正式资产。脚本依赖使用本机已有程序，不自动执行安装脚本；chat 不加载员工任务 Skill/Plugin。自动选择仍由 Harness / 模型决定，不新增 Input 字段或平台斜杠解析器。
+**当前实现**　Skill 保持标准目录及 SKILL.md。Engine 根据 Backend 返回的授权版本建立 Session 链接，通过一个 `--skill` 入口供 Pi 加载和显式 `/skill:name` 使用。本机 Runner/builtin 通过同一绝对路径读取正式资产。脚本依赖使用本机已有程序，不自动执行安装脚本；普通 chat 使用相同的员工资源装配，受限轮只加载本轮专用工具。自动选择仍由 Harness / 模型决定，不新增 Input 字段或平台斜杠解析器。
 
 当前 Pi 在禁用 read / bash 后不自动附加 Skill 目录提示。白名单扩展通过公开 before_agent_start 接口，复用 Pi 的已解析 Skill 元数据及 formatSkillsForPrompt，补入名称、描述和位置，并遵守原生 disable-model-invocation。正文按需读取。[上游提示生成](https://github.com/earendil-works/pi/blob/v1.5.2/packages/coding-agent/src/core/system-prompt.ts#L173)
 

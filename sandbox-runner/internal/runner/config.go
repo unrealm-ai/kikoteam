@@ -39,6 +39,8 @@ type scope struct {
 	Sessions       []sessionScope `json:"sessions"`
 }
 type sessionScope struct {
+	Chat           bool    `json:"chat,omitempty"`
+	ChatTurnID     *string `json:"chat_turn_id,omitempty"`
 	SessionID      string  `json:"session_id"`
 	TaskID         string  `json:"task_id,omitempty"`
 	TaskSpaceID    string  `json:"task_space_id,omitempty"`

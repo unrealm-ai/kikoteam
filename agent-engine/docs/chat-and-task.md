@@ -8,19 +8,19 @@
 
 ## 1. 创建时明确模式
 
-候选 `POST /sessions` 必填 mode: chat | task 和可信 Conversation 归属，模式不可切换。Backend 首次聊天创建唯一主 chat；每次新任务同事务建立 Task 与唯一 task Session，补充或故障后继续沿用原 Session。两类上下文独立，首版 task 固定在该业务会话环境的管理 Engine/宿主，chat 独立调度。这里的两类 Agent 仅指运行角色，不新增员工主体。
+候选 `POST /sessions` 必填 mode: chat | task 和可信 Conversation 归属，模式不可切换。Backend 首次聊天创建唯一主 chat；每次新任务同事务建立 Task 与唯一 task Session，补充或故障后继续沿用原 Session。两类上下文独立，两个角色都放置在该业务会话环境的管理 Engine/宿主。这里的两类 Agent 仅指运行角色，不新增员工主体。
 
 | 项目 | chat：对话 Agent | task：任务 Agent |
 | --- | --- | --- |
 | Harness | 固定 Pi，不读取员工选择的任务引擎来决定 Harness | 按员工任务配置和平台已支持的 Harness 解析；当前候选仍只有 Pi，不宣称其他引擎已接入 |
 | 模型 | AI 员工配置的自备或官方模型，无工作区／官方默认回退 | 员工配置的 ModelProfile 与版本 |
 | 思考 | 显式关闭可配置的 reasoning/thinking | 按任务 Harness 策略，不新增员工或创建会话的思考参数 |
-| Sandbox / Runner | 不申请、不创建、不领取 Runner 配置、不等待 Sandbox 健康 | 取得所属业务会话共享的 Sandbox 与 Runner |
-| 工具 | 平台预设的 task_delegation 业务 MCP 及其他明确允许、不依赖 Sandbox 的有限能力；禁止本地文件/命令工具、builtin Sandbox MCP、CLI/stdio | 来自当前获准能力包，保留来源与账号边界；首版不挂 task_delegation，避免递归委派 |
+| Sandbox / Runner | 首次执行即取得或创建 Conversation 的共享环境并准备 Runner | 取得所属业务会话共享的 Sandbox 与 Runner |
+| 工具 | 普通用户轮使用本 Session 的 builtin、当前获准的员工 Skill／MCP 和对话工具。回报与仅确认轮只挂载本轮专用工具 | 来自当前获准能力包，保留来源与账号边界；首版不挂 task_delegation，避免递归委派 |
 | 压缩 | 固定版后台压缩；达到 Pi 原生阈值而候选未就绪时可同步回退 | 仍按原任务 Harness 设计；不自动套用 chat 扩展 |
 | 静默追加 | 候选静默 assistant 追加，原生能力缺口及扩展方案须先明确确认 | 暂不因本设计扩大范围 |
 
-chat 的 Engine 侧配置目录、持久原生历史和 Engine 身份映射仍然存在，但不是可执行业务脚本的 Sandbox。不建设平台逐轮检查点；故障后旧 Turn interrupted，后续新 Input 经 `--session` 加载并继续。不能因为没有 Runner 就在 Engine 宿主放开文件或命令工具。任务型能力交给独立 task Session，[会话委派 MCP task_delegation](../../backend/docs/task-delegation-mcp.md)已明确六个预设计工具及 Backend/Manager 边界，代码与联调仍未实现。工具集通过平台预设挂载，不作为员工普通插件或任务能力包；来源主会话从可信凭据取得，不由模型填写父 ID。
+主聊在原生 Pi 历史中办理能当轮完成并核实的请求。独立后台工作通过 [task_delegation](../../backend/docs/task-delegation-mcp.md) 交接目标、关键原话和获准附件。后续补充沿原任务继续。
 
 创建工具只返回受理身份，不等待子会话完成。Manager 的轮次 / 业务完成回报与 MCP 创建响应分开，结果如何入主会话上下文及唤醒仍须对接整体会话入口；下文 append_assistant 只静默追加，不自动总结回复。停止主 chat 不停止其已委派任务，子任务继续、停止及归档遵循生命周期正文。
 
@@ -71,7 +71,7 @@ Engine 直接通过原生 RPC 驱动正常轮次，遵守 [Pi 原生能力优先
 必须覆盖：
 
 - 创建 Session 缺少 mode/未知 mode 被拒；mode 不可修改；员工任务引擎选择不改变 chat 固定 Pi。
-- chat 全生命周期 Runner 创建/配置/释放调用为零，Sandbox 故障不阻塞其启动；本地工具及任务资源没有意外暴露。
+- 首轮聊天即准备 Runner。验证主聊能直接调用获准 MCP，受限轮无法沿用旧工具，停止 chat 后同一项目中的其他任务可继续。
 - 捕获实际模型请求证明非思考配置生效；不支持关闭的模型明确拒绝，不以无可见思考文本当作证据。
 - 人为延迟摘要响应时仍可处理多次前台输入；摘要晚到、失效、失败和硬容量边界不丢尾部、不破坏工具配对。
 - assistant 单条/批量（若支持）追加、重复、并发、进程重启恢复：模型及工具调用计数均不因注入增加；下一次请求的 role 和内容准确。

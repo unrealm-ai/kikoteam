@@ -1,6 +1,6 @@
 # sandbox-runner · Sandbox 常驻管理进程
 
-**当前实现（2026-11-17）**：Go cmd/sandbox-runner 已接通裸环境配置领取、每 task Session 独立 builtin、固定 Token、共享 project、窗口控制、完整活动采样、定向停止与退出。Skill 的固定版本由本机 Engine 链接到 Session 入口，builtin 复用同一绝对路径读取资料、执行脚本；远程 MCP 由 Pi 直连。stdio 插件与 Gateway 仍未实现。`make build` 构建，`make check` 检查 Go 与契约，实际联调见[运行说明](../docs/operations/minimal-agent-runtime.md)。
+**当前实现（2026-11-17）**：Go cmd/sandbox-runner 已接通裸环境配置领取、每个参与执行的 Session 独立 builtin、固定 Token、共享 project、窗口控制、完整活动采样、定向停止与退出。Skill 的固定版本由本机 Engine 链接到 Session 入口，builtin 复用同一绝对路径读取资料、执行脚本；远程 MCP 由 Pi 直连。stdio 插件与 Gateway 仍未实现。`make build` 构建，`make check` 检查 Go 与契约，实际联调见[运行说明](../docs/operations/minimal-agent-runtime.md)。
 
 > **2026-11-16 关系与生命周期已确认**：一 Task 一 task Session，共享环境归 Conversation；创建、停止、归档、首版放置及三层回收按[业务会话与共享环境生命周期](../docs/architecture/conversation-lifecycle.md)。下文保留完整目标范围；当前最小实现与限制见仓库运行说明和实施计划。
 

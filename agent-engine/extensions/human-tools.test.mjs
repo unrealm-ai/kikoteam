@@ -306,10 +306,10 @@ test("chat refresh removes revoked or failed turn grants before the model runs",
   const handlers = new Map(), active = new Map(), requests = [];
   const name = "task_delegation";
   const tool = "task_delegation_create_session";
-  const write = (input, expected = [tool]) => writeFileSync(path, JSON.stringify({
+  const write = (input, expected = [tool], extra = {}) => writeFileSync(path, JSON.stringify({
     mode: "chat", input, chat_clock: "clock for " + input, chat_mcp: { [name]: {
       url: "https://example.test/mcp", headers: { Authorization: "Bearer " + input }, required_tools: expected,
-    } },
+    }, ...extra },
   }), { mode: 0o600 });
   try {
     write("first");
@@ -348,6 +348,12 @@ test("chat refresh removes revoked or failed turn grants before the model runs",
     assert.equal(project({ messages }).messages[0].sections.kiko_chat_clock, "clock for recovered");
     assert.equal(aborted, 2);
     assert.deepEqual(requests, ["Bearer first", "Bearer recovered"]);
+    write("missing-plugin", [tool], { plugin_offline: {
+      url: "https://example.test/plugin", headers: {}, required_tools: ["search"],
+    } });
+    await start({}, { abort });
+    assert.deepEqual([...active.keys()], [name]);
+    assert.match(project({ messages: [system] }).messages[0].sections.kiko_chat_turn, /业务工具本轮连接不可用/);
     writeFileSync(path, JSON.stringify({ mode: "chat", input: "revoked" }));
     await start({}, { abort });
     assert.equal(active.size, 0);

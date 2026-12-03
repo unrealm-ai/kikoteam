@@ -2,6 +2,8 @@ package runtime
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -106,6 +108,44 @@ func TestReportChatOnlyUsesSelectionEndpoint(t *testing.T) {
 	}
 	if out.Instruction != ordinary.Instruction || strings.Contains(out.Instruction, "<system-reminder>") {
 		t.Fatal("task report changed the stable system instruction")
+	}
+}
+
+func TestChatCanDelegateWhenRunnerEndpointIsUnavailable(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }))
+	defer server.Close()
+	runner := &integration.Runner{URL: server.URL, HTTP: server.Client()}
+	cfg := integration.HarnessConfig{Mode: "chat", ChatExecution: true, DelegationToken: "delegate"}
+	cfg.Resources.Plugins = []integration.Plugin{{PluginID: "docs"}}
+	endpoint, err := prepareTurnEndpoint(t.Context(), runner, NewID(), &cfg, repository.Turn{})
+	if err != nil || endpoint.URL != "" || cfg.EmployeeResourcesAllowed() || cfg.DelegationToken == "" || len(cfg.Resources.Plugins) != 0 || cfg.ChatTurnInstruction == nil {
+		t.Fatalf("chat fallback failed: err=%v endpoint=%s", err, endpoint.URL)
+	}
+	cfg.Mode = "task"
+	if _, err = prepareTurnEndpoint(t.Context(), runner, NewID(), &cfg, repository.Turn{}); err == nil {
+		t.Fatal("task proceeded without its environment")
+	}
+}
+
+func TestChatEmployeeResourcesFollowTurnScope(t *testing.T) {
+	t.Setenv("KIKO_RUNTIME_TEMP_ROOT", t.TempDir())
+	w := Worker{Root: t.TempDir(), Backend: &integration.Backend{URL: "https://manager.invalid"}}
+	chat := repository.Work{Assignment: repository.Assignment{SessionID: NewID()}, WorkspaceID: "w", AgentID: "a", ConversationID: "conv", Mode: "chat"}
+	cfg := integration.HarnessConfig{WorkspaceID: "w", AgentID: "a", ConversationID: "conv", SessionID: chat.SessionID, Mode: "chat", ChatExecution: true, CapabilityToken: "per-input", TaskProgressToken: "task-only"}
+	cfg.Resources.Plugins = []integration.Plugin{{PluginID: "docs", AccountID: "test", Endpoint: "/mcp/plugin-connections/test", Tools: []integration.PluginTool{{Name: "search"}}}}
+	for _, mode := range []string{"ordinary", "report", "confirmation"} {
+		cfg.ReportOnly, cfg.ConfirmationOnly = mode == "report", mode == "confirmation"
+		turn := repository.Turn{Input: repository.Input{ID: mode}}
+		out, _, err := w.prepareConfiguration(t.Context(), chat, turn, cfg, integration.Endpoint{URL: "http://runner.invalid", Token: "builtin"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, builtin := out.ChatMCP["builtin"]
+		_, plugin := out.ChatMCP["plugin_docs"]
+		ordinary := mode == "ordinary"
+		if builtin != ordinary || plugin != ordinary || (out.HumanTools.CapabilityToken != "") != ordinary || (out.PolicyExtension != "") != ordinary || len(out.RelayServers) != 0 {
+			t.Fatalf("incorrect %s tool scope: builtin=%t plugin=%t policy=%t", mode, builtin, plugin, out.PolicyExtension != "")
+		}
 	}
 }
 

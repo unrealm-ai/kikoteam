@@ -77,6 +77,7 @@ func Run(ctx context.Context, path string) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /sessions/{session_id}/prepare", s.handle(s.prepare))
 	mux.HandleFunc("POST /sessions/{session_id}/execution-window", s.handle(s.open))
+	mux.HandleFunc("POST /sessions/{session_id}/close-window", s.handle(s.closeWindow))
 	mux.HandleFunc("GET /sessions/{session_id}/state", s.handle(s.stateOf))
 	mux.HandleFunc("POST /sessions/{session_id}/stop", s.handle(s.stop))
 	mux.HandleFunc("POST /sessions/{session_id}/release", s.handle(s.release))
@@ -209,7 +210,7 @@ func (s *server) open(r *http.Request) (any, error) {
 	allowed := false
 	for _, v := range cfg.Sessions {
 		if v.SessionID == r.PathValue("session_id") && v.Lifecycle == "active" && v.AssignmentID != nil && *v.AssignmentID == in.AssignmentID && v.Generation == in.Generation && v.EngineID != nil && *v.EngineID == s.config.EngineID {
-			allowed = true
+			allowed = !v.Chat || (v.ChatTurnID != nil && *v.ChatTurnID == in.TurnID)
 		}
 	}
 	if cfg.Lifecycle != "active" || !allowed {
@@ -221,6 +222,31 @@ func (s *server) open(r *http.Request) (any, error) {
 	}
 	return b.call(r.Context(), "/execution-window", b.window)
 }
+
+// Close only this Turn's admission. Background processes remain owned by their Session.
+func (s *server) closeWindow(r *http.Request) (any, error) {
+	var in struct {
+		TurnID string `json:"turn_id"`
+	}
+	if err := decode(r, &in); err != nil || !validID(in.TurnID) {
+		return nil, errors.New("invalid turn")
+	}
+	b, err := s.get(r.Context(), r.PathValue("session_id"), false)
+	if err != nil || b == nil {
+		return nil, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.window.TurnID != in.TurnID {
+		return nil, nil
+	}
+	if b.window.Open {
+		b.window.Open = false
+		b.window.Revision++
+	}
+	return b.call(r.Context(), "/execution-window", b.window)
+}
+
 func (s *server) stateOf(r *http.Request) (any, error) {
 	b, err := s.get(r.Context(), r.PathValue("session_id"), false)
 	if err != nil {

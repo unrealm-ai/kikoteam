@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
+
+	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 )
 
 type humanDMSelection struct {
@@ -11,8 +14,110 @@ type humanDMSelection struct {
 	version int64
 }
 
-// Match only provider-proven original confirmation notices. The model uses
-// the matched reference as evidence in its interpretation of the reply.
+// A verified quote supplies the question identity. An explicit decision or
+// unambiguous form value supplies the answer; other messages remain chat inputs.
+func routeQuotedHumanReply(ctx context.Context, tx *sql.Tx, w inboxWork) (bool, error) {
+	var quote string
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(message_metadata->>'reply_message_id','') FROM manager_channel_inbox WHERE id=$1`, w.ID).Scan(&quote); err != nil || quote == "" {
+		return false, err
+	}
+	viewer := humanViewer{workspace: w.Workspace, actor: w.Principal, agent: w.Agent, inbox: w.ID, channel: true}
+	selected, err := quotedHumanTarget(ctx, tx, viewer, quote)
+	if err != nil || selected.RequestID == "" {
+		return false, err
+	}
+	items, _, err := readHumanInbox(ctx, tx, viewer, []string{selected.RequestID}, "exact", false, 0, 1)
+	if err != nil || len(items) != 1 || !humanReferenceMatches(selected, items[0]) {
+		return false, err
+	}
+	answer, ok := quotedHumanAnswer(items[0], w.Text)
+	if !ok {
+		return false, nil
+	}
+	_, err = recordHumanAnswer(ctx, tx, viewer, selected.RequestID, answer)
+	if err != nil {
+		var issue *service.Error
+		if errors.As(err, &issue) && issue.Status < 500 {
+			return false, nil // No answer was accepted. Use normal clarification.
+		}
+		return false, err
+	}
+	if err = enqueueHumanDMContext(ctx, tx, w.Conversation, w.Principal, w.Generation, w.ID, w.Text, false); err != nil {
+		return false, err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE manager_channel_inbox SET status='accepted',lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1`, w.ID); err != nil {
+		return false, err
+	}
+	if _, err = enqueueFixedChannelReply(ctx, tx, w, "已记录你对这条确认的答复。"); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+func quotedHumanTarget(ctx context.Context, tx *sql.Tx, viewer humanViewer, quote string) (humanReplyRef, error) {
+	refs, err := visibleHumanClarification(ctx, tx, viewer, viewer.inbox, quote)
+	if err != nil || len(refs) > 1 {
+		return humanReplyRef{}, err
+	}
+	if len(refs) == 1 {
+		return refs[0], nil
+	}
+	selected, err := findHumanDMSent(ctx, tx, viewer, quote)
+	return humanReplyRef{RequestID: selected.id, Version: selected.version}, err
+}
+
+func quotedHumanAnswer(request service.HumanRequest, raw string) (service.HumanAnswer, bool) {
+	q := request.Question
+	text := strings.TrimSpace(raw)
+	answer := service.HumanAnswer{Version: request.Version, Text: raw}
+	if q.AnswerType == "decision" && len(q.Questions) == 0 && len(service.NumberedHumanQuestions(q.Question)) == 0 {
+		switch text {
+		case "同意", "批准":
+			answer.Decision = "approve"
+		case "不同意", "拒绝":
+			answer.Decision = "reject"
+		}
+		return answer, answer.Decision != ""
+	}
+	if q.AnswerType != "information" || len(q.Questions) > 1 || text == "" || len(service.NumberedHumanQuestions(q.Question)) != 0 {
+		return answer, false
+	}
+	value, explicit := strings.CutPrefix(text, "答复：")
+	answer.Decision = "information"
+	if len(q.Questions) == 0 {
+		return answer, explicit && strings.TrimSpace(value) != "" && answer.Validate(q.AnswerType) == nil
+	}
+	item := q.Questions[0]
+	field := service.HumanAnswerItem{QuestionID: item.ID, Value: strings.TrimSpace(value)}
+	switch item.AnswerType {
+	case "number":
+	case "choice":
+		found := false
+		for _, option := range item.Options {
+			if option.Label == strings.TrimSpace(value) || option.ID == strings.TrimSpace(value) {
+				if found {
+					return answer, false
+				}
+				field.Value = option.ID
+				found = true
+			}
+		}
+		if !found {
+			return answer, false
+		}
+	case "text":
+		if !explicit {
+			return answer, false
+		}
+	default:
+		return answer, false
+	}
+	answer.Answers = []service.HumanAnswerItem{field}
+	missing, err := q.CheckAnswers(answer)
+	return answer, err == nil && len(missing) == 0 && answer.Validate(q.AnswerType) == nil
+}
+
+// Match only provider-proven original confirmation notices.
 func findHumanDMSent(ctx context.Context, tx *sql.Tx, viewer humanViewer, quote string) (humanDMSelection, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT r.id,d.request_version FROM manager_human_requests r
  JOIN manager_human_notices d ON d.request_id=r.id AND d.recipient=r.recipient

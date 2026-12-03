@@ -30,6 +30,9 @@ type Sandboxes struct {
 	mu                    sync.Mutex
 	processes             map[string]*sandboxProcess
 }
+
+var errSandboxNotAssigned = errors.New("sandbox not registered for this Engine")
+
 type sandboxProcess struct {
 	runner *integration.Runner
 	cmd    *exec.Cmd
@@ -82,7 +85,7 @@ func (s *Sandboxes) For(ctx context.Context, work repository.Work) (*integration
 			return p.runner, nil
 		}
 	}
-	return nil, errors.New("sandbox not registered for this Engine")
+	return nil, errSandboxNotAssigned
 }
 func (s *Sandboxes) start(ctx context.Context, v integration.Sandbox) (*sandboxProcess, error) {
 	temp, err := nodeDirectory("temp")

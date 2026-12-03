@@ -60,8 +60,13 @@ func (w *Worker) Run(ctx context.Context, a repository.Assignment) {
 			w.Log.Error("Pi close unresolved after remote call", "event", "session.cleanup_failed", "session_id", a.SessionID)
 			return
 		}
-		if current.Mode == "task" && runner == nil && current.Lifecycle == "active" && current.ParentLifecycle == "active" {
+		if runner == nil && current.Lifecycle == "active" && current.ParentLifecycle == "active" {
 			runner, err = w.prepareRunner(ctx, current)
+			// A pre-upgrade chat may still be assigned off its Conversation host.
+			// Release only a verified idle assignment for regular dispatch.
+			if canReassignChat(current, err) {
+				return
+			}
 			if err != nil {
 				runner = nil
 				w.Log.Warn("Sandbox preparation pending", "event", "sandbox.prepare_pending", "session_id", a.SessionID)
@@ -142,6 +147,11 @@ func (w *Worker) reconcilePreviousTurn(ctx context.Context, current repository.W
 	return interrupted
 }
 
+func canReassignChat(current repository.Work, err error) bool {
+	return errors.Is(err, errSandboxNotAssigned) && current.Mode == "chat" &&
+		current.BackgroundCount != nil && *current.BackgroundCount == 0 && current.BlockReason == nil
+}
+
 func (w *Worker) prepareRunner(ctx context.Context, current repository.Work) (*integration.Runner, error) {
 	runner, err := w.Sandboxes.For(ctx, current)
 	if err == nil && current.Generation > 1 {
@@ -203,11 +213,7 @@ func (w *Worker) cleanupSession(ctx context.Context, current repository.Work, cl
 			return
 		}
 	}
-	paths := []string{"temp"}
-	if current.Mode == "task" {
-		paths = append(paths, "context")
-	}
-	for _, kind := range paths {
+	for _, kind := range []string{"temp", "context"} {
 		dir, err := sessionNodePath(kind, current.SessionID)
 		if err == nil {
 			err = os.RemoveAll(dir)
@@ -221,11 +227,30 @@ func (w *Worker) cleanupSession(ctx context.Context, current repository.Work, cl
 	}
 }
 
+func prepareTurnEndpoint(ctx context.Context, runner *integration.Runner, session string, cfg *integration.HarnessConfig, turn repository.Turn) (integration.Endpoint, error) {
+	if runner == nil || !cfg.EmployeeResourcesAllowed() || turn.Input.CorrectionOnly {
+		return integration.Endpoint{}, nil
+	}
+	endpoint, err := runner.Prepare(ctx, session)
+	if err != nil && cfg.Mode == "chat" && ctx.Err() == nil {
+		// No window has opened for this Turn. Keep its conversation tools available.
+		cfg.ChatExecution = false
+		cfg.Resources = integration.Resources{}
+		message := "本轮共享环境的项目工具未就绪，仅使用已开放的对话工具；可独立执行的工作按原规则委派。"
+		if cfg.ChatTurnInstruction != nil {
+			message = *cfg.ChatTurnInstruction + "\n" + message
+		}
+		cfg.ChatTurnInstruction = &message
+		return integration.Endpoint{}, nil
+	}
+	return endpoint, err
+}
+
 func (w *Worker) execute(ctx context.Context, current repository.Work, turn repository.Turn, client *pi.Client, prior string, harness string, runner *integration.Runner) (*pi.Client, string, string, bool) {
 	cfg, err := w.Backend.Config(ctx, current, turn.Input.ID)
 	var endpoint integration.Endpoint
-	if err == nil && runner != nil && !turn.Input.CorrectionOnly {
-		endpoint, err = runner.Prepare(ctx, current.SessionID)
+	if err == nil {
+		endpoint, err = prepareTurnEndpoint(ctx, runner, current.SessionID, &cfg, turn)
 	}
 	var prepared pi.Config
 	var signature string
@@ -262,7 +287,7 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 		}
 	}
 	status, code, summary := "failed", "configuration_unusable", ""
-	if err == nil && runner != nil && !turn.Input.CorrectionOnly {
+	if err == nil && endpoint.URL != "" {
 		err = runner.Open(ctx, current, turn.ID, harness)
 	}
 	if err == nil && !starting {
@@ -279,6 +304,12 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 	}
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
+	if endpoint.URL != "" && current.Mode == "chat" {
+		if e := runner.CloseWindow(finish, current.SessionID, turn.ID); e != nil {
+			w.Log.Error("Chat execution window close unresolved", "session_id", current.SessionID, "error", e)
+			return client, prior, harness, false
+		}
+	}
 	if runner != nil {
 		state, e := runner.State(finish, current.SessionID)
 		if e = w.recordActivity(finish, current, state, e); e != nil {

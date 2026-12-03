@@ -505,6 +505,53 @@ func TestHumanRecipientsAcrossChannels(t *testing.T) {
 			reviewExec(t, db, `UPDATE platform_channel_bindings SET access='{"mode":"all"}' WHERE id=$1`, recipient.Ref.BindingID)
 		})
 	}
+	t.Run("verified_quote_preserves_decision_and_resumes_once", func(t *testing.T) {
+		recipient := rules.Recipients[1]
+		create := manager.CreateSession{ConversationID: conversation.ID, Mode: "task"}
+		create.Input = &struct {
+			Text string `json:"text"`
+		}{Text: "Wait for approval"}
+		task, _, err := sessions.CreateSession(ctx, workspace, owner, "direct-quote", create)
+		if err != nil {
+			t.Fatal(err)
+		}
+		input := *task.InitialInputID
+		v, err := store.HumanTaskTool(ctx, start(t, task.ID, input), "request", "", &manager.HumanQuestion{
+			RecipientID: recipient.ID, RulesVersion: rules.Version, Question: "同意演练吗？", AnswerType: "decision",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := v.(manager.HumanRequest)
+		reviewExec(t, db, `UPDATE manager_turns SET status='completed',finished_at=now() WHERE input_id=$1`, input)
+		reviewExec(t, db, `UPDATE manager_sessions SET active_turn_id=NULL WHERE id=$1`, task.ID)
+		reviewExec(t, db, `UPDATE manager_human_requests SET state='pending',fenced_at=now() WHERE id=$1`, request.ID)
+		quote := "om-" + request.ID
+		notices, err := store.ClaimHumanNotices(ctx, 10, false)
+		if err != nil || len(notices) != 1 {
+			t.Fatalf("notice: %v (%d)", err, len(notices))
+		}
+		n, err := store.AuthorizeHumanNotice(ctx, notices[0].ID, notices[0].LeaseToken, false)
+		if err == nil {
+			_, err = store.AuthorizeHumanNotice(ctx, n.ID, n.LeaseToken, true)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = store.CompleteHumanNotice(ctx, n.ID, manager.DeliveryCompletion{LeaseToken: n.LeaseToken, TargetDigest: n.TargetDigest, Status: "sent", EvidenceType: "send_response", EvidenceID: quote, ProviderMessageID: quote, ProviderChatID: "chat-" + recipient.Ref.ExternalID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			box := receive(t, recipient.Ref, "同意", quote)
+			var ok bool
+			err = db.QueryRow(`SELECT n.status='accepted' AND n.input_id IS NULL AND r.answer->>'text'='同意' AND
+			 (SELECT count(*) FROM manager_inputs WHERE human_request_id=r.id)=1 FROM manager_channel_inbox n,manager_human_requests r WHERE n.id=$1 AND r.id=$2`, box.ID, request.ID).Scan(&ok)
+			if err != nil || !ok {
+				t.Fatalf("quoted answer did not resume original task exactly once: %v", err)
+			}
+		}
+	})
 	t.Run("feishu_form_defaults_to_native_card", func(t *testing.T) {
 		recipient := rules.Recipients[1]
 		create := manager.CreateSession{ConversationID: conversation.ID, Mode: "task"}

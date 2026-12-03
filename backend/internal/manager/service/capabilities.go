@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"strings"
 )
 
 // The native extension receives a different purpose-bound credential, never
@@ -20,6 +21,21 @@ func VerifyCapability(secret, token string) (DelegationIdentity, error) {
 		return DelegationIdentity{}, Fail("unauthenticated", 401, "能力执行身份无效")
 	}
 	return VerifyDelegation(capabilitySecret(secret), token)
+}
+
+// Chat credentials bind the active user Input as well as the Pi assignment.
+func SignChatCapability(secret, input string, id DelegationIdentity) (string, error) {
+	token, err := SignDelegation(capabilitySecret(secret)+"."+input, id)
+	return input + "." + token, err
+}
+
+func VerifySessionCapability(secret, token string) (DelegationIdentity, string, error) {
+	if input, signed, ok := strings.Cut(token, "."); ok && ValidID(input) && len(secret) >= 32 {
+		id, err := VerifyDelegation(capabilitySecret(secret)+"."+input, signed)
+		return id, input, err
+	}
+	id, err := VerifyCapability(secret, token)
+	return id, "", err
 }
 
 type CapabilityCall struct {
@@ -40,5 +56,5 @@ type CapabilityCall struct {
 type CapabilityStore interface {
 	CapabilityContext(context.Context, DelegationIdentity) (HarnessConfig, string, string, error)
 	RecordCapabilityCall(context.Context, DelegationIdentity, CapabilityCall) error
-	FinishCapabilityCall(context.Context, DelegationIdentity, string, string) error
+	FinishCapabilityCall(context.Context, DelegationIdentity, string, string, string) error
 }

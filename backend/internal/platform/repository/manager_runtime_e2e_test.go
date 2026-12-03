@@ -194,8 +194,9 @@ func testManagerRuntime(t *testing.T, mode string) {
 		if mode == "debug" && debugRuntimeReply(t, w, body) {
 			return
 		}
+		chat := len(body.Messages) > 0 && strings.Contains(fmt.Sprint(body.Messages[0].Content), manager.PlatformChatInstruction)
 		for _, tool := range body.Tools {
-			if strings.HasPrefix(tool.Function.Name, "mcp__builtin__") {
+			if !chat && strings.HasPrefix(tool.Function.Name, "mcp__builtin__") {
 				runtimeTaskReply(t, w, body)
 				return
 			}
@@ -207,6 +208,9 @@ func testManagerRuntime(t *testing.T, mode string) {
 			switch tool.Function.Name {
 			case "tool_search", "mcp__human_confirmation__list_pending_human_confirmations", "mcp__human_confirmation__submit_human_confirmation", "mcp__human_confirmation__get_human_confirmation_receipt":
 			default:
+				if chat && strings.HasPrefix(tool.Function.Name, "mcp__builtin__") {
+					continue
+				}
 				if !strings.HasPrefix(tool.Function.Name, "mcp__task_delegation__") {
 					t.Errorf("chat exposed an unapproved tool: %s", tool.Function.Name)
 				}
@@ -858,6 +862,22 @@ func testManagerRuntime(t *testing.T, mode string) {
 	if info, err := os.Stat(aSocket); err != nil || info.Mode()&os.ModeSocket == 0 {
 		t.Fatal("missing live socket for task A", err)
 	}
+	chatPeer := call("POST", base+"/sessions", map[string]any{"conversation_id": conversation, "mode": "chat", "input": map[string]string{"text": "slow-response while tasks run"}}, "chat-peer")["id"].(string)
+	wait(func() bool {
+		var ready bool
+		err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM manager_turns t JOIN manager_sessions s ON s.id=t.session_id
+ JOIN manager_conversation_sandboxes b ON b.conversation_id=s.conversation_id
+ WHERE s.id=$1 AND t.status='running' AND s.native_host_id=b.host_id)`, chatPeer).Scan(&ready)
+		return err == nil && ready
+	})
+	call("POST", base+"/sessions/"+chatPeer+"/stop", map[string]any{}, "")
+	wait(func() bool {
+		turns := call("GET", base+"/sessions/"+chatPeer+"/turns", nil, "")["items"].([]any)
+		return len(turns) == 1 && turns[0].(map[string]any)["status"] == "canceled"
+	})
+	if background(a) != 1 || background(b) != 1 {
+		t.Fatal("stopping the chat affected a task's background command")
+	}
 	call("POST", a+"/stop", map[string]any{}, "")
 	wait(func() bool { return background(a) == 0 })
 	if background(b) != 1 {
@@ -956,14 +976,28 @@ func testManagerRuntime(t *testing.T, mode string) {
 	}
 	// The source chat uses actual MCP tools through the unchanged Pi client.
 	conversation = call("POST", base+"/conversations", map[string]any{"agent_id": agent.ID}, "")["id"].(string)
-	chat := call("POST", base+"/sessions", map[string]any{"conversation_id": conversation, "mode": "chat", "input": map[string]string{"text": "delegate-create"}}, "delegate-create")["id"].(string)
+	chat := call("POST", base+"/sessions", map[string]any{"conversation_id": conversation, "mode": "chat", "input": map[string]string{"text": "delegate-clarify 处理项目，不回滚"}}, "delegate-clarify")["id"].(string)
 	chatPath := base + "/sessions/" + chat
 	wait(func() bool {
 		v := call("GET", chatPath+"/turns", nil, "")["items"].([]any)
 		return len(v) == 1 && v[0].(map[string]any)["status"] == "completed"
 	})
+	var taskCount int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM manager_tasks WHERE source_chat_session_id=$1`, chat).Scan(&taskCount); err != nil || taskCount != 0 {
+		t.Fatal("clarification created a task", taskCount, err)
+	}
+	answer := map[string]string{"text": "delegate-create 是启智", "delivery_mode": "queue"}
+	first := call("POST", chatPath+"/inputs", answer, "clarification-answer")
+	if replay := call("POST", chatPath+"/inputs", answer, "clarification-answer"); replay["id"] != first["id"] {
+		t.Fatal("clarification replay admitted twice")
+	}
+	wait(func() bool {
+		var done bool
+		err := db.QueryRowContext(ctx, `SELECT status='processed' FROM manager_inputs WHERE id=$1`, first["id"]).Scan(&done)
+		return err == nil && done
+	})
 	var delegated string
-	if err = db.QueryRowContext(ctx, `SELECT s.id FROM manager_sessions s JOIN manager_tasks t ON t.id=s.task_id WHERE t.source_chat_session_id=$1`, chat).Scan(&delegated); err != nil {
+	if err = db.QueryRowContext(ctx, `SELECT s.id FROM manager_sessions s JOIN manager_tasks t ON t.id=s.task_id JOIN manager_inputs i ON i.id=s.initial_input_id WHERE t.source_chat_session_id=$1 AND i.text LIKE '%不回滚%'`, chat).Scan(&delegated); err != nil {
 		t.Fatal("MCP did not atomically create delegated task", err)
 	}
 	wait(func() bool {
@@ -976,13 +1010,17 @@ func testManagerRuntime(t *testing.T, mode string) {
 		e := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM manager_task_reports r JOIN manager_inputs i ON i.id=r.target_input_id WHERE r.target_session_id=$1 AND i.status='processed' AND i.context_state='committed' AND i.source_kind='task_report')`, chat).Scan(&reported)
 		return e == nil && reported
 	})
-	for _, text := range []string{"delegate-list", "delegate-query", "delegate-send", "delegate-stop"} {
-		call("POST", chatPath+"/inputs", map[string]string{"text": text, "delivery_mode": "queue"}, text)
+	for _, text := range []string{"delegate-list", "delegate-query", "delegate-send 启智改蓝色", "delegate-stop"} {
+		call("POST", chatPath+"/inputs", map[string]string{"text": text, "delivery_mode": "queue"}, strings.Fields(text)[0])
 		wait(func() bool {
 			var complete bool
 			err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM manager_inputs i JOIN manager_turns t ON t.id=i.turn_id WHERE i.session_id=$1 AND i.text=$2 AND i.status='processed' AND t.status='completed')`, chat, text).Scan(&complete)
 			return err == nil && complete
 		})
+	}
+	var supplemented bool
+	if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM manager_tasks WHERE source_chat_session_id=$1)=1 AND EXISTS(SELECT FROM manager_inputs WHERE session_id=$2 AND text LIKE '%启智改蓝色%')`, chat, delegated).Scan(&supplemented); err != nil || !supplemented {
+		t.Fatal("supplement did not reach the original task", err)
 	}
 	events = call("GET", chatPath+"/events?type=agent.tool_result", nil, "")
 	encoded, err = json.Marshal(events)

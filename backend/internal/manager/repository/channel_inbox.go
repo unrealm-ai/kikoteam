@@ -256,7 +256,7 @@ func (s *Store) processClaimedInbox(ctx context.Context, tx *sql.Tx, m *service.
 	if !agentEnabled {
 		return finish("agent_disabled", "此 AI 员工已停用，暂时无法处理消息。")
 	}
-	if ready, e := s.prepareInboxContent(ctx, tx, &w, provider); !ready || e != nil {
+	if ready, e := s.prepareInboxContent(ctx, tx, &w, provider, kind, thread); !ready || e != nil {
 		return e
 	}
 	if kind == "group" {
@@ -458,7 +458,7 @@ func supportedChannelInput(provider, kind string) bool {
 	}
 }
 
-func (s *Store) prepareInboxContent(ctx context.Context, tx *sql.Tx, w *inboxWork, provider string) (bool, error) {
+func (s *Store) prepareInboxContent(ctx context.Context, tx *sql.Tx, w *inboxWork, provider, kind, thread string) (bool, error) {
 	finish := func(code, text string) error { return s.finishChannelInbox(ctx, tx, *w, code, text) }
 	var err error
 	var active bool
@@ -475,6 +475,10 @@ func (s *Store) prepareInboxContent(ctx context.Context, tx *sql.Tx, w *inboxWor
 	w.Attachments = refs
 	if len(refs) == 0 && (!supportedChannelInput(provider, w.MessageType) || strings.TrimSpace(w.Text) == "") {
 		return false, finish("unsupported_message", "目前支持文字、图片和文件，请换一种消息格式。")
+	}
+	if provider == "feishu" && kind == "direct" && thread == "" && w.MessageType == "text" && len(refs) == 0 {
+		handled, err := routeQuotedHumanReply(ctx, tx, *w)
+		return !handled, err
 	}
 	return true, nil
 }

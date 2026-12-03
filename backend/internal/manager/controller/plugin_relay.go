@@ -73,7 +73,7 @@ func (s *Server) pluginRelay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg, actor, e := s.Engines.HarnessConfig(r.Context(), v.EngineID, v.SessionID, v.AssignmentID, v.Generation, input)
-	if e != nil || cfg.Mode != "task" || cfg.Configuration.Capabilities == nil {
+	if e != nil || !cfg.EmployeeResourcesAllowed() || cfg.Configuration.Capabilities == nil {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}

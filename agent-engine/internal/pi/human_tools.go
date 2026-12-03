@@ -17,6 +17,7 @@ type ChatMCPServer struct {
 }
 
 type HumanToolsConfig struct {
+	CapabilityToken         string `json:"capability_token,omitempty"`
 	TaskSpaceHistoryURL     string `json:"task_space_history_url,omitempty"`
 	TaskSpaceHistoryToken   string `json:"task_space_history_token,omitempty"`
 	RecipientsMCPURL        string `json:"recipients_mcp_url,omitempty"`
@@ -43,7 +44,7 @@ func (h HumanToolsConfig) validForPlan(enabled bool) bool {
 	if !enabled {
 		return h == (HumanToolsConfig{})
 	}
-	return h.ReapprovalOnly && h.Mode == "task" && h.ChatTurnInstruction == "" && h.ChatClock == "" && h.URL != "" && h.Token != "" && h.Input != "" && !h.RecipientsMCP &&
+	return h.ReapprovalOnly && h.CapabilityToken == "" && h.Mode == "task" && h.ChatTurnInstruction == "" && h.ChatClock == "" && h.URL != "" && h.Token != "" && h.Input != "" && !h.RecipientsMCP &&
 		h.RecipientsMCPURL == "" && h.RecipientsMCPToken == "" &&
 		h.TaskSpaceHistoryURL == "" && h.TaskSpaceHistoryToken == "" &&
 		h.WorkMCPURL == "" && h.WorkMCPToken == "" && h.WorkURL == "" && h.WorkToken == "" && h.WorkRole == "" &&

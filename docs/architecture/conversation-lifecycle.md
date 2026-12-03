@@ -12,7 +12,8 @@ flowchart TB
     conversation -->|"首次聊天创建，最多一个"| chat["主对话 Session · chat"]
     conversation -->|"包含多个"| task["任务 Task"]
     task -->|"首版一对一"| session["执行 Session · task"]
-    conversation -->|"首次任务执行时创建，最多一个当前实例"| sandbox["共享 Sandbox · Runner / MCP / 工作目录"]
+    conversation -->|"chat 或 task 首次执行时创建，最多一个当前实例"| sandbox["共享 Sandbox · Runner / MCP / 工作目录"]
+    chat -.->|"按轮次授权使用"| sandbox
     session -.->|"按 Session 身份和权限使用"| sandbox
     chat --> chatTurns["独立 Input / Turn / Pi 上下文"]
     session --> taskTurns["独立 Input / Turn / Pi 上下文"]
@@ -23,7 +24,7 @@ flowchart TB
 | Conversation | 某工作区、AI 员工下持续的业务交流范围 | 创建只登记元数据；最多一个主 chat Session、多个 Task、最多一个当前 Sandbox |
 | Task | 一件业务工作，保存目标、来源和业务结果关联 | 必须属于 Conversation；与自己的 task Session 同事务创建且一对一，使用不同 ID |
 | Session | 独立配置快照、模型上下文、输入和轮次 | 必须属于 Conversation；chat 没有 task_id，task 必须关联唯一 Task；mode 和归属不可修改 |
-| Sandbox | Conversation 的工作环境 | task Session 只持有使用关系；chat 不申请、不使用该环境，也不获得任务工具 |
+| Sandbox | Conversation 的工作环境 | chat 与 task Session 共用项目目录，各自持有执行窗口与权限 |
 
 首版采用[Mac/Linux 裸 Sandbox](../../sandbox-runner/docs/local-sandbox.md)：Engine 本机的稳定项目目录及受管进程，Runner 是 Engine 启动的同账号子进程，不提供安全隔离。容器仅保留后续扩展，不要求独立 Sandbox 系统。
 
@@ -38,7 +39,7 @@ flowchart TB
 | 时点 | Backend / Manager | Engine / Runner |
 | --- | --- | --- |
 | 创建 Conversation | 核验工作区和员工，保存业务范围及 active 生命周期 | 不分配模型进程，不创建 Sandbox |
-| 首次聊天 | 在 Conversation 内唯一创建 chat Session；携带输入时同事务受理 Input；后续聊天向该 Session 提交 Input | 有待执行输入才分配 Engine、启动 Pi；不依赖 Runner |
+| 首次聊天 | 在 Conversation 内唯一创建 chat Session；携带输入时同事务受理 Input；后续聊天向该 Session 提交 Input | 有待执行输入时取得 Conversation 的共享环境，准备 Runner，再启动或恢复本 Session 的 Pi |
 | 创建 Task | 一次建立 Task、task Session、配置快照；立即开始时将首条 Input 一并提交 | 空任务 Session 不启动 Pi 或 Sandbox；开始执行时取得共享环境 |
 | 后续任务 | 新建独立 Task/Session，保留同一 Conversation 关联 | 复用该业务会话的 Sandbox，各自使用独立 Pi 上下文与授权绑定 |
 
@@ -54,12 +55,12 @@ Conversation、Task/Session 的准入一并核验。父 Conversation 归档后�
 
 Backend 在数据库中裁决 Conversation 的唯一当前 Sandbox，保存宿主和管理 Engine。管理 Engine 是现有 Engine 实例承担的一项职责，不新增部署组件，不取代 Backend 调度；其环境管理责任不随首个任务的结束或 Session 分配释放而解除。
 
-1. 首个 task 待执行时，Backend 在短事务中锁定 Conversation，核验准入，选定有容量且能力匹配的 Engine，登记环境身份、宿主和管理者，再分配 Session。
+1. 首个 chat 或 task 待执行时，Backend 在短事务中锁定 Conversation，核验准入，选定有容量且能力匹配的 Engine，登记环境身份、宿主和管理者，再分配 Session。
 2. 获准管理 Engine 在事务外创建或找到固定项目目录，在本机启动 Runner 子进程。Runner 领取 Backend 配置，准备 MCP 并报告身份、准备状态及本机端点；不调用容器或环境供应服务。
 3. 同时开始的其他任务读取同一环境登记，复用正在准备或已就绪的环境。重复通知沿用原环境身份；结果未知时核对原实例，不生成第二个环境。
 4. 每个任务登记独立 Session 使用关系和授权窗口，再开始执行。不能将多个任务权限取并集后共同开放。
 
-**同一 Conversation 的任务共用当前沙箱管理者。** 所有引擎按部署约定挂载同一份持久化存储。健康管理者容量已满时任务排队，chat 独立分配。
+**同一 Conversation 的 chat 和 task 共用当前沙箱管理者。** 所有引擎按部署约定挂载同一份持久化存储。健康管理者容量已满时，待分配的 Session 排队。
 
 Engine 每次启动都获得新身份。周期调度确认旧执行已结束或其工具窗口已被隔离后，任意有容量的引擎可接管原沙箱，读取原项目和 Pi 历史。尚未领取的输入沿原队列首次执行。故障中断的 Turn 保留已有结果及待核对的副作用。
 

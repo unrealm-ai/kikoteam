@@ -7,11 +7,14 @@ import (
 
 func (s *Store) CapabilityContext(ctx context.Context, v service.DelegationIdentity) (service.HarnessConfig, string, string, error) {
 	var input string
-	err := s.DB.QueryRowContext(ctx, `SELECT t.input_id FROM manager_sessions s JOIN manager_turns t ON t.id=s.active_turn_id WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND s.mode='task' AND t.status='running' AND t.assignment_id=s.assignment_id AND t.generation=s.generation AND s.stop_revision=s.applied_stop_revision`, v.SessionID, v.EngineID, v.AssignmentID, v.Generation).Scan(&input)
+	err := s.DB.QueryRowContext(ctx, `SELECT t.input_id FROM manager_sessions s JOIN manager_turns t ON t.id=s.active_turn_id WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND t.status='running' AND t.assignment_id=s.assignment_id AND t.generation=s.generation AND s.stop_revision=s.applied_stop_revision`, v.SessionID, v.EngineID, v.AssignmentID, v.Generation).Scan(&input)
 	if err != nil {
 		return service.HarnessConfig{}, "", "", visibleError(err)
 	}
 	cfg, actor, err := s.HarnessConfig(ctx, v.EngineID, v.SessionID, v.AssignmentID, v.Generation, input)
+	if err == nil && !cfg.EmployeeResourcesAllowed() {
+		err = service.Fail("capability_forbidden", 403, "本轮未授权业务工具")
+	}
 	return cfg, actor, input, err
 }
 
@@ -33,14 +36,14 @@ func (s *Store) RecordCapabilityCall(ctx context.Context, v service.DelegationId
 	return err
 }
 
-func (s *Store) FinishCapabilityCall(ctx context.Context, v service.DelegationIdentity, id, status string) error {
-	return s.finishCapabilityCall(ctx, v, id, status, false)
+func (s *Store) FinishCapabilityCall(ctx context.Context, v service.DelegationIdentity, id, status, input string) error {
+	return s.finishCapabilityCall(ctx, v, id, status, input, false)
 }
 func (s *Store) FinishRelayCall(ctx context.Context, v service.DelegationIdentity, id, status string) error {
-	return s.finishCapabilityCall(ctx, v, id, status, true)
+	return s.finishCapabilityCall(ctx, v, id, status, "", true)
 }
-func (s *Store) finishCapabilityCall(ctx context.Context, v service.DelegationIdentity, id, status string, relay bool) error {
-	result, err := s.DB.ExecContext(ctx, `UPDATE manager_capability_calls c SET status=$6,finished_at=now() FROM manager_sessions s,manager_turns t WHERE c.id=$5 AND c.session_id=s.id AND c.turn_id=t.id AND s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND t.assignment_id=$3 AND t.generation=$4 AND c.status='authorized' AND (c.native_tool_call_id LIKE 'relay:%')=$7`, v.SessionID, v.EngineID, v.AssignmentID, v.Generation, id, status, relay)
+func (s *Store) finishCapabilityCall(ctx context.Context, v service.DelegationIdentity, id, status, input string, relay bool) error {
+	result, err := s.DB.ExecContext(ctx, `UPDATE manager_capability_calls c SET status=$6,finished_at=now() FROM manager_sessions s,manager_turns t WHERE c.id=$5 AND c.session_id=s.id AND c.turn_id=t.id AND s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND t.assignment_id=$3 AND t.generation=$4 AND c.status='authorized' AND (c.native_tool_call_id LIKE 'relay:%')=$7 AND ($8='' OR t.input_id::text=$8)`, v.SessionID, v.EngineID, v.AssignmentID, v.Generation, id, status, relay, input)
 	if err != nil {
 		return err
 	}

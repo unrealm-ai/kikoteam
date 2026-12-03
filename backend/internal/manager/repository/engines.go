@@ -134,7 +134,7 @@ func (s *Store) Dispatch(ctx context.Context) error {
 				if err != nil {
 					return err
 				}
-			} else if t.state.Session.Mode == "task" && box == "" {
+			} else if box == "" {
 				if _, err = t.tx.ExecContext(ctx, `INSERT INTO manager_conversation_sandboxes(id,workspace_id,conversation_id,manager_engine_id,host_id,task_id) VALUES($1,$2,$3,$4,$5,$6)`, service.NewID(), target.Workspace, nullID(t.target.Conversation), engine, engineHost, standaloneTaskID(t.state.Session)); err != nil {
 					return err
 				}
@@ -168,6 +168,10 @@ func (s *Store) Assignments(ctx context.Context, engine string) ([]service.Assig
 	}
 	return items, rows.Err()
 }
+
+const ordinaryChatInput = `s.mode='chat' AND i.source_kind='user' AND i.trigger_agent_loop AND manager_input_actor_allowed(i.id)
+ AND NOT EXISTS(SELECT FROM manager_human_chat_inputs restricted WHERE restricted.input_id=i.id)`
+
 func (s *Store) HarnessConfig(ctx context.Context, engine, session, assignment string, generation int64, input string) (service.HarnessConfig, string, error) {
 	var cfg service.HarnessConfig
 	var file service.WebhookFile
@@ -181,6 +185,7 @@ func (s *Store) HarnessConfig(ctx context.Context, engine, session, assignment s
  AND NOT EXISTS(SELECT FROM manager_tasks k JOIN manager_inputs orig ON orig.id=k.source_chat_input_id
    WHERE k.id=s.task_id AND orig.source_kind<>'user' AND i.seq=1),false),
  EXISTS(SELECT FROM platform_workspaces w WHERE w.id=s.workspace_id AND w.assistant_agent_id=s.agent_id),
+ `+ordinaryChatInput+`,
  s.mode='chat' AND c.channel_binding_id IS NOT NULL,
  s.mode='chat' AND COALESCE(c.web_user_id IS NOT NULL OR (c.channel_chat_type='direct' AND c.channel_thread_id='' AND c.channel_created_by IS NOT NULL),false),
  s.mode='chat' AND `+chatIsGroup+`,
@@ -201,10 +206,11 @@ func (s *Store) HarnessConfig(ctx context.Context, engine, session, assignment s
  LEFT JOIN manager_webhook_payloads wf ON wf.event_id=we.id AND wf.as_file
  LEFT JOIN platform_agent_versions av ON s.mode='task' AND av.workspace_id=s.workspace_id AND av.agent_id=s.agent_id AND av.version=(s.configuration->>'agent_version')::bigint
  WHERE (manager_input_actor_allowed(i.id) OR manager_human_chat_input_allowed(i.id)) AND s.engine_id=$1 AND s.id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND i.id=$5 AND i.status='started' AND i.turn_id=s.active_turn_id AND s.stop_revision=s.applied_stop_revision AND COALESCE(c.lifecycle,p.lifecycle)='active' AND s.lifecycle='active' AND a.enabled AND i.admission_epoch=a.admission_epoch`, engine, session, assignment, generation, input).
-		Scan(&cfg.SessionID, &cfg.WorkspaceID, &cfg.AgentID, &cfg.ConversationID, &cfg.TaskSpaceID, &cfg.TaskID, &cfg.Mode, &data, &actor, &cfg.TriggerID, &cfg.TriggerVersion, &cfg.TriggerEventID, &cfg.ChannelPrincipalID, &cfg.ChannelGeneration, &cfg.WebGroup, &cfg.ReportOnly, &cfg.EmployeeManagementEligible, &cfg.KikoAssistant, &cfg.ChatCatalogChannel, &cfg.ChatCatalogPrivate, &cfg.ChatCatalogGroup, &cfg.HumanTools, &cfg.ConfirmationOnly, &cfg.Employee.Name, &cfg.Employee.Role, &cfg.Employee.Instruction, &cfg.TodoStarted, &file.EventID, &file.SHA256, &file.Body, &cfg.ScheduleTimezone)
+		Scan(&cfg.SessionID, &cfg.WorkspaceID, &cfg.AgentID, &cfg.ConversationID, &cfg.TaskSpaceID, &cfg.TaskID, &cfg.Mode, &data, &actor, &cfg.TriggerID, &cfg.TriggerVersion, &cfg.TriggerEventID, &cfg.ChannelPrincipalID, &cfg.ChannelGeneration, &cfg.WebGroup, &cfg.ReportOnly, &cfg.EmployeeManagementEligible, &cfg.KikoAssistant, &cfg.ChatExecution, &cfg.ChatCatalogChannel, &cfg.ChatCatalogPrivate, &cfg.ChatCatalogGroup, &cfg.HumanTools, &cfg.ConfirmationOnly, &cfg.Employee.Name, &cfg.Employee.Role, &cfg.Employee.Instruction, &cfg.TodoStarted, &file.EventID, &file.SHA256, &file.Body, &cfg.ScheduleTimezone)
 	if err != nil {
 		return cfg, "", visibleError(err)
 	}
+	cfg.ChatExecution = cfg.ChatExecution && !cfg.ConfirmationOnly && !cfg.ReportOnly
 	err = json.Unmarshal(data, &cfg.Configuration)
 	if file.EventID != "" {
 		cfg.WebhookFile = &file
@@ -215,7 +221,7 @@ func (s *Store) HarnessConfig(ctx context.Context, engine, session, assignment s
 	if err == nil {
 		err = s.workHarness(ctx, &cfg)
 	}
-	if err == nil && cfg.Mode == "task" && s.SnapshotCapabilities != nil {
+	if err == nil && cfg.EmployeeResourcesAllowed() && s.SnapshotCapabilities != nil {
 		err = s.turnCapabilities(cfg.ExecutionContext(ctx), &cfg, actor)
 	}
 	cfg.Resources = platform.RuntimeResources{Skills: []platform.RuntimeSkill{}, Plugins: []platform.RuntimePlugin{}, Problems: []string{}}

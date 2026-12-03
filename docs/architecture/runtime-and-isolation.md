@@ -4,7 +4,7 @@
 
 backend 负责 Engine 注册、心跳和 Session 分配。Engine 在自己这一侧为每个活跃 Session 启动专属 Pi RPC 进程，跨 Turn 复用；Sandbox 内运行常驻 sandbox-runner，负责配置获取、环境管理和 stdio MCP 代理。当前产品边界见[会话底座需求](../product/agent-sessions.md)。
 
-对象关系和生命周期以[专项设计](conversation-lifecycle.md)为准：Backend 同事务创建 Task 与唯一 task Session，首次任务为 Conversation 登记唯一环境和管理 Engine，首版该会话所有 task 固定到此 Engine/宿主，chat 可独立分配。管理 Engine 执行创建/释放，Runner 负责环境内事实；释放某个 Session 分配不解除环境管理职责。
+对象关系和生命周期以[专项设计](conversation-lifecycle.md)为准：Backend 同事务创建 Task 与唯一 task Session，首次执行的 chat 或 task 为 Conversation 登记唯一环境和管理 Engine，后续 Session 跟随该宿主。管理 Engine 执行创建/释放，Runner 负责环境内事实；释放某个 Session 分配不解除环境管理职责。
 
 ## 详细设计入口
 
@@ -18,7 +18,7 @@ backend 负责 Engine 注册、心跳和 Session 分配。Engine 在自己这一
 
 上述为详细技术设计，尚未实现或完成联调。仅使用未修改的上游 Pi RPC；builtin MCP 采用 TS 独立包及子进程，Runner / Gateway 仍用 Go；具体工具与本地执行证据由专项设计维护。
 
-chat 不申请 Sandbox 或启动 Runner，固定 Pi 与非思考平台模型，并通过平台扩展实现后台压缩和静默 assistant 追加，见[对话与任务设计](../../agent-engine/docs/chat-and-task.md)。下述环境创建、Runner 准备和回收仅适用于 task；chat 仍需 Engine 侧持久原生历史及 Engine 身份映射，不因此开放本地执行工具。
+chat 从首次执行开始准备共享 Runner。普通用户轮按当前 Input 装配项目工具与员工 Skill／MCP，回报和仅确认轮关闭项目工具。Pi 原生历史、执行窗口和后台命令按 Session 管理。见[对话与任务设计](../../agent-engine/docs/chat-and-task.md)。
 
 ## 业务会话共享沙箱的两种部署
 
@@ -34,8 +34,8 @@ Agent 和 Session 不接受模板、镜像、挂载等特殊配置。首版使�
 | 阶段 | 行为 |
 | --- | --- |
 | 分配 | backend 在短事务中登记唯一归属与执行代次、预留容量；提交后通知 Engine，扫描补偿丢失通知 |
-| 准备 | Engine 与 task 的 Runner 分别从 backend 领取所需配置及当前授权；chat 使用平台预设，task 使用 AI 员工快照和所属业务会话的共享环境 |
-| 建立运行时 | 仅 task 的 Runner 启动 builtin MCP / stdio 插件并报告端点；Engine 生成原生配置，启动或加载 Pi RPC 会话 |
+| 准备 | Engine 按当前输入领取配置与授权。chat 和 task 共用 Conversation 的 Runner，各自按轮次装配工具 |
+| 建立运行时 | Runner 为获准执行的 Session 准备 builtin MCP 端点，Engine 启动或加载该 Session 的 Pi RPC 会话 |
 | 领取 | Engine 校验 backend 登记的归属、代次和执行门禁，原子领取未撤回 Input；同一执行 Session 最多一个活跃 Turn，不把业务会话内多个任务强制串行 |
 | 使用 MCP | Pi 直连 builtin MCP、Runner 的 stdio 代理端点及远程 HTTP MCP；Engine 不转发工具调用 |
 | 收尾 | 排空本轮 RPC 并提交 Turn、Input 和可靠事件；Pi 自行持久化原生历史，已确认后台进程可跨正常 Turn 保留；本期不要求导出产物 |

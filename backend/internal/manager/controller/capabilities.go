@@ -23,7 +23,7 @@ type capabilityRequest struct {
 
 func (s *Server) capabilityCredential(r *http.Request) string {
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	v, err := service.VerifyCapability(s.EngineToken, token)
+	v, _, err := service.VerifySessionCapability(s.EngineToken, token)
 	if err != nil || v.SessionID != r.PathValue("session_id") {
 		return "invalid-scoped-credential"
 	}
@@ -31,7 +31,7 @@ func (s *Server) capabilityCredential(r *http.Request) string {
 }
 
 func (s *Server) capabilityCall(r *http.Request) (any, int, error) {
-	v, err := service.VerifyCapability(s.EngineToken, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	v, signedInput, err := service.VerifySessionCapability(s.EngineToken, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 	if err != nil {
 		return nil, 401, err
 	}
@@ -47,7 +47,7 @@ func (s *Server) capabilityCall(r *http.Request) (any, int, error) {
 		if !service.ValidID(req.CallID) || req.Status != "succeeded" && req.Status != "failed" {
 			return nil, 400, service.Fail("invalid_argument", 400, "调用结果无效")
 		}
-		err = store.FinishCapabilityCall(r.Context(), v, req.CallID, req.Status)
+		err = store.FinishCapabilityCall(r.Context(), v, req.CallID, req.Status, signedInput)
 		return map[string]bool{"recorded": err == nil}, 200, err
 	}
 	if (req.Phase != "authorize" && req.Phase != "check") || !service.ValidID(req.PluginID) || strings.HasPrefix(req.NativeID, "relay:") || len(req.NativeID) < 1 || len(req.NativeID) > 256 || len(req.Tool) < 1 || len(req.Tool) > 200 || len(req.Schema) == 0 {
@@ -56,6 +56,9 @@ func (s *Server) capabilityCall(r *http.Request) (any, int, error) {
 	cfg, actor, input, err := store.CapabilityContext(r.Context(), v)
 	if err != nil {
 		return nil, 0, err
+	}
+	if cfg.Mode == "chat" && (signedInput != input || !cfg.EmployeeResourcesAllowed()) {
+		return nil, 403, service.Fail("capability_forbidden", 403, "当前输入的工具授权已失效")
 	}
 	ctx := cfg.ExecutionContext(r.Context())
 	// A credentialed relay verifies the upstream catalog again immediately

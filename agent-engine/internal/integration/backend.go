@@ -26,6 +26,8 @@ type HarnessConfig struct {
 	AssistantToolSet        string       `json:"assistant_tool_set"`
 	AssistantMCPToken       string       `json:"assistant_mcp_token"`
 	TaskDetailCardEnabled   bool         `json:"task_detail_card_enabled,omitempty"`
+	ChatExecution           bool         `json:"chat_execution,omitempty"`
+	ConfirmationOnly        bool         `json:"confirmation_only,omitempty"`
 	ReportOnly              bool         `json:"report_only,omitempty"`
 	WorkRole                string       `json:"work_role"`
 	WorkLocalToken          string       `json:"work_local_token"`
@@ -64,6 +66,11 @@ type HarnessConfig struct {
 	ChatCatalogChannel         *bool   `json:"chat_catalog_channel"`
 	ChatTurnInstruction        *string `json:"chat_turn_instruction"`
 }
+
+func (c HarnessConfig) EmployeeResourcesAllowed() bool {
+	return c.Mode == "task" || (c.Mode == "chat" && c.ChatExecution && !c.ReportOnly && !c.ConfirmationOnly)
+}
+
 type WebhookFile struct {
 	EventID string `json:"event_id"`
 	SHA256  string `json:"sha256"`

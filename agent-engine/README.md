@@ -4,7 +4,7 @@
 
 **任务回报与输入方式（2026-11-17）**：默认 steer、可选 queue；Engine 在 task Turn 提交后主动回调 backend，Hub 仅定时补偿。运行中同主体输入通过原生 steering 加入当前 Turn，原生 prompt 承载带来源标记的内部回报，不新增或修改 Pi 扩展。详见[输入与回报](../backend/docs/session-input-and-task-report.md)。
 
-**实施进度（2026-11-17）**：已接通注册/心跳、Backend 分配、chat/task 串行执行、可靠事件、停止和原生历史继续。使用未修改的 Pi 1.5.2，通过原生 `--mode rpc` 直连；runtime 管 Conversation Runner 和 Session Pi/builtin 窗口。chat 挂载 task_delegation，Web 固定私聊按输入挂载[人工确认 MCP](../backend/docs/human-requests.md#内部-mcp-接口)。task 支持自身 builtin、固定版本 Skill、免认证及通过 Backend 业务连接访问的远程 MCP，并通过 Pi 公开扩展钩子逐调用授权。实际范围和验收见[运行说明](../docs/operations/minimal-agent-runtime.md)。
+**实施进度（2026-11-17）**：已接通注册/心跳、Backend 分配、chat/task 串行执行、可靠事件、停止和原生历史继续。使用未修改的 Pi 1.5.2，通过原生 `--mode rpc` 直连；runtime 管 Conversation Runner 和 Session Pi/builtin 窗口。普通 chat 挂载获准员工 Skill／MCP、项目工具和 task_delegation。回报轮、仅确认轮只开放各自的专用工具。Web 固定私聊按输入挂载[人工确认 MCP](../backend/docs/human-requests.md#内部-mcp-接口)。task 支持自身 builtin、固定版本 Skill、免认证及通过 Backend 业务连接访问的远程 MCP，并通过 Pi 公开扩展钩子逐调用授权。实际范围和验收见[运行说明](../docs/operations/minimal-agent-runtime.md)。
 
 开发启动：在仓库根目录设置 DATABASE_URL、KIKO_BACKEND_URL、KIKO_ENGINE_TOKEN（32 字节以上）、KIKO_REPO_ROOT，再运行 `go run ./cmd/agent-engine`（工作目录 agent-engine）。KIKO_STORAGE_LOCAL_ROOT 默认为 ~/.kiko，KIKO_ENGINE_HOST_ID 默认为宿主名，KIKO_ENGINE_CAPACITY 默认为 100，表示每个 Engine 同时绑定的 Session 上限。Backend 同时设置相同 KIKO_ENGINE_TOKEN 才开启分配。部署须将同一份支持跨宿主文件锁的 KIKO_STORAGE_LOCAL_ROOT 挂载给 Backend 与所有 Engine，宿主名用于诊断。
 
@@ -23,7 +23,7 @@ Go 实现，可多实例部署，主动向 backend 注册、心跳和对账。ba
 - **会话与轮次**　创建 Session 必填 chat/task；chat 固定 Pi、创建时使用 AI 员工所选模型且关闭思考，不申请 Sandbox；task 使用 AI 员工任务配置及业务会话共享 Sandbox。同一 Session 串行，一条 Input 最多一个逻辑 Turn；只通过未修改 Pi 的原生 RPC 对接。
 - **配置装配**　从 backend 获取当前获准能力包展开的固定资源与当前授权，保留包来源；插件可使用空间共享或员工专属连接，带凭据的调用通过 Backend 转发，但只开放当前获准包的工具，生成独立的 Pi 原生模型、角色指令、Skill 和 MCP 配置。task 生成参数跟随 Harness；chat 强制非思考策略及白名单扩展，不增加创建会话的覆盖参数。
 - **后台进程与认证**　后台命令归执行 Session，可跨正常 Turn 存活；stop/归档收尾目标 Session，其他共享环境参与者不受影响。仍有后台进程时保留运行实例和环境引用。Sandbox MCP Token 生命周期固定，同 Session/同范围 builtin 与代理可共用，管理凭据独立。
-- **环境生命周期**　Backend 登记唯一 Sandbox、宿主及管理 Engine，首版同业务会话 task 均分配到该管理 Engine，chat 独立。指定 Engine 执行创建及获准回收，Runner 管内部进程；环境管理职责不随单个 Session 释放解除。活跃 Conversation 不自动空闲回收，父归档全部停稳后释放运行资源，历史及工作文件保留。
+- **环境生命周期**　Backend 登记唯一 Sandbox、宿主及管理 Engine，同一 Conversation 的 chat 和 task 均分配到该管理 Engine，从首次执行开始准备共享 Runner。指定 Engine 执行创建及获准回收，Runner 管内部进程；环境管理职责不随单个 Session 释放解除。活跃 Conversation 不自动空闲回收，父归档全部停稳后释放运行资源，历史及工作文件保留。
 - **MCP 接入**　把 builtin MCP、Runner 对每个 stdio 插件提供的 HTTP 端点，以及远程 HTTP MCP 分别写入 Harness 配置。Pi 直接调用目标 MCP，Engine 不实现 MCP Gateway。
 - **人工确认整改**　原 Session 使用 Pi CLI 的受限配置继续原生历史。整改轮次只通过既有人工确认扩展开放职责查询和 `ask_human`，沿原停稳协议交给 Manager 等待新批准。
 - **事项交接与任务续聊**　Manager 按 Input 签发事项、人工确认职责查询、TaskSpace 历史及插件转发凭据。每轮开始前，既有授权扩展在同一个 Pi 内刷新对应的 MCP 连接。上轮的后台命令可继续运行，已发出的工具调用仍使用原凭据。模型或事项角色变更仍受 Runner 的停稳检查。见[事项交接](../backend/docs/work-items.md)。

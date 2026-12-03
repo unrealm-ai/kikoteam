@@ -183,9 +183,15 @@ test(
     });
     assert.ok(!started.isError);
     await first.close();
+    const closed = await f.manage('POST', '/execution-window', {
+      ...f.window,
+      open: false,
+      control_revision: 3,
+    });
+    assert.equal(closed.status, 202);
     const next = {
       ...f.window,
-      control_revision: 3,
+      control_revision: 4,
       turn_id: randomUUID(),
       access_token: f.window.access_token,
     };

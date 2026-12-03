@@ -19,6 +19,21 @@ func TestCapabilityCredentialCannotAuthorizeOtherCredentialPurposes(t *testing.T
 	if _, err = VerifyDelegation(secret, token); err == nil {
 		t.Fatal("task policy credential became chat delegation authority")
 	}
+	input := NewID()
+	chat, err := SignChatCapability(secret, input, identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, bound, err := VerifySessionCapability(secret, chat)
+	if err != nil || got != identity || bound != input {
+		t.Fatal("chat capability lost its input binding", err)
+	}
+	if _, _, err := VerifySessionCapability(secret, strings.Replace(chat, input, NewID(), 1)); err == nil {
+		t.Fatal("substituted chat input accepted")
+	}
+	if _, err := VerifyCapability(secret, chat); err == nil {
+		t.Fatal("chat credential accepted as a task credential")
+	}
 	delegation, err := SignDelegation(secret, identity)
 	if err != nil {
 		t.Fatal(err)

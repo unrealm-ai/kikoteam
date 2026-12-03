@@ -140,10 +140,10 @@ func (s *Server) harnessConfig(r *http.Request) (any, int, error) {
 	} else {
 		v.APIKey, err = s.ResolveModelKey(ctx, v.WorkspaceID, actor, v.Configuration)
 	}
-	if err == nil && v.Mode == "task" && s.Runtime != nil {
+	if err == nil && v.EmployeeResourcesAllowed() && s.Runtime != nil {
 		v.Resources, err = s.Runtime.Resolve(ctx, v.WorkspaceID, actor, v.AgentID, v.Configuration.Capabilities, v.SessionID, true)
 		if err == nil {
-			err = s.signTaskResourceCredentials(&v, id)
+			err = s.signResourceCredentials(&v, id)
 			if err != nil {
 				return nil, 0, err
 			}
@@ -184,7 +184,7 @@ func (s *Server) harnessConfig(r *http.Request) (any, int, error) {
 	return v, 200, err
 }
 
-func (s *Server) signTaskResourceCredentials(v *service.HarnessConfig, id service.DelegationIdentity) error {
+func (s *Server) signResourceCredentials(v *service.HarnessConfig, id service.DelegationIdentity) error {
 	for i := range v.Resources.Plugins {
 		p := &v.Resources.Plugins[i]
 		if len(p.Headers) == 0 {
@@ -198,7 +198,14 @@ func (s *Server) signTaskResourceCredentials(v *service.HarnessConfig, id servic
 		p.Headers = map[string]string{"Authorization": "Bearer " + token}
 	}
 	var err error
-	v.CapabilityToken, err = service.SignCapability(s.EngineToken, id)
+	if v.Mode == "chat" {
+		if len(v.Resources.Plugins)+len(v.Resources.Skills) == 0 {
+			return nil
+		}
+		v.CapabilityToken, err = service.SignChatCapability(s.EngineToken, v.InputID, id)
+	} else {
+		v.CapabilityToken, err = service.SignCapability(s.EngineToken, id)
+	}
 	return err
 }
 

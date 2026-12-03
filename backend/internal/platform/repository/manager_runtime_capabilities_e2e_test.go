@@ -223,6 +223,15 @@ func runtimeCapabilityAcceptance(t *testing.T, ctx context.Context, db *sql.DB, 
 	if calls.Load() != 1 || forbidden.Load() != 0 {
 		t.Fatal("remote allowed/forbidden call counts", calls.Load(), forbidden.Load())
 	}
+	// The same employee can use the shared project and scoped remote connection
+	// from the real chat entry without creating a second Task.
+	chat := call("POST", base+"/sessions", map[string]any{"conversation_id": c, "mode": "chat", "input": map[string]string{"text": "capability-chat-lookup"}}, "chat-lookup")["id"].(string)
+	await(chat, 1)
+	var taskCount, chatCalls int
+	if err = db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM manager_tasks WHERE conversation_id=$1),
+ (SELECT count(*) FROM manager_capability_calls WHERE session_id=$2 AND tool_name='lookup' AND status='succeeded')`, c, chat).Scan(&taskCount, &chatCalls); err != nil || taskCount != 1 || chatCalls != 1 || calls.Load() != 2 {
+		t.Fatalf("shared chat lookup: tasks=%d calls=%d upstream=%d err=%v", taskCount, chatCalls, calls.Load(), err)
+	}
 	packMu.Lock()
 	pack, err = runtime.Packages.Get(ctx, w, actor, agent, packID)
 	packMu.Unlock()
@@ -344,7 +353,27 @@ func runtimeCapabilityReply(t *testing.T, w http.ResponseWriter, body runtimeReq
 			t.Error("second account tool missing from the model request")
 		}
 	}
-	if strings.Contains(text, "capability-unknown") {
+	if strings.Contains(text, "capability-chat-lookup") {
+		switch results {
+		case 0:
+			target, arguments = "mcp__builtin__read", map[string]any{"path": "skill-result.txt"}
+		case 1:
+			if !strings.Contains(all, "reference-v1") {
+				t.Error("chat did not read the task's project file")
+			}
+			for _, tool := range body.Tools {
+				if strings.HasSuffix(tool.Function.Name, "__lookup") {
+					target = tool.Function.Name
+				}
+			}
+			arguments = map[string]any{"query": "normal"}
+		default:
+			if !strings.Contains(all, "plugin-ok") {
+				t.Error("chat did not receive MCP result")
+			}
+			delta["content"] = "plugin-ok"
+		}
+	} else if strings.Contains(text, "capability-unknown") {
 		if results == 0 {
 			for _, tool := range body.Tools {
 				if strings.HasSuffix(tool.Function.Name, "__lookup") {

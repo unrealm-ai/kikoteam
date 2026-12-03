@@ -215,9 +215,11 @@ func runtimeDelegationReply(t *testing.T, w http.ResponseWriter, body runtimeReq
 	text := ""
 	results := 0
 	target := ""
+	retainRestriction := false
 	for _, m := range body.Messages {
 		if m.Role == "user" {
 			text = fmt.Sprint(m.Content)
+			retainRestriction = retainRestriction || strings.Contains(text, "不回滚")
 			results = 0
 		}
 		if m.Role == "tool" {
@@ -242,6 +244,10 @@ func runtimeDelegationReply(t *testing.T, w http.ResponseWriter, body runtimeReq
 			}
 		}
 	}
+	if strings.Contains(text, "delegate-clarify") {
+		humanTextStream(t, w, "要处理哪个项目？")
+		return true
+	}
 	if !strings.Contains(text, "delegate-") {
 		return false
 	}
@@ -250,6 +256,9 @@ func runtimeDelegationReply(t *testing.T, w http.ResponseWriter, body runtimeReq
 	if results == 0 {
 		suffix := "task_delegation_create_session"
 		args := map[string]any{"user_requirements": "task-delegated execute a command"}
+		if retainRestriction {
+			args["user_requirements"] = "task-delegated 处理启智，不回滚"
+		}
 		switch {
 		case strings.Contains(text, "delegate-list"):
 			suffix = "task_delegation_list_sessions"
@@ -259,7 +268,7 @@ func runtimeDelegationReply(t *testing.T, w http.ResponseWriter, body runtimeReq
 			args = map[string]any{"task_id": target}
 		case strings.Contains(text, "delegate-send"):
 			suffix = "task_delegation_supplement_task"
-			args = map[string]any{"task_id": target, "user_requirements": "task-delegated followup"}
+			args = map[string]any{"task_id": target, "user_requirements": "启智改蓝色"}
 		case strings.Contains(text, "delegate-stop"):
 			suffix = "task_delegation_stop_session"
 			args = map[string]any{"task_id": target}

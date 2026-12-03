@@ -9,7 +9,7 @@ paths:
     parameters: [{$ref: '#/components/parameters/session'}]
     post:
       operationId: prepareRunnerSession
-      description: Current task assignment and active parent required. Repeats reuse the same Session builtin process and Sandbox-lifetime token. No Input execution.
+      description: Current Session assignment and active parent required. Repeats reuse the same Session builtin process and Sandbox-lifetime token. No Input execution.
       responses:
         '200':
           description: Sensitive endpoint for Engine configuration only.
@@ -37,6 +37,19 @@ paths:
                 turn_id: {type: string, format: uuid}
       responses:
         '200': {$ref: '#/components/responses/Activity'}
+        default: {$ref: '#/components/responses/Failure'}
+  /sessions/{session_id}/close-window:
+    parameters: [{$ref: '#/components/parameters/session'}]
+    post:
+      operationId: closeRunnerExecutionWindow
+      description: Close this Turn's tool admission. A late close cannot affect a newer Turn or another Session's commands.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [turn_id], properties: {turn_id: {type: string, format: uuid}}}
+      responses:
+        '200': {description: The requested Turn has no open window.}
         default: {$ref: '#/components/responses/Failure'}
   /sessions/{session_id}/state:
     parameters: [{$ref: '#/components/parameters/session'}]

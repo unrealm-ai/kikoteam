@@ -16,7 +16,7 @@ backend 负责 Engine 注册、心跳、容量预留、Session 分配及失联�
 | session_assignments | assignment_id、workspace_id、session_id、engine_id、generation、state、reserved_at、updated_at、ended_at? | backend 写入；同一 Session 最多一条未结束分配，generation 单调递增，历史分配保留 |
 | session_runtime | bound_generation、active_turn_id?、execution_gate、harness_instance_id?、sandbox_instance_id?、原生目录/Engine 身份映射、后台活动、已应用停止边界与未决来源 | backend 创建中性初值，当前 Engine 推进执行事实；分配不能替 Engine 宣告 Turn 完成 |
 | conversation_sandboxes | conversation_id、sandbox_instance_id、host_id、manager_engine_id、管理身份修订、环境代次及准备/收尾状态 | Backend 唯一登记；管理 Engine 执行创建/回收，职责独立于 Session assignment |
-| sandbox_session_bindings | sandbox_instance_id、conversation_id、task_id、session_id、分配身份及授权范围 | Backend 登记参与关系，Runner 按 Session 核验；禁止 chat 或跨业务会话混用 |
+| sandbox_session_bindings | sandbox_instance_id、conversation_id、task_id、session_id、分配身份及授权范围 | Backend 登记参与关系，Runner 按 Session 核验；每次执行只使用本 Session 的有效窗口 |
 
 execution_scope 是部署侧的执行池边界，不是用户可填写的 Sandbox 参数。capabilities 表达兼容的运行时、环境后端和协议能力。capacity 计量可驻留的会话运行实例；预留、准备、活跃、空闲驻留和释放中的分配均占槽位。reported_count 只用于对账，不覆盖事务维护的 allocated_count。
 
@@ -44,7 +44,7 @@ assignment 状态为 reserved → active → releasing → released；异常可�
 
 首版环境为[Mac/Linux 裸 Sandbox](../../sandbox-runner/docs/local-sandbox.md)，host_id 表示 Engine 所在本机。创建动作只是建立/核对稳定 project/state 目录并启动同账号 Runner 子进程，不接容器或独立环境服务，不提供安全隔离。Backend 保存的身份、授权及放置只裁决业务关系，不构成操作系统隔离。容器扩展留后续。
 
-首个 task 待执行时，Backend 为 Conversation 登记唯一沙箱和管理 Engine。同会话的 task 共用当前管理者。健康管理者容量已满时继续排队，chat 独立分配。
+首个 chat 或 task 待执行时，Backend 为 Conversation 登记唯一沙箱和管理 Engine。同会话的 chat 和 task 共用当前管理者，健康管理者容量已满时继续排队。
 
 周期调度检查待处理任务的沙箱管理者。管理者停接或失联时，Backend 在事务内锁定原沙箱记录，核实交接条件，选择有容量的新引擎，更新管理者并递增 Session 分配代次。旧实例的迟到写入仍受当前归属校验。
 
@@ -59,10 +59,10 @@ Engine 在注册前锁住 `<root>/temp/runtime/<engine_instance_id>.lock`。Pi�
 ```text
 BEGIN
   按全局顺序核验员工，锁 Conversation，再锁 Session，重读父子生命周期、待办和旧执行
-  task 锁环境登记；首次申请通过 Conversation 唯一约束确定环境及管理者
+  chat 和 task 锁环境登记，首次分配通过 Conversation 唯一约束确定环境及管理者
   有健康且可复用的归属：返回原分配
   旧执行尚未隔离：保持阻塞，不建立第二份执行
-  chat / 首次 task 选择匹配能力、原生目录和容量的 Engine；已有环境的 task 只选其管理 Engine
+  首次分配选择满足条件且有容量的 Engine，已有环境的 chat 和 task 均选其管理 Engine
   锁定 Engine 行（竞争时可 SKIP LOCKED），重验状态修订和剩余容量
   条件增加 allocated_count
   原子登记必要的环境放置、参与关系及 assignment_id、engine_id、新 generation
@@ -110,7 +110,7 @@ backend 维护角色切换不批量重分配 Session。健康 Engine 的轮次�
 
 ## 6. 配置、授权与 Runner 启动
 
-Session 创建必须明确 mode。chat 的有效 Harness 固定为 Pi、模型来自该 AI 员工配置并强制非思考，不沿用员工任务引擎，不签发 Runner 启动凭据或领取 Sandbox 配置；分配须匹配该 chat 预设和扩展能力，不要求 Sandbox 后端可用。扩展控制及上下文写入见[Engine 对话与任务设计](../../agent-engine/docs/chat-and-task.md)。
+Session 创建必须明确 mode。chat 的有效 Harness 固定为 Pi、模型来自该 AI 员工配置并强制非思考，管理 Engine 为该 Conversation 准备 Runner。普通 chat 执行轮可领取员工资源配置，回报与确认轮只装配各自专用工具。扩展控制及上下文写入见[Engine 对话与任务设计](../../agent-engine/docs/chat-and-task.md)。
 
 Engine 向 backend 领取配置；backend 根据 Session 快照固定 Agent、ModelProfile、能力包来源及包内 Skill / Plugin 版本，结合实际 Input 提交主体重验当前使用权限。空闲恢复先核验 Session 访问身份，开始下一条 Input 时必须核验该输入主体，不能始终借创建者权限执行。
 

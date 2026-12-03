@@ -90,6 +90,53 @@ func TestManagerUnassignedInputsRejectWithoutEngine(t *testing.T) {
 	}
 }
 
+func TestConcurrentChatTaskDispatchSharesHost(t *testing.T) {
+	db, managerService, _, workspace, actor, agent, _ := managerFixture(t)
+	ctx := t.Context()
+	store := &managerrepo.Store{DB: db}
+	for _, host := range []string{"host-a", "host-b"} {
+		engine := manager.Engine{ID: manager.NewID(), HostID: host, Endpoint: "http://" + host, Capacity: 4, Accepting: true}
+		if err := store.RegisterEngine(ctx, engine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, first := range []string{"chat", "task"} {
+		t.Run(first+" first", func(t *testing.T) {
+			conversation, err := managerService.CreateConversation(ctx, workspace, actor, manager.CreateConversation{AgentID: agent})
+			if err != nil {
+				t.Fatal(err)
+			}
+			second := "task"
+			if first == "task" {
+				second = "chat"
+			}
+			for _, mode := range []string{first, second} {
+				req := manager.CreateSession{ConversationID: conversation.ID, Mode: mode, Input: &struct {
+					Text string `json:"text"`
+				}{Text: "hello"}}
+				if _, _, err := managerService.CreateSession(ctx, workspace, actor, manager.NewID(), req); err != nil {
+					t.Fatal(err)
+				}
+			}
+			results := make(chan error, 2)
+			for range 2 {
+				go func() { results <- store.Dispatch(ctx) }()
+			}
+			for range 2 {
+				if err := <-results; err != nil {
+					t.Fatal(err)
+				}
+			}
+			var total, colocated int
+			err = db.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE s.engine_id=b.manager_engine_id AND s.native_host_id=b.host_id)
+ FROM manager_sessions s JOIN manager_conversation_sandboxes b ON b.conversation_id=s.conversation_id WHERE s.conversation_id=$1`, conversation.ID).Scan(&total, &colocated)
+			if err != nil || total != 2 || colocated != total {
+				t.Fatalf("sessions=%d colocated=%d err=%v", total, colocated, err)
+			}
+		})
+	}
+}
+
 func TestManagerEngineHeartbeatAndCapacity(t *testing.T) {
 	db, s, mux, w, actor, agent, cookie := managerFixture(t)
 	ctx := context.Background()

@@ -45,7 +45,7 @@ Go 实现，可部署多个副本。Backend 承担平台业务逻辑、资源与
 - **插件授权**　管理静态凭据、OAuth 和 CLI 登录的授权记录、状态、续期及撤销。保存凭据引用，向运行时提供限范围认证材料；不把 Token 刷新当成插件升级。
 - **业务会话与执行输入**　创建 Conversation 元数据，首次聊天建立唯一 chat Session，任务用例一次建立 Task/唯一 task Session/首条 Input。管理归属、生命周期、快照和控制意图；仅 Input 提交去重。员工从 Conversation 解析，不接受 parent_session_id、群范围、指定 Skill、文件或 Sandbox 覆盖。
 - **执行查询与控制**　提供 Session / Input / Turn 查询，以及统一事件历史和 SSE；消息、工具详情和状态变化共用事件结构。受理未开始输入撤回、停止及归档，直接返回 Session 供观察执行状态，不提供独立控制标识。Engine 确认实际结果，Backend 不直接将活跃轮次写成取消完成。Session 概况单列后台进程数；无活动 Turn 的 stop 仍处理本 Session 后台工作，不影响共享 Sandbox 中其他执行 Session。
-- **Engine 注册与分配**　接收注册、心跳及对账，维护容量、Session 归属和 Conversation 唯一环境/管理者。首版同会话 task 固定到管理 Engine/宿主，chat 独立分配。多副本用数据库裁决并发，周期维护补偿通知和核对失联。
+- **Engine 注册与分配**　接收注册、心跳及对账，维护容量、Session 归属和 Conversation 唯一环境/管理者。同一 Conversation 的 chat 和 task 在共享 Runner 的管理 Engine 上执行。多副本用数据库裁决并发，周期维护补偿通知和核对失联。
 - **归档与环境回收**　Session 级控制只作用自身；Conversation 首次归档要求主 chat 与全部关联任务无运行、排队、后台或未知活动，否则 409；先停止并等收尾，再关闭父准入并推进子级归档。全部停稳后授权管理 Engine 回收运行资源，活跃会话不自动空闲回收，历史和文件保留。
 - **运行配置**　分别向 Engine 和 Runner 提供固定资源清单与当前授权材料，核验调用主体、会话、实例及执行代次。Runner 主动领取 Sandbox 配置，不直接访问业务数据库。
 

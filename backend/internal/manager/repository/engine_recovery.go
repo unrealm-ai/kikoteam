@@ -13,7 +13,7 @@ import (
 // reconciliation operate on the durable execution facts.
 const publicBlockReason = `COALESCE(s.block_reason, CASE WHEN EXISTS (
 	SELECT 1 FROM manager_engines e WHERE e.id=s.engine_id AND e.last_seen_at<=now()-interval '15 seconds'
-) OR (s.mode='task' AND s.engine_id IS NULL AND EXISTS (
+) OR (s.engine_id IS NULL AND EXISTS (
 	SELECT 1 FROM manager_inputs i WHERE i.session_id=s.id AND i.status='queued' AND i.trigger_agent_loop
 ) AND EXISTS (
 	SELECT 1 FROM manager_conversation_sandboxes b JOIN manager_engines e ON e.id=b.manager_engine_id
@@ -65,15 +65,12 @@ func (t *sessionTx) needsAssignment() (bool, error) {
 // Runners: no Pi/tool window remains and opening another requires a current
 // assignment and a fresh scope from Backend.
 func (t *sessionTx) dispatchSandbox() (string, *string, error) {
-	if t.state.Session.Mode != "task" {
-		return "", nil, nil
-	}
 	var box, manager string
 	var available, handedOff bool
 	err := t.tx.QueryRowContext(t.ctx, `SELECT b.id,b.manager_engine_id,
 		e.accepting AND e.last_seen_at>now()-interval '15 seconds',
 		NOT e.accepting AND b.state IN ('preparing','stopped') AND NOT EXISTS (
-			SELECT 1 FROM manager_sessions s WHERE s.mode='task' AND `+sandboxMembers+` AND `+sandboxUnsettled+`)
+			SELECT 1 FROM manager_sessions s WHERE `+sandboxMembers+` AND `+sandboxUnsettled+`)
 		FROM manager_conversation_sandboxes b JOIN manager_engines e ON e.id=b.manager_engine_id
 		WHERE b.conversation_id=$1 OR b.task_id=$2 FOR UPDATE OF b`,
 		nullID(t.target.Conversation), standaloneTaskID(t.state.Session)).Scan(&box, &manager, &available, &handedOff)

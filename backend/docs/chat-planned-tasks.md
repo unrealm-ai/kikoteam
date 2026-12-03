@@ -36,7 +36,7 @@
 
 `list_sessions` 的 `planning_state`、`execution_state`、`latest_turn_status` 三项独立筛选按 AND 组合，游标绑定完整筛选及访问范围。轮次 completed 不代表业务事项完成。
 
-`get_session` 保留执行状态、最新/指定 Turn 和可靠结果分页；另返回当前 `input_revision`，默认最新或 `input_id` 指定的输入回执。Manager 为已启动任务的追加确定来源 Input、去重键和输入版本，在事务内检查后写入；相同来源、目标和正文及有序路径重试返回原回执。待办补充使用 `supplement_todo` 和原待办版本。
+`get_session` 保留执行状态、最新/指定 Turn 和可靠结果分页；另返回当前 `input_revision`，默认最新或 `input_id` 指定的输入回执。Manager 为已启动任务的追加确定来源 Input、去重键和输入版本，在事务内检查后写入；相同来源、目标和正文及有序路径重试返回原回执。待办修改使用 `supplement_todo`：先查询当前完整正文与版本，合并本次变更后提交完整新正文和当前版本，原正文整段替换。只补附件时省略正文，附件追加并去重。版本冲突重新读取合并；修改不启动待办。
 
 回执 `recorded=true` 只说明平台保存，`delivery=pending` 表示仍等待或尚无明确投递证据；`received` 只对应原生上下文已 committed；`unknown` 表示投递结果不明；`not_received/not_delivered` 表示明确缺席或未送出的取消/拒绝。`application=unconfirmed` 始终不声称模型语义上应用了指令。输入 seq 是输入版本，待办 planning_version 是规划 CAS 版本，二者不混用。查询、重放均重新核验权限。
 

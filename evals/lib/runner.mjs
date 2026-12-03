@@ -1,5 +1,5 @@
 import { performance } from 'node:perf_hooks';
-import { names, prefix, reject, writeNames } from './fixtures.mjs';
+import { names, prefix, reject, writeNames, modelToolArgs } from './fixtures.mjs';
 import { makeRequest, modelOptions, turnDeadlineMs } from './suite.mjs';
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -39,6 +39,11 @@ export function validateCall(tool, tools, fixture) {
   catch { args = {}; reason = 'malformed_arguments'; }
   const schema = tools.find(t => t.function.name === fullName)?.function.parameters;
   reason ??= !schema ? 'tool_not_exposed' : schemaError(schema,args);
+  // Validate the raw model call first, then compare canonical domain inputs.
+  if (args && [names.create,names.send].includes(name) && Object.hasOwn(args,'user_requirements')) {
+    const {user_requirements,...rest}=args;
+    args={...rest,instruction:user_requirements};
+  }
   reason ??= fixture.validateCall?.({name,args});
   return { name,args,valid:!reason,...(reason ? {reason} : {}) };
 }
@@ -51,7 +56,7 @@ export function scriptedAdapter(_request, { fixture, calls, sample }) {
   if (!next) return { stop:'stop', message:{ content:fixture.scriptedAnswer??'离线脚本回放结束，不用于自然度或事实评分。' } };
   return { stop:'tool_calls', message:{ content:'', tool_calls:[{
     id:'fixture_call_'+(calls.length+1),type:'function',
-    function:{ name:prefix+next.name,arguments:JSON.stringify(next.args ?? {}) },
+    function:{ name:prefix+next.name,arguments:JSON.stringify(modelToolArgs(next.name,next.args ?? {})) },
   }] } };
 }
 export function budget(max) {

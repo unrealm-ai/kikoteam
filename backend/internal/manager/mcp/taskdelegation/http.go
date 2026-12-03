@@ -17,6 +17,11 @@ import (
 
 type scopeKey struct{}
 
+type delegationToolArgs struct {
+	manager.DelegationArgs
+	UserRequirements string `json:"user_requirements,omitempty"`
+}
+
 type chatAudience struct {
 	channel, group, taskDetail bool
 }
@@ -40,7 +45,11 @@ func Handler(d *manager.Delegation, log *slog.Logger) (http.Handler, error) {
 	empty := sdk.NewServer(&sdk.Implementation{Name: "task_report", Version: "1.0.0"}, nil)
 	for _, spec := range specs {
 		name := strings.TrimPrefix(spec.Name, "task_delegation_")
-		call := func(ctx context.Context, _ *sdk.CallToolRequest, args manager.DelegationArgs) (*sdk.CallToolResult, any, error) {
+		call := func(ctx context.Context, _ *sdk.CallToolRequest, wire delegationToolArgs) (*sdk.CallToolResult, any, error) {
+			args := wire.DelegationArgs
+			if usesUserRequirements(spec.Name) {
+				args.Instruction = wire.UserRequirements
+			}
 			access, ok := ctx.Value(scopeKey{}).(toolAccess)
 			if !ok {
 				return nil, nil, errors.New("unauthenticated")
@@ -71,13 +80,13 @@ func Handler(d *manager.Delegation, log *slog.Logger) (http.Handler, error) {
 			return &sdk.CallToolResult{IsError: true}, failedToolResult(name, code, message, args, err), nil
 		}
 		if name == "select_artifacts_for_delivery" {
-			sdk.AddTool[manager.DelegationArgs, any](report, &spec, call)
+			sdk.AddTool[delegationToolArgs, any](report, &spec, call)
 		}
 		for audience, server := range catalogs {
 			if name == "select_artifacts_for_delivery" && !audience.channel || name == "get_trigger_run_result" && !audience.group || name == "send_task_detail_link" && !audience.taskDetail {
 				continue
 			}
-			sdk.AddTool[manager.DelegationArgs, any](server, &spec, call)
+			sdk.AddTool[delegationToolArgs, any](server, &spec, call)
 		}
 	}
 	transport := sdk.NewStreamableHTTPHandler(func(r *http.Request) *sdk.Server {

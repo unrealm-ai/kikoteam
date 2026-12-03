@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { budget, liveAdapter, runCase, scriptedAdapter, validateCall } from '../lib/runner.mjs';
 import { blind, outputDir } from '../lib/artifacts.mjs';
 import { loadProfile, loadSuite, makeRequest } from '../lib/suite.mjs';
-import { names, prefix } from '../lib/fixtures.mjs';
+import { names, prefix, modelToolArgs } from '../lib/fixtures.mjs';
 import {summarizeStyle} from '../lib/style-review.mjs';
 
 const cli=fileURLToPath(new URL('../run.mjs',import.meta.url));
@@ -17,7 +17,7 @@ const get=(name)=>{
   const profile=loadProfile();
   return {sample,fixture:data.fixture(sample,profile),profile};
 };
-const tool=(name,args)=>({id:'t',function:{name:prefix+name,arguments:JSON.stringify(args)}});
+const tool=(name,args)=>({id:'t',function:{name:prefix+name,arguments:JSON.stringify(modelToolArgs(name,args))}});
 const valid=(name,args={})=>({name,args,valid:true});
 
 test('curated Markdown bank replays all natural-intent cases',async()=>{
@@ -202,6 +202,10 @@ test('current task selectors and receipts use task identity, never native sessio
   assert.ok(tools.some(t=>t.function.name===prefix+names.send));
   assert.ok(!tools.some(t=>t.function.name===prefix+'task_delegation_send_message'));
   assert.equal(validateCall(tool(names.send,{task_id:fixture.expectedTarget.task_id,text:'旧字段'}),tools,fixture).valid,false);
+  const raw = (name,args)=>({function:{name:prefix+name,arguments:JSON.stringify(args)}});
+  assert.equal(validateCall(raw(names.send,{task_id:fixture.expectedTarget.task_id,instruction:'旧字段'}),tools,fixture).reason,'unknown_argument');
+  assert.equal(validateCall(raw(names.create,{instruction:'旧字段'}),tools,fixture).reason,'missing_required');
+  assert.ok(tools.find(t=>t.function.name===prefix+names.send).function.parameters.properties.user_requirements);
   const wrong={session_id:fixture.expectedTarget.task_id,instruction:fixture.expectedTarget.instruction};
   assert.equal(validateCall(tool(names.send,wrong),tools,fixture).reason,'missing_required');
   const validSend=validateCall(tool(names.send,fixture.expectedTarget),tools,fixture);

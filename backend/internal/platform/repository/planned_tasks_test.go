@@ -64,7 +64,7 @@ func plannedFixture(t *testing.T) (*sql.DB, *manager.Service, *manager.Delegatio
 func TestPlannedTaskAtomicStartAndCancellation(t *testing.T) {
 	db, m, d, scope := plannedFixture(t)
 	ctx := context.Background()
-	create := manager.DelegationArgs{Instruction: "initial requirements"}
+	create := manager.DelegationArgs{Instruction: "按库区分表；不修改源表"}
 	raw, err := d.Call(ctx, scope, "create_todo", create)
 	if err != nil {
 		t.Fatal(err)
@@ -79,13 +79,25 @@ func TestPlannedTaskAtomicStartAndCancellation(t *testing.T) {
 	if _, err = d.Call(ctx, scope, "stop_session", manager.DelegationArgs{SessionID: v.SessionID}); err == nil {
 		t.Fatal("stop falsely cancels todo")
 	}
-	raw, err = d.Call(ctx, scope, "supplement_todo", manager.DelegationArgs{SessionID: v.SessionID, Instruction: "more context", ExpectedVersion: 1})
+	const updated = "改为一张汇总表，保留缺货明细；不修改源表"
+	change := manager.DelegationArgs{SessionID: v.SessionID, Instruction: updated, ExpectedVersion: 1}
+	raw, err = d.Call(ctx, scope, "supplement_todo", change)
 	if err != nil {
 		t.Fatal(err)
 	}
 	v = raw.(manager.PlannedTask)
-	if v.Version != 2 || v.Instruction != "initial requirements\n\nmore context" {
+	if v.Version != 2 || v.Instruction != updated {
 		t.Fatal(v)
+	}
+	if again, e := d.Call(ctx, scope, "supplement_todo", change); e != nil || !again.(manager.PlannedTask).Duplicate || again.(manager.PlannedTask).Version != 2 {
+		t.Fatal("identical replay changed the plan", e)
+	}
+	change.Instruction = "a stale replacement"
+	if _, e := d.Call(ctx, scope, "supplement_todo", change); e == nil || !strings.Contains(e.Error(), "待办已变更") {
+		t.Fatal("stale replacement did not report conflict", e)
+	}
+	if _, e := d.Call(ctx, scope, "supplement_todo", manager.DelegationArgs{SessionID: v.SessionID, ExpectedVersion: 2}); e == nil {
+		t.Fatal("empty update accepted")
 	}
 	var count int
 	if err = db.QueryRow(`SELECT count(*)FROM manager_inputs WHERE session_id=$1`, v.SessionID).Scan(&count); err != nil || count != 0 {
@@ -132,6 +144,10 @@ func TestPlannedTaskAtomicStartAndCancellation(t *testing.T) {
 	var generation int64
 	if err = db.QueryRowContext(ctx, `SELECT engine_id,assignment_id,generation,initial_input_id FROM manager_sessions WHERE id=$1`, v.SessionID).Scan(&engine, &assignment, &generation, &input); err != nil {
 		t.Fatal(err)
+	}
+	var startedText string
+	if err = db.QueryRowContext(ctx, `SELECT text FROM manager_inputs WHERE id=$1`, input).Scan(&startedText); err != nil || startedText != updated {
+		t.Fatalf("started input does not contain exactly the current requirements: %q (%v)", startedText, err)
 	}
 	reviewStartTurn(t, db, scope.WorkspaceID, v.SessionID, input, assignment, generation)
 	cfg, _, err := store.HarnessConfig(ctx, engine, v.SessionID, assignment, generation, input)
@@ -319,9 +335,51 @@ func TestPlannedTaskMCPProtocolAndRemovedTargetTool(t *testing.T) {
 	if err = db.QueryRow(`SELECT id FROM manager_tasks WHERE source_chat_session_id=$1`, scope.Identity.SessionID).Scan(&task); err != nil {
 		t.Fatal(err)
 	}
-	result = call("tools/call", `{"name":"task_delegation_start_todo","arguments":{"task_id":"`+task+`","expected_version":"1"}}`)
+	result = call("tools/call", `{"name":"task_delegation_get_session","arguments":{"task_id":"`+task+`"}}`)
+	if strings.Contains(result, `"isError":true`) || !strings.Contains(result, `"instruction":"deferred"`) {
+		t.Fatal(result)
+	}
+	result = call("tools/call", `{"name":"task_delegation_supplement_todo","arguments":{"task_id":"`+task+`","expected_version":"1","instruction":"replacement"} }`)
+	if strings.Contains(result, `"isError":true`) || !strings.Contains(result, `"instruction":"replacement"`) {
+		t.Fatal(result)
+	}
+	result = call("tools/call", `{"name":"task_delegation_start_todo","arguments":{"task_id":"`+task+`","expected_version":"2"}}`)
 	if strings.Contains(result, `"isError":true`) || !strings.Contains(result, "started") {
 		t.Fatal(result)
+	}
+
+	create := func(fields string) string {
+		return call("tools/call", `{"name":"task_delegation_create_session","arguments":{`+fields+`}}`)
+	}
+	created := create(`"user_requirements":"initial ordinary brief"`)
+	if strings.Contains(created, `"isError":true`) || !strings.Contains(created, `"accepted":true`) {
+		t.Fatal(created)
+	}
+	if old := create(`"instruction":"initial ordinary brief"`); old != created {
+		t.Fatal("legacy create did not return the same deduplicated receipt", old, created)
+	}
+	if both := create(`"instruction":"old","user_requirements":"new"`); !strings.Contains(both, `"isError":true`) {
+		t.Fatal("ambiguous creation was accepted", both)
+	}
+	var taskID, sessionID string
+	if err = db.QueryRow(`SELECT t.id,s.id FROM manager_tasks t JOIN manager_sessions s ON s.task_id=t.id JOIN manager_inputs i ON i.id=s.initial_input_id WHERE t.source_chat_session_id=$1 AND i.text='initial ordinary brief'`, scope.Identity.SessionID).Scan(&taskID, &sessionID); err != nil {
+		t.Fatal(err)
+	}
+	supplement := func(fields string) string {
+		return call("tools/call", `{"name":"task_delegation_supplement_task","arguments":{`+fields+`}}`)
+	}
+	if appended := supplement(`"task_id":"` + taskID + `","user_requirements":"only the delta"`); strings.Contains(appended, `"isError":true`) || !strings.Contains(appended, `"task_id":"`+taskID+`"`) {
+		t.Fatal(appended)
+	}
+	if old := supplement(`"session_id":"` + sessionID + `","instruction":"only the delta"`); strings.Contains(old, `"isError":true`) || !strings.Contains(old, `"duplicate":true`) {
+		t.Fatal("legacy selector plus old field did not deduplicate", old)
+	}
+	if both := supplement(`"task_id":"` + taskID + `","instruction":"old","user_requirements":"new"`); !strings.Contains(both, `"isError":true`) {
+		t.Fatal("ambiguous supplement was accepted", both)
+	}
+	var written int
+	if err = db.QueryRow(`SELECT count(*) FROM manager_inputs WHERE session_id=$1 AND text='only the delta'`, sessionID).Scan(&written); err != nil || written != 1 {
+		t.Fatal("supplement changed shape or duplicated durable input", written, err)
 	}
 }
 

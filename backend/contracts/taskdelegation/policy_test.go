@@ -80,7 +80,7 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 			if _, ok := tool.Schema.Properties["request_key"]; ok {
 				t.Error("immediate creation exposes the server-generated request key")
 			}
-			if len(tool.Schema.Required) != 1 || tool.Schema.Required[0] != "instruction" {
+			if len(tool.Schema.Required) != 1 || tool.Schema.Required[0] != "user_requirements" {
 				t.Errorf("immediate creation required fields: %v", tool.Schema.Required)
 			}
 		}
@@ -91,7 +91,7 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 			}
 		}
 		if name == "supplement_task" {
-			wantFields := []string{"task_id", "instruction", "attachment_paths", "attachment_ids", "source_files_unused"}
+			wantFields := []string{"task_id", "user_requirements", "attachment_paths", "attachment_ids", "source_files_unused"}
 			if len(tool.Schema.Properties) != len(wantFields) {
 				t.Errorf("unexpected append tool fields: %v", tool.Schema.Properties)
 			}
@@ -109,7 +109,7 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 				t.Errorf("%s unexpectedly changed its field set", name)
 			}
 			for _, phrase := range []string{"逐字引用相关用户原话", "不能把引用当成新授权", "未选文件"} {
-				if !strings.Contains(string(tool.Schema.Properties["instruction"]), phrase) {
+				if !strings.Contains(string(tool.Schema.Properties["user_requirements"]), phrase) {
 					t.Errorf("%s instruction missing scoped input guidance %q", name, phrase)
 				}
 			}
@@ -156,7 +156,11 @@ func TestDelegationFieldGuidance(t *testing.T) {
 		fields := tool.Schema.Properties
 		if paths, ok := fields["attachment_paths"]; ok {
 			count++
-			if !strings.Contains(paths.Description, "结构化项目文件引用") || !strings.Contains(paths.Description, "把它写进 instruction") ||
+			bodyField := "instruction"
+			if tool.Name == "task_delegation_create_session" || tool.Name == "task_delegation_supplement_task" {
+				bodyField = "user_requirements"
+			}
+			if !strings.Contains(paths.Description, "结构化项目文件引用") || !strings.Contains(paths.Description, "把它写进 "+bodyField) ||
 				!strings.Contains(fields["attachment_ids"].Description, "准确原始附件 ID") {
 				t.Errorf("%s: missing attachment source boundary", tool.Name)
 			}

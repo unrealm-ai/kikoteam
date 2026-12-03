@@ -51,7 +51,7 @@ func recoveryForTask(op, code string, args manager.DelegationArgs, err error) *r
 			return &recoveryHint{Action: "stop", Outcome: "not_applied", Instructions: "这是已取消且未启动的待办，不要补充、启动或再次停止。"}
 		}
 		if op == "supplement_task" {
-			return queryTask(args, "not_applied", "这是未启动待办。先核实 planning_state 和 planning_version；仍未启动且用户明确要求补充时，用 supplement_todo。")
+			return queryTask(args, "not_applied", "这是未启动待办。先读取最新正文、planning_state 和 planning_version；仍未启动且用户明确要求修改正文时，用 supplement_todo 提交合并后的完整说明。")
 		}
 		if op == "stop_session" {
 			return queryTask(args, "not_applied", "没有运行中的任务。先核实待办状态；仅在用户明确要取消这条待办时使用 cancel_todo，不能把停止自动当成取消。")
@@ -61,6 +61,9 @@ func recoveryForTask(op, code string, args manager.DelegationArgs, err error) *r
 	case "task_detail_report_task_mismatch", "task_detail_already_sent", "task_detail_delivery_pending":
 		return &recoveryHint{Action: "reply_text", Instructions: "照常回告本轮业务结果，不要再次尝试或声称本轮发送了任务详情链接。"}
 	case "version_conflict", "session_revision_conflict":
+		if op == "supplement_todo" {
+			return queryTask(args, "not_applied", "读取该待办的最新完整正文和 planning_version。若仍未启动且本次变更尚未写入、无冲突，重新合并用户的变更后尝试一次；不能只换版本号覆盖。仅补附件时省略 instruction。")
+		}
 		return queryTask(args, "not_applied", "先核对最新状态与回执。普通任务由 Manager 重新读取 input_revision；待办使用查询返回的 planning_version。只在原要求仍适用、未写入且无冲突时尝试一次，不改变请求内容。")
 	case "already_started", "task_already_started_or_canceled":
 		return queryTask(args, "not_applied", "先确认是已启动还是已取消。不要再次修改待办；如需对已启动任务采取不同操作，须确认用户确实授权该操作。")

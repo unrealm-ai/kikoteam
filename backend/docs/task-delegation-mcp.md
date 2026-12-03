@@ -89,7 +89,7 @@ Engine 从可信运行配置取得地址和专用凭据，按当前 Pi 的原生
 
 主 chat Session 与被委派 task Session 的关系是业务委派来源，不是共用上下文或运行时父子进程关系。复用现有层级：同一员工的 Conversation 内有唯一主 chat、多个 Task，每个 Task 对应唯一 task Session。
 
-创建工具始终带首条 instruction，Manager 在一次事务中建立 Task、task Session、配置快照、首条 Input 及可信来源关联；使用不同 task_id、session_id、input_id。不新增 Delegation / Run 资源、公开控制回执或独立委派状态机，不要求调用者先创建 Task 再创建 Session。
+创建普通任务的工具始终带首条 user_requirements，Manager 在一次事务中建立 Task、task Session、配置快照、首条 Input 及可信来源关联；使用不同 task_id、session_id、input_id。不新增 Delegation / Run 资源、公开控制回执或独立委派状态机，不要求调用者先创建 Task 再创建 Session。
 
 最小持久事实是工作区及原始主体、来源 Conversation / chat Session、目标员工、目标 Task / task Session、首条 Input 与输入去重引用。来源字段放在哪张 Manager 表中，在对象建表时决定；本轮不预建新表。后续追加 Input 的来源同样核验并记录，不能凭某次创建授权永久访问。
 
@@ -99,7 +99,7 @@ Engine 从可信运行配置取得地址和专用凭据，按当前 Pi 的原生
 | 显式 employee_id 等于所属员工 | 与默认目标相同，仍核验员工启用、主体权限和父级准入 |
 | 其他员工 | 保留为获准名单委派的扩展；跨员工 Conversation / Sandbox 归属及原始主体授权规则明确前不启用，也不在可用目标中展示 |
 
-employee_id 是本工具对“目标员工”的语义命名，适配时映射现有历史 agent_id，不新增 Agent 主体。任务模型、岗位指令、Skill、Plugin 和账号使用目标员工的新 Session 快照；不继承主会话的精简工具集，也不复制主会话凭据、全部聊天历史或系统指令。instruction 应包含完成工作所需的明确文本上下文。
+employee_id 是本工具对“目标员工”的语义命名，适配时映射现有历史 agent_id，不新增 Agent 主体。任务模型、岗位指令、Skill、Plugin 和账号使用目标员工的新 Session 快照；不继承主会话的精简工具集，也不复制主会话凭据、全部聊天历史或系统指令。user_requirements 应包含完成工作所需的明确文本上下文。
 
 list_targets 已移除，主对话只能操作当前员工。list_sessions 只列当前来源 chat 的委派；get / send / stop 还核验目标 Task / Session 归属、委派关联和当前动作权限。相同 Conversation 或同员工的其他 Session 不自动可见，跨工作区和不可见标识沿既有隐藏存在性策略处理。
 
@@ -109,14 +109,14 @@ list_targets 已移除，主对话只能操作当前员工。list_sessions 只�
 
 | 工具 | 模型可见参数 | 业务结果 |
 | --- | --- | --- |
-| `task_delegation_create_session` | instruction、title?、attachment_ids?、attachment_paths?、source_files_unused? | `accepted: true` 与原 Task / 首条 Input 的已受理身份 |
+| `task_delegation_create_session` | user_requirements、title?、attachment_ids?、attachment_paths?、source_files_unused? | `accepted: true` 与原 Task / 首条 Input 的已受理身份 |
 | `task_delegation_list_sessions` | cursor?、limit?、planning_state?、execution_state?、latest_turn_status? | 当前主会话委派的 Task 摘要，{items, next_cursor} |
 | `task_delegation_get_session` | task_id、turn_id?、cursor?、limit?、input_id? | 简明状态及结果摘要、当前执行事实、所选轮次的正式回复分页与输入回执 |
 | `get_trigger_run_result` | notification_id? 或 cursor? | [同一目的群已送达的定时任务和 Hook 执行记录](trigger-notifications.md#在群里追问一次执行) |
-| `task_delegation_supplement_task` | task_id、instruction?、attachment_ids?、attachment_paths?、source_files_unused?，文字和附件至少提供一项 | 原 Session 新 Input 的身份及当前状态 |
+| `task_delegation_supplement_task` | task_id、user_requirements?、attachment_ids?、attachment_paths?、source_files_unused?，文字和附件至少提供一项 | 原 Session 新 Input 的身份及当前状态 |
 | `send_task_detail_link` | task_id、可选 text | 平台生成授权链接并发往当前外部渠道；只返回投递状态。用户轮限本对话任务、不做业务去重，回告轮限本次任务、检查有效链接与待确认投递 |
 | `select_artifacts_for_delivery` | 有序 artifact_ids | 将获准版本绑定到本轮回复和各自原渠道目标 |
-| `task_delegation_supplement_todo` | task_id、instruction、expected_version、attachment_paths? | 补充未启动待办 |
+| `task_delegation_supplement_todo` | task_id、expected_version、instruction?、attachment_ids?、attachment_paths?；正文或至少一项附件 | 修改未启动待办；正文全量覆盖，附件追加 |
 | `task_delegation_stop_session` | task_id | 目标 Session 当前执行概况，沿现有 stop 语义受理与收尾 |
 | `task_delegation_create_todo` | instruction、title? | 保存未启动待办，无执行Input |
 | `task_delegation_start_todo` | task_id、expected_version | 显式启动，重验模型及权限，唯一首Input |
@@ -132,19 +132,21 @@ list_targets 已移除，主对话只能操作当前员工。list_sessions 只�
 
 创建和追加均从服务端核验本次来源用户输入。来源 ID 由 Manager 保留，用于关联、溯源及核验；Worker 的新输入只包含委派说明和选中的文件引用，不自动注入整条来源消息及其附件清单。附件选择、无关附件的 `source_files_unused` 声明及确定失败后的纠错约束见[任务委派的来源与重试](../../docs/spec/async-inbound-attachments.md#任务委派的来源与重试)。
 
-普通任务、会话定时任务和待办的创建都用 `instruction` 写独立执行说明，应解析主对话指代，保留必要前情、明确限制、审批前提和验收标准。会话定时的执行时间仍放在 `schedule`；待办的“先记下、等我说开始”由计划状态表达，不写入业务目标。普通任务补充的 `instruction`、未启动待办补充的 `instruction` 都只提交本次变更，明确是新增、替换、撤销还是补充事实，并点名受影响的对象或旧要求；未改变的限制继续有效。涉及结果的重要推断单列为「执行假设」，不视为用户要求或授权，关键对象或授权不明确时先问。普通任务创建和补充需要保留原话时，在 instruction 标明「用户原话」，只引用与本任务相关的片段，不能省略必要条件或把推断写成用户要求。附件列表是可选的，省略或传空数组都表示该列表没有选中文件。普通任务只补附件时可省略 `instruction`，但至少一个附件列表必须非空；未启动待办补充仍须提供说明和当前版本。
+普通任务创建用 `user_requirements` 写完整交接（不是对话摘要），普通任务补充的同名字段只写本次新增、替换、撤销或补充事实；只补附件时可省略正文，至少一个附件列表须非空。旧 MCP 调用传 `instruction` 仍兼容，同时传新旧两个字段会拒绝。Manager 内部与持久化保持原有输入字段，规范化后参与相同的去重和授权。
+
+未启动待办用 `instruction`。改正文前，以 `get_session` 读取最新完整正文（必要时分页）与 `planning_version`，合并本次变更，保留未改的要求和限制，用 `expected_version` 提交完整的新正文。仅补新附件时省略正文，旧正文与附件不丢失；任何补充都不启动待办。版本冲突先重读合并，不能只换版本号重试旧正文。已有待办不会迁移；首次修改时以当前已保存的完整说明为基线。发布此语义变更时，先让对话运行时刷新工具目录，避免使用仍提示「追加」的旧目录提交正文。
 
 普通任务补充此前名为 `task_delegation_send_message`、正文参数为 `text`；新 MCP 清单仅提供新契约，已有 Web 历史事件仍按补充任务展示。
 
 修改会话定时计划的任务内容时，先读取原计划，把变更合并进完整的 `instruction` 后提交；它会整段替换原说明，只影响以后触发的任务。只改时间或启停时不传 `instruction`。更名不改变补充的权限、投递方式或回执。
 
-instruction 沿用[Input 文本校验](session-api.md#1-路径身份与共同约定)，title 沿用 Session 标题约束；task_id / turn_id 为 UUID，未知参数拒绝。mode 固定 task，不接收临时模型、岗位指令、指定 Skill、插件账号、Sandbox 或回报地址覆盖。
+两种正文入参沿用[Input 文本校验](session-api.md#1-路径身份与共同约定)，title 沿用 Session 标题约束；task_id / turn_id 为 UUID，未知参数拒绝。mode 固定 task，不接收临时模型、岗位指令、指定 Skill、插件账号、Sandbox 或回报地址覆盖。
 
 调用 task_delegation_create_session 的参数示例：
 
 ```json
 {
-  "instruction": "检查项目启动方式，实际验证后给出操作步骤和遇到的问题。",
+  "user_requirements": "检查项目启动方式，实际验证后给出操作步骤和遇到的问题。",
   "title": "验证项目启动"
 }
 ```

@@ -39,7 +39,8 @@ func (d *Delegation) planned(ctx context.Context, scope DelegationScope, name st
 	if name == "create_todo" && (args.TaskID != "" || args.SessionID != "" || args.ExpectedVersion != 0) {
 		return nil, Fail("invalid_argument", 400, "新待办不能指定已有会话或版本")
 	}
-	if !ValidID(scope.InputID) || name != "create_todo" && (!ValidID(args.SessionID) || args.ExpectedVersion < 1) || (name == "create_todo" || name == "supplement_todo") && !validText(args.Instruction) || !validAttachmentSelection(args.AttachmentPaths, args.AttachmentIDs, true) || !validTitle(args.Title) {
+	if !ValidID(scope.InputID) || name != "create_todo" && (!ValidID(args.SessionID) || args.ExpectedVersion < 1) ||
+		!validPlannedTaskContent(name, args) || !validAttachmentSelection(args.AttachmentPaths, args.AttachmentIDs, true) || !validTitle(args.Title) {
 		return nil, Fail("invalid_argument", 400, "待办参数无效")
 	}
 	st, ok := d.Store.(PlannedTaskStore)
@@ -64,6 +65,20 @@ func (d *Delegation) planned(ctx context.Context, scope DelegationScope, name st
 		return nil, err
 	}
 	return st.PlannedTaskCommand(ctx, scope, q)
+}
+
+func validPlannedTaskContent(name string, args DelegationArgs) bool {
+	switch name {
+	case "create_todo":
+		return validText(args.Instruction)
+	case "supplement_todo":
+		if args.Instruction != "" {
+			return validText(args.Instruction)
+		}
+		return len(args.AttachmentIDs) > 0 || len(args.AttachmentPaths) > 0
+	default:
+		return true
+	}
 }
 
 // CanceledTodoError distinguishes an inert canceled todo without changing the

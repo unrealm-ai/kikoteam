@@ -31,7 +31,7 @@ func translateLegacyToolCall(r *http.Request, d *manager.Delegation, a toolAcces
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		r.ContentLength = int64(len(body))
 	}()
-	if !bytes.Contains(raw, []byte(`"session_id"`)) && !bytes.Contains(raw, []byte(oldTriggerResultTool)) && !bytes.Contains(raw, []byte(oldArtifactSelectTool)) {
+	if !bytes.Contains(raw, []byte(`"instruction"`)) && !bytes.Contains(raw, []byte(`"session_id"`)) && !bytes.Contains(raw, []byte(oldTriggerResultTool)) && !bytes.Contains(raw, []byte(oldArtifactSelectTool)) {
 		return nil
 	}
 	var req map[string]json.RawMessage
@@ -62,9 +62,25 @@ func translateLegacyToolCall(r *http.Request, d *manager.Delegation, a toolAcces
 		return err
 	}
 	var args map[string]json.RawMessage
+	if json.Unmarshal(params["arguments"], &args) != nil {
+		return nil
+	}
+	// Legacy calls use instruction. Leaving both keys intact when supplied
+	// together makes the SDK reject the ambiguous call before dispatch.
+	if usesUserRequirements(name) && args["instruction"] != nil && args["user_requirements"] == nil {
+		args["user_requirements"] = args["instruction"]
+		delete(args, "instruction")
+		params["arguments"], err = json.Marshal(args)
+		if err != nil {
+			return err
+		}
+		body, err = replaceToolCallParams(req, params)
+		if err != nil {
+			return err
+		}
+	}
 	var session string
-	if a.report || a.schemaOnly || !legacyTaskSelector(name) ||
-		json.Unmarshal(params["arguments"], &args) != nil || args["task_id"] != nil ||
+	if a.report || a.schemaOnly || !legacyTaskSelector(name) || args["task_id"] != nil ||
 		json.Unmarshal(args["session_id"], &session) != nil || !manager.ValidID(session) {
 		return nil
 	}
@@ -101,6 +117,10 @@ func replaceToolCallParams(req, params map[string]json.RawMessage) ([]byte, erro
 	}
 	req["params"] = raw
 	return json.Marshal(req)
+}
+
+func usesUserRequirements(name string) bool {
+	return name == "task_delegation_create_session" || name == "task_delegation_supplement_task"
 }
 
 func legacyTaskSelector(name string) bool {

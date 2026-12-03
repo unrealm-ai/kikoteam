@@ -239,12 +239,12 @@ func TestDelegationTransfersOnlyAuthorizedSourceAttachmentGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	todo := v.(manager.PlannedTask)
-	v, err = d.Call(ctx, scope, "supplement_todo", manager.DelegationArgs{SessionID: todo.SessionID, ExpectedVersion: todo.Version, RequestKey: "supplement-refs", Instruction: "read both", AttachmentIDs: []string{a.ID, b.ID}})
+	v, err = d.Call(ctx, scope, "supplement_todo", manager.DelegationArgs{SessionID: todo.SessionID, ExpectedVersion: todo.Version, RequestKey: "supplement-refs", AttachmentIDs: []string{a.ID, b.ID}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	todo = v.(manager.PlannedTask)
-	if !slices.Equal(todo.Attachments, []manager.Attachment{a, b}) {
+	if todo.Instruction != "read later" || !slices.Equal(todo.Attachments, []manager.Attachment{a, b}) {
 		t.Fatalf("unexpected planned refs: %#v", todo.Attachments)
 	}
 	v, err = d.Call(ctx, scope, "start_todo", manager.DelegationArgs{SessionID: todo.SessionID, ExpectedVersion: todo.Version, RequestKey: "start-refs"})

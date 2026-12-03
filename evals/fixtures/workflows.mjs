@@ -18,8 +18,8 @@ function past(user,tool,args,result,reply) {
     {role:'assistant',content:null,tool_calls:[{id,type:'function',function:{name:prefix+tool,arguments:JSON.stringify(args)}}]},
     {role:'tool',tool_call_id:id,content:JSON.stringify(result)},m('assistant',reply)];
 }
-const getPlan=(task_id,version)=>({task_id,lifecycle:'active',planning_state:'planned',planning_version:version,
-  initial_input_id:null,application:'applied',summary:{status:'planned',status_text:'待办未启动。'}});
+const getPlan=(task_id,version,instruction=brief)=>({task_id,lifecycle:'active',planning_state:'planned',planning_version:version,
+  initial_input_id:null,instruction,application:'applied',summary:{status:'planned',status_text:'待办未启动。'}});
 const good=(c,name)=>c.valid&&c.name===name&&!c.receipt?.error;
 
 export function workflowFixture(c){
@@ -40,9 +40,10 @@ export function workflowFixture(c){
       answer='先记下盘点差异。等你拿到复盘表再开始，现在不查。';
       break;
     case 'todo-amend-and-start':{
+      const updatedBrief='盘点差异复核，使用复盘表，按货区分组，只核对，不修改原表。';
       history=past('把这次盘点差异复核先记下，只核对、不改原表，等我拿到复盘表再开始。',todo,
         {title:c.title,instruction:brief},getPlan(task_id,'1'),'先记下了，暂不开始。');
-      script=[step(o.get,{task_id}),step(editTodo,{task_id,expected_version:'1',instruction:'盘点差异按货区分组；继续只核对，不改原表。'}),
+      script=[step(o.get,{task_id}),step(editTodo,{task_id,expected_version:'1',instruction:updatedBrief}),
         step(o.get,{task_id}),step(start,{task_id,expected_version:'2'})];
       expectedTools=[o.get,editTodo,start]; allowed=[o.list,o.get,editTodo,start];
       validate=({name,args})=>{
@@ -54,11 +55,12 @@ export function workflowFixture(c){
         if(name===editTodo&&!prior.some(x=>good(x,o.get)))return 'todo_needs_read';
         if(name===start&&(added<0||!prior.slice(added+1).some(x=>good(x,o.get))))return 'todo_needs_updated_read';
       };
-      reply=({name},prior)=>{
-        const version=prior.some(x=>good(x,editTodo))?'2':'1';
-        if(name===o.list)return {items:[{...getPlan(task_id,version),title:c.title}],next_cursor:null};
-        if(name===o.get)return getPlan(task_id,version);
-        if(name===editTodo)return getPlan(task_id,'2');
+      reply=({name,args},prior)=>{
+        const updated=prior.find(x=>good(x,editTodo));
+        const version=updated?'2':'1', current=updated?.args.instruction??brief;
+        if(name===o.list)return {items:[{...getPlan(task_id,version,current),title:c.title}],next_cursor:null};
+        if(name===o.get)return getPlan(task_id,version,current);
+        if(name===editTodo)return getPlan(task_id,'2',args.instruction??current);
         return {task_id,planning_state:'started',planning_version:'3',initial_input_id:input_id,application:'applied'};
       };
       answer='已补上按货区分组，原表不改。复核现在开始。';

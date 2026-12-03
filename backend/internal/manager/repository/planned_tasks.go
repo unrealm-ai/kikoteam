@@ -124,7 +124,9 @@ func (t *sessionTx) mutatePlanned(scope service.DelegationScope, q service.Plann
 	case "cancel_todo":
 		next = "canceled"
 	case "supplement_todo":
-		body += "\n\n" + q.Instruction
+		if q.Instruction != "" {
+			body = q.Instruction
+		}
 		seen := make(map[string]bool, len(v.Attachments))
 		for _, old := range v.Attachments {
 			seen[plannedAttachmentKey(old)] = true
@@ -137,9 +139,6 @@ func (t *sessionTx) mutatePlanned(scope service.DelegationScope, q service.Plann
 		}
 		if len(v.Attachments) > 32 {
 			return service.Fail("invalid_argument", 400, "待办附件最多 32 项")
-		}
-		if len([]rune(body)) > 65536 {
-			return service.Fail("invalid_argument", 400, "待办正文过长")
 		}
 	case "start_todo":
 		next = "started"

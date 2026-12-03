@@ -42,10 +42,13 @@ func TestAttachmentSelectionSchema(t *testing.T) {
 		{"ordinary with path and empty IDs", "supplement_task", `,"attachment_paths":["报表.csv"],"attachment_ids":[]`, true},
 		{"ordinary with empty path only", "supplement_task", `,"attachment_paths":[]`, false},
 		{"ordinary with both lists empty", "supplement_task", `,"attachment_ids":[],"attachment_paths":[]`, false},
-		{"ordinary with text and empty lists", "supplement_task", `,"instruction":"补充要求","attachment_ids":[],"attachment_paths":[]`, true},
+		{"ordinary with text and empty lists", "supplement_task", `,"user_requirements":"补充要求","attachment_ids":[],"attachment_paths":[]`, true},
 		{"ordinary with opt-out only", "supplement_task", `,"source_files_unused":true`, false},
 		{"todo with text and empty lists", "supplement_todo", `,"instruction":"补充要求","expected_version":"1","attachment_ids":[],"attachment_paths":[]`, true},
-		{"todo still requires text", "supplement_todo", `,"expected_version":"1","attachment_paths":["报表.csv"]`, false},
+		{"todo can add only attachments", "supplement_todo", `,"expected_version":"1","attachment_paths":["报表.csv"]`, true},
+		{"todo cannot submit no change", "supplement_todo", `,"expected_version":"1","attachment_paths":[]`, false},
+		{"todo does not expose ordinary task field", "supplement_todo", `,"expected_version":"1","user_requirements":"补充要求"`, false},
+		{"ordinary published schema hides old text field", "supplement_task", `,"instruction":"补充要求"`, false},
 		{"todo still requires version", "supplement_todo", `,"instruction":"补充要求","attachment_paths":[]`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

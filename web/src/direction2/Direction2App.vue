@@ -84,11 +84,17 @@ const defaultView: RailView = realPlatform ? 'market' : 'employees';
 const currentView = ref<RailView>(defaultView);
 const referralEntry = ref(realPlatform && window.location.pathname.startsWith('/r/'));
 const referralCode = computed(() => referralEntry.value ? referralCodeFromPath(window.location.pathname) : '');
+const registerEntry = ref(realPlatform && /^\/register\/?$/.test(window.location.pathname));
 const invitationToken = ref(referralEntry.value ? '' : readInvitationToken());
 function leaveReferralEntry() {
   if (!referralEntry.value) return;
   window.history.replaceState(null, '', '/');
   referralEntry.value = false;
+}
+function leaveAuthEntryPath() {
+  if (!/^\/(login|register)\/?$/.test(window.location.pathname)) return;
+  window.history.replaceState(null, '', '/' + window.location.search + window.location.hash);
+  registerEntry.value = false;
 }
 const showCreateWorkspace = ref(false);
 const newWorkspaceName = ref('');
@@ -230,7 +236,10 @@ async function enterAuthenticatedShell(me: UserProfile, wsList: WorkspaceInfo[],
       ? { ws: wsList[0]?.id, view: defaultView }
       : readStateFromHash();
   currentUser.value = me;
-  if (me) leaveReferralEntry();
+  if (me) {
+    leaveReferralEntry();
+    leaveAuthEntryPath();
+  }
   workspaces.value = wsList;
   if (routeState.ws && wsList.some(w => w.id === routeState.ws)) {
     activeWorkspaceId.value = routeState.ws;
@@ -313,6 +322,10 @@ async function performLogout() {
     activeWorkspaceId.value = '';
     pendingApprovalsCount.value = 0;
     shellStatus.value = 'unauthenticated';
+    if (realPlatform && !window.location.pathname.startsWith('/invite/') && !window.location.pathname.startsWith('/r/')) {
+      window.history.replaceState(null, '', '/login');
+      registerEntry.value = false;
+    }
     isLoggingOut.value = false;
   }
 }
@@ -728,7 +741,7 @@ function openApproval(id: string) {
       <InvitationView v-if="realPlatform && invitationToken" :token="invitationToken" :user="currentUser" @authenticated="handleAuthenticated" @session-invalidated="invalidateLocalSession" @completed="invitationCompleted" @signout="performLogout" />
       <AuthView
         v-else-if="shellStatus === 'unauthenticated'"
-        :initial-tab="referralEntry ? 'register' : 'login'"
+        :initial-tab="referralEntry || registerEntry ? 'register' : 'login'"
         :referral-code="referralCode"
         @authenticated="handleAuthenticated"
       />

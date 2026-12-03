@@ -50,6 +50,7 @@ const taskLinkPath = '/platform/task-link-settings';
 export interface LandingPageSettings {
   version: number;
   enabled: boolean;
+  serve_at_root: boolean;
   path_suffix: string;
   html: string;
   public_origin: string;
@@ -58,6 +59,7 @@ export interface LandingPageSettings {
 export interface LandingPageSettingsWrite {
   expected_version: number;
   enabled: boolean;
+  serve_at_root: boolean;
   path_suffix: string;
   html: string;
 }

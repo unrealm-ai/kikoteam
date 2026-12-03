@@ -41,6 +41,7 @@ func (s *Server) patchLandingPageSettings(w http.ResponseWriter, r *http.Request
 			"actor_id", actor.ID,
 			"version", out.Version,
 			"enabled", out.Enabled,
+			"serve_at_root", out.ServeAtRoot,
 			"path_suffix", out.PathSuffix,
 			"html_bytes", len(out.HTML),
 		)

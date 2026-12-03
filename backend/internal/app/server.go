@@ -215,7 +215,20 @@ func Run(stderr io.Writer, version string) int {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
 	static := cfg.Server.WebDir
-	mux.Handle("/", webFilesWithLanding(static, landingPages, log))
+	sessionActive := func(ctx context.Context, rawToken string) (bool, error) {
+		if rawToken == "" {
+			return false, nil
+		}
+		if _, err := auth.Me(ctx, rawToken); err != nil {
+			var svcErr *service.Error
+			if errors.As(err, &svcErr) && svcErr.Status == http.StatusUnauthorized {
+				return false, nil
+			}
+			return false, err
+		}
+		return true, nil
+	}
+	mux.Handle("/", webFilesWithLanding(static, landingPages, sessionActive, log))
 	addr := cfg.Server.Address
 	if addr == "" {
 		addr = "127.0.0.1:8080"

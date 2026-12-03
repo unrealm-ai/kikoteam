@@ -115,17 +115,28 @@ func (t *templateTx) Get(ctx context.Context, id string, manage bool) (service.A
 	return v, e
 }
 func (t *templateTx) List(ctx context.Context, q service.TemplateQuery) (service.TemplatePage, error) {
-	out := service.TemplatePage{Items: []service.AgentTemplate{}, Page: q.Page, PageSize: q.PageSize}
+	out := service.TemplatePage{Items: []service.AgentTemplate{}, AvailableTags: []string{}, Page: q.Page, PageSize: q.PageSize}
 	scope, w := t.scope()
 	pointer := "published_version_id"
 	if t.manage {
 		pointer = "latest_version_id"
 	}
-	clause := ` FROM platform_agent_templates t JOIN platform_agent_template_versions v ON v.id=t.` + pointer + ` WHERE t.scope=$1 AND t.owner_workspace_id IS NOT DISTINCT FROM $2::uuid AND ($3 OR t.is_listed) AND ($4='' OR (v.content->>'name'||' '||COALESCE(v.content->>'role','')||' '||COALESCE(v.content->>'deliverables','')) ILIKE $5 ESCAPE '') AND ($6='' OR v.content->>'category'=$6) AND ($7='' OR CASE WHEN t.published_version_id IS NULL THEN 'draft' WHEN t.is_listed THEN 'published' ELSE 'unlisted' END=$7)`
-	args := []any{scope, w, t.manage, q.Q, "%" + escapeLike(q.Q) + "%", q.Category, q.Status}
+	lowerTags := make([]string, 0, len(q.Tags))
+	for _, tag := range q.Tags {
+		if trimmed := strings.TrimSpace(tag); trimmed != "" {
+			lowerTags = append(lowerTags, strings.ToLower(trimmed))
+		}
+	}
+	clause := ` FROM platform_agent_templates t JOIN platform_agent_template_versions v ON v.id=t.` + pointer + ` WHERE t.scope=$1 AND t.owner_workspace_id IS NOT DISTINCT FROM $2::uuid AND ($3 OR t.is_listed) AND ($4='' OR (v.content->>'name'||' '||COALESCE(v.content->>'role','')||' '||COALESCE(v.content->>'deliverables','')) ILIKE $5 ESCAPE '') AND ($6='' OR v.content->>'category'=$6) AND ($7='' OR CASE WHEN t.published_version_id IS NULL THEN 'draft' WHEN t.is_listed THEN 'published' ELSE 'unlisted' END=$7) AND ($8='' OR COALESCE(v.content->>'industry','')=$8) AND (cardinality($9::text[])=0 OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(v.content->'tags')='array' THEN v.content->'tags' ELSE '[]'::jsonb END) AS elem(tag) WHERE lower(elem.tag)=ANY($9::text[])))`
+	args := []any{scope, w, t.manage, q.Q, "%" + escapeLike(q.Q) + "%", q.Category, q.Status, q.Industry, lowerTags}
 	if e := t.model.tx.QueryRowContext(ctx, `SELECT count(*)`+clause, args...).Scan(&out.Total); e != nil {
 		return out, e
 	}
+	availableTags, e := t.listAvailableTags(ctx, pointer, scope, w, q.Status)
+	if e != nil {
+		return out, e
+	}
+	out.AvailableTags = availableTags
 	order := "t.recommended_rank"
 	if q.SortBy == "published_at" {
 		order = "v.published_at"
@@ -139,7 +150,7 @@ func (t *templateTx) List(ctx context.Context, q service.TemplateQuery) (service
 		order = "t.updated_at DESC,t.id DESC"
 	}
 	args = append(args, q.PageSize, (q.Page-1)*q.PageSize)
-	rows, e := t.model.tx.QueryContext(ctx, `SELECT `+templateCols+clause+` ORDER BY `+order+` LIMIT $8 OFFSET $9`, args...)
+	rows, e := t.model.tx.QueryContext(ctx, `SELECT `+templateCols+clause+` ORDER BY `+order+` LIMIT $10 OFFSET $11`, args...)
 	if e != nil {
 		return out, e
 	}
@@ -153,6 +164,22 @@ func (t *templateTx) List(ctx context.Context, q service.TemplateQuery) (service
 		out.Items = append(out.Items, v)
 	}
 	return out, rows.Err()
+}
+func (t *templateTx) listAvailableTags(ctx context.Context, pointer, scope string, w any, status string) ([]string, error) {
+	rows, err := t.model.tx.QueryContext(ctx, `SELECT DISTINCT elem.tag FROM platform_agent_templates t JOIN platform_agent_template_versions v ON v.id=t.`+pointer+` CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(v.content->'tags')='array' THEN v.content->'tags' ELSE '[]'::jsonb END) AS elem(tag) WHERE t.scope=$1 AND t.owner_workspace_id IS NOT DISTINCT FROM $2::uuid AND ($3 OR t.is_listed) AND ($4='' OR CASE WHEN t.published_version_id IS NULL THEN 'draft' WHEN t.is_listed THEN 'published' ELSE 'unlisted' END=$4) ORDER BY elem.tag ASC`, scope, w, t.manage, status)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // Iteration errors are checked below.
+	tags := []string{}
+	for rows.Next() {
+		var tag string
+		if err = rows.Scan(&tag); err != nil {
+			return nil, err
+		}
+		tags = append(tags, tag)
+	}
+	return tags, rows.Err()
 }
 func scanTemplateVersion(row scanner) (service.TemplateVersion, error) {
 	var v service.TemplateVersion

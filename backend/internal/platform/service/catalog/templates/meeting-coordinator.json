@@ -5,6 +5,8 @@
     "schema_version": 1,
     "name": "会议跟进专员",
     "category": "office",
+    "industry": "general",
+    "tags": ["会议纪要", "待办跟进", "项目协作"],
     "avatar": "cn-v2-02",
     "role": "从纪要和待办提取决定、截止日期、负责人并链接原始材料。",
     "audience": "项目经理、团队负责人",

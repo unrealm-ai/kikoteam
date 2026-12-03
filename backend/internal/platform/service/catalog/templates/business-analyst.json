@@ -5,6 +5,8 @@
     "schema_version": 1,
     "name": "经营数据分析师",
     "category": "analytics",
+    "industry": "retail",
+    "tags": ["数据分析", "Excel", "经营汇报", "对账"],
     "avatar": "cn-v2-01",
     "role": "excel 汇总、公式校验、回款对账和可编辑的经营汇报。",
     "audience": "经营负责人、销售运营",

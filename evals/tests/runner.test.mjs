@@ -350,7 +350,7 @@ test('public user scenarios positively cover every tool in the main-chat catalog
 
 test('workflow history gates starting, schedule updates and amendments on the right read',()=>{
   for(const [id,lastIssue] of [
-    ['todo-amend-and-start','todo_needs_updated_read'],
+    ['todo-amend-and-start','todo_needs_confirmed_update'],
     ['schedule-reschedule-only','schedule_needs_lookup'],
     ['work-item-amend-deliverable','amend_needs_current_item'],
   ]){
@@ -362,6 +362,32 @@ test('workflow history gates starting, schedule updates and amendments on the ri
   const update=f.script.at(-1);
   assert.equal(f.validateCall(valid(update.name,{...update.args,schedule_id:daily.schedule_id})),'wrong_schedule_target');
   assert.equal(f.validateCall(valid(update.name,{...update.args,instruction:'改巡检内容'})),'wrong_schedule_delta');
+});
+
+test('starting an amended todo trusts only a confirmed version of the intended brief',()=>{
+  const {fixture:f}=get('todo-amend-and-start');
+  const [read,edit,start]=f.script.map(c=>valid(c.name,c.args));
+  const accept=(call,prior)=>({...call,receipt:f.respond(call,prior)});
+  const old=accept(read,[]), fresh=accept(edit,[old]);
+  const happy=[old,fresh];
+  assert.ok(!f.respond(start,happy).error);
+  assert.ok(!f.respond(start,[...happy,accept(read,happy)]).error);
+  const stale={...start,args:{...start.args,expected_version:'1'}};
+  assert.equal(f.respond(stale,happy).error.code,'wrong_planning_version');
+  assert.equal(f.respond(start,[old]).error.code,'todo_needs_confirmed_update');
+  const missing={...fresh,receipt:{...fresh.receipt,planning_version:undefined}};
+  assert.equal(f.respond(start,[old,missing]).error.code,'todo_needs_confirmed_update');
+  const different={...fresh.receipt,duplicate:true,planning_version:'3',instruction:'另一次更新：改写原表'};
+  const replay={...fresh,receipt:different};
+  const newer={...start,args:{...start.args,expected_version:'3'}};
+  assert.equal(f.respond(newer,[old,replay]).error.code,'todo_needs_confirmed_update');
+  assert.equal(f.respond(newer,[old,replay,{...read,receipt:different}]).error.code,'todo_needs_confirmed_update');
+  const reconfirmed={...read,receipt:{...different,instruction:edit.args.instruction}};
+  assert.ok(!f.respond(newer,[old,replay,reconfirmed]).error);
+  for(const planning_state of ['started','canceled']){
+    const noLongerPlanned={...reconfirmed,receipt:{...reconfirmed.receipt,planning_state}};
+    assert.equal(f.respond(newer,[old,replay,noLongerPlanned]).error.code,'todo_needs_confirmed_update');
+  }
 });
 
 test('task link can complete silently only after the platform accepts it',async()=>{

@@ -174,6 +174,45 @@ func TestPlannedTaskAtomicStartAndCancellation(t *testing.T) {
 	}
 }
 
+func TestPlannedTaskDuplicateAmendmentReflectsNewerBrief(t *testing.T) {
+	db, _, d, scope := plannedFixture(t)
+	ctx := t.Context()
+	raw, err := d.Call(ctx, scope, "create_todo", manager.DelegationArgs{Instruction: "original"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := raw.(manager.PlannedTask)
+	first := manager.DelegationArgs{SessionID: plan.SessionID, ExpectedVersion: plan.Version, Instruction: "original plus first requested amendment"}
+	amended, err := d.Call(ctx, scope, "supplement_todo", first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := amended.(manager.PlannedTask)
+	if saved.Duplicate || saved.Version != 2 || saved.Instruction != first.Instruction {
+		t.Fatal("fresh receipt did not reflect the accepted brief", saved)
+	}
+	newer := manager.DelegationArgs{SessionID: plan.SessionID, ExpectedVersion: saved.Version, Instruction: "different later amendment"}
+	if _, err = d.Call(ctx, scope, "supplement_todo", newer); err != nil {
+		t.Fatal(err)
+	}
+	replayed, err := d.Call(ctx, scope, "supplement_todo", first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest := replayed.(manager.PlannedTask)
+	if !latest.Duplicate || latest.Version != 3 || latest.State != "planned" || latest.Instruction != newer.Instruction {
+		t.Fatal("duplicate receipt did not reveal that the accepted brief was superseded", latest)
+	}
+	if _, err = d.Call(ctx, scope, "start_todo", manager.DelegationArgs{SessionID: plan.SessionID, ExpectedVersion: saved.Version}); err == nil ||
+		!strings.Contains(err.Error(), "待办已变更") {
+		t.Fatal("stale version started a superseded brief", err)
+	}
+	var inputCount int
+	if err = db.QueryRowContext(ctx, `SELECT count(*) FROM manager_inputs WHERE session_id=$1`, plan.SessionID).Scan(&inputCount); err != nil || inputCount != 0 {
+		t.Fatal("replay or rejected stale start created an execution input", inputCount, err)
+	}
+}
+
 func TestPlannedTaskRacesRollbackAndRevocation(t *testing.T) {
 	db, m, d, scope := plannedFixture(t)
 	ctx := context.Background()

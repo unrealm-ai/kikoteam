@@ -32,7 +32,7 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 		"get_trigger_run_result":        {"只读", "当前目标群", "指代不明则问是哪一次", "确切执行"},
 		"work_item_amend_requirements":  {"先调用 work_item_get_current", "入队不表示已收到或已生效", "本次变更未生效", "最多重试一次", "且尚未包含"},
 		"create_todo":                   {"未启动待办", "不运行模型", "同一授权用户输入内参数完全一致"},
-		"start_todo":                    {"重新核验当前权限", "planning_version", "受理不等于完成"},
+		"start_todo":                    {"重新核验当前权限", "planning_version", "非重放补充成功回执", "不必再次查询", "回执是重放", "已启动或已取消不再启动", "受理不等于完成"},
 		"cancel_todo":                   {"仅取消未启动的待办", "不停止", "already_started"},
 		"create_session":                {"仅为当前员工", "默认只读", "已有任务的补充、查询或停止不用本工具", "不轮询等待", "自动轮次回报", "同一获准来源输入内参数完全相同", "不等于获准运行", "不是新授权", "绕过权限拒绝"},
 		"list_sessions":                 {"只查询本会话委派的任务", "先请用户澄清", "不要反复查询", "每页最多 20 项"},

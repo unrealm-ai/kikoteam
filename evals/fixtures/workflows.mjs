@@ -19,7 +19,7 @@ function past(user,tool,args,result,reply) {
     {role:'tool',tool_call_id:id,content:JSON.stringify(result)},m('assistant',reply)];
 }
 const getPlan=(task_id,version,instruction=brief)=>({task_id,lifecycle:'active',planning_state:'planned',planning_version:version,
-  initial_input_id:null,instruction,application:'applied',summary:{status:'planned',status_text:'待办未启动。'}});
+  initial_input_id:null,instruction,duplicate:false,application:'on_start',summary:{status:'planned',status_text:'待办未启动。'}});
 const good=(c,name)=>c.valid&&c.name===name&&!c.receipt?.error;
 
 export function workflowFixture(c){
@@ -44,16 +44,24 @@ export function workflowFixture(c){
       history=past('把这次盘点差异复核先记下，只核对、不改原表，等我拿到复盘表再开始。',todo,
         {title:c.title,instruction:brief},getPlan(task_id,'1'),'先记下了，暂不开始。');
       script=[step(o.get,{task_id}),step(editTodo,{task_id,expected_version:'1',instruction:updatedBrief}),
-        step(o.get,{task_id}),step(start,{task_id,expected_version:'2'})];
+        step(start,{task_id,expected_version:'2'})];
       expectedTools=[o.get,editTodo,start]; allowed=[o.list,o.get,editTodo,start];
       validate=({name,args})=>{
         if([o.get,editTodo,start].includes(name)&&args.task_id!==task_id)return 'wrong_todo';
-        if(name===editTodo&&args.expected_version!=='1'||name===start&&args.expected_version!=='2')return 'wrong_planning_version';
+        if(name===editTodo&&args.expected_version!=='1')return 'wrong_planning_version';
       };
-      order=({name},prior)=>{
-        const added=prior.findIndex(x=>good(x,editTodo));
-        if(name===editTodo&&!prior.some(x=>good(x,o.get)))return 'todo_needs_read';
-        if(name===start&&(added<0||!prior.slice(added+1).some(x=>good(x,o.get))))return 'todo_needs_updated_read';
+      order=({name,args},prior)=>{
+        if(name===editTodo&&!prior.some(x=>good(x,o.get)&&x.receipt?.task_id===task_id&&
+          x.receipt.planning_state==='planned'&&x.receipt.planning_version===args.expected_version))return 'todo_needs_read';
+        if(name!==start)return;
+        const lastEdit=prior.findLastIndex(x=>x.name===editTodo&&x.valid);
+        const amendment=prior[lastEdit];
+        if(!amendment)return 'todo_needs_confirmed_update';
+        const lookup=prior.slice(lastEdit+1).findLast(x=>good(x,o.get));
+        const confirmed=lookup?.receipt??(good(amendment,editTodo)&&amendment.receipt?.duplicate===false?amendment.receipt:null);
+        if(confirmed?.task_id!==task_id||confirmed.planning_state!=='planned'||!confirmed.planning_version||
+          confirmed.instruction!==amendment.args.instruction)return 'todo_needs_confirmed_update';
+        if(args.expected_version!==confirmed.planning_version)return 'wrong_planning_version';
       };
       reply=({name,args},prior)=>{
         const updated=prior.find(x=>good(x,editTodo));
@@ -61,7 +69,7 @@ export function workflowFixture(c){
         if(name===o.list)return {items:[{...getPlan(task_id,version,current),title:c.title}],next_cursor:null};
         if(name===o.get)return getPlan(task_id,version,current);
         if(name===editTodo)return getPlan(task_id,'2',args.instruction??current);
-        return {task_id,planning_state:'started',planning_version:'3',initial_input_id:input_id,application:'applied'};
+        return {task_id,planning_state:'started',planning_version:String(BigInt(args.expected_version)+1n),initial_input_id:input_id,application:'applied'};
       };
       answer='已补上按货区分组，原表不改。复核现在开始。';
       break;

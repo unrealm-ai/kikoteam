@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"testing"
 
-	managerrepo "github.com/unrealm-ai/kikoteam/backend/internal/manager/repository"
 	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 )
@@ -35,17 +34,14 @@ func TestPackageScopeMigrationPreservesGrantsAndSession(t *testing.T) {
  VALUES($1,$2,$3,'Restricted','',true,1,'{"mode":"allowlist"}','{"mode":"all","allow_trigger_ids":[],"deny_trigger_ids":[]}',NULL)`, blocked, w, employee)
 	reviewExec(t, db, `INSERT INTO platform_capability_package_versions(workspace_id,package_id,version,snapshot)
  SELECT workspace_id,id,version,to_jsonb(p) FROM platform_capability_packages p WHERE id=$1`, blocked)
-	m := &manager.Service{Store: &managerrepo.Store{DB: db}}
-	chat, err := m.ResolveWebConversation(ctx, w, owner, employee)
-	if err != nil {
-		t.Fatal(err)
-	}
-	session, _, err := m.CreateSession(ctx, w, owner, "", manager.CreateSession{ConversationID: chat.ID, Mode: "chat"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	reviewExec(t, db, `UPDATE manager_sessions SET configuration=configuration||jsonb_build_object('capabilities',jsonb_build_object('packages',(
- SELECT jsonb_agg(snapshot) FROM platform_capability_package_versions WHERE package_id IN($2,$3)))) WHERE id=$1`, session.ID, id, blocked)
+	// Seed an existing chat and its frozen capability snapshot using the
+	// v117 schema. Current session reads also rely on columns added in v124.
+	chat, session := service.NewID(), service.NewID()
+	reviewExec(t, db, `INSERT INTO manager_conversations(id,workspace_id,agent_id,created_by,web_user_id)
+ VALUES($1,$2,$3,$4,$4)`, chat, w, employee, owner)
+	reviewExec(t, db, `INSERT INTO manager_sessions(id,workspace_id,agent_id,conversation_id,created_by,mode,configuration)
+ SELECT $1,$2,$3,$4,$5,'chat',jsonb_build_object('capabilities',jsonb_build_object('packages',jsonb_agg(snapshot ORDER BY package_id)))
+ FROM platform_capability_package_versions WHERE package_id IN($6,$7)`, session, w, employee, chat, owner, id, blocked)
 	applyTestMigrations(t, ctx, db, before, "000118_explicit_package_scopes.sql")
 	var modes []byte
 	if err = db.QueryRow(`SELECT jsonb_object_agg(id,work_scope->>'mode') FROM platform_capability_packages WHERE agent_id=$1`, employee).Scan(&modes); err != nil {
@@ -62,7 +58,7 @@ func TestPackageScopeMigrationPreservesGrantsAndSession(t *testing.T) {
 		t.Fatal(allowed, rejected, err)
 	}
 	var configuration []byte
-	if err = db.QueryRow(`SELECT configuration FROM manager_sessions WHERE id=$1`, session.ID).Scan(&configuration); err != nil {
+	if err = db.QueryRow(`SELECT configuration FROM manager_sessions WHERE id=$1`, session).Scan(&configuration); err != nil {
 		t.Fatal(err)
 	}
 	var cfg manager.Configuration

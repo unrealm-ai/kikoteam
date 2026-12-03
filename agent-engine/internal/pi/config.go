@@ -10,6 +10,12 @@ import (
 	"strings"
 )
 
+const (
+	modelContextWindow  = 200_000
+	chatMaxOutputTokens = 32 * 1024
+	taskMaxOutputTokens = 64 * 1024
+)
+
 type Model struct {
 	Vision   bool   `json:"supports_images,omitempty"`
 	Protocol string `json:"protocol"`
@@ -46,6 +52,13 @@ type RelayServer struct {
 	Timeout      int               `json:"timeout,omitempty"`
 	URL          string            `json:"url"`
 	ToolExposure map[string]string `json:"toolExposure"`
+}
+
+func (c Config) maxOutputTokens() int {
+	if c.Chat {
+		return chatMaxOutputTokens
+	}
+	return taskMaxOutputTokens
 }
 
 func (c Config) systemPromptPath() string {
@@ -101,7 +114,7 @@ func (c Config) prepare() ([]string, error) {
 	if c.Model.Vision {
 		inputTypes = append(inputTypes, "image")
 	}
-	provider := map[string]any{"baseUrl": nativeBaseURL(c.Model), "api": api, "apiKey": "$KIKO_MODEL_KEY", "models": []any{map[string]any{"id": c.Model.ID, "name": c.Model.ID, "reasoning": false, "input": inputTypes, "contextWindow": 128000, "maxTokens": 16384, "cost": map[string]int{"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}}}}
+	provider := map[string]any{"baseUrl": nativeBaseURL(c.Model), "api": api, "apiKey": "$KIKO_MODEL_KEY", "models": []any{map[string]any{"id": c.Model.ID, "name": c.Model.ID, "reasoning": false, "input": inputTypes, "contextWindow": modelContextWindow, "maxTokens": c.maxOutputTokens(), "cost": map[string]int{"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}}}}
 	for name, value := range map[string]any{"settings.json": settings, "models.json": map[string]any{"providers": map[string]any{"platform": provider}}, "mcp.json": map[string]any{"mcpServers": c.MCP, "autoEnableCodemode": false}} {
 		data, err := json.MarshalIndent(value, "", "  ")
 		if err != nil {

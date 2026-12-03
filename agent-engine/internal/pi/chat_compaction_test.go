@@ -161,8 +161,8 @@ func testNativeChatCompaction(t *testing.T, mode string) {
 	}
 	for i := 1; i <= 4; i++ {
 		if i == 4 {
-			tokens.Store(108000)
-		} // 80% soft threshold; below the native threshold.
+			tokens.Store(165000)
+		} // Above 80% of the 200K window, below the native threshold.
 		marker := fmt.Sprintf("raw-prefix-%d", i)
 		run(c, marker+strings.Repeat("z", 72000))
 		expectRequest(false, marker)
@@ -191,7 +191,7 @@ func testNativeChatCompaction(t *testing.T, mode string) {
 		expectRequest(false, "raw-prefix-1", "raw-prefix-4", "after-idle-release")
 		expectRequest(true, "raw-prefix-1")
 	case "native_threshold":
-		tokens.Store(115000)
+		tokens.Store(190000)
 		run(c, "native-threshold-crossed")
 		expectRequest(false, "native-threshold-crossed")
 		expectRequest(true, "raw-prefix-1")

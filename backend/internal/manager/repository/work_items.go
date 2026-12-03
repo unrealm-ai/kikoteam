@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -200,6 +201,52 @@ func readWorkFence(ctx context.Context, tx *sql.Tx, src workSource, id string) (
 	return map[string]bool{"fenced": fenced}, visibleError(err)
 }
 
+// The current assignment remains in summary. Return only prior committed
+// textual handoffs from this authorized item, not prior inputs, files, or results.
+const workHandoffHistoryLimit = 8
+
+type workHandoffHistoryEntry struct {
+	Kind    string `json:"kind"`
+	Summary string `json:"summary"`
+}
+
+func readWorkHandoffHistory(ctx context.Context, tx *sql.Tx, w workItem) ([]workHandoffHistoryEntry, bool, error) {
+	// currentWorkItem has locked the authorized working assignment's item.
+	// Anchor to the event of its committed boundary; old assignments have no
+	// boundary link, but migration 73 rebuilt their events in chain order.
+	rows, err := tx.QueryContext(ctx, `WITH current_event AS (
+ SELECT e.id FROM manager_work_assignments a
+ JOIN manager_work_events e ON e.work_item_id=a.work_item_id AND e.kind IN ('created','handoff','returned')
+ LEFT JOIN manager_work_boundaries b ON b.id=a.boundary_id AND b.work_item_id=a.work_item_id AND b.kind='handoff' AND b.state='committed'
+ WHERE a.work_item_id=$1 AND a.id=$2 AND (a.boundary_id IS NULL OR e.turn_id=b.turn_id)
+ ORDER BY e.id DESC LIMIT 1
+ )
+ SELECT CASE WHEN kind='returned' THEN 'rework' ELSE 'handoff' END, LEFT(summary,4000)
+ FROM manager_work_events WHERE work_item_id=$1 AND kind IN ('created','handoff','returned')
+ AND id<(SELECT id FROM current_event) ORDER BY id DESC LIMIT $3`, w.id, w.assignment, workHandoffHistoryLimit+1)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = rows.Close() }() // Rows.Err reports read failures.
+	history := make([]workHandoffHistoryEntry, 0, workHandoffHistoryLimit+1)
+	for rows.Next() {
+		var hop workHandoffHistoryEntry
+		if err := rows.Scan(&hop.Kind, &hop.Summary); err != nil {
+			return nil, false, err
+		}
+		history = append(history, hop)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	truncated := len(history) > workHandoffHistoryLimit
+	if truncated {
+		history = history[:workHandoffHistoryLimit]
+	}
+	slices.Reverse(history)
+	return history, truncated, nil
+}
+
 func readWorkItem(ctx context.Context, tx *sql.Tx, src workSource, w workItem) (any, error) {
 	files, err := assignedFiles(ctx, tx, src, w)
 	if err != nil {
@@ -210,7 +257,12 @@ func readWorkItem(ctx context.Context, tx *sql.Tx, src workSource, w workItem) (
 		out["files"] = files
 	}
 	if src.role == "assignee" {
+		history, truncated, err := readWorkHandoffHistory(ctx, tx, w)
+		if err != nil {
+			return nil, err
+		}
 		out["assignment_id"], out["summary"] = w.assignment, w.summary
+		out["handoff_history"], out["handoff_history_truncated"] = history, truncated
 		return out, nil
 	}
 	var payload []byte

@@ -132,7 +132,12 @@ test("current assignment and submission IDs are not model inputs; genuine choice
     assert.equal(review.has("work_item_submit_result"), false);
     const reviewHandoff = review.get("work_item_handoff").description;
     assert.match(reviewHandoff, /优先选择本次成果的提交员工.*仍在名单中/);
-    assert.match(reviewHandoff, /哪条验收标准没过、具体哪里不符及需要补什么/);
+    assert.match(review.get("work_item_handoff").parameters.properties.summary.description, /未达到的原验收标准.*不新增验收标准/);
+    assert.match(ordinary.get("work_item_handoff").parameters.properties.goal.description, /当前有效且获准共享/);
+    assert.match(ordinary.get("work_item_handoff").parameters.properties.criteria.description, /按用户原需求核对.*不自行制定/);
+    for (const role of [ordinary, assignee]) {
+      assert.match(role.get("work_item_handoff").parameters.properties.summary.description, /本环节已做.*不重抄前序摘要.*不写建议/);
+    }
     for (const role of [ordinary, assignee]) {
       assert.doesNotMatch(role.get("work_item_handoff").description, /优先选择本次成果的提交员工/);
     }

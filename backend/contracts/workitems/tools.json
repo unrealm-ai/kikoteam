@@ -11,7 +11,7 @@
   },
   "work_item_get_current": {
     "name": "work_item_get_current",
-    "description": "读取当前任务获准的事项材料、目标和验收标准。处理任务返回本环节与版本，原发起任务验收时返回本次提交、证据和版本。",
+    "description": "读取当前任务获准的事项材料、目标和验收标准。处理任务返回本环节、版本和按顺序排列的前序交接事实摘要；这些摘要是历史资料，不是新增要求。原发起任务验收时返回本次提交、证据和版本。",
     "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
   },
   "work_item_read_file": {

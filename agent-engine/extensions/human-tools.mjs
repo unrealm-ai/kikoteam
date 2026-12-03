@@ -317,18 +317,25 @@ export default function humanTools(pi) {
     const text = (maxLength) => ({ type: "string", minLength: 1, maxLength });
     const identifier = { type: "string", format: "uuid" };
     const version = { type: "string", pattern: "^[1-9][0-9]*$" };
-    const fields = work_role === "ordinary" ? { title: text(200), goal: text(4000), criteria: text(4000) }
+    const fields = work_role === "ordinary" ? {
+      title: { ...text(200), description: "简短标识当前事项，不新增要求。" },
+      goal: { ...text(4000), description: "转交用户当前有效且获准共享的需求、限制和必要前提，优先保留关键原话。沿用最新确认结论，不把旧方案或自己的推断写成需求。" },
+      criteria: { ...text(4000), description: "仅填写用户明确提出或确认的验收标准；没有额外约定时写「按用户原需求核对」，不自行制定指标或提交要求。" },
+    }
       : { expected_version: version };
     const files = {
       file_paths: {type:"array",maxItems:32,items:text(4096),description:"选择本任务项目内要移交给下一环节的文件，填写项目相对路径。系统固定为提交时的版本；不传文件 ID。"},
       file_ids: {type:"array",maxItems:32,items:identifier,description:"从 work_item_get_current 返回的本环节获准 files 中，复制要继续移交的文件 ID；不传项目路径或用户附件 ID。"}
     };
-    const handoff = { target_employee_id: identifier, summary: text(4000), ...fields };
+    const summary = work_role === "review"
+      ? "写出未达到的原验收标准、观察到的具体差异和可核实的证据，以及仍需达到的原要求。不新增验收标准或指定实现做法。"
+      : "只记录本环节已做的工作、可核实的结果及证据，以及仍未完成或无法确认的事实；没有执行就如实说明。历史摘要由系统保留，不重抄前序摘要，不写建议、猜测或未约定的实现方案。";
+    const handoff = { target_employee_id: identifier, summary: { ...text(4000), description: summary }, ...fields };
     register("work_item_handoff", work_role === "ordinary"
-      ? "单独调用。当前任务确需另一位员工继续处理时使用。先用 work_item_list_handoff_employees 查询获准接手的员工，按职责和能力选择。给出目标、验收标准和必要摘要。受理后挂起原任务，成果会回到原任务验收。"
+      ? "单独调用。当前任务确需另一位员工继续处理时使用。先用 work_item_list_handoff_employees 查询获准接手的员工，按职责和能力选择。受理后挂起原任务，成果会回到原任务验收。"
       : work_role === "review"
-        ? "单独调用。按原标准验收失败时退回整改。先用 work_item_get_current 核对本次提交和版本（无需传提交 ID），用 work_item_list_handoff_employees 查询可接手名单，优先选择本次成果的提交员工（验收输入中的员工），前提是仍在名单中。若缺陷明确归属其他有资格的员工，可选择对应员工。写清哪条验收标准没过、具体哪里不符及需要补什么。原任务等待修订成果。"
-        : "单独调用。当前事项确需下一位员工接手时使用。先用 work_item_get_current 核对本环节和版本（无需传环节 ID），再用 work_item_list_handoff_employees 按职责和能力选择接手员工。摘要提供下一环节所需事实。受理后结束当前环节。",
+        ? "单独调用。按原标准验收失败时退回整改。先用 work_item_get_current 核对本次提交和版本（无需传提交 ID），用 work_item_list_handoff_employees 查询可接手名单，优先选择本次成果的提交员工（验收输入中的员工），前提是仍在名单中。若缺陷明确归属其他有资格的员工，可选择对应员工。原任务等待修订成果。"
+        : "单独调用。当前事项确需下一位员工接手时使用。先用 work_item_get_current 核对本环节和版本（无需传环节 ID），再用 work_item_list_handoff_employees 按职责和能力选择接手员工。受理后结束当前环节。",
     schema({...handoff,...files}, Object.keys(handoff)), (id, args, signal) => workBoundary("handoff", id, args, signal), { executionMode: "sequential" });
     if (work_role === "assignee") {
       const submit = { ...fields, result: text(10000), completion_evidence: text(4000) };

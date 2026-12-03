@@ -342,7 +342,7 @@ func (w *Worker) prompt(ctx context.Context, work repository.Work, turn reposito
 		return "canceled", "", ""
 	}
 	promptCtx, cancel := context.WithCancelCause(ctx)
-	executionDeadline := time.Now().Add(10 * time.Minute)
+	executionDeadline := time.Now().Add(executionBudget(work.Mode, humanReplyEnabled || turn.Input.CorrectionOnly || turn.Input.WorkSubmissionID != nil))
 	defer cancel(nil)
 	steeringState := &steering{}
 	root := turn.Input
@@ -414,7 +414,7 @@ func (w *Worker) prompt(ctx context.Context, work repository.Work, turn reposito
 					cancel(promptFailure("confirmation_poll", confirmErr))
 					continue
 				}
-				executionDeadline = time.Now().Add(10 * time.Minute)
+				executionDeadline = time.Now().Add(chatExecutionBudget)
 				if retire {
 					// Clear explicitly unconsumed steers before closing the native queue.
 					confirmErr = w.finishSteering(promptCtx, work, turn, client, steeringState, false)
@@ -434,9 +434,12 @@ func (w *Worker) prompt(ctx context.Context, work repository.Work, turn reposito
 					cancel(promptFailure("boundary_poll", confirmErr))
 					continue
 				}
+				if boundary.id != "" {
+					executionDeadline = earlierDeadline(executionDeadline, time.Now().Add(chatExecutionBudget))
+				}
 				if boundary.id == "" && !humanReplyEnabled {
 					if steerErr := w.steerOrExpire(promptCtx, latest, turn, client, steeringState, executionDeadline); steerErr != nil {
-						cancel(promptFailure("steering", steerErr))
+						cancel(steerErr)
 					}
 				}
 			}
@@ -448,18 +451,6 @@ func (w *Worker) prompt(ctx context.Context, work repository.Work, turn reposito
 func promptStopped(work repository.Work, turn repository.Turn) bool {
 	return work.ParentLifecycle == "archived" || work.Lifecycle == "archived" ||
 		(work.StopRevision > work.AppliedStopRevision && turn.Input.Seq <= work.StopSeq)
-}
-
-func (w *Worker) steerOrExpire(ctx context.Context, work repository.Work, turn repository.Turn, client *pi.Client, state *steering, deadline time.Time) error {
-	if time.Now().After(deadline) {
-		return context.DeadlineExceeded
-	}
-	if turn.Input.CorrectionOnly {
-		return nil
-	}
-	steerCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	return w.steer(steerCtx, work, turn, client, state)
 }
 
 func (w *Worker) finishPrompt(ctx context.Context, writer *eventWriter, client *pi.Client, steeringState *steering, pending, parked, stopped bool, err, confirmErr error) (string, string, string) {
@@ -536,6 +527,9 @@ func (w *Worker) readPrompt(ctx, promptCtx context.Context, cancel context.Cance
 		}
 	}
 	_, err := client.Prompt(promptCtx, promptText, func() { recordRoot("committed") }, func(u pi.Update) {
+		if u["type"] == "agent_settled" {
+			state.settled.Store(true)
+		}
 		if e := promptSetupFailure(u); e != nil {
 			setupErr = errors.Join(setupErr, e)
 		}

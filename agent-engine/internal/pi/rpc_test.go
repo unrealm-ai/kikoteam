@@ -176,6 +176,15 @@ func testUpstreamQueues(t *testing.T, mode string) {
 	if err = <-done; err != nil {
 		t.Fatal(err)
 	}
+	// A steer racing with the final event can reach an already-idle Pi.
+	// It must only queue; clear_queue lets the Engine safely return it
+	// to the durable platform queue, without a model call in between.
+	if disposition, err := c.Steer(ctx, "discarded-after-settled"); err != nil || disposition != "queued" {
+		t.Fatal(disposition, err)
+	}
+	if removed, err := c.TakeQueue(ctx); err != nil || len(removed) != 1 || removed[0] != "discarded-after-settled" {
+		t.Fatalf("removed late steering messages=%v err=%v", removed, err)
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	for _, history := range histories {

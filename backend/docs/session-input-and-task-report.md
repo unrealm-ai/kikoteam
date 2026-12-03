@@ -8,7 +8,7 @@
 
 steer 忙时通过原生 RPC 引导当前 Turn，空闲时启动新 Turn；不会强制终止正在运行的工具或撤销副作用。queue 保留在数据库，当前平台 Turn 终结后才领取，原生 follow_up 队列不承担平台持久队列。一个 Turn 可处理多条同主体输入，始终最多一个活动 Turn。Turn.input_id 表示起始输入，各 Input.turn_id 保存关联。显式 queue 不会被回报提前消费。
 
-运行期间每 250ms 检查待引导项；相同主体、渠道代次和当前权限才允许加入。跨主体用户 steer 返回 409 steer_actor_conflict，调用方可明确改用 queue。已有排队回报或正在执行回报时，用户消息可直接排在后面，保留原 delivery_mode。已经入队但当前轮主体不同的 steer 留到下一轮。
+运行期间 Engine 每 250ms 刷新平台状态，顺带检查最早待触发的是不是可引导候选；不周期性调用 Pi `get_state`。仅有实际候选且未观察到本轮结束时，才查询一次 Pi 状态，确认还在运行后重新鉴权、领取并发送原生 `steer`；相同主体、渠道代次和当前权限才允许加入。跨主体用户 steer 返回 409 steer_actor_conflict，调用方可明确改用 queue。已有排队回报或正在执行回报时，用户消息可直接排在后面，保留原 delivery_mode。已经入队但当前轮主体不同的 steer 留到下一轮。
 
 普通任务回报使用 queue，每条独立开启一个主 chat Turn。Engine 按可信 source_kind 处理存量 steer 回报，回报与用户输入或其他回报分别成轮。在同一主体提交 `用户 A → 回报 R → 用户 B → 用户 C` 时，执行顺序为 `A｜R｜B + C`，B 开轮期间 C 仍可在满足原生消费条件时 steer。
 

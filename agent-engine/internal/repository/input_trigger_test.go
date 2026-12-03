@@ -364,3 +364,48 @@ func TestCanceledBatchDoesNotRequeueContext(t *testing.T) {
 		t.Fatal(status, err)
 	}
 }
+
+func TestRefreshSteeringHintRespectsFirstTriggerOrder(t *testing.T) {
+	db, store, work := triggerFixture(t)
+	check := func(want bool) {
+		t.Helper()
+		got, err := store.Refresh(t.Context(), work.Assignment)
+		if err != nil || got.SteeringQueued != want {
+			t.Fatalf("steering hint = %v, want %v; %v", got.SteeringQueued, want, err)
+		}
+	}
+	check(false)
+	triggerInsert(t, db, fixtureID(20), 1, false, "system")
+	check(false)
+	triggerInsert(t, db, fixtureID(21), 2, true, "user")
+	triggerInsert(t, db, fixtureID(22), 3, true, "user")
+	check(true)
+	claimExec(t, db, `UPDATE manager_inputs SET delivery_mode='queue' WHERE id=$1`, fixtureID(21))
+	check(false)
+	claimExec(t, db, `UPDATE manager_inputs SET status='canceled' WHERE id=$1`, fixtureID(21))
+	check(true)
+}
+
+func TestReturnSteeringDoesNotResurrectStoppedInput(t *testing.T) {
+	db, store, work := triggerFixture(t)
+	ctx := t.Context()
+	triggerInsert(t, db, fixtureID(20), 1, true, "user")
+	root, err := store.Claim(ctx, work, fixtureID(30))
+	if err != nil || root == nil {
+		t.Fatal(root, err)
+	}
+	next := fixtureID(21)
+	triggerInsert(t, db, next, 2, true, "user")
+	claimed, err := store.ClaimSteering(ctx, work, *root)
+	if err != nil || claimed == nil || claimed.ID != next {
+		t.Fatal(claimed, err)
+	}
+	claimExec(t, db, `UPDATE manager_sessions SET stop_input_seq=2,stop_revision=1 WHERE id=$1`, work.SessionID)
+	if err = store.ReturnSteering(ctx, work, *root, next); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	if err = db.QueryRowContext(ctx, `SELECT status FROM manager_inputs WHERE id=$1`, next).Scan(&status); err != nil || status != "started" {
+		t.Fatal(status, err)
+	}
+}

@@ -30,6 +30,7 @@ type Work struct {
 	ActiveTurnID                                         *string
 	BackgroundCount                                      *int
 	BlockReason                                          *string
+	SteeringQueued                                       bool
 }
 type Input struct {
 	CreatedAt             time.Time
@@ -55,7 +56,10 @@ type Store struct {
 
 func (s *Store) Refresh(ctx context.Context, a Assignment) (Work, error) {
 	v := Work{Assignment: a, EngineID: s.EngineID}
-	err := s.DB.QueryRowContext(ctx, `SELECT s.workspace_id,COALESCE(s.conversation_id::text,''),COALESCE(s.task_space_id::text,''),COALESCE(s.task_id::text,''),COALESCE(s.trigger_id::text,''),s.agent_id,s.mode,s.native_session_id,s.lifecycle,COALESCE(c.lifecycle,sp.lifecycle),s.stop_input_seq,s.stop_revision,s.applied_stop_revision,s.active_turn_id,s.background_process_count,s.block_reason,(SELECT k.source_chat_session_id FROM manager_tasks k WHERE k.id=s.task_id) FROM manager_sessions s LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces sp ON sp.id=s.task_space_id WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4`, a.SessionID, s.EngineID, a.AssignmentID, a.Generation).Scan(&v.WorkspaceID, &v.ConversationID, &v.TaskSpaceID, &v.TaskID, &v.TriggerID, &v.AgentID, &v.Mode, &v.NativeSessionID, &v.Lifecycle, &v.ParentLifecycle, &v.StopSeq, &v.StopRevision, &v.AppliedStopRevision, &v.ActiveTurnID, &v.BackgroundCount, &v.BlockReason, &v.ReportToChat)
+	err := s.DB.QueryRowContext(ctx, `SELECT s.workspace_id,COALESCE(s.conversation_id::text,''),COALESCE(s.task_space_id::text,''),COALESCE(s.task_id::text,''),COALESCE(s.trigger_id::text,''),s.agent_id,s.mode,s.native_session_id,s.lifecycle,COALESCE(c.lifecycle,sp.lifecycle),s.stop_input_seq,s.stop_revision,s.applied_stop_revision,s.active_turn_id,s.background_process_count,s.block_reason,(SELECT k.source_chat_session_id FROM manager_tasks k WHERE k.id=s.task_id),
+ COALESCE((SELECT q.delivery_mode='steer' AND q.source_kind<>'task_report'
+ FROM manager_inputs q WHERE q.session_id=s.id AND q.status='queued' AND q.trigger_agent_loop ORDER BY q.seq LIMIT 1),false)
+ FROM manager_sessions s LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces sp ON sp.id=s.task_space_id WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4`, a.SessionID, s.EngineID, a.AssignmentID, a.Generation).Scan(&v.WorkspaceID, &v.ConversationID, &v.TaskSpaceID, &v.TaskID, &v.TriggerID, &v.AgentID, &v.Mode, &v.NativeSessionID, &v.Lifecycle, &v.ParentLifecycle, &v.StopSeq, &v.StopRevision, &v.AppliedStopRevision, &v.ActiveTurnID, &v.BackgroundCount, &v.BlockReason, &v.ReportToChat, &v.SteeringQueued)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, ErrStale
 	}

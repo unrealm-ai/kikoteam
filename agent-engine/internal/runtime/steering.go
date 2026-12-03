@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync/atomic"
+	"time"
 
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
@@ -13,6 +14,7 @@ import (
 // Install it before sending RPC because Pi may emit the user event before its reply.
 type steering struct {
 	pending atomic.Pointer[repository.Input]
+	settled atomic.Bool
 }
 
 func (s *steering) matchingUser(update pi.Update) *repository.Input {
@@ -42,33 +44,113 @@ func (s *steering) matchingUser(update pi.Update) *repository.Input {
 	return input
 }
 
-func (w *Worker) steer(ctx context.Context, work repository.Work, turn repository.Turn, client *pi.Client, state *steering) error {
-	if state.pending.Load() != nil {
+const (
+	steeringBudget      = 10 * time.Second
+	chatExecutionBudget = 10 * time.Minute
+	taskExecutionBudget = 60 * time.Minute
+)
+
+func executionBudget(mode string, restricted bool) time.Duration {
+	if mode == "task" && !restricted {
+		return taskExecutionBudget
+	}
+	return chatExecutionBudget
+}
+
+func earlierDeadline(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+type steeringClient interface {
+	GetState(context.Context) (pi.State, error)
+	Alive() bool
+	Steer(context.Context, string) (string, error)
+}
+type steeringQueue interface {
+	TakeQueue(context.Context) ([]string, error)
+}
+
+type steeringStore interface {
+	ClaimSteering(context.Context, repository.Work, repository.Turn) (*repository.Input, error)
+	ContextReceipt(context.Context, repository.Work, string, string) error
+	ReturnSteering(context.Context, repository.Work, repository.Turn, string) error
+}
+
+func (w *Worker) steerOrExpire(ctx context.Context, work repository.Work, turn repository.Turn, client steeringClient, state *steering, deadline time.Time) error {
+	now := time.Now()
+	if !now.Before(deadline) {
+		return promptFailure("execution_deadline", context.DeadlineExceeded)
+	}
+	// Refresh supplies a cheap queue hint, not authorization to deliver an input.
+	// ClaimSteering still verifies current scope and order in its own transaction.
+	if !work.SteeringQueued || turn.Input.CorrectionOnly || state.pending.Load() != nil || state.settled.Load() {
 		return nil
 	}
+	steerCtx, cancel := context.WithDeadline(ctx, earlierDeadline(deadline, now.Add(steeringBudget)))
+	defer cancel()
+	return w.steer(steerCtx, work, turn, client, state, w.Store)
+}
+
+func (w *Worker) steer(ctx context.Context, work repository.Work, turn repository.Turn, client steeringClient, state *steering, store steeringStore) error {
 	native, err := client.GetState(ctx)
-	if err != nil || !native.IsStreaming {
-		return err
+	if err != nil {
+		// A missing reply to the read-only probe is not a delivery attempt.
+		// Preserve actual process failures, including closing an unusable pipe.
+		return w.steeringProbeError(ctx, work, turn, "steer_state", err, client.Alive())
 	}
-	input, err := w.Store.ClaimSteering(ctx, work, turn)
-	if err != nil || input == nil {
-		return err
+	if !native.IsStreaming || state.settled.Load() {
+		return nil
+	}
+	input, err := store.ClaimSteering(ctx, work, turn)
+	if err != nil {
+		// ClaimSteering sets input before attempting COMMIT. If it is
+		// non-nil the transaction outcome may be unknown: never retry it here.
+		return w.steeringProbeError(ctx, work, turn, "steer_claim", err, input == nil)
+	}
+	if input == nil {
+		return nil
 	}
 	w.logInputClaim(work, turn, *input, "steer")
+	if state.settled.Load() || ctx.Err() != nil {
+		// Native delivery has not been attempted; the durable input can
+		// return to the platform queue. Do not reuse the expired budget.
+		return w.returnUnsubmittedSteering(ctx, work, turn, store, input.ID)
+	}
 	state.pending.Store(input)
 	disposition, err := client.Steer(ctx, input.Text)
 	if errors.Is(err, pi.ErrCommandRejected) {
-		return errors.Join(err, w.Store.ContextReceipt(ctx, work, input.ID, "absent"))
+		err = errors.Join(err, store.ContextReceipt(ctx, work, input.ID, "absent"))
 	}
 	if disposition == "handled" {
 		// Pi handled this command without queueing a user message. Later tools
 		// keep their previous source. Complete settles the unobserved context.
 		state.pending.CompareAndSwap(input, nil)
 	}
-	return err
+	return promptFailure("steer_submit", err)
 }
 
-func (w *Worker) finishSteering(ctx context.Context, work repository.Work, turn repository.Turn, client *pi.Client, state *steering, stopped bool) error {
+func (w *Worker) steeringProbeError(ctx context.Context, work repository.Work, turn repository.Turn, stage string, err error, safe bool) error {
+	if !safe || !errors.Is(err, context.DeadlineExceeded) {
+		return promptFailure(stage, err)
+	}
+	if w.Log != nil {
+		w.Log.WarnContext(ctx, "Steering check deferred", "event", "input.steer_deferred",
+			"session_id", work.SessionID, "turn_id", turn.ID, "input_id", turn.Input.ID,
+			"stage", stage, "kind", "deadline_exceeded")
+	}
+	return nil
+}
+
+func (w *Worker) returnUnsubmittedSteering(ctx context.Context, work repository.Work, turn repository.Turn, store steeringStore, id string) error {
+	requeueCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	return promptFailure("steer_return", store.ReturnSteering(requeueCtx, work, turn, id))
+}
+
+func finishSteering(ctx context.Context, work repository.Work, turn repository.Turn, client steeringQueue, state *steering, stopped bool, store steeringStore, logRequeued func(string)) error {
 	removed, err := client.TakeQueue(ctx)
 	if err != nil {
 		return err
@@ -78,12 +160,20 @@ func (w *Worker) finishSteering(ctx context.Context, work repository.Work, turn 
 		return nil
 	}
 	if stopped {
-		return w.Store.ContextReceipt(ctx, work, input.ID, "absent")
+		return store.ContextReceipt(ctx, work, input.ID, "absent")
 	}
-	if err := w.Store.ReturnSteering(ctx, work, turn, input.ID); err != nil {
+	if err := store.ReturnSteering(ctx, work, turn, input.ID); err != nil {
 		return err
 	}
 	state.pending.CompareAndSwap(input, nil)
-	w.Log.Info("Steering input returned to queue", "event", "input.requeued", "input_id", input.ID, "session_id", work.SessionID, "turn_id", turn.ID)
+	logRequeued(input.ID)
 	return nil
+}
+
+func (w *Worker) finishSteering(ctx context.Context, work repository.Work, turn repository.Turn, client steeringQueue, state *steering, stopped bool) error {
+	return finishSteering(ctx, work, turn, client, state, stopped, w.Store, func(id string) {
+		if w.Log != nil {
+			w.Log.Info("Steering input returned to queue", "event", "input.requeued", "input_id", id, "session_id", work.SessionID, "turn_id", turn.ID)
+		}
+	})
 }

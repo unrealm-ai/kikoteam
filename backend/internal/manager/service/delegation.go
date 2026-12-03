@@ -171,9 +171,13 @@ func (d *Delegation) Call(ctx context.Context, scope DelegationScope, name strin
 		return d.planned(ctx, scope, name, args)
 	case "create_session":
 		return d.createTask(ctx, scope, args)
-	case "list_sessions":
+	case "list_sessions", "list_todos":
 		filter := SessionFilter{Conversation: scope.ConversationID, Mode: "task", SourceChat: scope.Identity.SessionID, Limit: args.Limit, PlanningState: args.PlanningState, ExecutionState: args.ExecutionState, LatestTurnStatus: args.LatestTurnStatus}
-		if args.modelQuery {
+		if name == "list_todos" {
+			filter.PlanningState, filter.Lifecycle = "planned", "active"
+			filter.ExecutionState, filter.LatestTurnStatus = "", ""
+		}
+		if args.modelQuery || name == "list_todos" {
 			return d.modelTaskList(ctx, scope, args.Cursor, filter)
 		}
 		return d.Manager.ListSessions(ctx, scope.WorkspaceID, scope.ActorID, args.Cursor, filter)

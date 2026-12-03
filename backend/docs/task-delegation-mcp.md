@@ -143,6 +143,7 @@ list_targets 已移除，主对话只能操作当前员工。list_sessions 只�
 | `task_delegation_supplement_todo` | task_id、expected_version、instruction?、attachment_ids?、attachment_paths?；正文或至少一项附件 | 修改未启动待办；正文全量覆盖，附件追加 |
 | `task_delegation_stop_session` | task_id | 目标 Session 当前执行概况，沿现有 stop 语义受理与收尾 |
 | `task_delegation_create_todo` | instruction、title? | 保存未启动待办，无执行Input |
+| `task_delegation_list_todos` | cursor?、limit?（最多 20） | 本会话有权查看、未启动且未归档的待办摘要；只读 |
 | `task_delegation_start_todo` | task_id、expected_version | 显式启动，重验模型及权限，唯一首Input |
 | `task_delegation_cancel_todo` | task_id、expected_version | 只取消未启动待办，不停止运行任务 |
 

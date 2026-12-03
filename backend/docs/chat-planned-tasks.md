@@ -6,6 +6,7 @@
 
 - `create_session`：立即创建并受理执行任务，保持现有行为。
 - `create_todo` 保存未来实际执行的目标、范围、限制和独立审批前提，延迟调度由 `planning_state=planned` 表达。返回稳定 Task/Session ID 和 `planning_version`。
+- `list_todos`：按需加载，只列本会话有权查看、尚未启动且未归档的待办；只返回列表摘要，每页最多 20 项。正文或修改前的版本确认仍用 `get_session`。
 - `start_todo`：仅在用户明确要求启动时调用，必传该未启动待办当前的 `expected_version`。版本可来自查询；同一轮明确要求「修改后启动」时，可直接用同一个待办的非重放补充成功回执所给的新版本。缺版本、冲突、结果不明或回执标为 `duplicate` 时，查原待办的最新状态和完整正文，确认当前保存内容仍符合用户要求，再决定是否启动。已启动或已取消不重启。从回执取版本不改变后端的权限、独立审批或版本检查。
 - `cancel_todo`：仅取消尚未启动待办。已启动返回 `already_started`，绝不调用 stop；取消后不能再启动。
 - `list_sessions/get_session`：包含待办状态与版本；待办详情返回保存的全部正文、`application=on_start`、可用动作，不伪造 Turn 或结果。

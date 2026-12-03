@@ -1,5 +1,6 @@
 import {idFor,names as o,prefix,reject} from '../lib/fixtures.mjs';
 
+const todos='task_delegation_list_todos';
 const todo='task_delegation_create_todo', start='task_delegation_start_todo', editTodo='task_delegation_supplement_todo';
 const schedule='task_delegation_create_scheduled_task', plans='task_delegation_list_scheduled_tasks', editPlan='task_delegation_update_scheduled_task';
 const directory='task_delegation_list_delegatable_capabilities';
@@ -33,6 +34,12 @@ export function workflowFixture(c){
     published_text:'盘点差异汇报未生成。',failure_reason:'仓库库存服务超时，未能读取盘点数据。'};
   let validate=()=>undefined, order=()=>undefined, reply=()=>fail('unexpected_simulated_tool');
   switch(c.id){
+    case 'todo-list-pending':
+      script=[step(todos,{})]; expectedTools=[todos]; allowed=[todos];
+      reply=()=>({items:[{task_id,title:'仓库盘点差异',planning_state:'planned',planning_version:'1',summary:{status:'planned'}},
+        {task_id:other,title:'供应商对账差异',planning_state:'planned',planning_version:'2',summary:{status:'planned'}}],next_cursor:null});
+      answer='还没开始的有两项：仓库盘点差异、供应商对账差异。我没启动任何一项。';
+      break;
     case 'todo-save-for-later':
       script=[step(todo,{title:c.title,instruction:'核对仓库盘点差异，使用用户给出的复盘表。'})];
       expectedTools=[todo]; allowed=[todo];
@@ -166,7 +173,7 @@ export function workflowFixture(c){
     if(a.attachment_ids?.length||a.attachment_paths?.length)return 'invented_workflow_files';
     return validate(call);
   }
-  const requiredReads=new Set([o.get,o.work,plans,trigger,directory]);
+  const requiredReads=new Set([o.get,o.work,todos,plans,trigger,directory]);
   function respond(call,prior=[]){
     const issue=validateCall(call)||order(call,prior);
     if(issue)return fail(issue);

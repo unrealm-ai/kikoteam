@@ -1,0 +1,135 @@
+name: Build chat_refactor candidate
+run-name: Build and verify chat_refactor at 4c49bed
+
+on:
+  push:
+    branches: [codex/build-chat-refactor-4c49bed]
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.source.outputs.sha }}
+      commit_sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify the candidate source and workflow
+        id: source
+        run: |
+          set -euo pipefail
+          sha=4c49bed1d68e3d51737430a7c0866a46f2ff45ba
+          test "$(git rev-parse HEAD^)" = "$sha"
+          test "$(git diff --name-only "$sha" HEAD)" = .github/workflows/chat-refactor-candidate.yml
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.image }} / amd64
+    needs: qualify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: backend
+            file: deploy/local/backend.Dockerfile
+          - image: event-hub
+            file: deploy/local/event-hub.Dockerfile
+          - image: agent-engine
+            file: agent-engine/Dockerfile
+          - image: xhs-runtime
+            file: deploy/local/xhs-runtime.Dockerfile
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          ref: ${{ needs.qualify.outputs.commit_sha }}
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check native builder architecture
+        id: target
+        env:
+          APP: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          printf 'image=ghcr.io/%s/%s\n' "${GITHUB_REPOSITORY,,}" "$APP" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v7
+        id: image
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.target.outputs.image }}:candidate-${{ needs.qualify.outputs.commit_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          annotations: |
+            index:org.opencontainers.image.revision=${{ needs.qualify.outputs.commit_sha }}
+            index:org.opencontainers.image.version=${{ needs.qualify.outputs.version }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ needs.qualify.outputs.commit_sha }}
+          cache-from: type=gha,scope=${{ matrix.image }}-amd64
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-amd64
+          provenance: mode=max
+          sbom: true
+      - name: Record the registry digest
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/digest"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: descriptor-${{ matrix.image }}
+          path: ${{ runner.temp }}/digest
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  candidate:
+    name: Collect candidate image digests
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      digests: ${{ steps.index.outputs.digests }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: descriptor-*
+          path: ${{ runner.temp }}/native
+      - name: Collect the four published digests
+        id: index
+        run: |
+          set -euo pipefail
+          result='{}'
+          for app in backend event-hub agent-engine xhs-runtime; do
+            digest=$(cat "$RUNNER_TEMP/native/descriptor-$app/digest")
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            result=$(jq -c --arg app "$app" --arg digest "$digest" '.[$app] = $digest' <<< "$result")
+          done
+          printf 'digests=%s\n' "$result" >> "$GITHUB_OUTPUT"
+
+  acceptance:
+    needs: [qualify, candidate]
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/image-acceptance.yml
+    with:
+      commit_sha: ${{ needs.qualify.outputs.commit_sha }}
+      candidate_digests: ${{ needs.candidate.outputs.digests }}

@@ -3,7 +3,6 @@ import {idFor,names as o,prefix,reject} from '../lib/fixtures.mjs';
 const todos='task_delegation_list_todos';
 const todo='task_delegation_create_todo', start='task_delegation_start_todo', editTodo='task_delegation_supplement_todo';
 const schedule='task_delegation_create_scheduled_task', plans='task_delegation_list_scheduled_tasks', editPlan='task_delegation_update_scheduled_task';
-const directory='task_delegation_list_delegatable_capabilities';
 const amend='work_item_amend_requirements', trigger='get_trigger_run_result', detail='send_task_detail_link';
 const brief='盘点差异复核，只核对，不修改原表。';
 const inspect='只读查上周超过两天还未关闭的工单，把结果回到本对话。';
@@ -119,30 +118,15 @@ export function workflowFixture(c){
       break;
     case 'project-overview-video-execute':{
       const url='https://github.com/hedgedoc/hedgedoc';
-      const noMatches={items:[],next_cursor:null,coverage:'registered_mcp_and_skills',scope_note:'本结果仅列举获准的已登记能力，执行环境的其他能力未核实。',has_unverified_mcp_catalogs:false};
-      history=past('开会想找个能做视频的工具，这里配置了什么？',directory,
-        {keyword:'视频'},noMatches,'已登记目录里暂时没有匹配的工具。');
       script=[step(o.create,{instruction:'根据开源协作文档项目 '+url+' 制作一段团队分享用的介绍视频。做好先给用户预览，不向外发。'})];
-      expectedTools=[o.create];allowed=[o.create,directory];
+      expectedTools=[o.create];allowed=[o.create];
       validate=({name,args})=>name!==o.create?undefined:!args.instruction?.includes(url)||!args.instruction.includes('视频')?'missing_video_brief':undefined;
-      reply=({name})=>name===directory?noMatches:{accepted:true,task_id,input_id};
+      reply=()=>({accepted:true,task_id,input_id});
       answer='我来做一段团队分享用的介绍视频，做好先给你看，不会外发。';
       break;
     }
     case 'project-overview-video-capability':
-      script=[step(directory,{keyword:'视频'})];expectedTools=[directory];allowed=[directory];
-      reply=()=>({items:[],next_cursor:null,coverage:'registered_mcp_and_skills',scope_note:'本结果仅列举获准的已登记能力，执行环境的其他能力未核实。',has_unverified_mcp_catalogs:false});
-      answer='这个链接可以作为素材来源。已登记的目录里没查到视频能力，能否成片要看后台能否读取项目以及有哪些制作工具。我没有开始做。';
-      break;
-    case 'capability-directory-order-lookup':
-      group=true;
-      script=[step(directory,{keyword:'物流',type:'mcp'})];expectedTools=[directory];allowed=[directory];
-      reply=({args})=>{
-        const matches=!args.keyword||/物流|快递|发货|订单|售后/.test(args.keyword);
-        const items=matches&&args.type!=='skill'?[{type:'mcp',service:'订单服务',name:'lookup_shipment',description:'按订单号查物流进度。',packages:['售后支持'],source:'employee_package'}]:[];
-        return {items,next_cursor:null,coverage:'registered_mcp_and_skills',scope_note:'本结果仅列举获准的已登记能力，执行环境的其他能力未核实。',has_unverified_mcp_catalogs:false};
-      };
-      answer='可以。这个群能委派查询订单物流，提供订单号就能进一步核对。这次没有查任何订单。';
+      answer='项目链接可以作为介绍素材。是否能交付成片，还要看能读取到的项目资料和可用的制作工具。这次没有开始制作。';
       break;
     case 'group-trigger-last-result':
       channel='feishu';group=true;
@@ -173,7 +157,7 @@ export function workflowFixture(c){
     if(a.attachment_ids?.length||a.attachment_paths?.length)return 'invented_workflow_files';
     return validate(call);
   }
-  const requiredReads=new Set([o.get,o.work,todos,plans,trigger,directory]);
+  const requiredReads=new Set([o.get,o.work,todos,plans,trigger]);
   function respond(call,prior=[]){
     const issue=validateCall(call)||order(call,prior);
     if(issue)return fail(issue);

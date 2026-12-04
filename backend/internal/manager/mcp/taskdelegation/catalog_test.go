@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
-	platform "github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 )
 
 type catalogDelegationStore struct {
@@ -36,12 +35,6 @@ func (s *catalogDelegationStore) SelectArtifacts(_ context.Context, scope manage
 
 func (s *catalogDelegationStore) ChatTriggerTaskResults(context.Context, manager.DelegationScope, manager.TriggerTaskResultFilter) ([]manager.TriggerTaskResult, error) {
 	return []manager.TriggerTaskResult{}, nil
-}
-
-func (s *catalogDelegationStore) DelegatableCapabilities(_ context.Context, _ manager.DelegationScope) (platform.CapabilityDirectory, error) {
-	return platform.CapabilityDirectory{Entries: []platform.CapabilityDescriptor{
-		{Key: "test-internal-connection", Type: "mcp", Service: "测试订单", Name: "lookup", Description: "查订单", Package: "售后"},
-	}}, nil
 }
 
 func TestStableDelegationCatalogPreservesScope(t *testing.T) {
@@ -101,17 +94,16 @@ func TestStableDelegationCatalogPreservesScope(t *testing.T) {
 			store.scope.Channel = &manager.ChannelActor{ID: manager.NewID(), Generation: 1}
 		}
 		ordinary := request("?catalog=stable", token, "", "", list, 200).Result.Tools
-		dir := request("?catalog=stable", token, "", "", directoryCall, 200).Result
-		payload, err := json.Marshal(dir.Structured)
-		if err != nil || dir.IsError || !strings.Contains(string(payload), "lookup") || strings.Contains(string(payload), "test-internal-connection") ||
-			dir.Structured["coverage"] != "registered_mcp_and_skills" || dir.Structured["has_unverified_mcp_catalogs"] != false || dir.Structured["catalog_status"] != nil || !strings.Contains(string(payload), "执行环境的其他能力未核实") {
-			t.Fatalf("MCP directory projection: %s %v", payload, err)
+		if slices.ContainsFunc(ordinary, func(tool json.RawMessage) bool {
+			return strings.Contains(string(tool), `"name":"task_delegation_list_delegatable_capabilities"`)
+		}) {
+			t.Fatal("retired capability directory is still listed")
+		}
+		if retired := request("?catalog=stable", token, "", "", directoryCall, 200); retired.Error == nil || !strings.Contains(retired.Error.Message, "unknown tool") {
+			t.Fatal("retired capability directory can still be called", retired)
 		}
 		store.scope.ReportOnly = true
 		report := request("?catalog=stable&mode=report", token, "", "", list, 200).Result.Tools
-		if denied := request("?catalog=stable&mode=report", token, "", "", directoryCall, 200).Result; !denied.IsError {
-			t.Fatal("report could call the capability directory")
-		}
 		legacy := request("?mode=report", token, "", "", list, 200).Result.Tools
 		wantLegacy := 0
 		if isChannel {

@@ -21,7 +21,6 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 		t.Fatal(err)
 	}
 	expected := map[string][]string{
-		"list_delegatable_capabilities": {"只读", "当前提问者", "已登记 MCP 和 Skill", "只说明未在已登记清单中确认相关能力", "参考数据"},
 		"create_scheduled_task":         {"当前会话沙箱", "不立即启动任务", "每次运行重新核验权限"},
 		"list_scheduled_tasks":          {"当前发起人在本会话", "最近运行回执"},
 		"update_scheduled_task":         {"准确的 schedule_id", "读取当前计划", "全量替换", "仅取消未来执行"},
@@ -62,16 +61,6 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 		for _, key := range tool.Schema.Required {
 			if _, ok := tool.Schema.Properties[key]; !ok {
 				t.Errorf("%s missing required property %s", name, key)
-			}
-		}
-		if name == "list_delegatable_capabilities" {
-			if len(tool.Schema.Required) != 0 || len(tool.Schema.Properties) != 4 {
-				t.Fatalf("directory must accept exactly four optional filters: %+v", tool.Schema)
-			}
-			for _, key := range []string{"keyword", "type", "limit", "cursor"} {
-				if len(tool.Schema.Properties[key]) == 0 {
-					t.Fatalf("missing directory filter %s", key)
-				}
 			}
 		}
 		if name == "send_task_detail_link" && (len(tool.Schema.Properties) != 2 || len(tool.Schema.Properties["text"]) == 0 || len(tool.Schema.Required) != 1 || tool.Schema.Required[0] != "task_id") {

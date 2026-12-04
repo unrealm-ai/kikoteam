@@ -109,12 +109,6 @@ func TestHostedAssistantProvisioningBothWorkspacePaths(t *testing.T) {
 	if err != nil || entry.AgentID == "" || len(entry.Cards) != 3 {
 		t.Fatal(entry, err)
 	}
-	descriptors := []service.AssistantToolDescription{{Name: "get_order", Description: "查询样例订单"}}
-	directory := testReadDirectory(t, db, manual.ID, member, entry.AgentID, descriptors)
-	if len(directory.Entries) != 1 || directory.Entries[0].Source != service.CapabilitySourceAssistantDemo ||
-		directory.Entries[0].Name != "get_order" || !strings.HasPrefix(directory.Entries[0].Description, "模拟数据：") {
-		t.Fatalf("authorized member must see demo metadata: %+v", directory)
-	}
 	packs := &service.PackageService{Store: NewPackageStore(db)}
 	list, err := packs.List(ctx, manual.ID, owner, entry.AgentID, 1, 20)
 	if err != nil {
@@ -129,9 +123,6 @@ func TestHostedAssistantProvisioningBothWorkspacePaths(t *testing.T) {
 		if _, err = packs.Update(ctx, manual.ID, owner, entry.AgentID, p.ID, service.PackagePatch{Version: p.Version, ConversationScope: &scene}); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if denied := testReadDirectory(t, db, manual.ID, member, entry.AgentID, descriptors); len(denied.Entries) != 0 {
-		t.Fatalf("group-only demo leaked into private directory: %+v", denied)
 	}
 	entry, err = store.Entry(ctx, manual.ID, member)
 	if err != nil || entry.AgentID == "" || len(entry.Cards) != 0 {

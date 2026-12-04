@@ -76,9 +76,7 @@ type Delegation struct {
 	Secret  string
 }
 type DelegationArgs struct {
-	Keyword           string `json:"keyword,omitempty"`
-	CapabilityType    string `json:"type,omitempty"`
-	IncludeMessages   bool   `json:"include_messages,omitempty"`
+	IncludeMessages   bool `json:"include_messages,omitempty"`
 	modelQuery        bool
 	Enabled           *bool             `json:"enabled,omitempty"`
 	Schedule          *ChatScheduleRule `json:"schedule,omitempty"`
@@ -146,8 +144,6 @@ func (d *Delegation) Call(ctx context.Context, scope DelegationScope, name strin
 		ctx = WithChannelActor(ctx, *scope.Channel)
 	}
 	switch name {
-	case "list_delegatable_capabilities":
-		return d.listDelegatableCapabilities(ctx, scope, args)
 	case "send_task_detail_link":
 		return d.taskDetailDispatch(ctx, scope, args.TaskID, args.Text)
 	case "get_trigger_run_result":
@@ -237,7 +233,7 @@ func (d *Delegation) delegatedTaskTarget(ctx context.Context, scope DelegationSc
 }
 
 func pinsDelegationInput(name string, args DelegationArgs) bool {
-	return len(args.AttachmentIDs) > 0 || (strings.HasSuffix(name, "_todo") || strings.HasSuffix(name, "_scheduled_task")) || name == "create_session" || name == "supplement_task" || name == "select_artifacts_for_delivery" || name == "get_trigger_run_result" || name == "send_task_detail_link" || name == "list_delegatable_capabilities"
+	return len(args.AttachmentIDs) > 0 || (strings.HasSuffix(name, "_todo") || strings.HasSuffix(name, "_scheduled_task")) || name == "create_session" || name == "supplement_task" || name == "select_artifacts_for_delivery" || name == "get_trigger_run_result" || name == "send_task_detail_link"
 }
 
 func (d *Delegation) supplementTask(ctx context.Context, scope DelegationScope, v Session, args DelegationArgs) (any, error) {

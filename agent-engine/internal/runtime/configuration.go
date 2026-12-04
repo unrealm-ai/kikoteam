@@ -158,8 +158,6 @@ func chatCatalogHeaders(token, input string) map[string]string {
 	return map[string]string{"X-Kiko-Chat-Catalog": token, "X-Kiko-Catalog-Input": input}
 }
 
-const chatCapabilityDirectoryTool = "task_delegation_list_delegatable_capabilities"
-
 func (w *Worker) configureChatDelegation(out *pi.Config, input string, cfg integration.HarnessConfig) {
 	route := w.Backend.URL + "/mcp/task-delegation"
 	headers := map[string]string{"Authorization": "Bearer " + cfg.DelegationToken}
@@ -185,12 +183,6 @@ func (w *Worker) configureChatDelegation(out *pi.Config, input string, cfg integ
 	spec := pi.ChatMCPServer{URL: route, Headers: headers, RequiredTools: []string{"task_delegation_create_session"}}
 	if cfg.ChatCatalogChannel != nil && !configureChatDiscovery(&spec, cfg) {
 		return
-	}
-	if !cfg.ReportOnly {
-		if spec.ToolExposure == nil {
-			spec.ToolExposure = map[string]string{}
-		}
-		spec.ToolExposure[chatCapabilityDirectoryTool] = "direct"
 	}
 	out.ChatMCP["task_delegation"] = spec
 }

@@ -13,7 +13,6 @@ import (
 )
 
 type Store struct {
-	ReadCapabilityMetadata  func(context.Context, *sql.Tx, string, string, string) (platform.CapabilityDirectory, error)
 	WorkAssets              service.WorkAssets
 	ChannelLog              *slog.Logger
 	RuntimeRoot             string

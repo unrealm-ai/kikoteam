@@ -133,6 +133,13 @@ func TestTaskSpaceStoppedSandboxRestartIsOwnerScoped(t *testing.T) {
 }
 
 func TestDispatchWaitsForRuntimeExitAndTransfersOnce(t *testing.T) {
+	for _, dir := range []string{"temp/runtime", "state/engines/instances"} {
+		t.Run(dir, func(t *testing.T) { testDispatchAfterExit(t, dir) })
+	}
+}
+
+func testDispatchAfterExit(t *testing.T, lockDir string) {
+	t.Helper()
 	db, m, _, w, actor, agent, _ := managerFixture(t)
 	ctx := context.Background()
 	store := m.Store.(*managerrepo.Store)
@@ -149,7 +156,7 @@ func TestDispatchWaitsForRuntimeExitAndTransfersOnce(t *testing.T) {
 	if err = store.Dispatch(ctx); err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(store.RuntimeRoot, "temp", "runtime")
+	dir := filepath.Join(store.RuntimeRoot, lockDir)
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}

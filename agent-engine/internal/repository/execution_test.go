@@ -14,6 +14,35 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
+func TestRunnerActivityWithUnknownRemoteOutcome(t *testing.T) {
+	db, store, work := triggerFixture(t)
+	claimExec(t, db, `UPDATE manager_sessions SET block_reason='remote_tool_outcome_unknown',background_process_count=0 WHERE id=$1`, work.SessionID)
+	var before int
+	if err := db.QueryRow(`SELECT last_event_seq FROM manager_sessions WHERE id=$1`, work.SessionID).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	unverified := "sandbox_activity_unknown"
+	zero := 0
+	for range 2 {
+		if err := store.Activity(context.Background(), work, nil, &unverified); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err := store.Activity(context.Background(), work, &zero, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var reason string
+	var count, seq int
+	if err := db.QueryRow(`SELECT block_reason,background_process_count,last_event_seq FROM manager_sessions WHERE id=$1`, work.SessionID).Scan(&reason, &count, &seq); err != nil {
+		t.Fatal(err)
+	}
+	if reason != "remote_tool_outcome_unknown" || count != 0 || seq != before+2 {
+		t.Fatalf("block=%q count=%d events=%d", reason, count, seq-before)
+	}
+}
+
 func claimTestDB(t *testing.T) *sql.DB {
 	t.Helper()
 	dsn := os.Getenv("BACKEND_TEST_DATABASE_URL")

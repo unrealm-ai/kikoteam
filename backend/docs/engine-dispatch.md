@@ -48,7 +48,9 @@ assignment 状态为 reserved → active → releasing → released；异常可�
 
 周期调度检查待处理任务的沙箱管理者。管理者停接或失联时，Backend 在事务内锁定原沙箱记录，核实交接条件，选择有容量的新引擎，更新管理者并递增 Session 分配代次。旧实例的迟到写入仍受当前归属校验。
 
-Engine 在注册前锁住 `<root>/temp/runtime/<engine_instance_id>.lock`。Pi、Runner 和 builtin 继承文件描述符，Backend 接管时尝试获取同一文件的锁。Runner 发现父 Engine 退出会收尾，Pi 收到 RPC 输入关闭后退出。旧实例没有锁文件时，仅接受已停接、沙箱为 `stopped` 或 `preparing`、全部任务分配及工具活动已收尾的交接。状态不明时任务详情显示恢复原因。数据库加停止确认的接管协议归入[后续 OSS 改造](../../docs/architecture/storage-paths.md#7-验收与旧设计协调)。
+Engine 在注册前锁住 `<root>/temp/runtime/<engine_instance_id>.lock`。Pi、Runner 和 builtin 继承文件描述符，Backend 接管时尝试获取同一文件的锁。存储布局升级前的实例锁保存在 `<root>/state/engines/instances/`。Backend 按实例 ID 检查这两个目录，至少找到一个原锁文件且所有找到的锁均可独占时，才能按实例已退出处理。Runner 发现父 Engine 退出会收尾，Pi 收到 RPC 输入关闭后退出。旧实例没有锁文件时，仅接受已停接、沙箱为 `stopped` 或 `preparing`、全部任务分配及工具活动已收尾的交接。状态不明时任务详情显示恢复原因。数据库加停止确认的接管协议归入[后续 OSS 改造](../../docs/architecture/storage-paths.md#7-验收与旧设计协调)。
+
+跨存储布局保留旧对话时，在启用新调度器前完成该会话的数据恢复。核对平台保存的原生身份与 Pi 历史首行，保留原 JSONL，只更新 `session.json` 指向的文件路径。恢复 Runner 账本时核对工作区、Session、Sandbox 以及进程收尾记录；SQLite 的 `meta.scope` 和 `initialized` 标记均包含账本绝对路径，两者必须与恢复位置一致。接管复用持久化队列里原来的 Input；历史远程工具调用缺失的回执继续保留待核对状态。
 
 ### Session 分配
 

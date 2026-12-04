@@ -379,7 +379,13 @@ func (s *Store) AppliedStop(ctx context.Context, w Work, revision int64) error {
 // zero, and only a changed observation emits a reliable Session snapshot.
 func (s *Store) Activity(ctx context.Context, w Work, count *int, reason *string) error {
 	return s.transaction(ctx, w, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, `UPDATE manager_sessions SET background_process_count=$2,block_reason=CASE WHEN block_reason='remote_tool_outcome_unknown' THEN block_reason ELSE $3 END WHERE id=$1 AND (block_reason IS NULL OR block_reason='sandbox_activity_unknown' OR $3::text IS NOT NULL) AND (background_process_count IS DISTINCT FROM $2::integer OR block_reason IS DISTINCT FROM $3::text)`, w.SessionID, count, reason)
+		// A remote receipt and the local Runner count are independent. Keep
+		// the remote block while recording only changes to the observed count.
+		result, err := tx.ExecContext(ctx, `UPDATE manager_sessions SET background_process_count=$2,
+			block_reason=CASE WHEN block_reason='remote_tool_outcome_unknown' THEN block_reason ELSE $3 END
+			WHERE id=$1 AND (block_reason IS NULL OR block_reason IN ('sandbox_activity_unknown','remote_tool_outcome_unknown') OR $3::text IS NOT NULL)
+			AND (background_process_count IS DISTINCT FROM $2::integer OR
+				(block_reason IS DISTINCT FROM 'remote_tool_outcome_unknown' AND block_reason IS DISTINCT FROM $3::text))`, w.SessionID, count, reason)
 		if err != nil {
 			return err
 		}

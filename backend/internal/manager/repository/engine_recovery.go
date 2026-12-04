@@ -28,10 +28,24 @@ func (s *Store) engineStopped(id string) (bool, error) {
 	if s.RuntimeRoot == "" {
 		return false, nil
 	}
-	f, err := os.OpenFile(filepath.Join(s.RuntimeRoot, "temp", "runtime", id+".lock"), os.O_RDWR, 0)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+	// The storage layout changed without changing registered Engine IDs.
+	// Probe the original inodes. If both names exist, either can fence us.
+	found := false
+	for _, dir := range []string{"temp/runtime", "state/engines/instances"} {
+		stopped, err := probeEngineLock(filepath.Join(s.RuntimeRoot, dir, id+".lock"))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || !stopped {
+			return false, err
+		}
+		found = true
 	}
+	return found, nil
+}
+
+func probeEngineLock(path string) (bool, error) {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		return false, err
 	}
@@ -40,7 +54,7 @@ func (s *Store) engineStopped(id string) (bool, error) {
 	if errors.Is(err, unix.EWOULDBLOCK) {
 		return false, closeErr
 	}
-	return err == nil, errors.Join(err, closeErr)
+	return err == nil && closeErr == nil, errors.Join(err, closeErr)
 }
 
 func (t *sessionTx) needsAssignment() (bool, error) {

@@ -10,18 +10,17 @@ import (
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 )
 
+const xiaohongshuActorQuery = runtimeActorQuery + ` AND (s.mode='task' OR manager_ordinary_chat_input(i.id))`
+
 func (s *Store) ProposeXiaohongshu(ctx context.Context, scope service.HumanRuntimeScope, binding, action, review string, payload json.RawMessage) (out service.XiaohongshuProposal, err error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return out, err
 	}
 	defer tx.Rollback() //nolint:errcheck // Commit handles success.
-	scope, err = lockHumanRuntime(ctx, tx, scope)
+	scope, err = lockRuntimeActor(ctx, tx, scope, xiaohongshuActorQuery)
 	if err != nil {
 		return out, err
-	}
-	if scope.Mode != "task" {
-		return out, xiaohongshuDispatchError()
 	}
 	reviewHash := sha256.Sum256([]byte(review))
 	err = tx.QueryRowContext(ctx, `INSERT INTO manager_xiaohongshu_dispatches AS d(id,workspace_id,agent_id,session_id,input_id,turn_id,binding_id,action,review,payload,review_hash)
@@ -46,20 +45,23 @@ func (s *Store) ClaimXiaohongshu(ctx context.Context, scope service.HumanRuntime
 		return out, false, err
 	}
 	defer tx.Rollback() //nolint:errcheck // Commit handles success.
-	scope, err = lockHumanRuntime(ctx, tx, scope)
+	scope, err = lockRuntimeActor(ctx, tx, scope, xiaohongshuActorQuery)
 	if err != nil {
 		return out, false, err
 	}
-	if scope.Mode != "task" || len(allowedBindings) == 0 {
+	if len(allowedBindings) == 0 {
 		return out, false, xiaohongshuDispatchError()
 	}
 	err = tx.QueryRowContext(ctx, `SELECT d.id,d.review,d.status,d.binding_id,d.action,d.payload
 	FROM manager_xiaohongshu_dispatches d
 	WHERE d.id=$1 AND d.workspace_id=$2 AND d.agent_id=$3 AND d.session_id=$4 AND d.action=$5
 	  AND d.binding_id=ANY($6::uuid[])
+	  AND ($7 <> 'chat' OR EXISTS (SELECT FROM manager_inputs src JOIN manager_inputs current ON current.id=$8
+	   WHERE src.id=d.input_id AND manager_input_actor_allowed(src.id) AND src.submitted_by IS NOT DISTINCT FROM current.submitted_by
+	   AND src.channel_principal_id IS NOT DISTINCT FROM current.channel_principal_id AND src.channel_generation IS NOT DISTINCT FROM current.channel_generation))
 	  AND (d.status<>'proposed' OR d.created_at>=now()-interval '1 day')
 	FOR UPDATE OF d`,
-		proposal, scope.Workspace, scope.Agent, scope.Identity.SessionID, action, allowedBindings).
+		proposal, scope.Workspace, scope.Agent, scope.Identity.SessionID, action, allowedBindings, scope.Mode, scope.InputID).
 		Scan(&out.ID, &out.Review, &out.Status, &out.BindingID, &out.Action, &out.Payload)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, false, xiaohongshuDispatchError()

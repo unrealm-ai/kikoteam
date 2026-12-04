@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	lark "github.com/larksuite/oapi-sdk-go/v3"
@@ -15,6 +16,7 @@ import (
 
 // Delivery targets are returned by Manager, never inferred from message text.
 type Delivery struct {
+	OrdinaryReply            bool                   `json:"ordinary_reply,omitempty"`
 	HumanCard                *humanConfirmationCard `json:"human_card,omitempty"`
 	humanCardContent         map[string]any
 	taskDetailDispatch       bool
@@ -56,6 +58,7 @@ func (d Delivery) contentFormat() string {
 }
 
 type deliveryReceipt struct {
+	rejectedRequestID     string
 	humanCardFallback     string
 	providerErrorCode     int    // Provider diagnostics only; never serialized as a receipt.
 	HumanConfirmationCard bool   `json:"human_confirmation_card,omitempty"`
@@ -196,6 +199,9 @@ func deliver(ctx context.Context, b *Backend, lookup func(string) (Binding, bool
 	if receipt.humanCardFallback != "" {
 		b.trace(ctx, "human.feishu_card_fallback", "delivery_id", traceID(d.ID), "reason", receipt.humanCardFallback, "provider_error_code", receipt.providerErrorCode)
 	}
+	if receipt.providerErrorCode != 0 {
+		b.trace(ctx, "channel.delivery.provider_error", "delivery_id", traceID(d.ID), "provider_error_code", receipt.providerErrorCode, "provider_request_id", traceID(receipt.rejectedRequestID))
+	}
 	b.traceDelivery(ctx, "channel.delivery.send_result", current, receipt.Status)
 	b.trace(ctx, "channel.delivery.provider_receipt", "delivery_id", traceID(d.ID), "provider", binding.Provider, "provider_message_id", traceID(receipt.MessageID), "provider_request_id", traceID(receipt.ProviderRequestID), "status", traceID(receipt.Status), "error_code", traceID(receipt.ErrorCode))
 	receipt.LeaseToken = d.LeaseToken
@@ -295,7 +301,7 @@ func sendFeishuWithClient(ctx context.Context, api *lark.Client, d Delivery) del
 			return deliveryReceipt{Status: "unknown", ErrorCode: "provider_result_unknown"}
 		}
 		if !resp.Success() {
-			return feishuMessageRejected(d.taskDetailDispatch || d.humanCardContent != nil, kind, resp.Code, resp.StatusCode, resp.Data != nil && value(resp.Data.MessageId) != "")
+			return handleFeishuRejection(ctx, api, d, kind, resp.Code, resp.StatusCode, resp.Data != nil && value(resp.Data.MessageId) != "", resp.Msg, resp.RequestId())
 		}
 		if resp.Data != nil && value(resp.Data.MessageId) != "" {
 			return feishuSentReceipt(d, value(resp.Data.MessageId), value(resp.Data.CreateTime), value(resp.Data.ChatId), value(resp.Data.ThreadId))
@@ -310,7 +316,7 @@ func sendFeishuWithClient(ctx context.Context, api *lark.Client, d Delivery) del
 			return deliveryReceipt{Status: "unknown", ErrorCode: "provider_result_unknown"}
 		}
 		if !resp.Success() {
-			return feishuMessageRejected(d.taskDetailDispatch || d.humanCardContent != nil, kind, resp.Code, resp.StatusCode, resp.Data != nil && value(resp.Data.MessageId) != "")
+			return handleFeishuRejection(ctx, api, d, kind, resp.Code, resp.StatusCode, resp.Data != nil && value(resp.Data.MessageId) != "", resp.Msg, resp.RequestId())
 		}
 		if resp.Data != nil && value(resp.Data.MessageId) != "" {
 			return feishuSentReceipt(d, value(resp.Data.MessageId), value(resp.Data.CreateTime), value(resp.Data.ChatId), value(resp.Data.ThreadId))
@@ -319,10 +325,28 @@ func sendFeishuWithClient(ctx context.Context, api *lark.Client, d Delivery) del
 	return deliveryReceipt{Status: "unknown", ErrorCode: "provider_receipt_missing"}
 }
 
-func feishuMessageRejected(taskDetailDispatch bool, kind string, code, status int, hasMessageID bool) deliveryReceipt {
+func handleFeishuRejection(ctx context.Context, api *lark.Client, d Delivery, kind string, code, status int, hasID bool, message, requestID string) deliveryReceipt {
+	receipt := feishuMessageRejected(d.OrdinaryReply || d.taskDetailDispatch || d.humanCardContent != nil, kind, code, status, hasID)
+	// Only a definitive content-validation rejection of this ordinary rich-text
+	// reply permits one plain-text send. Keep the target, UUID and binding check.
+	reason := strings.ToLower(message)
+	if d.OrdinaryReply && kind == "post" && !hasID && code == 230001 && (status == http.StatusOK || status == http.StatusBadRequest) &&
+		(strings.Contains(reason, "invalid message content") || strings.Contains(reason, "invalid post") || strings.Contains(reason, "invalid rich text")) {
+		d.Format = "text"
+		receipt = sendFeishuWithClient(ctx, api, d)
+	}
+	receipt.providerErrorCode = code
+	receipt.rejectedRequestID = requestID
+	if receipt.Status == "failed" && receipt.ProviderRequestID == "" {
+		receipt.ProviderRequestID = requestID
+	}
+	return receipt
+}
+
+func feishuMessageRejected(checkAmbiguous bool, kind string, code, status int, hasMessageID bool) deliveryReceipt {
 	// Documented card validation failure; do not fall back on generic errors,
 	// contrary message evidence, or server/proxy failures.
-	if taskDetailDispatch && (hasMessageID || status >= http.StatusMultipleChoices && status < http.StatusBadRequest || status >= http.StatusInternalServerError) {
+	if checkAmbiguous && (hasMessageID || status >= http.StatusMultipleChoices && status < http.StatusBadRequest || status >= http.StatusInternalServerError) {
 		return deliveryReceipt{Status: "unknown", ErrorCode: "provider_result_unknown"}
 	}
 	if kind == "interactive" {

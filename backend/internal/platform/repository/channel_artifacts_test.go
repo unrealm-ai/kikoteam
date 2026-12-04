@@ -359,7 +359,26 @@ func TestChannelMediaOnlyAppendAndMergedReportTargets(t *testing.T) {
 	assertCandidates(e, "artifact_forbidden", a)
 	_, e = d.Call(ctx, resendScope, "select_artifacts_for_delivery", manager.DelegationArgs{ArtifactIDs: []string{a.ID}})
 	must(e)
-
+	// The same selection/delivery pipeline accepts a file from the ordinary
+	// chat turn and binds it to that request's channel inbox exactly once.
+	chatPath := "direct-result.txt"
+	dir := filepath.Join(m.ProjectRoot, "workspaces", w, "projects", "conv-"+resend.conv)
+	must(os.WriteFile(filepath.Join(dir, chatPath), []byte("direct-result"), 0600))
+	published, e := store.WorkTool(ctx, manager.WorkScope{Identity: resendID, InputID: resend.input}, "artifact_publish", manager.WorkArguments{Path: chatPath})
+	must(e)
+	file := published.(manager.Artifact)
+	for range 2 {
+		_, e = d.Call(ctx, resendScope, "select_artifacts_for_delivery", manager.DelegationArgs{ArtifactIDs: []string{file.ID}})
+		must(e)
+	}
+	finish(resend.chat, resend.input, resendTurn)
+	must(store.MaterializeChannelReplies(ctx))
+	must(store.MaterializeChannelReplies(ctx))
+	var delivered int
+	must(db.QueryRowContext(ctx, "SELECT count(*) FROM manager_channel_deliveries WHERE inbox_id=$1 AND artifact_id=$2 AND content_format='file'", resend.box, file.ID).Scan(&delivered))
+	if delivered != 1 {
+		t.Fatalf("ordinary chat file queued %d times", delivered)
+	}
 }
 
 func TestProviderNativeAttachmentsReachProjectInput(t *testing.T) {

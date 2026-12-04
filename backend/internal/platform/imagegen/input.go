@@ -49,8 +49,8 @@ func (s *Service) prepareEdit(ctx context.Context, scope Scope, args EditArgumen
 	var meta original
 	err = s.DB.QueryRowContext(ctx, `SELECT i.asset_version,i.width,i.height,i.size_bytes
 	 FROM platform_image_generations g JOIN platform_image_generation_inputs i ON i.generation_id=g.id
-	 WHERE g.workspace_id=$1 AND g.task_id=$2 AND g.request_key=$3 AND i.source_kind=$4 AND i.source_id=$5`,
-		o.workspace, o.task, args.Key, args.Source.Kind, args.Source.ID).Scan(&meta.Digest, &meta.Width, &meta.Height, &meta.Bytes)
+	 WHERE g.workspace_id=$1 AND g.session_id=$2 AND (g.task_id IS NOT NULL OR g.input_id=$6) AND g.request_key=$3 AND i.source_kind=$4 AND i.source_id=$5`,
+		o.workspace, scope.SessionID, args.Key, args.Source.Kind, args.Source.ID, scope.Input).Scan(&meta.Digest, &meta.Width, &meta.Height, &meta.Bytes)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}

@@ -43,13 +43,13 @@ type Result struct {
 }
 
 func scopeOwner(ctx context.Context, db repo.RowReader, scope Scope, tool string) (v owner, err error) {
-	err = db.QueryRowContext(ctx, `SELECT s.workspace_id,s.agent_id,COALESCE(s.conversation_id::text,''),COALESCE(s.task_space_id::text,''),s.task_id,t.id
+	err = db.QueryRowContext(ctx, `SELECT s.workspace_id,s.agent_id,COALESCE(s.conversation_id::text,''),COALESCE(s.task_space_id::text,''),coalesce(s.task_id::text,''),t.id
  FROM manager_sessions s JOIN manager_turns t ON t.id=s.active_turn_id JOIN manager_inputs i ON i.id=t.input_id JOIN platform_agents a ON a.id=s.agent_id
  LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces p ON p.id=s.task_space_id
  WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND t.input_id=$5 AND t.assignment_id=s.assignment_id AND t.generation=s.generation
  AND NOT EXISTS(SELECT FROM manager_human_requests h WHERE h.id=i.human_request_id AND h.state='revised')
  AND t.status='running' AND i.status='started' AND i.admission_epoch=a.admission_epoch AND manager_input_actor_allowed(i.id) AND a.enabled
- AND s.mode='task' AND s.lifecycle='active' AND s.stop_revision=s.applied_stop_revision AND COALESCE(c.lifecycle,p.lifecycle)='active'
+ AND (s.mode='task' OR manager_ordinary_chat_input(i.id)) AND s.lifecycle='active' AND s.stop_revision=s.applied_stop_revision AND COALESCE(c.lifecycle,p.lifecycle)='active'
  AND EXISTS (SELECT FROM jsonb_array_elements(t.capability_snapshot->'default_plugins') pin WHERE pin->>'plugin_id'=$6 AND pin->>'version_id'=$7
  AND pin->>'handler_key'='image_generation' AND pin->'tools' @> jsonb_build_array(jsonb_build_object('name',$8::text)))
  FOR SHARE OF s,t,i,a`, scope.SessionID, scope.EngineID, scope.AssignmentID, scope.Generation, scope.Input, pluginID, scope.Version, tool).Scan(&v.workspace, &v.agent, &v.conversation, &v.space, &v.task, &v.turn)
@@ -88,7 +88,7 @@ func (s *Service) admit(ctx context.Context, scope Scope, args Arguments, input 
 			return e
 		}
 		var matches bool
-		e = tx.QueryRowContext(ctx, `SELECT id,request_fingerprint=$4 FROM platform_image_generations WHERE workspace_id=$1 AND task_id=$2 AND request_key=$3`, o.workspace, o.task, args.Key, fingerprint[:]).Scan(&id, &matches)
+		e = tx.QueryRowContext(ctx, `SELECT id,request_fingerprint=$4 FROM platform_image_generations WHERE workspace_id=$1 AND session_id=$2 AND request_key=$3 AND (task_id IS NOT NULL OR input_id=$5)`, o.workspace, scope.SessionID, args.Key, fingerprint[:], scope.Input).Scan(&id, &matches)
 		if e == nil {
 			if !matches {
 				return service.Fail("idempotency_conflict", 409, "相同 request_key 的参数已变化")
@@ -135,7 +135,7 @@ func (s *Service) admit(ctx context.Context, scope Scope, args Arguments, input 
 		}
 		id = service.NewID()
 		_, e = tx.ExecContext(ctx, `INSERT INTO platform_image_generations(id,workspace_id,agent_id,payer_account_id,task_id,session_id,input_id,turn_id,request_key,request_fingerprint,plugin_id,plugin_version_id,config_version,unit_price_units,aspect_ratio,generation_status,billing_status,deadline_at,operation)
-  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'admitted','pending',now()+make_interval(secs=>$16),$17)`, id, o.workspace, o.agent, payer, o.task, scope.SessionID, scope.Input, o.turn, args.Key, fingerprint[:], pluginID, scope.Version, c.ConfigVersion, price, args.Ratio, c.Timeout, operation)
+  VALUES($1,$2,$3,$4,NULLIF($5,'')::uuid,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'admitted','pending',now()+make_interval(secs=>$16),$17)`, id, o.workspace, o.agent, payer, o.task, scope.SessionID, scope.Input, o.turn, args.Key, fingerprint[:], pluginID, scope.Version, c.ConfigVersion, price, args.Ratio, c.Timeout, operation)
 		if e == nil && input != nil {
 			_, e = tx.ExecContext(ctx, `INSERT INTO platform_image_generation_inputs(generation_id,source_kind,source_id,asset_version,size_bytes,width,height,mime_type) VALUES($1,$2,$3,$4,$5,$6,$7,'image/png')`, id, input.source.Kind, input.source.ID, input.Digest, input.Bytes, input.Width, input.Height)
 		}

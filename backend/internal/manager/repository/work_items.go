@@ -48,7 +48,8 @@ func lockWorkSource(ctx context.Context, tx *sql.Tx, scoped service.WorkScope) (
 	id := scoped.Identity
 	err := tx.QueryRowContext(ctx, `SELECT s.workspace_id,s.agent_id,t.id,s.stop_revision,COALESCE(h.authority_input_id,i.id),
  COALESCE(i.work_assignment_id::text,''),COALESCE(b.id::text,''),
- CASE WHEN i.work_assignment_id IS NOT NULL THEN 'assignee'
+ CASE WHEN s.mode='chat' THEN 'chat'
+ WHEN i.work_assignment_id IS NOT NULL THEN 'assignee'
  WHEN r.id IS NOT NULL THEN 'review'
  WHEN EXISTS(SELECT 1 FROM manager_work_items w WHERE w.root_session_id=s.id AND w.status IN ('working','awaiting_acceptance','blocked')) THEN ''
  ELSE 'ordinary' END
@@ -62,7 +63,7 @@ func lockWorkSource(ctx context.Context, tx *sql.Tx, scoped service.WorkScope) (
  LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces p ON p.id=s.task_space_id
  WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND i.id=$5
  AND t.assignment_id=$3 AND t.generation=$4 AND t.status='running' AND i.status='started'
- AND s.mode='task' AND s.lifecycle='active' AND COALESCE(c.lifecycle,p.lifecycle)='active'
+ AND (s.mode='task' OR manager_ordinary_chat_input(i.id)) AND s.lifecycle='active' AND COALESCE(c.lifecycle,p.lifecycle)='active'
  AND s.stop_revision=s.applied_stop_revision AND a.enabled AND i.admission_epoch=a.admission_epoch
  AND manager_input_actor_allowed(i.id) FOR UPDATE OF s`, id.SessionID, id.EngineID, id.AssignmentID, id.Generation, scoped.InputID).
 		Scan(&v.workspace, &v.agent, &v.turn, &v.stopRev, &v.authority, &v.assignment, &v.submission, &v.role)
@@ -92,6 +93,9 @@ func (s *Store) WorkTool(ctx context.Context, scope service.WorkScope, op string
 	src, err := lockWorkSource(ctx, tx, scope)
 	if err != nil {
 		return nil, err
+	}
+	if src.role == "chat" && op != "artifact_publish" {
+		return nil, service.Fail("work_tool_forbidden", 403, "此操作需要任务角色")
 	}
 	if op == "artifact_publish" {
 		a, err := s.publishArtifact(ctx, tx, src, arg.Path)

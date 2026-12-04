@@ -51,7 +51,11 @@ type imageTestTransport struct {
 }
 
 func (tr imageTestTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	if tr.fixture.calls.Add(1) > tr.fixture.adminProbes()+1 {
+	limit := tr.fixture.adminProbes() + 1
+	if tr.fixture.key == "test-only" && !tr.fixture.edit {
+		limit++
+	} // Also run the ordinary chat against the local fixture.
+	if tr.fixture.calls.Add(1) > limit {
 		return nil, fmt.Errorf("unexpected additional supplier call")
 	}
 	res, err := tr.base.RoundTrip(r)
@@ -153,8 +157,11 @@ func imageRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest)
 			results = append(results, fmt.Sprint(m.Content))
 		}
 	}
-	var found bool
+	var found, chat bool
 	for _, tool := range body.Tools {
+		if tool.Function.Name == "mcp__artifacts__artifact_publish" {
+			chat = true
+		}
 		if tool.Function.Name == generate {
 			found = true
 		}
@@ -182,8 +189,16 @@ func imageRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest)
 		if !strings.Contains(results[1], path) || !strings.Contains(results[1], "settled") {
 			t.Error("replay returned a different result")
 		}
-		humanToolStream(t, w, []string{"mcp__work_items__artifact_publish"}, []any{map[string]string{"path": path}})
+		publisher := "mcp__work_items__artifact_publish"
+		if chat {
+			publisher = "mcp__artifacts__artifact_publish"
+		}
+		humanToolStream(t, w, []string{publisher}, []any{map[string]string{"path": path}})
 	case 3:
+		if chat {
+			humanTextStream(t, w, "翠鸟图已发布。")
+			return
+		}
 		humanToolStream(t, w, []string{"mcp__task_progress__update_task_progress"}, []any{map[string]string{"base_plan_version": "0", "summary": imageProgressSummary}})
 	default:
 		humanTextStream(t, w, "翠鸟图已发布。")
@@ -334,6 +349,9 @@ completed:
 				}
 			}
 		}
+	}
+	if source.ID == agent.ID && os.Getenv("KIKO_TEST_ARK_MODEL") == "" {
+		verifyChatGeneration(t, call, f.service.DB, workspace, agent.ID, "image", server, token, f.calls.Load, nil)
 	}
 	if script := os.Getenv("KIKO_TEST_IMAGE_BROWSER"); script != "" {
 		cmd := exec.CommandContext(t.Context(), "node", script, server, token, workspace, taskID, digest)

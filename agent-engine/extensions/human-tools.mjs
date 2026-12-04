@@ -121,7 +121,6 @@ async function refreshAssistantMCP(pi, credentials, signal) {
   ), signal, assistantUnavailable);
 }
 
-const chatServers = [recipientsServer, "task_delegation"];
 const chatUnavailable = "[kiko_chat_mcp_unavailable]";
 
 function hasRequiredChatTools(pi, server, required) {
@@ -137,13 +136,13 @@ async function refreshChatMCP(pi, managed, credentials, signal) {
   for (const server of managed) pi.unregisterMcpServer(server);
   await waitForMCP(() => [...managed].every((server) => visibleMCP(pi, server).size === 0), signal, chatUnavailable);
   managed.clear();
-  for (const server of [...chatServers, "builtin", ...Object.keys(turn).filter((name) => name.startsWith("plugin_"))]) {
+  for (const server of Object.keys(turn)) {
     const spec = turn[server];
     if (!spec) continue;
     if (!credentials.input || !spec.url || !spec.headers || !Array.isArray(spec.required_tools)) throw new Error(chatUnavailable);
     managed.add(server);
     pi.registerMcpServer(server, {
-      url: spec.url, headers: spec.headers, exposure: spec.exposure ?? "direct",
+      url: spec.url, ...(spec.timeout ? { timeout: spec.timeout } : {}), headers: spec.headers, exposure: spec.exposure ?? "direct",
       ...(spec.tool_exposure ? { toolExposure: spec.tool_exposure } : {}),
       ...(spec.description ? { description: spec.description } : {}),
     });
@@ -156,7 +155,7 @@ async function refreshChatMCP(pi, managed, credentials, signal) {
   try {
     await waitForMCP(toolsReady, signal, chatUnavailable);
   } catch (err) {
-    const missing = [...managed].filter((server) => server.startsWith("plugin_") && !ready(server));
+    const missing = [...managed].filter((server) => !["task_delegation", recipientsServer, "builtin"].includes(server) && !ready(server));
     if (signal?.aborted || missing.length === 0) throw err;
     for (const server of missing) {
       pi.unregisterMcpServer(server);
@@ -212,10 +211,19 @@ export default function humanTools(pi) {
       try {
         const next = config();
         await refreshChatMCP(pi, managed, next, ctx.signal);
+        try {
+          await refreshAssistantMCP(pi, next, ctx.signal);
+        } catch (err) {
+          if (ctx.signal?.aborted) throw err;
+          removeAssistantMCP(pi);
+          await waitForMCP(() => assistantFamilies.every(({ name }) => visibleMCP(pi, name).size === 0), ctx.signal, assistantUnavailable);
+          next.chat_turn_instruction = [next.chat_turn_instruction, "本轮助手业务工具连接不可用。"].filter(Boolean).join("\n");
+        }
         current = Object.freeze(next);
       } catch {
         try {
           for (const server of managed) pi.unregisterMcpServer(server);
+          removeAssistantMCP(pi);
         } finally {
           await ctx.abort();
           throw new Error(chatUnavailable);

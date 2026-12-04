@@ -395,6 +395,10 @@
           "type": "boolean",
           "description": "Present only for an authorized ordinary non-attachment DingTalk text or Markdown reply. Missing means active sending only."
         },
+        "ordinary_reply": {
+          "type": "boolean",
+          "description": "Set on authorization of an ordinary reply to its source inbox. Feishu may retry a definitively rejected rich-text body as plain text using the same operation and destination."
+        },
         "thread_id": {
           "type": "string",
           "description": "Verified provider thread ID from the source inbox; empty for the main chat. Topic replies target reply_to_message_id inside this thread."

@@ -36,7 +36,7 @@ func (s *Server) videoMCP(w http.ResponseWriter, r *http.Request) {
 	})
 }
 func (p generationPlugin) tool(cfg manager.HarnessConfig) (platform.MCPTool, string, bool) {
-	if cfg.Mode == "task" && !cfg.ReportOnly && !cfg.ConfirmationOnly && cfg.Configuration.Capabilities != nil {
+	if cfg.EmployeeResourcesAllowed() && !cfg.ReportOnly && !cfg.ConfirmationOnly && cfg.Configuration.Capabilities != nil {
 		for _, pin := range cfg.Configuration.Capabilities.DefaultPlugins {
 			if pin.Handler != p.handler || pin.PluginID != platform.CatalogID("plugin", p.key) {
 				continue

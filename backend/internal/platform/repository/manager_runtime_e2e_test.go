@@ -22,6 +22,7 @@ import (
 
 	managercontroller "github.com/unrealm-ai/kikoteam/backend/internal/manager/controller"
 	assistantmcp "github.com/unrealm-ai/kikoteam/backend/internal/manager/mcp/assistant"
+	"github.com/unrealm-ai/kikoteam/backend/internal/manager/mcp/grouphistory"
 	humanconfirmation "github.com/unrealm-ai/kikoteam/backend/internal/manager/mcp/humanconfirmation"
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/mcp/inputattachments"
 	platformmcp "github.com/unrealm-ai/kikoteam/backend/internal/manager/mcp/platform"
@@ -206,7 +207,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 			// owner. Manager allows the recipient-side confirmation
 			// tools here, not task-side confirmation tools or arbitrary MCPs.
 			switch tool.Function.Name {
-			case "tool_search", "mcp__human_confirmation__list_pending_human_confirmations", "mcp__human_confirmation__submit_human_confirmation", "mcp__human_confirmation__get_human_confirmation_receipt":
+			case "mcp__employee_management__get_employee", "mcp__employee_management__list_employee_resources", "mcp__employee_management__update_employee", "mcp__group_history__group_history_get_query", "mcp__group_history__group_history_list_contexts", "mcp__group_history__group_history_read_messages", "mcp__artifacts__artifact_publish", "mcp__input_attachments__attachment_get", "tool_search", "mcp__human_confirmation__list_pending_human_confirmations", "mcp__human_confirmation__submit_human_confirmation", "mcp__human_confirmation__get_human_confirmation_receipt":
 			default:
 				if chat && strings.HasPrefix(tool.Function.Name, "mcp__builtin__") {
 					continue
@@ -391,7 +392,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 		imageFixture.setup(t, db, capabilities, store, mux, auth, actor, origin)
 	}
 	mux.Handle("POST /api/v1/workspaces/{workspace_id}/agents/{agent_id}/capability-upgrades", (&platformcontroller.Server{Auth: auth, Packages: capabilities.Packages}).Handler())
-	(&managercontroller.Server{Videos: videoFixture.service, Images: imageFixture.service, Runtime: capabilities, Service: svc, Engines: store, EngineToken: engineToken, Origin: "http://localhost", Authenticate: func(ctx context.Context, raw string) (string, error) { v, err := auth.Me(ctx, raw); return v.ID, err }, ResolveModelKey: func(ctx context.Context, w, a string, c manager.Configuration) (string, error) {
+	(&managercontroller.Server{Videos: videoFixture.service, Images: imageFixture.service, Runtime: capabilities, Service: svc, Engines: store, EngineToken: engineToken, Origin: origin, Authenticate: func(ctx context.Context, raw string) (string, error) { v, err := auth.Me(ctx, raw); return v.ID, err }, ResolveModelKey: func(ctx context.Context, w, a string, c manager.Configuration) (string, error) {
 		return models.RuntimeModelKey(ctx, w, a, c.ModelProfileID, c.Protocol, c.BaseURL, c.ModelID)
 	}}).Routes(mux)
 	delegationHandler, err := delegation.Handler(&manager.Delegation{Manager: svc, Store: store, Secret: engineToken}, nil)
@@ -400,6 +401,11 @@ func testManagerRuntime(t *testing.T, mode string) {
 	}
 	mux.Handle("/mcp/task-delegation", delegationHandler)
 	inputattachments.Register(mux, store, svc, engineToken)
+	history, err := grouphistory.Handler(&manager.GroupHistoryRuntime{Store: store, Secret: engineToken}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux.Handle("/mcp/group-history", history)
 	management := platformmcp.Tools{Directory: &EmployeeManagementStore{DB: db}, Agents: agents, Packages: capabilities.Packages}
 	assistantmcp.MountPlatform(mux, store, engineToken, management.Server(true), management.Server(false))
 	if err := humanconfirmation.Register(mux, store, engineToken); err != nil {

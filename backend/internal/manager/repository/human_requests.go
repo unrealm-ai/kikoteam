@@ -183,21 +183,26 @@ const channelHumanRecipientConfigured = `EXISTS(SELECT 1 FROM manager_channel_pr
   'provider',p.provider,'binding_id',p.binding_id,'identity_epoch',p.identity_epoch,
   'tenant_id',p.external_tenant_id,'external_id',p.external_user_id))))`
 
-const humanActorQuery = ` FROM manager_sessions s
+const runtimeActorQuery = ` FROM manager_sessions s
  JOIN manager_turns t ON t.id=s.active_turn_id JOIN manager_inputs i ON i.id=t.input_id
  JOIN platform_agents a ON a.id=s.agent_id LEFT JOIN manager_conversations c ON c.id=s.conversation_id
  LEFT JOIN manager_task_spaces p ON p.id=s.task_space_id
  WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND i.id=$5
  AND s.lifecycle='active' AND COALESCE(c.lifecycle,p.lifecycle)='active' AND a.enabled
  AND s.stop_revision=s.applied_stop_revision AND i.status='started' AND i.admission_epoch=a.admission_epoch
- AND (manager_input_actor_allowed(i.id) OR manager_human_chat_input_allowed(i.id))
- AND (s.mode='task' OR ` + privateHumanInput + `)`
+ AND (manager_input_actor_allowed(i.id) OR manager_human_chat_input_allowed(i.id))`
+
+const humanActorQuery = runtimeActorQuery + ` AND (s.mode='task' OR ` + privateHumanInput + `)`
 
 func lockHumanRuntime(ctx context.Context, tx *sql.Tx, v service.HumanRuntimeScope) (service.HumanRuntimeScope, error) {
+	return lockRuntimeActor(ctx, tx, v, humanActorQuery)
+}
+
+func lockRuntimeActor(ctx context.Context, tx *sql.Tx, v service.HumanRuntimeScope, query string) (service.HumanRuntimeScope, error) {
 	id := v.Identity
 	err := tx.QueryRowContext(ctx, `SELECT s.workspace_id,s.agent_id,t.id,s.mode,COALESCE(i.submitted_by::text,''),COALESCE(i.channel_principal_id::text,''),i.text,
  COALESCE((SELECT r.id::text FROM manager_human_requests r WHERE r.id=i.human_request_id AND r.resume_input_id=i.id
- AND r.state='revised' AND r.answer->>'decision'='revise'),'')`+humanActorQuery+
+ AND r.state='revised' AND r.answer->>'decision'='revise'),'')`+query+
 		` FOR UPDATE OF s FOR SHARE OF a`, id.SessionID, id.EngineID, id.AssignmentID, id.Generation, v.InputID).
 		Scan(&v.Workspace, &v.Agent, &v.Turn, &v.Mode, &v.User, &v.ChannelPrincipal, &v.Text, &v.CorrectionRequestID)
 	return v, visibleError(err)

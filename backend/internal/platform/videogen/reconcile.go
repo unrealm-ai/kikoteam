@@ -25,7 +25,7 @@ func (s *Service) claim(ctx context.Context) (j job, err error) {
 	j.token = service.NewID()
 	err = s.DB.QueryRowContext(ctx, `WITH candidate AS(SELECT id FROM platform_video_generations WHERE NOT notified AND status<>'pending_review' AND next_check_at<=now() ORDER BY next_check_at,id LIMIT 1 FOR UPDATE SKIP LOCKED),
  claimed AS(UPDATE platform_video_generations g SET check_token=$1,next_check_at=now()+interval '2 minutes' FROM candidate WHERE candidate.id=g.id RETURNING g.*)
- SELECT g.id,g.status,coalesce(g.upstream_id,''),c.base_url,c.credential_ciphertext,g.workspace_id,g.agent_id,coalesce(s.conversation_id::text,''),coalesce(s.task_space_id::text,''),g.task_id,g.aspect_ratio,g.seconds,coalesce(g.reviewed_at,g.started_at)
+ SELECT g.id,g.status,coalesce(g.upstream_id,''),c.base_url,c.credential_ciphertext,g.workspace_id,g.agent_id,coalesce(s.conversation_id::text,''),coalesce(s.task_space_id::text,''),coalesce(g.task_id::text,''),g.aspect_ratio,g.seconds,coalesce(g.reviewed_at,g.started_at)
  FROM claimed g JOIN platform_video_generation_configs c ON(c.plugin_id,c.version)=(g.plugin_id,g.config_version) JOIN manager_sessions s ON s.id=g.session_id`, j.token).Scan(&j.id, &j.status, &j.upstream, &j.base, &j.cipher, &j.workspace, &j.agent, &j.conversation, &j.space, &j.task, &j.ratio, &j.seconds, &j.started)
 	return
 }

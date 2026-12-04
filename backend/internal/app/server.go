@@ -150,7 +150,7 @@ func Run(stderr io.Writer, version string) int {
 	admins := &service.AdminService{Store: &repository.AdminStore{DB: db}}
 	wecomGroupStore := &repository.WecomGroupRefreshStore{DB: db}
 	videoWake := make(chan struct{}, 1)
-	videos := &videogen.Service{Store: proxyStore, Secrets: proxySecrets, HTTP: integration.PublicHTTPClient(nil, 30*time.Second, 45*time.Second), Root: assetConfig.LocalRoot, Notify: managerrepo.NotifyVideo}
+	videos := &videogen.Service{Store: proxyStore, Secrets: proxySecrets, HTTP: integration.PublicHTTPClient(nil, 30*time.Second, 45*time.Second), Root: assetConfig.LocalRoot}
 	images := &imagegen.Service{Logger: log, Store: proxyStore, Secrets: proxySecrets, HTTP: integration.PublicHTTPClient(nil, 5*time.Minute, 5*time.Minute), Root: assetConfig.LocalRoot}
 	taskLinks := &service.TaskLinkSettingsService{Store: &repository.TaskLinkSettingsStore{DB: db}}
 	landingPages := &service.LandingPageSettingsService{Store: &repository.LandingPageSettingsStore{DB: db}, PublicOrigin: origin}
@@ -174,6 +174,7 @@ func Run(stderr io.Writer, version string) int {
 	}, ReconcileImages: images.Reconcile, Calls: proxyStore, Secrets: proxySecrets, Upstream: proxyUpstream, Log: log}).Routes(mux, hubToken)
 	managerStore := &managerrepo.Store{DB: db, WorkAssets: assets, ChannelLog: log, RuntimeRoot: assetConfig.LocalRoot, TriggerSecret: []byte(secret), ConsumeWecomControl: repository.ConsumeWecomControl([]byte(secret)), SnapshotCapabilities: repository.SnapshotCapabilities, ReadCapabilityMetadata: repository.CapabilityDirectoryReader(assistantToolDescriptions("demo")), EnsureAssistantModelKey: proxySecrets.EnsureKey}
 	images.Sources = managerStore
+	videos.Notify = managerStore.NotifyVideo
 	managerService := &manager.Service{ProjectRoot: assetConfig.LocalRoot, Store: managerStore, CursorSecret: []byte(secret)}
 	channelServer := &managercontroller.ChannelServer{Store: managerStore, Manager: managerService, Token: hubToken, Logger: log}
 	channelServer.Routes(mux)

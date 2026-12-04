@@ -149,8 +149,8 @@ func (s *Server) harnessConfig(r *http.Request) (any, int, error) {
 			}
 		}
 	}
-	if err == nil && v.Mode == "task" {
-		err = s.signTaskExecutionCredentials(ctx, &v, actor, id)
+	if err == nil && v.EmployeeResourcesAllowed() {
+		err = s.signBusinessCredentials(ctx, &v, actor, id)
 	}
 	if err == nil && v.Mode == "chat" {
 		if v.ChatCatalogChannel && !v.ConfirmationOnly {
@@ -226,22 +226,32 @@ func (s *Server) signChatCredentials(v *service.HarnessConfig, input string, id 
 	return err
 }
 
-func (s *Server) signTaskExecutionCredentials(ctx context.Context, v *service.HarnessConfig, actor string, id service.DelegationIdentity) error {
-	if err := s.signTaskContextCredentials(v, id); err != nil {
+func (s *Server) signBusinessCredentials(ctx context.Context, v *service.HarnessConfig, actor string, id service.DelegationIdentity) error {
+	if v.ReportOnly || v.ConfirmationOnly {
+		return nil
+	}
+	if err := s.signContextCredentials(v, id); err != nil {
 		return err
 	}
 	return s.signXiaohongshuCredential(ctx, v, actor, id)
 }
 
-func (s *Server) signTaskContextCredentials(v *service.HarnessConfig, id service.DelegationIdentity) error {
+func (s *Server) signContextCredentials(v *service.HarnessConfig, id service.DelegationIdentity) error {
 	var err error
 	if v.ConversationID != "" {
-		v.AttachmentToken, err = service.SignInputAttachment(s.EngineToken, id)
+		contextID := id
+		if v.Mode == "chat" {
+			contextID.InputID = v.InputID
+		}
+		v.AttachmentToken, err = service.SignInputAttachment(s.EngineToken, contextID)
 		if err == nil && v.TriggerID == "" {
-			v.GroupHistoryToken, err = service.SignGroupHistory(s.EngineToken, id)
+			v.GroupHistoryToken, err = service.SignGroupHistory(s.EngineToken, contextID)
 		}
 	}
-	if err == nil && !v.ReportOnly && !v.ConfirmationOnly {
+	if err == nil && v.Mode == "chat" {
+		v.WorkMCPToken, err = service.SignWorkTool(s.EngineToken, "mcp-chat-artifacts", v.InputID, id)
+	}
+	if err == nil && v.Mode == "task" {
 		v.TaskProgressToken, err = service.SignWorkTool(s.EngineToken, service.ProgressAudience, v.InputID, id)
 	}
 	if _, _, ok := videoPlugin.tool(*v); err == nil && ok {
@@ -293,7 +303,7 @@ func (s *Server) releaseAssignment(r *http.Request) (any, int, error) {
 }
 
 func (s *Server) assistantCredential(ctx context.Context, v *service.HarnessConfig, actor string, id service.DelegationIdentity) error {
-	if v.Mode != "task" || v.Configuration.Capabilities == nil {
+	if !v.EmployeeResourcesAllowed() || v.Configuration.Capabilities == nil {
 		return nil
 	}
 	const key = "demo"

@@ -15,7 +15,7 @@ import (
 
 func TestNativeChatSearchLoadsAndCallsDeferredTools(t *testing.T) {
 	const direct = "task_delegation_create_session"
-	const hidden = "task_delegation_list_delegatable_capabilities"
+	const hidden = "fixture_hidden_operation"
 	const prefix = "mcp__task_delegation__"
 	var requests []struct {
 		name, input string

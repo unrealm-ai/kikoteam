@@ -38,12 +38,12 @@ type Result struct {
 }
 
 func authority(ctx context.Context, db repo.RowReader, scope Scope) (o owner, err error) {
-	err = db.QueryRowContext(ctx, `SELECT s.workspace_id,s.agent_id,s.id,s.task_id,s.stop_revision,coalesce(s.conversation_id::text,''),coalesce(s.task_space_id::text,'') FROM manager_sessions s JOIN manager_turns t ON t.id=s.active_turn_id JOIN manager_inputs i ON i.id=t.input_id JOIN platform_agents a ON a.id=s.agent_id
+	err = db.QueryRowContext(ctx, `SELECT s.workspace_id,s.agent_id,s.id,coalesce(s.task_id::text,''),s.stop_revision,coalesce(s.conversation_id::text,''),coalesce(s.task_space_id::text,'') FROM manager_sessions s JOIN manager_turns t ON t.id=s.active_turn_id JOIN manager_inputs i ON i.id=t.input_id JOIN platform_agents a ON a.id=s.agent_id
  LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces p ON p.id=s.task_space_id
  WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND t.input_id=$5 AND t.assignment_id=s.assignment_id AND t.generation=s.generation
  AND NOT EXISTS (SELECT FROM manager_human_requests h WHERE h.id=i.human_request_id AND h.state='revised')
  AND t.status='running' AND i.status='started' AND i.admission_epoch=a.admission_epoch AND manager_input_actor_allowed(i.id) AND a.enabled
- AND s.mode='task' AND s.lifecycle='active' AND s.stop_revision=s.applied_stop_revision AND COALESCE(c.lifecycle,p.lifecycle)='active'
+ AND (s.mode='task' OR manager_ordinary_chat_input(i.id)) AND s.lifecycle='active' AND s.stop_revision=s.applied_stop_revision AND COALESCE(c.lifecycle,p.lifecycle)='active'
  AND EXISTS(SELECT FROM jsonb_array_elements(t.capability_snapshot->'default_plugins') pin WHERE pin->>'plugin_id'=$6 AND pin->>'version_id'=$7 AND pin->>'handler_key'='video_generation' AND pin->'tools' @> '[{"name":"generate_video"}]') FOR SHARE OF s,t,i,a`, scope.SessionID, scope.EngineID, scope.AssignmentID, scope.Generation, scope.Input, pluginID, scope.Version).Scan(&o.workspace, &o.agent, &o.session, &o.task, &o.stop, &o.conversation, &o.space)
 	if missing(err) {
 		err = service.Fail("capability_forbidden", 403, "当前任务无视频生成权限")
@@ -67,7 +67,7 @@ func (s *Service) admit(ctx context.Context, scope Scope, a Arguments) (id strin
 			return e
 		}
 		var same bool
-		e = tx.QueryRowContext(ctx, "SELECT id,request_fingerprint=$4 FROM platform_video_generations WHERE workspace_id=$1 AND task_id=$2 AND request_key=$3", o.workspace, o.task, a.Key, fingerprint[:]).Scan(&id, &same)
+		e = tx.QueryRowContext(ctx, "SELECT id,request_fingerprint=$4 FROM platform_video_generations WHERE workspace_id=$1 AND session_id=$2 AND request_key=$3 AND (task_id IS NOT NULL OR input_id=$5)", o.workspace, scope.SessionID, a.Key, fingerprint[:], scope.Input).Scan(&id, &same)
 		if e == nil {
 			if !same {
 				return service.Fail("idempotency_conflict", 409, "同一请求键的参数已变化")
@@ -108,7 +108,7 @@ func (s *Service) admit(ctx context.Context, scope Scope, a Arguments) (id strin
 			return e
 		}
 		id = service.NewID()
-		_, e = tx.ExecContext(ctx, `INSERT INTO platform_video_generations(id,workspace_id,agent_id,payer_account_id,task_id,session_id,input_id,stop_revision,request_key,request_fingerprint,plugin_id,config_version,unit_price_units,seconds,aspect_ratio,status,next_check_at)VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'submitting',now()+interval '2 minutes')`, id, o.workspace, o.agent, payer, o.task, o.session, scope.Input, o.stop, a.Key, fingerprint[:], pluginID, c.config, price, a.Seconds, a.Ratio)
+		_, e = tx.ExecContext(ctx, `INSERT INTO platform_video_generations(id,workspace_id,agent_id,payer_account_id,task_id,session_id,input_id,stop_revision,request_key,request_fingerprint,plugin_id,config_version,unit_price_units,seconds,aspect_ratio,status,next_check_at)VALUES($1,$2,$3,$4,NULLIF($5,'')::uuid,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'submitting',now()+interval '2 minutes')`, id, o.workspace, o.agent, payer, o.task, o.session, scope.Input, o.stop, a.Key, fingerprint[:], pluginID, c.config, price, a.Seconds, a.Ratio)
 		fresh = e == nil
 		return e
 	})

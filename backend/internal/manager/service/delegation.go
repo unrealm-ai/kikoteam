@@ -10,6 +10,8 @@ import (
 )
 
 type DelegationIdentity struct {
+	// InputID pins chat resource grants across users and turns sharing the same Pi.
+	InputID      string `json:"input_id,omitempty"`
 	SessionID    string `json:"session_id"`
 	EngineID     string `json:"engine_id"`
 	AssignmentID string `json:"assignment_id"`

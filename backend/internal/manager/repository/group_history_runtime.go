@@ -12,7 +12,7 @@ func (s *Store) SharedHistoryInput(ctx context.Context, id service.DelegationIde
 	if err != nil {
 		return "", err
 	}
-	if cfg.Mode != "task" || cfg.ConversationID == "" || cfg.TaskSpaceID != "" || cfg.TriggerID != "" {
+	if !cfg.EmployeeResourcesAllowed() || (cfg.Mode == "chat" && id.InputID != input) || cfg.ConversationID == "" || cfg.TaskSpaceID != "" || cfg.TriggerID != "" {
 		return "", service.Fail("history_not_granted", 403, "当前任务没有群共享受众")
 	}
 	var allowed bool

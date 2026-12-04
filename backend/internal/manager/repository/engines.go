@@ -169,8 +169,7 @@ func (s *Store) Assignments(ctx context.Context, engine string) ([]service.Assig
 	return items, rows.Err()
 }
 
-const ordinaryChatInput = `s.mode='chat' AND i.source_kind='user' AND i.trigger_agent_loop AND manager_input_actor_allowed(i.id)
- AND NOT EXISTS(SELECT FROM manager_human_chat_inputs restricted WHERE restricted.input_id=i.id)`
+const ordinaryChatInput = `manager_ordinary_chat_input(i.id)`
 
 func (s *Store) HarnessConfig(ctx context.Context, engine, session, assignment string, generation int64, input string) (service.HarnessConfig, string, error) {
 	var cfg service.HarnessConfig
@@ -179,7 +178,7 @@ func (s *Store) HarnessConfig(ctx context.Context, engine, session, assignment s
 	var actor string
 	cfg.InputID = input
 	err := s.DB.QueryRowContext(ctx, `SELECT s.id,s.workspace_id,s.agent_id,COALESCE(s.conversation_id::text,''),COALESCE(s.task_space_id::text,''),COALESCE(s.task_id::text,''),s.mode,s.configuration,COALESCE(i.submitted_by::text,i.channel_principal_id::text,''),COALESCE(s.trigger_id::text,''),COALESCE(s.trigger_version,0),COALESCE(i.trigger_event_id::text,''),i.channel_principal_id,COALESCE(i.channel_generation,0),c.web_group_id IS NOT NULL,i.source_kind='task_report',
- COALESCE(s.mode='task' AND i.source_kind='user' AND i.trigger_agent_loop AND i.trigger_event_id IS NULL
+ COALESCE((s.mode='task' OR manager_ordinary_chat_input(i.id)) AND i.source_kind='user' AND i.trigger_agent_loop AND i.trigger_event_id IS NULL
  AND i.work_assignment_id IS NULL AND i.confirmation_request_id IS NULL AND s.trigger_id IS NULL
  AND (c.web_user_id=i.submitted_by OR (c.channel_chat_type='direct' AND i.channel_principal_id IS NOT NULL))
  AND NOT EXISTS(SELECT FROM manager_tasks k JOIN manager_inputs orig ON orig.id=k.source_chat_input_id
@@ -215,7 +214,7 @@ func (s *Store) HarnessConfig(ctx context.Context, engine, session, assignment s
 	if file.EventID != "" {
 		cfg.WebhookFile = &file
 	}
-	if err == nil && cfg.Mode == "task" && cfg.Configuration.ModelProfileID != "" {
+	if err == nil && cfg.Configuration.ModelProfileID != "" {
 		err = s.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM platform_model_profile_versions WHERE workspace_id=$1 AND profile_id=$2 AND version=$3 AND vision_status='passed')`, cfg.WorkspaceID, cfg.Configuration.ModelProfileID, cfg.Configuration.ModelVersion).Scan(&cfg.Configuration.Vision)
 	}
 	if err == nil {

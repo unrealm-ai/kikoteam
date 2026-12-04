@@ -179,6 +179,7 @@ func scanDeliveryLease(row scanner, authorized bool) (service.ChannelDelivery, e
 	// Confirm explicit support only on an ordinary, authorized send so a
 	// newer Hub cannot infer this mode from an older Backend's reply hint.
 	v.SessionWebhookEligible = authorized && v.Provider == "dingtalk" && dingSessionReply(kind, v.Format, v.ArtifactID != "") && v.ReplyToMessageID != ""
+	v.OrdinaryReply = authorized && kind == "reply"
 	v.IdempotencyKey = v.ID
 	return v, e
 }

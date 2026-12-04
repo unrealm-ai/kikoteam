@@ -20,7 +20,7 @@ const inputAttachmentScope = `WITH authority AS (
  JOIN manager_inputs i ON i.id=t.input_id AND i.session_id=s.id
  WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4
  AND t.assignment_id=$3 AND t.generation=$4 AND t.status='running' AND i.status='started' AND i.turn_id=t.id
- AND s.mode='task' AND s.task_id IS NOT NULL AND s.lifecycle='active' AND c.lifecycle='active'
+ AND (s.mode='task' OR (i.id=NULLIF($5,'')::uuid AND manager_ordinary_chat_input(i.id))) AND s.lifecycle='active' AND c.lifecycle='active'
  AND s.stop_revision=s.applied_stop_revision AND a.enabled AND i.admission_epoch=a.admission_epoch
  AND manager_input_actor_allowed(i.id)
  ), grants AS (
@@ -34,7 +34,7 @@ const inputAttachmentScope = `WITH authority AS (
 
 const attachmentByID = inputAttachmentScope + ` SELECT q.workspace_id,q.agent_id,q.conversation_id,`
 const hasAttachmentGrant = `EXISTS (
- SELECT FROM grants g WHERE g.id=q.id AND g.attachments @> jsonb_build_array(jsonb_build_object('id',$5::text)))`
+ SELECT FROM grants g WHERE g.id=q.id AND g.attachments @> jsonb_build_array(jsonb_build_object('id',$6::text)))`
 
 const inputAttachmentCandidateLimit = 32
 
@@ -61,7 +61,7 @@ const inputAttachmentCandidates = inputAttachmentScope + `,
  ), distinct_refs AS (
  SELECT DISTINCT ON (ref_id) ref_id,name,seq,pos FROM allowed ORDER BY ref_id,seq DESC,pos
  ), bounded AS (
- SELECT * FROM distinct_refs ORDER BY seq DESC,pos,ref_id LIMIT $5
+ SELECT * FROM distinct_refs ORDER BY seq DESC,pos,ref_id LIMIT $6
  )
  SELECT COALESCE((SELECT jsonb_agg(jsonb_build_object('id',ref_id,'name',name) ORDER BY seq DESC,pos,ref_id) FROM bounded),'[]'::jsonb)
  FROM authority`
@@ -73,23 +73,23 @@ func (s *Store) ReadInputAttachment(ctx context.Context, worker service.Delegati
 	if !ok {
 		return r, c, s.recoverInputAttachment(ctx, worker, service.Fail("invalid_argument", 400, "无效的附件 ID"))
 	}
-	args := []any{worker.SessionID, worker.EngineID, worker.AssignmentID, worker.Generation, attachmentID, id}
+	args := []any{worker.SessionID, worker.EngineID, worker.AssignmentID, worker.Generation, worker.InputID, attachmentID, id}
 	query := attachmentByID + `m.name,CASE WHEN m.status='downloading' AND m.expires_at<=now() THEN 'failed' ELSE m.status END,
  CASE WHEN m.status='ready' THEN m.path ELSE '' END
- FROM authority q JOIN manager_web_attachments m ON m.id=$6 AND m.workspace_id=q.workspace_id AND m.conversation_id=q.conversation_id
+ FROM authority q JOIN manager_web_attachments m ON m.id=$7 AND m.workspace_id=q.workspace_id AND m.conversation_id=q.conversation_id
  WHERE ` + hasAttachmentGrant
 	if ordinal >= 0 {
 		query = attachmentByID + `m.name,
  CASE WHEN m.path IS NOT NULL THEN 'ready' WHEN m.error_code IS NOT NULL THEN 'failed' ELSE 'downloading' END,
  COALESCE(m.path,'')
- FROM authority q JOIN manager_channel_inbox n ON n.id=$6 AND n.conversation_id=q.conversation_id AND n.status='accepted'
+ FROM authority q JOIN manager_channel_inbox n ON n.id=$7 AND n.conversation_id=q.conversation_id AND n.status='accepted'
  JOIN platform_channel_bindings b ON b.id=n.binding_id
- JOIN manager_channel_media m ON m.inbox_id=n.id AND m.ordinal=$7 WHERE ` + mediaAllowed + ` AND ` + hasAttachmentGrant
+ JOIN manager_channel_media m ON m.inbox_id=n.id AND m.ordinal=$8 WHERE ` + mediaAllowed + ` AND ` + hasAttachmentGrant
 		args = append(args, ordinal)
 	}
 	err := s.DB.QueryRowContext(ctx, query, args...).Scan(&c.WorkspaceID, &c.AgentID, &c.ID, &r.Name, &r.Status, &r.Path)
 	if errors.Is(err, sql.ErrNoRows) {
-		return r, c, s.recoverInputAttachment(ctx, worker, service.Fail("attachment_forbidden", 403, "当前任务不可访问此附件"))
+		return r, c, s.recoverInputAttachment(ctx, worker, service.Fail("attachment_forbidden", 403, "当前会话不可访问此附件"))
 	}
 	return r, c, err
 }
@@ -97,7 +97,7 @@ func (s *Store) ReadInputAttachment(ctx context.Context, worker service.Delegati
 func (s *Store) recoverInputAttachment(ctx context.Context, worker service.DelegationIdentity, cause error) error {
 	var raw []byte
 	err := s.DB.QueryRowContext(ctx, inputAttachmentCandidates,
-		worker.SessionID, worker.EngineID, worker.AssignmentID, worker.Generation, inputAttachmentCandidateLimit+1).Scan(&raw)
+		worker.SessionID, worker.EngineID, worker.AssignmentID, worker.Generation, worker.InputID, inputAttachmentCandidateLimit+1).Scan(&raw)
 	if err != nil {
 		// Recovery is advisory. Preserve the original lookup error if authority
 		// was stale or supplemental data could not be safely read.

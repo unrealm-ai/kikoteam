@@ -44,7 +44,7 @@ func TestVideoGenerationAdmissionAndRecovery(t *testing.T) {
 		}
 	}))
 	defer upstream.Close()
-	svc := videogen.Service{Store: repo.Store{DB: db}, Secrets: mp.Secrets{Root: []byte("abcdefghijklmnopqrstuvwxyz123456")}, Root: t.TempDir(), HTTP: upstream.Client(), Notify: mr.NotifyVideo}
+	svc := videogen.Service{Store: repo.Store{DB: db}, Secrets: mp.Secrets{Root: []byte("abcdefghijklmnopqrstuvwxyz123456")}, Root: t.TempDir(), HTTP: upstream.Client(), Notify: (&mr.Store{DB: db}).NotifyVideo}
 	reviewExec(t, db, "UPDATE platform_accounts SET is_platform_admin=true WHERE id=$1", actor)
 	plugin := service.CatalogID("plugin", videogen.Key)
 	cipher, err := svc.Secrets.Seal("video-provider", plugin, "test-key")
@@ -118,7 +118,7 @@ func TestVideoGenerationAdmissionAndRecovery(t *testing.T) {
 		t.Fatal(again, err, submissions.Load())
 	}
 	// A replacement worker polls the previously saved upstream ID. Failure releases the quota.
-	replacement := videogen.Service{Store: svc.Store, Secrets: svc.Secrets, Root: svc.Root, HTTP: upstream.Client(), Notify: mr.NotifyVideo}
+	replacement := videogen.Service{Store: svc.Store, Secrets: svc.Secrets, Root: svc.Root, HTTP: upstream.Client(), Notify: (&mr.Store{DB: db}).NotifyVideo}
 	if err = replacement.Reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}

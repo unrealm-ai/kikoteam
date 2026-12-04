@@ -99,6 +99,7 @@ type ChannelReceipt struct {
 	ControlReply WecomControlReply `json:"control_reply,omitempty"`
 }
 type ChannelDelivery struct {
+	OrdinaryReply        bool                   `json:"ordinary_reply,omitempty"`
 	HumanCard            *HumanConfirmationCard `json:"human_card,omitempty"`
 	TaskDetailCard       *TaskDetailCard        `json:"task_detail_card,omitempty"`
 	TriggerResultCard    bool                   `json:"trigger_result_card,omitempty"`

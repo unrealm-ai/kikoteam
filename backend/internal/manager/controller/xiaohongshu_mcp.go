@@ -23,7 +23,7 @@ type xiaohongshuPublicAccount struct {
 var xiaohongshuPluginID = platform.CatalogID("plugin", platform.XiaohongshuPluginKey)
 
 func (s *Server) effectiveXiaohongshuAccounts(ctx context.Context, cfg manager.HarnessConfig, actor string) ([]platform.XiaohongshuBinding, error) {
-	if s.XiaohongshuAccounts == nil || s.Runtime == nil || !xiaohongshuTask(cfg) {
+	if s.XiaohongshuAccounts == nil || s.Runtime == nil || !xiaohongshuExecution(cfg) {
 		return nil, nil
 	}
 	packs, err := s.Runtime.Effective(ctx, cfg.WorkspaceID, actor, cfg.AgentID, cfg.Configuration.Capabilities)
@@ -37,8 +37,8 @@ func (s *Server) effectiveXiaohongshuAccounts(ctx context.Context, cfg manager.H
 	return s.XiaohongshuAccounts.RuntimeAccounts(ctx, cfg.WorkspaceID, cfg.AgentID, ids)
 }
 
-func xiaohongshuTask(cfg manager.HarnessConfig) bool {
-	return cfg.Mode == "task" && !cfg.ReportOnly && !cfg.ConfirmationOnly && cfg.Configuration.Capabilities != nil
+func xiaohongshuExecution(cfg manager.HarnessConfig) bool {
+	return cfg.EmployeeResourcesAllowed() && !cfg.ReportOnly && !cfg.ConfirmationOnly && cfg.Configuration.Capabilities != nil
 }
 
 func xiaohongshuBindingIDs(packs []platform.CapabilityPackage) []string {
@@ -56,7 +56,7 @@ func xiaohongshuBindingIDs(packs []platform.CapabilityPackage) []string {
 }
 
 func (s *Server) signXiaohongshuCredential(ctx context.Context, cfg *manager.HarnessConfig, actor string, identity manager.DelegationIdentity) error {
-	if !xiaohongshuTask(*cfg) || len(xiaohongshuBindingIDs(cfg.Configuration.Capabilities.Packages)) == 0 {
+	if !xiaohongshuExecution(*cfg) || len(xiaohongshuBindingIDs(cfg.Configuration.Capabilities.Packages)) == 0 {
 		return nil
 	}
 	accounts, err := s.effectiveXiaohongshuAccounts(ctx, *cfg, actor)
@@ -85,7 +85,7 @@ func (s *Server) xiaohongshuMCP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 445*time.Second)
 	defer cancel()
 	cfg, actor, err := s.Engines.HarnessConfig(ctx, id.EngineID, id.SessionID, id.AssignmentID, id.Generation, input)
-	if err != nil || !xiaohongshuTask(cfg) {
+	if err != nil || !xiaohongshuExecution(cfg) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}

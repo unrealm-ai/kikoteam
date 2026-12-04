@@ -20,7 +20,9 @@ func (s *Store) ArchiveImageAttachment(ctx context.Context, workspace string, da
 // Work files and published artifacts are read from their immutable archive.
 func (s *Store) ReadImageSource(ctx context.Context, scope service.GenerationScope, kind, id string, content bool) ([]byte, error) {
 	if kind == "attachment" {
-		ref, c, err := s.ReadInputAttachment(ctx, scope.DelegationIdentity, id)
+		identity := scope.DelegationIdentity
+		identity.InputID = scope.Input
+		ref, c, err := s.ReadInputAttachment(ctx, identity, id)
 		if err != nil {
 			return nil, err
 		}
@@ -55,6 +57,9 @@ func (s *Store) ReadImageSource(ctx context.Context, scope service.GenerationSco
 	var size int64
 	switch kind {
 	case "work_file":
+		if src.role == "chat" {
+			return nil, service.Fail("image_source_forbidden", 403, "当前会话没有事项交接文件")
+		}
 		item, e := currentWorkItem(ctx, tx, src)
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return nil, e
@@ -85,7 +90,7 @@ func (s *Store) ReadImageSource(ctx context.Context, scope service.GenerationSco
 		return nil, service.Fail("invalid_image_source", 400, "图片引用类型无效")
 	}
 	if digest == "" {
-		return nil, service.Fail("image_source_forbidden", 403, "当前任务未获准读取此图片版本")
+		return nil, service.Fail("image_source_forbidden", 403, "当前会话未获准读取此图片版本")
 	}
 	if err = tx.Commit(); err != nil {
 		return nil, err

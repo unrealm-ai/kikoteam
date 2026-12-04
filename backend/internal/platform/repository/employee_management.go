@@ -31,7 +31,7 @@ func liveManagementCaller(ctx context.Context, t *modelTx, v service.EmployeeMan
  JOIN platform_workspaces w ON w.id=s.workspace_id
  JOIN manager_conversations c ON c.id=s.conversation_id
  JOIN platform_agents a ON a.id=s.agent_id AND a.workspace_id=w.id
- WHERE w.id=$1 AND s.agent_id=$2 AND i.id=$3 AND s.mode='task' AND s.lifecycle='active'
+ WHERE w.id=$1 AND s.agent_id=$2 AND i.id=$3 AND (s.mode='task' OR manager_ordinary_chat_input(i.id)) AND s.lifecycle='active'
  AND i.status='started' AND i.turn_id=s.active_turn_id AND s.stop_revision=s.applied_stop_revision
  AND c.lifecycle='active' AND a.enabled AND i.admission_epoch=a.admission_epoch
  AND ($6='' OR (s.id=NULLIF($6,'')::uuid AND s.engine_id=NULLIF($7,'')::uuid

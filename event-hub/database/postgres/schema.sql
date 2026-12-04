@@ -628,6 +628,20 @@ $_$;
 
 
 --
+-- Name: manager_ordinary_chat_input(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_ordinary_chat_input(input_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $_$
+ SELECT EXISTS (SELECT FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id
+ WHERE i.id=$1 AND s.mode='chat' AND i.source_kind='user' AND i.trigger_agent_loop
+ AND manager_input_actor_allowed(i.id)
+ AND NOT EXISTS (SELECT FROM manager_human_chat_inputs h WHERE h.input_id=i.id));
+$_$;
+
+
+--
 -- Name: manager_planned_task_input_guard(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -766,7 +780,7 @@ CREATE FUNCTION public.manager_sharing_target_matches(input uuid, ref jsonb) RET
     AS $$
  SELECT EXISTS(SELECT 1 FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id JOIN manager_conversations c ON c.id=s.conversation_id
  LEFT JOIN manager_channel_principals p ON p.id=i.channel_principal_id
- WHERE i.id=input AND i.source_kind='user' AND s.mode='task' AND s.trigger_id IS NULL
+ WHERE i.id=input AND i.source_kind='user' AND (s.mode='task' OR manager_ordinary_chat_input(i.id)) AND s.trigger_id IS NULL
  AND manager_sharing_ref_current(ref,s.workspace_id,s.agent_id)
  AND CASE WHEN ref->>'provider'='web' THEN c.channel_binding_id IS NULL AND CASE WHEN ref->>'kind'='group' THEN c.web_group_id::text=ref->>'external_id'
  AND c.web_group_epoch::text=ref->>'group_epoch' AND c.web_group_agent_epoch::text=ref->>'agent_epoch'
@@ -786,8 +800,12 @@ CREATE FUNCTION public.manager_task_space_actor_allowed(space uuid, actor text, 
     AS $$
  SELECT EXISTS(SELECT 1 FROM manager_task_spaces p JOIN manager_task_space_agents g ON g.task_space_id=p.id
  JOIN platform_members m ON m.workspace_id=p.workspace_id AND m.user_id::text=actor AND m.status='active'
- WHERE p.id=space AND p.created_by::text=actor AND p.lifecycle='active' AND g.agent_id=employee AND g.status='active'
- AND platform_agent_web_allowed(p.workspace_id,employee,m.user_id));
+ JOIN platform_agents a ON a.id=g.agent_id AND a.workspace_id=p.workspace_id
+ WHERE p.id=space AND p.lifecycle='active' AND g.agent_id=employee AND g.status='active'
+ AND CASE WHEN p.debug_package_ids IS NULL
+   THEN p.created_by::text=actor AND platform_agent_web_allowed(p.workspace_id,employee,m.user_id)
+   ELSE a.enabled AND platform_can_manage_agent(p.workspace_id,employee,m.user_id)
+ END);
 $$;
 
 
@@ -2448,6 +2466,8 @@ CREATE TABLE public.manager_task_spaces (
     lifecycle text DEFAULT 'active'::text NOT NULL,
     version bigint DEFAULT 1 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    debug_package_ids uuid[],
+    CONSTRAINT manager_debug_space_is_private CHECK (((debug_package_ids IS NULL) OR ((business_key IS NULL) AND (cardinality(debug_package_ids) <= 100)))),
     CONSTRAINT manager_task_spaces_business_key_check CHECK (((length(business_key) >= 1) AND (length(business_key) <= 200))),
     CONSTRAINT manager_task_spaces_lifecycle_check CHECK ((lifecycle = ANY (ARRAY['active'::text, 'archived'::text]))),
     CONSTRAINT manager_task_spaces_version_check CHECK ((version > 0))
@@ -3747,7 +3767,7 @@ CREATE TABLE public.platform_image_generations (
     workspace_id uuid NOT NULL,
     agent_id uuid NOT NULL,
     payer_account_id uuid NOT NULL,
-    task_id uuid NOT NULL,
+    task_id uuid,
     session_id uuid NOT NULL,
     input_id uuid NOT NULL,
     turn_id uuid NOT NULL,
@@ -4429,7 +4449,7 @@ CREATE TABLE public.platform_video_generations (
     workspace_id uuid NOT NULL,
     agent_id uuid NOT NULL,
     payer_account_id uuid NOT NULL,
-    task_id uuid NOT NULL,
+    task_id uuid,
     session_id uuid NOT NULL,
     input_id uuid NOT NULL,
     stop_revision bigint NOT NULL,
@@ -7413,6 +7433,13 @@ CREATE INDEX platform_group_sharing_policy_events_policy ON public.platform_grou
 
 
 --
+-- Name: platform_image_chat_request; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX platform_image_chat_request ON public.platform_image_generations USING btree (input_id, request_key) WHERE (task_id IS NULL);
+
+
+--
 -- Name: platform_images_payer; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -7599,6 +7626,13 @@ CREATE INDEX platform_skill_imports_owner_idx ON public.platform_skill_imports U
 --
 
 CREATE INDEX platform_skills_list_idx ON public.platform_skills USING btree (workspace_id, created_at DESC, id DESC);
+
+
+--
+-- Name: platform_video_chat_request; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX platform_video_chat_request ON public.platform_video_generations USING btree (input_id, request_key) WHERE (task_id IS NULL);
 
 
 --

@@ -8,6 +8,7 @@ import (
 
 // ChatMCPServer is a turn snapshot, not a startup definition.
 type ChatMCPServer struct {
+	Timeout       int               `json:"timeout,omitempty"`
 	URL           string            `json:"url"`
 	Headers       map[string]string `json:"headers"`
 	RequiredTools []string          `json:"required_tools"`

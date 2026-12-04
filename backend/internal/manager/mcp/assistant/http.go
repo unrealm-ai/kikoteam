@@ -35,7 +35,7 @@ func Config(ctx context.Context) ms.HarnessConfig {
 
 func Mount(mux *http.ServeMux, engine Engine, allow Allow, secret, family, mode string, server *sdk.Server) {
 	mount(mux, engine, secret, family, mode, func(ctx context.Context, cfg ms.HarnessConfig, actor string, _ ms.DelegationIdentity) (context.Context, bool) {
-		if mode == "task" && cfg.Configuration.Capabilities == nil {
+		if cfg.Configuration.Capabilities == nil {
 			return ctx, false
 		}
 		ok, err := allow(cfg.ExecutionContext(ctx), cfg.WorkspaceID, actor, cfg.AgentID, family, cfg.Configuration.Capabilities)
@@ -77,7 +77,8 @@ func mount(mux *http.ServeMux, engine Engine, secret, family, mode string, auth 
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
 		cfg, actor, err := engine.HarnessConfig(ctx, id.EngineID, id.SessionID, id.AssignmentID, id.Generation, input)
-		if err != nil || cfg.Mode != mode || cfg.ReportOnly || cfg.ConfirmationOnly {
+		allowedMode := cfg.Mode == mode || (mode == "task" && cfg.EmployeeResourcesAllowed())
+		if err != nil || !allowedMode || cfg.ReportOnly || cfg.ConfirmationOnly {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}

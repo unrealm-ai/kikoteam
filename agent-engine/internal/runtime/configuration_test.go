@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -103,8 +104,8 @@ func TestReportChatOnlyUsesSelectionEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacy := ordinary.ChatMCP["task_delegation"]
-	if legacy.ToolExposure[chatCapabilityDirectoryTool] != "hidden" || len(legacy.ToolExposure) != 1 {
-		t.Fatal("legacy ordinary chat must hide only the capability directory", legacy.ToolExposure)
+	if legacy.ToolExposure[chatCapabilityDirectoryTool] != "direct" || len(legacy.ToolExposure) != 1 {
+		t.Fatal("ordinary chat must expose its capability directory", legacy.ToolExposure)
 	}
 	if out.Instruction != ordinary.Instruction || strings.Contains(out.Instruction, "<system-reminder>") {
 		t.Fatal("task report changed the stable system instruction")
@@ -198,6 +199,31 @@ func TestAttachmentToolUsesStableAssignmentCredentialForConversationTasks(t *tes
 				t.Fatal("attachment tool exposed outside regular conversation task", e)
 			}
 		})
+	}
+}
+
+func TestChatBusinessToolsRotateAtTheTurnBoundary(t *testing.T) {
+	t.Setenv("KIKO_RUNTIME_TEMP_ROOT", t.TempDir())
+	w := Worker{Root: t.TempDir(), Backend: &integration.Backend{URL: "http://manager.invalid"}}
+	work := repository.Work{Assignment: repository.Assignment{SessionID: NewID()}, WorkspaceID: "w", AgentID: "a", ConversationID: "c", Mode: "chat"}
+	instruction := "ordinary"
+	cfg := integration.HarnessConfig{WorkspaceID: "w", AgentID: "a", ConversationID: "c", SessionID: work.SessionID, Mode: "chat", ChatExecution: true, ChatTurnInstruction: &instruction,
+		AttachmentToken: "attachment", GroupHistoryToken: "group", ImageGenerationToken: "image", VideoGenerationToken: "video", ImageEditEnabled: true, XiaohongshuToken: "xhs", WorkMCPToken: "file", TaskProgressToken: "must-stay-task-only"}
+	for _, kind := range []string{"ordinary", "report", "confirmation"} {
+		cfg.ReportOnly, cfg.ConfirmationOnly = kind == "report", kind == "confirmation"
+		out, _, err := w.prepareConfiguration(t.Context(), work, repository.Turn{Input: repository.Input{ID: kind}}, cfg, integration.Endpoint{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for server, tool := range map[string]string{"input_attachments": "attachment_get", "group_history": "group_history_list_contexts", "artifacts": "artifact_publish", "image_generation": "edit_image", "video_generation": "generate_video", "xiaohongshu": "publish_note"} {
+			spec, ok := out.ChatMCP[server]
+			if ok != (kind == "ordinary") || (ok && !slices.Contains(spec.RequiredTools, tool)) {
+				t.Errorf("%s %s: %+v", kind, server, spec)
+			}
+		}
+		if _, ok := out.ChatMCP["task_progress"]; ok {
+			t.Fatal("chat got task progress")
+		}
 	}
 }
 
@@ -462,7 +488,7 @@ func TestChatDiscoveryTracksCurrentAuthorityWithoutChangingPi(t *testing.T) {
 				}
 			default:
 				if !hasHuman || !hasDelegation || delegation.ToolExposure["task_delegation_create_session"] != "" ||
-					delegation.ToolExposure[chatCapabilityDirectoryTool] != "hidden" ||
+					delegation.ToolExposure[chatCapabilityDirectoryTool] != "direct" ||
 					delegation.ToolExposure["task_delegation_create_scheduled_task"] != "deferred" ||
 					delegation.ToolExposure["get_trigger_run_result"] != "deferred" || delegation.ToolExposure["send_task_detail_link"] != "deferred" {
 					t.Fatal("ordinary turn must directly expose core tools and defer optional operations")

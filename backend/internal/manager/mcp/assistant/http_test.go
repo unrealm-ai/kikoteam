@@ -16,7 +16,7 @@ import (
 type engineFixture struct{}
 
 func (engineFixture) HarnessConfig(context.Context, string, string, string, int64, string) (ms.HarnessConfig, string, error) {
-	return ms.HarnessConfig{WorkspaceID: "verified-workspace", AgentID: "verified-agent", Mode: "chat"}, "verified-actor", nil
+	return ms.HarnessConfig{WorkspaceID: "verified-workspace", AgentID: "verified-agent", Mode: "chat", ChatExecution: true, Configuration: ms.Configuration{Capabilities: &ps.ExecutionCapabilities{}}}, "verified-actor", nil
 }
 
 func TestAssistantMCPChecksInputAndLiveGrant(t *testing.T) {

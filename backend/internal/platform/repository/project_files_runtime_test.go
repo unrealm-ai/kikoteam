@@ -41,7 +41,7 @@ func projectModelReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) bo
 		return false
 	}
 	for _, tool := range b.Tools {
-		if strings.HasSuffix(tool.Function.Name, "__read") {
+		if tool.Function.Name == "mcp__work_items__artifact_publish" {
 			task = true
 		}
 	}

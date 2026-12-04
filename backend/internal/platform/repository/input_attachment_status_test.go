@@ -84,6 +84,27 @@ func TestInputAttachmentLiveStatusThroughManagerMCP(t *testing.T) {
 	if got := get(attach.ID); !strings.Contains(got, `"status":"ready"`) || !strings.Contains(got, `"path":"`+item.Path+`"`) {
 		t.Fatal(got)
 	}
+	// An ordinary chat can read its own grant only under its signed active input.
+	chatID := scope.Identity
+	chatID.InputID = scope.InputID
+	reviewExec(t, db, `UPDATE manager_inputs SET attachments=jsonb_build_array(jsonb_build_object('id',$2::text,'name','proof.txt')) WHERE id=$1`, scope.InputID, attach.ID)
+	chatToken, err := manager.SignInputAttachment(secret, chatID)
+	must(err)
+	taskToken := token
+	token = chatToken
+	if got := get(attach.ID); !strings.Contains(got, `"path":"`+item.Path+`"`) {
+		t.Fatal(got)
+	}
+	if got := get(forbidden.ID); !strings.Contains(got, "attachment_forbidden") {
+		t.Fatal(got)
+	}
+	chatID.InputID = manager.NewID()
+	token, err = manager.SignInputAttachment(secret, chatID)
+	must(err)
+	if got := get(attach.ID); !strings.Contains(got, "attachment_forbidden") || strings.Contains(got, item.Path) {
+		t.Fatal("stale chat input read an attachment", got)
+	}
+	token = taskToken
 	// Add enough live backing rows to prove cap/order and dedup independent
 	// of UUID ordering. Invalid and path-only records are not candidates.
 	reviewExec(t, db, `WITH seeded AS (

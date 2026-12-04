@@ -153,7 +153,7 @@ func (f *videoRuntimeFixture) setup(t *testing.T, db *sql.DB, rt *service.Runtim
 		t.Cleanup(server.Close)
 		client, f.base = server.Client(), server.URL
 	}
-	f.service = &videogen.Service{Store: pr.Store{DB: db}, Root: store.RuntimeRoot, Secrets: ps.Secrets{Root: root}, HTTP: client, Notify: mr.NotifyVideo}
+	f.service = &videogen.Service{Store: pr.Store{DB: db}, Root: store.RuntimeRoot, Secrets: ps.Secrets{Root: root}, HTTP: client, Notify: store.NotifyVideo}
 	reviewExec(t, db, "UPDATE platform_accounts SET is_platform_admin=true WHERE id=$1", actor)
 	reviewExec(t, db, "UPDATE platform_credit_settings SET signup_bonus_units=20000000 WHERE id=1")
 	if e = f.service.Transaction(t.Context(), func(tx *sql.Tx) error { return pr.Signup(t.Context(), tx, actor) }); e != nil {
@@ -326,4 +326,7 @@ func (f *videoRuntimeFixture) verify(t *testing.T, call func(string, string, any
 		t.Log(string(out))
 	}
 	t.Logf("task=%s sha256=%s wallet=20->12 one video_charge, one employee POST", task, digest)
+	if !f.live {
+		verifyChatGeneration(t, call, f.service.DB, w, agent.ID, "video", server, token, f.calls.Load, func() error { return f.service.Reconcile(t.Context()) })
+	}
 }

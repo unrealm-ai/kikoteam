@@ -71,7 +71,7 @@ func TestWebGroupHarnessPromptsUseEachTaskActor(t *testing.T) {
 		return id, turn, cfg.Configuration.Instruction
 	}
 	d := &manager.Delegation{Manager: m, Store: store, Secret: secret}
-	var sharedChat, sharedPrompt string
+	var sharedChat string
 	for n, actor := range actors {
 		msg, _, err := m.PostWebGroupMessage(ctx, workspace, actor, group, "package-prompt", manager.WebGroupPost{Text: "prepare my report", MentionAgentIDs: []string{employee}})
 		if err != nil {
@@ -86,9 +86,9 @@ func TestWebGroupHarnessPromptsUseEachTaskActor(t *testing.T) {
 		}
 		id, turn, prompt := start(chat, input)
 		if n == 0 {
-			sharedChat, sharedPrompt = chat, prompt
+			sharedChat = chat
 		}
-		if chat != sharedChat || prompt != sharedPrompt || !strings.Contains(prompt, `名称 "Worker"`) || strings.Contains(prompt, "本任务能力包") {
+		if chat != sharedChat || !strings.Contains(prompt, packageNames[n]) || strings.Contains(prompt, packageNames[1-n]) || !strings.Contains(prompt, `名称 "Worker"`) || strings.Contains(prompt, "本任务能力包") {
 			t.Fatal("group chat inherited actor-specific configuration", prompt)
 		}
 		scope, err := store.DelegationSource(ctx, id)

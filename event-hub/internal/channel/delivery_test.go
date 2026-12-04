@@ -234,6 +234,57 @@ func TestFeishuDeliveryOfficialUUIDAndUnknown(t *testing.T) {
 	}
 }
 
+func TestOrdinaryFeishuReplyRetriesOnlyDefinitiveContentRejection(t *testing.T) {
+	for _, tc := range []struct {
+		name, first, status string
+		httpStatus, sends   int
+	}{
+		{"invalid content", `{"code":230001,"msg":"invalid message content"}`, "sent", 400, 2},
+		{"other rejection", `{"code":230001,"msg":"invalid recipient"}`, "failed", 400, 1},
+		{"contradictory receipt", `{"code":230001,"msg":"invalid post","data":{"message_id":"already-sent"}}`, "unknown", 400, 1},
+		{"proxy failure", `{"code":230001,"msg":"invalid post"}`, "unknown", 502, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sends, checks := 0, 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if strings.Contains(r.URL.Path, "tenant_access_token") {
+					fixtureWriteRaw(t, w, `{"code":0,"tenant_access_token":"fixture","expire":7200}`)
+					return
+				}
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				sends++
+				if !strings.HasSuffix(r.URL.Path, "/original/reply") || body["uuid"] != "stable" {
+					t.Error("changed destination or operation", body)
+				}
+				if sends == 1 {
+					if body["msg_type"] != "post" {
+						t.Error(body)
+					}
+					w.Header().Set("X-Request-Id", "source-rejection")
+					w.WriteHeader(tc.httpStatus)
+					fixtureWriteRaw(t, w, tc.first)
+					return
+				}
+				if body["msg_type"] != "text" || body["content"] != `{"text":"原回复"}` {
+					t.Error(body)
+				}
+				fixtureWriteRaw(t, w, `{"code":0,"data":{"message_id":"sent"}}`)
+			}))
+			defer server.Close()
+			api := lark.NewClient("app", "secret", lark.WithOpenBaseUrl(server.URL), lark.WithEnableTokenCache(false), lark.WithLogger(quietLogger{}))
+			d := Delivery{OrdinaryReply: true, Format: "markdown", ChatID: "chat", ReplyToMessageID: "original", Text: "原回复", IdempotencyKey: "stable", BeforeDispatch: func() error { checks++; return nil }}
+			got := sendFeishuWithClient(t.Context(), api, d)
+			if got.Status != tc.status || sends != tc.sends || checks != sends || got.providerErrorCode != 230001 {
+				t.Fatal(got, sends, checks)
+			}
+		})
+	}
+}
+
 func TestFeishuTopicReplyChecksSourceAndDestination(t *testing.T) {
 	const source = `{"message_id":"original","chat_id":"chat","thread_id":"thread"}`
 	const validSource = `{"code":0,"data":{"items":[` + source + `]}}`

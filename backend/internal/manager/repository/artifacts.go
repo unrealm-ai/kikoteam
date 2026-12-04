@@ -13,17 +13,23 @@ import (
 func (s *Store) publishArtifact(ctx context.Context, tx *sql.Tx, src workSource, p string) (service.Artifact, error) {
 	var a service.Artifact
 	var conv, space, task string
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(conversation_id::text,''),COALESCE(task_space_id::text,''),task_id FROM manager_sessions WHERE id=$1`, src.session).Scan(&conv, &space, &task); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(conversation_id::text,''),COALESCE(task_space_id::text,''),COALESCE(task_id::text,'') FROM manager_sessions WHERE id=$1`, src.session).Scan(&conv, &space, &task); err != nil {
 		return a, err
 	}
 	data, err := service.ReadWorkFile(s.RuntimeRoot, src.workspace, src.agent, conv, space, task, p)
 	if err != nil {
 		return a, err
 	}
+	return s.recordArtifact(ctx, tx, src.workspace, src.turn, p, data)
+}
+
+func (s *Store) recordArtifact(ctx context.Context, tx *sql.Tx, workspace, turn, p string, data []byte) (service.Artifact, error) {
+	var a service.Artifact
 	if s.WorkAssets == nil {
 		return a, service.Fail("artifacts_unavailable", 503, "产物存储不可用")
 	}
-	a.Version, err = s.WorkAssets.PutWorkFile(ctx, src.workspace, data)
+	var err error
+	a.Version, err = s.WorkAssets.PutWorkFile(ctx, workspace, data)
 	if err != nil {
 		return a, err
 	}
@@ -31,7 +37,7 @@ func (s *Store) publishArtifact(ctx context.Context, tx *sql.Tx, src workSource,
 	a.Size = int64(len(data))
 	a.MediaType = http.DetectContentType(data)
 	err = tx.QueryRowContext(ctx, `INSERT INTO manager_task_artifacts(id,turn_id,path,name,media_type,version,size_bytes) VALUES(gen_random_uuid(),$1,$2,$3,$4,$5,$6)
- ON CONFLICT(turn_id,path,version) DO UPDATE SET path=EXCLUDED.path RETURNING id`, src.turn, p, a.Name, a.MediaType, a.Version, a.Size).Scan(&a.ID)
+ ON CONFLICT(turn_id,path,version) DO UPDATE SET path=EXCLUDED.path RETURNING id`, turn, p, a.Name, a.MediaType, a.Version, a.Size).Scan(&a.ID)
 	return a, err
 }
 
@@ -92,7 +98,11 @@ const artifactSelectionTurn = `SELECT t.id` + delegationFrom + ` AND i.channel_p
 // source is resolved again in the same query snapshot as the candidate rows.
 const artifactSelectionScope = `WITH active AS (` + artifactSelectionTurn + ` AND manager_input_actor_allowed($7)),
  eligible AS (
- SELECT ra.artifact_id,n.id AS inbox_id,r.id AS report_id
+ SELECT f.id AS artifact_id,n.id AS inbox_id,NULL::uuid AS report_id
+ FROM active JOIN manager_task_artifacts f ON f.turn_id=active.id
+ JOIN manager_channel_inbox n ON n.input_id=$7 AND n.conversation_id=(SELECT conversation_id FROM manager_sessions WHERE id=$1)
+ WHERE n.principal_id=$5 AND n.connection_generation=$6 AND manager_ordinary_chat_input(n.input_id)
+ UNION ALL SELECT ra.artifact_id,n.id AS inbox_id,r.id AS report_id
  FROM active JOIN manager_inputs received ON received.turn_id=active.id
  JOIN manager_task_reports r ON r.target_input_id=received.id JOIN manager_report_artifacts ra ON ra.report_id=r.id
  JOIN manager_task_artifacts f ON f.id=ra.artifact_id AND f.turn_id=r.source_turn_id
@@ -192,7 +202,9 @@ func (s *Store) materializeArtifactReplies(ctx context.Context) error {
  SELECT gen_random_uuid(),n.id,n.binding_id,n.connection_generation,'artifact:'||sel.chat_turn_id||':'||a.id,'',
  CASE WHEN a.media_type IN ('image/png','image/jpeg','image/gif','image/webp') THEN 'image' ELSE 'file' END,a.id
  FROM manager_artifact_selections sel JOIN manager_task_artifacts a ON a.id=sel.artifact_id JOIN manager_turns reply ON reply.id=sel.chat_turn_id
- JOIN manager_channel_inbox n ON n.id=sel.inbox_id WHERE reply.status='completed'
+ JOIN manager_channel_inbox n ON n.id=sel.inbox_id WHERE (reply.status='completed' OR (reply.status IN ('failed','interrupted') AND EXISTS (
+ SELECT FROM platform_video_generations g JOIN manager_sessions s ON s.id=g.session_id WHERE g.input_id=reply.input_id AND g.task_id IS NULL AND g.status='ready' AND g.notified
+ AND s.stop_revision=g.stop_revision AND a.turn_id=reply.id AND a.path='outputs/videos/'||g.id||'.mp4' AND a.version=g.asset_version)))
  AND NOT EXISTS(SELECT FROM manager_channel_deliveries d WHERE d.inbox_id=n.id AND d.kind='artifact:'||sel.chat_turn_id||':'||a.id)
  ORDER BY sel.position ON CONFLICT(inbox_id,kind) DO NOTHING`)
 	return err

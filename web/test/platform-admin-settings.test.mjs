@@ -183,6 +183,84 @@ test('image editing requires its own preview and preserves the generation receip
   }finally{await m.close();}
 });
 
+test('image editing explains why save is disabled and clears stale edit receipts on rejection or expiry', async()=>{
+  const path=root+'/default-plugins/image-generation';
+  let config={version:1,enabled:true,edit_enabled:false,provider:'openai_images_b64_json',base_url:'https://fixture.example/v1',upstream_model_id:'img-v1',credential_configured:true,credits_per_image:'5.000000',workspace_daily_image_limit:100,max_concurrent_generations:8,timeout_seconds:120};
+  let ttlMs=600000, rejectCode='';
+  const m=await mount(r=>{
+    if(r.url.includes('/image-generations?'))return Response.json({items:[],next_cursor:''});
+    if(r.url===path+'/test')return Response.json({receipt:r.body.operation==='edit'?'edited':'generated',preview_png:'AA==',expires_at:new Date(Date.now()+ttlMs).toISOString()});
+    if(r.url===path&&r.method==='PATCH'){
+      if(rejectCode){const code=rejectCode;rejectCode='';return Response.json({error:{code,message:'需要重新测试编辑'}},{status:409});}
+      config={...config,...r.body,version:config.version+1,edit_validated_at:r.body.edit_receipt?new Date().toISOString():config.edit_validated_at};
+      return Response.json(config);
+    }
+    if(r.url===path)return Response.json(config);
+    throw Error('unexpected URL '+r.url);
+  });
+  try{
+    m.button('默认插件').click();await wait();
+    const card=m.host.querySelector('.image-settings');
+    const save=card.querySelector('button[type="submit"]');
+    const footer=()=>card.querySelector('footer.actions [role="status"]').textContent.trim();
+    const toggle=()=>[...card.querySelectorAll('[role="checkbox"]')].find(node=>node.textContent.includes('启用图片编辑'));
+
+    // Save a harmless price edit first so notice === '配置已保存', then enable image editing.
+    await m.edit('image-unit-price','6');
+    assert.equal(save.disabled,false);
+    await m.submit('.image-settings');
+    assert.equal(footer(),'配置已保存');
+
+    toggle().click();await wait();
+    assert.equal(save.disabled,true);
+    assert.equal(footer(),'启用图片编辑前，请先完成右侧「图片编辑测试」');
+    assert.match(card.textContent,/需先完成右侧「图片编辑测试」并确认预览后才能保存/);
+    assert.match(card.textContent,/待测试/);
+
+    // Short-lived edit receipt expires and explains why save disabled again.
+    ttlMs=90;
+    m.button('测试图片编辑').click();await wait();
+    card.querySelector('img[alt="商品改色测试结果"]').dispatchEvent(new window.Event('load'));await wait();
+    await new Promise(r=>setTimeout(r,110));await wait();
+    assert.equal(save.disabled,true);
+    assert.match(card.textContent,/回执已过期，请重新测试/);
+    assert.equal(footer(),'启用图片编辑前，请先完成右侧「图片编辑测试」');
+
+    // Valid edit receipt enables save, and 409 image_edit_test_required clears it.
+    ttlMs=600000;
+    m.button('重新测试图片编辑').click();await wait();
+    card.querySelector('img[alt="商品改色测试结果"]').dispatchEvent(new window.Event('load'));await wait();
+    assert.equal(save.disabled,false);
+    assert.equal(footer(),'有未保存的更改');
+
+    rejectCode='image_edit_test_required';
+    await m.submit('.image-settings');
+    assert.equal(save.disabled,true);
+    assert.doesNotMatch(card.textContent,/✓ 测试通过/);
+    assert.equal(footer(),'启用图片编辑前，请先完成右侧「图片编辑测试」');
+
+    // Changing model with image editing enabled requires both tests and updates the hint after generation passes.
+    await m.edit('image-model-id','img-v2');
+    assert.equal(save.disabled,true);
+    assert.equal(footer(),'模型连接有更改且已启用图片编辑，请先完成生成测试和图片编辑测试');
+    m.button('测试出图').click();await wait();
+    card.querySelector('img[alt="供应商测试样图"]').dispatchEvent(new window.Event('load'));await wait();
+    assert.equal(save.disabled,true);
+    assert.equal(footer(),'模型连接有更改，请先完成图片编辑测试');
+
+    // 409 version_conflict clears both generation and edit receipts.
+    m.button('测试图片编辑').click();await wait();
+    card.querySelector('img[alt="商品改色测试结果"]').dispatchEvent(new window.Event('load'));await wait();
+    assert.equal(save.disabled,false);
+    rejectCode='version_conflict';
+    await m.submit('.image-settings');
+    assert.equal(save.disabled,true);
+    assert.doesNotMatch(card.textContent,/✓ 测试通过/);
+    assert.equal(footer(),'模型连接有更改且已启用图片编辑，请先完成生成测试和图片编辑测试');
+    assert.deepEqual(m.errors,[]);
+  }finally{await m.close();}
+});
+
 test('SMTP test uses the unsaved draft without saving or revealing the stored password', async () => {
   const m = await mount(r => {
     if (r.url === mail) return Response.json(baseMail);

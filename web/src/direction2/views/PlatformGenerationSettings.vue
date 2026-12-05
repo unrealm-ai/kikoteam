@@ -67,9 +67,23 @@ const needsEditTest = computed(
   () => !!draft.value?.edit_enabled && (needsTest.value || !live.value?.edit_validated_at),
 );
 const tested = computed(() => !!receipt.value && playable.value);
+const pendingTest = computed(() => needsTest.value && !tested.value);
+const pendingEditTest = computed(() => !video && needsEditTest.value && !editTested.value);
+const saveBlocked = computed(() => dirty.value && (pendingTest.value || pendingEditTest.value));
 const savedStatus = computed(() =>
   !live.value?.credential_configured ? '待配置' : live.value.enabled ? '已启用' : '已停用',
 );
+const statusText = computed(() => {
+  if (!dirty.value) return notice.value || savedStatus.value;
+  if (pendingTest.value && pendingEditTest.value)
+    return '模型连接有更改且已启用图片编辑，请先完成生成测试和图片编辑测试';
+  if (pendingTest.value) return '模型连接有更改，请先完成生成测试';
+  if (pendingEditTest.value)
+    return needsTest.value
+      ? '模型连接有更改，请先完成图片编辑测试'
+      : '启用图片编辑前，请先完成右侧「图片编辑测试」';
+  return '有未保存的更改';
+});
 const modelOptions = computed(() => [
   ...new Set([live.value?.upstream_model_id, video ? 'MiniMax-H3' : ''].filter((v): v is string => !!v)),
 ]);
@@ -87,11 +101,15 @@ function invalidate() {
   clearTimeout(editExpiryTimer);
   editReceipt.value = editPreview.value = '';
   editLoaded.value = false;
+  editExpires.value = 0;
   clearTimeout(expiryTimer);
   preview.value = receipt.value = notice.value = '';
   playable.value = false;
   expires.value = 0;
 }
+watch(dirty, (changed) => {
+  if (changed) notice.value = '';
+});
 watch(
   () => [key.value, draft.value?.base_url, draft.value?.upstream_model_id, draft.value?.provider],
   invalidate,
@@ -151,10 +169,12 @@ async function test(edit = false) {
     clearTimeout(editExpiryTimer);
     editReceipt.value = editPreview.value = '';
     editLoaded.value = false;
+    editExpires.value = 0;
   } else {
     clearTimeout(expiryTimer);
     receipt.value = preview.value = '';
     playable.value = false;
+    expires.value = 0;
   }
   error.value = '';
   action.value = edit ? 'testing-edit' : 'testing';
@@ -175,6 +195,7 @@ async function test(edit = false) {
       editPreview.value = 'data:image/png;base64,' + bytes;
       editExpiryTimer = setTimeout(() => {
         editReceipt.value = '';
+        editExpires.value = 0;
       }, end - Date.now());
       return;
     }
@@ -183,6 +204,7 @@ async function test(edit = false) {
     expires.value = end;
     expiryTimer = setTimeout(() => {
       receipt.value = '';
+      expires.value = 0;
     }, end - Date.now());
   } catch (e) {
     if (candidate === revision && !lifetime.signal.aborted)
@@ -193,11 +215,13 @@ async function test(edit = false) {
 }
 function editPreviewError() {
   editReceipt.value = '';
+  editExpires.value = 0;
   editLoaded.value = false;
   error.value = '编辑样图无法显示，请重新测试。';
 }
 function previewError() {
   receipt.value = '';
+  expires.value = 0;
   playable.value = false;
   error.value = video
     ? '浏览器无法播放测试短片，请检查模型输出后重新测试。'
@@ -207,10 +231,18 @@ async function save() {
   if (action.value || !form.value?.reportValidity()) return false;
   if (!dirty.value) return true;
   if (needsTest.value && (!tested.value || expires.value <= Date.now())) {
+    if (expires.value <= Date.now()) {
+      receipt.value = '';
+      expires.value = 0;
+    }
     error.value = '请先测试当前模型连接并加载预览，再保存配置。';
     return false;
   }
   if (needsEditTest.value && (!editTested.value || editExpires.value <= Date.now())) {
+    if (editExpires.value <= Date.now()) {
+      editReceipt.value = '';
+      editExpires.value = 0;
+    }
     error.value = '请先测试图片编辑并检查预览。';
     return false;
   }
@@ -231,11 +263,16 @@ async function save() {
     notice.value = '配置已保存';
     return true;
   } catch (e) {
-    if (
-      e instanceof D2ApiError &&
-      ['image_test_required', 'video_test_required', 'version_conflict'].includes(e.code)
-    )
-      receipt.value = '';
+    if (e instanceof D2ApiError) {
+      if (['image_test_required', 'video_test_required', 'version_conflict'].includes(e.code)) {
+        receipt.value = '';
+        expires.value = 0;
+      }
+      if (['image_edit_test_required', 'version_conflict'].includes(e.code)) {
+        editReceipt.value = '';
+        editExpires.value = 0;
+      }
+    }
     if (!lifetime.signal.aborted) error.value = e instanceof Error ? e.message : '保存失败';
     return false;
   } finally {
@@ -332,12 +369,17 @@ defineExpose({ dirty, save, discard });
               >要求网关直接返回图片（Base64）</NCheckbox
             >
           </div>
-          <NCheckbox
-            v-if="!video"
-            :checked="!!draft.edit_enabled"
-            :disabled="!!action"
-            @update:checked="(v) => (draft!.edit_enabled = v)"
-          >启用图片编辑（图生图）</NCheckbox>
+          <div v-if="!video" class="protocol">
+            <NCheckbox
+              :checked="!!draft.edit_enabled"
+              :disabled="!!action"
+              @update:checked="(v) => (draft!.edit_enabled = v)"
+              >启用图片编辑（图生图）</NCheckbox
+            >
+            <p v-if="pendingEditTest" class="hint">
+              需先完成右侧「图片编辑测试」并确认预览后才能保存。
+            </p>
+          </div>
           <div class="limits">
             <h3>计费与限额</h3>
             <div class="numbers">
@@ -402,6 +444,7 @@ defineExpose({ dirty, save, discard });
             <header>
               <h3>生成测试</h3>
               <span v-if="tested" class="verified">✓ 测试通过</span>
+              <span v-else-if="dirty && pendingTest" class="status pending">待测试</span>
             </header>
             <div :class="['media', { filled: preview }]">
               <video
@@ -442,30 +485,29 @@ defineExpose({ dirty, save, discard });
             <header>
               <h3>图片编辑测试</h3>
               <span v-if="editTested" class="verified">✓ 测试通过</span>
+              <span v-else-if="pendingEditTest" class="status pending">待测试</span>
             </header>
             <div v-if="editPreview" class="media filled">
               <img :src="editPreview" alt="商品改色测试结果" @load="editLoaded = true" @error="editPreviewError" />
             </div>
-            <p class="hint">将红色瓶身改为绿色，保留瓶盖和背景。测试费用由平台承担。</p>
-            <NButton :disabled="!!action" @click="test(true)">
-              {{ action === 'testing-edit' ? '编辑测试中…' : '测试图片编辑' }}
-            </NButton>
+            <p v-if="editPreview" class="hint preview-model">
+              {{ draft.upstream_model_id }} · PNG<span v-if="!editReceipt && !error"> · 回执已过期，请重新测试</span>
+            </p>
+            <div class="test-actions">
+              <NButton :disabled="!!action" @click="test(true)">
+                {{ action === 'testing-edit' ? '编辑测试中…' : editPreview ? '重新测试图片编辑' : '测试图片编辑' }}
+              </NButton>
+              <p class="hint">将红色瓶身改为绿色，保留瓶盖和背景。测试费用由平台承担。</p>
+            </div>
           </section>
           <GenerationRecords :kind="kind" />
         </aside>
       </div>
       <footer class="panel actions">
-        <span role="status">{{
-          notice ||
-          (dirty && needsTest && !tested
-            ? '模型连接有更改，请先完成生成测试'
-            : dirty
-              ? '有未保存的更改'
-              : savedStatus)
-        }}</span>
+        <span role="status" :class="{ 'save-blocked': saveBlocked }">{{ statusText }}</span>
         <div>
           <NButton :disabled="!!action || !dirty" @click="discard">放弃更改</NButton>
-          <NButton attr-type="submit" type="primary" :disabled="!!action || !dirty || (needsTest && !tested) || (needsEditTest && !editTested)"
+          <NButton attr-type="submit" type="primary" :disabled="!!action || !dirty || saveBlocked"
             >保存配置</NButton
           >
         </div>

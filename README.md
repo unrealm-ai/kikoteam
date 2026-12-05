@@ -31,27 +31,34 @@
 
 ## 截图预览
 
-以下界面均截取自线上真实环境 [kikoteam.com](https://kikoteam.com)：
+以下界面均截取自线上真实环境 [kikoteam.com](https://kikoteam.com)，自动轮播展示 **前台对话与后台任务并行 · AI 员工广场 · 企业级 IM 接入 · 企业管理后台**：
+
+<p align="center">
+  <img src="docs/assets/readme/preview-carousel.gif" alt="KIKO 界面轮播预览：前台沟通与后台任务并行、AI 员工广场、企业级 IM 接入、企业管理后台" width="100%" />
+</p>
+
+<details>
+<summary>🔍 展开查看各场景高清静图与端到端交互动图</summary>
 
 <table>
   <tr>
     <td align="center">
-      <img src="docs/assets/readme/market.png" alt="首页体验场景与 AI 员工市场" />
-      <br /><sub><b>首页体验场景 &amp; AI 员工市场</b>（按分类 / 行业 / 标签筛选官方模板）</sub>
+      <img src="docs/assets/readme/chat-tasks.png" alt="前台沟通与后台任务并行" />
+      <br /><sub><b>前台对话 + 后台任务区同屏</b>（持续沟通不阻塞，多任务并行推进）</sub>
     </td>
     <td align="center">
-      <img src="docs/assets/readme/employees.png" alt="AI 员工名录与办公渠道状态" />
-      <br /><sub><b>AI 员工名录</b>（模型、能力包与企业微信 / 飞书渠道接入状态）</sub>
+      <img src="docs/assets/readme/market.png" alt="AI 员工广场与样例场景体验" />
+      <br /><sub><b>AI 员工广场</b>（样例场景体验 + 分类 / 行业 / 标签筛选）</sub>
     </td>
   </tr>
   <tr>
     <td align="center">
-      <img src="docs/assets/readme/chat-workbench.png" alt="边聊边做工作台与共享项目文件" />
-      <br /><sub><b>边聊边做工作台</b>（工具调用回执、实时继续对话与共享项目文件树）</sub>
+      <img src="docs/assets/readme/im-channels.png" alt="企业级 IM 主动长连接接入" />
+      <br /><sub><b>企业级 IM 接入</b>（飞书 / 企业微信 / 钉钉长连接、群历史与通讯录同步）</sub>
     </td>
     <td align="center">
-      <img src="docs/assets/readme/task-artifacts.png" alt="后台任务与交付产物预览" />
-      <br /><sub><b>后台任务与产物交付</b>（在线预览生成的海报/文档并一键下载原文件）</sub>
+      <img src="docs/assets/readme/admin-console.png" alt="企业管理后台与官方模型计费" />
+      <br /><sub><b>企业管理后台</b>（平台账户、官方模型、积分计费与全局策略）</sub>
     </td>
   </tr>
   <tr>
@@ -66,23 +73,28 @@
   </tr>
 </table>
 
-<details>
-<summary>🎬 查看完整端到端交互动图（选模板 → 委派任务 → 边聊边做 → 下载报告）</summary>
-
 <p align="center">
   <img src="docs/assets/demo-overview.gif" alt="KIKO 使用流程预览：从市场选模板、委派任务、边聊边做并行执行到下载交付报告" width="100%" />
+  <br /><sub><b>端到端交互动图</b>（选模板 → 委派任务 → 边聊边做 → 下载报告）</sub>
 </p>
 
 </details>
 
 ## 真实案例
 
-<details open>
+<details>
 <summary><strong>🎨 案例一：内容运营编辑 — 一句话交付品牌宣传海报与短视频</strong></summary>
 
 - **委派方式**：在「内容运营编辑」对话中直接输入「为 `kikoteam.com` 制作 1080×1080 朋友圈/企微品牌亮相海报」与「制作宣传短视频」。
 - **后台交付**：后台任务自动核验官网文案与品牌色，263.9 秒内交付 3 份可下载产物（海报原图 `kiko_debut_poster_1080x1080.png`、缩略图与设计规范 `kiko_debut_poster_spec.md`）；同一会话中调用 `generate_video` 生成 10 秒竖版宣传短片写入 `project/outputs/videos/`。
-- **体验亮点**：前台随时沟通改版式、改比例，耗时制作与成果文件沉淀全部在后台与共享目录完成（见上方「边聊边做工作台」与「后台任务与产物交付」截图）。
+- **体验亮点**：前台随时沟通改版式、改比例，耗时制作与成果文件沉淀全部在后台与共享目录完成，随时在线预览或下载原文件。
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/assets/readme/chat-workbench.png" alt="边聊边做工作台与共享项目文件" /><br /><sub><b>对话中调用视频生成 + 共享项目目录</b></sub></td>
+    <td align="center"><img src="docs/assets/readme/task-artifacts.png" alt="后台任务与海报产物在线预览" /><br /><sub><b>后台任务产物在线预览与下载</b></sub></td>
+  </tr>
+</table>
 
 </details>
 

@@ -3,6 +3,10 @@ import { readFileSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
 import { createMcpToolName, mcpNamespace } from "@earendil-works/pi-mcp";
 
+import { readPrompt } from "../../contracts/prompts/read.mjs";
+
+const relayUnavailablePrompt = readPrompt("turn/chat-relay-unavailable");
+const assistantUnavailablePrompt = readPrompt("turn/chat-assistant-unavailable");
 const schema = (properties = {}, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 const string = { type: "string" };
 const askName = "ask_human";
@@ -162,7 +166,7 @@ async function refreshChatMCP(pi, managed, credentials, signal) {
       managed.delete(server);
     }
     await waitForMCP(() => toolsReady() && missing.every((server) => visibleMCP(pi, server).size === 0), signal, chatUnavailable);
-    credentials.chat_turn_instruction = [credentials.chat_turn_instruction, "部分员工业务工具本轮连接不可用。仅使用当前可用工具，须后台办理时按原委派规则处理。"].filter(Boolean).join("\n");
+    credentials.chat_turn_instruction = [credentials.chat_turn_instruction, relayUnavailablePrompt].filter(Boolean).join("\n");
   }
   // Search activation is stored in Pi history. It must not leak over a Turn boundary.
   const active = pi.getActiveTools();
@@ -217,7 +221,7 @@ export default function humanTools(pi) {
           if (ctx.signal?.aborted) throw err;
           removeAssistantMCP(pi);
           await waitForMCP(() => assistantFamilies.every(({ name }) => visibleMCP(pi, name).size === 0), ctx.signal, assistantUnavailable);
-          next.chat_turn_instruction = [next.chat_turn_instruction, "本轮助手业务工具连接不可用。"].filter(Boolean).join("\n");
+          next.chat_turn_instruction = [next.chat_turn_instruction, assistantUnavailablePrompt].filter(Boolean).join("\n");
         }
         current = Object.freeze(next);
       } catch {

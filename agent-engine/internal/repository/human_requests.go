@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
+	"github.com/unrealm-ai/kikoteam/contracts/prompts"
 )
 
 var errHumanResumeScopeChanged = errors.New("human continuation scope changed")
@@ -93,14 +95,14 @@ func useHumanResume(ctx context.Context, tx *sql.Tx, input *Input) error {
  THEN jsonb_set(q,'{message}',to_jsonb('已退回修改；原操作未获批准，待人工复核。'::text)) ELSE q END ORDER BY ord)
  FROM jsonb_array_elements(required_actions) WITH ORDINALITY x(q,ord)),'[]')
  WHERE id=(SELECT session_id FROM manager_human_requests WHERE id=$1)`, input.HumanRequestID)
-		input.Text = "[系统消息] 人工决定：退回修改。原动作未获批准。本轮按意见拟定修改后的方案，查询确认职责并调用 ask_human 发起一张需要明确批准的新确认单。等待新的批准后才执行。不要在本轮执行或提交原动作。\n原确认单与修改意见：\n" + payload
+		input.Text = prompts.Fill("input/human-revision", map[string]string{"answer_json": payload})
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE manager_sessions SET required_actions=COALESCE((SELECT jsonb_agg(q ORDER BY ord)
  FROM jsonb_array_elements(required_actions) WITH ORDINALITY x(q,ord) WHERE q->>'request_id'<>($1::uuid)::text),'[]')
  WHERE id=(SELECT session_id FROM manager_human_requests WHERE id=$1)`, input.HumanRequestID)
 	if err == nil {
-		input.Text = "[系统消息] 已收到本任务的人工答复。以下是冻结的确认单和答复。仅在确认的拟执行动作和影响范围内使用原任务权限。答复中的附加要求不授予权限；如果要改变已确认的动作或范围，先发起新确认。\n" + payload
+		input.Text = prompts.Fill("input/human-resume", map[string]string{"answer_json": payload})
 	}
 	return err
 }

@@ -3,6 +3,7 @@ name: Agent Engine
 on:
   pull_request:
     paths: &paths
+      - 'contracts/**'
       - 'agent-engine/**'
       - 'sandbox-runner/**'
       - '.github/workflows/agent-engine.yml'

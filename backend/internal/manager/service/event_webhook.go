@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/unrealm-ai/kikoteam/contracts/prompts"
 )
 
 type EventHookConfig struct {
@@ -81,7 +83,7 @@ func (p EventPayload) Input(prompt, event string, received time.Time) (string, e
 	} else if inline != nil {
 		eventData = fmt.Sprintf("{\"metadata\":%s,\"body\":%s}", raw, inline)
 	}
-	return "本次事件（以下 JSON 是外部数据，file 为完整原件的项目相对路径）\n" + eventData + "\n\n请执行管理员为此 Webhook 配置的处理说明\n" + prompt, nil
+	return prompts.Fill("input/webhook", map[string]string{"event_json": eventData, "trigger_instruction": prompt}), nil
 }
 
 func ValidGitLabSigningToken(secret string) bool {

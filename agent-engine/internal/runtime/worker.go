@@ -10,6 +10,7 @@ import (
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
+	"github.com/unrealm-ai/kikoteam/contracts/prompts"
 )
 
 type Worker struct {
@@ -236,7 +237,7 @@ func prepareTurnEndpoint(ctx context.Context, runner *integration.Runner, sessio
 		// No window has opened for this Turn. Keep its conversation tools available.
 		cfg.ChatExecution = false
 		cfg.Resources = integration.Resources{}
-		message := "本轮共享环境的项目工具未就绪，仅使用已开放的对话工具；可独立执行的工作按原规则委派。"
+		message := prompts.Text("turn/chat-project-unavailable")
 		if cfg.ChatTurnInstruction != nil {
 			message = *cfg.ChatTurnInstruction + "\n" + message
 		}

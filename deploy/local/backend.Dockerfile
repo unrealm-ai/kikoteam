@@ -7,6 +7,7 @@ RUN npm run build
 FROM golang:1.27.2-bookworm AS build
 WORKDIR /src/backend
 COPY backend/go.mod backend/go.sum ./
+COPY contracts /src/contracts
 COPY shared/trigger /src/shared/trigger
 RUN go mod download
 COPY backend/ ./

@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
+	"github.com/unrealm-ai/kikoteam/contracts/prompts"
 )
 
 type chatWorkItem struct {
@@ -220,7 +221,7 @@ func (s *Store) queueWorkAmendment(ctx context.Context, tx *sql.Tx, workspace st
 		w.additions += "\n"
 	}
 	w.additions += "- " + content
-	prompt, err := workPrompt(w.workItem, w.employee, "当前事项的要求已更新。继续处理同一任务。用 work_item_get_current 核对最新验收标准，完成后再提交成果。", content)
+	prompt, err := workPrompt(w.workItem, w.employee, prompts.Text("input/work-amendment"), content)
 	if err != nil {
 		return receipt, err
 	}

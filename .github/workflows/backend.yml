@@ -3,6 +3,7 @@ name: Backend
 on:
   pull_request:
     paths: &paths
+      - 'contracts/**'
       - 'shared/trigger/**'
       - 'backend/**'
       - 'agent-engine/**'

@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
+	"github.com/unrealm-ai/kikoteam/contracts/prompts"
 )
 
 type workSource struct {
@@ -425,7 +426,7 @@ func workPrompt(w workItem, employee workEmployee, header, brief string) (string
 	if err != nil {
 		return "", err
 	}
-	return "[系统消息] " + header + "\n" + string(payload), nil
+	return prompts.Fill("input/work-item", map[string]string{"stage_instruction": header, "payload_json": string(payload)}), nil
 }
 
 func (s *Store) workHarness(ctx context.Context, cfg *service.HarnessConfig) error {

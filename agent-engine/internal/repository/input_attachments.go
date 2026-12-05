@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"github.com/unrealm-ai/kikoteam/contracts/prompts"
 )
 
 type inputAttachmentRef struct {
@@ -67,7 +69,7 @@ func renderInputAttachments(text string, data []byte) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		text += "\n\n本条消息引用的项目文件（相对路径，按顺序）：\n" + string(data)
+		text += prompts.Fill("input/project-file-references", map[string]string{"paths_json": string(data)})
 	}
 	return text, nil
 }

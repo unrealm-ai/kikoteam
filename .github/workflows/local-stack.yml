@@ -2,6 +2,7 @@ name: Local Compose Stack
 on:
   pull_request:
     paths: &paths
+      - 'contracts/**'
       - 'start.sh'
       - 'compose.yaml'
       - '.env.example'

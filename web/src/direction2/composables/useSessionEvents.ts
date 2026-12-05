@@ -54,6 +54,7 @@ export function useSessionEvents(workspace: Ref<string>, sessionID: Ref<string>,
         // The progress event is already a full snapshot. A counter update
         // does not invalidate the session or task detail resources.
         if (value.type === 'task.progress_updated') return;
+        if (value.type === 'task.card_updated') { changed?.(); return; }
         if (value.type.endsWith('.updated') || value.type === 'session.requires_action') void refresh();
         changed?.();
       } catch (e) { stream.close(); error.value = e instanceof Error ? e.message : '事件格式错误'; connection.value = '订阅已停止'; }

@@ -258,6 +258,19 @@ func appendBusinessInstruction(out *pi.Config, message string) {
 }
 
 func (w *Worker) configureBusinessTools(out *pi.Config, cfg integration.HarnessConfig) {
+	if cfg.CardToken != "" {
+		headers := map[string]string{"Authorization": "Bearer " + cfg.CardToken, "X-Kiko-Work-Input": out.HumanTools.Input}
+		url := w.Backend.URL + "/mcp/work-items/task-cards"
+		if cfg.Mode == "chat" {
+			out.ChatMCP["task_cards"] = pi.ChatMCPServer{URL: url, Headers: headers, RequiredTools: []string{"begin_task", "finish_task", "list_task_cards", "read_task_artifact"}}
+			out.ChatMCP["task_progress"] = pi.ChatMCPServer{URL: w.Backend.URL + "/mcp/task-progress", Headers: map[string]string{"Authorization": "Bearer " + cfg.TaskProgressToken, "X-Kiko-Progress-Input": out.HumanTools.Input}, RequiredTools: []string{"update_task_progress"}}
+
+		} else {
+			out.RelayServers["task_cards"] = pi.RelayServer{URL: url, ToolExposure: map[string]string{"finish_task": "direct", "read_task_artifact": "direct"}}
+			out.RelayHeaders["task_cards"] = headers
+		}
+
+	}
 	if cfg.Mode == "task" && cfg.TaskProgressToken != "" && !cfg.ReportOnly {
 		out.RelayServers["task_progress"] = pi.RelayServer{URL: w.Backend.URL + "/mcp/task-progress", ToolExposure: map[string]string{"update_task_progress": "direct"}}
 		out.RelayHeaders["task_progress"] = map[string]string{"Authorization": "Bearer " + cfg.TaskProgressToken, "X-Kiko-Progress-Input": out.HumanTools.Input}

@@ -9,7 +9,18 @@ export interface ReportedProgress {
   steps: { id: string; label: string; status: 'pending' | 'in_progress' | 'done' | 'skipped' }[];
   metric: { step_id: string; done: number; total: number; unit: string } | null;
 }
+export interface PublishedArtifact {
+  artifact_id: string; version: string; session_id: string; name: string; size_bytes: number; media_type: string; edition?: number;
+}
+export interface CardFocus { task_id?: string; artifact_id?: string }
+export interface TaskCardState {
+  related_task_id?: string;
+  title: string; goal: string; edition: number; version: string; requirements: string; required_files: string[];
+  needs_acceptance: boolean; result: string; state: 'working' | 'awaiting_files' | 'review' | 'delivered' | 'stopped';
+  files: PublishedArtifact[];
+}
 export interface TaskRecord {
+  inline?: boolean; card?: TaskCardState;
   video_generation_status?: string;
   reported_progress?: ReportedProgress | null;
   work_item_id?: string;
@@ -35,6 +46,7 @@ const session = (w: string, id: string) => `${base(w)}/sessions/${encodeURICompo
 const options = (signal?: AbortSignal) => signal ? { signal } : {};
 const query = (values: Record<string, string>) => new URLSearchParams(Object.entries(values).filter(([, v]) => v)).toString();
 export const taskApi = {
+  decide: (w: string, id: string, edition: number, state: 'delivered'|'stopped') => platformRequest(task(w,id)+'/decision',post({edition,state})),
   list: (w: string, filters: TaskFilters, cursor = '', signal?: AbortSignal, counts = false) => platformRequest<Page<TaskRecord> & {status_counts?: Record<string,number>}>(`${base(w)}/tasks?${query({ ...filters, ...(counts ? {include_counts:'true'} : {}), cursor, limit: '20' })}`, options(signal)),
   detail: (w: string, id: string, signal?: AbortSignal) => platformRequest<TaskDetail>(task(w, id), options(signal)),
   reports: (w: string, id: string, cursor = '', signal?: AbortSignal, turnId = '') => platformRequest<Page<TaskReport>>(`${task(w, id)}/reports?${query({ cursor, turn_id: turnId, limit: '20' })}`, options(signal)),

@@ -23,14 +23,32 @@ func verifyChatGeneration(t *testing.T, call func(string, string, any, string) m
 	base := "/api/v1/workspaces/" + workspace
 	conv := call("POST", base+"/conversations/web-direct", map[string]any{"agent_id": agent}, "")["id"].(string)
 	var chat string
+	var browserDone chan error
 	if script := os.Getenv("KIKO_TEST_CHAT_GENERATION_BROWSER"); script != "" {
 		cmd := exec.CommandContext(t.Context(), "node", script, server, workspace, agent, media)
 		cmd.Stdin = strings.NewReader(token)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("workbench: %v %.1500s", err, out)
-		}
-		if err := db.QueryRow("SELECT id FROM manager_sessions WHERE conversation_id=$1 AND mode='chat'", conv).Scan(&chat); err != nil {
-			t.Fatal(err)
+		browserDone = make(chan error, 1)
+		go func() {
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				err = fmt.Errorf("workbench: %w %.1500s", err, out)
+			}
+			browserDone <- err
+		}()
+		deadline := time.Now().Add(60 * time.Second)
+		for {
+			err := db.QueryRow("SELECT id FROM manager_sessions WHERE conversation_id=$1 AND mode='chat'", conv).Scan(&chat)
+			if err == nil {
+				break
+			}
+			if !errors.Is(err, sql.ErrNoRows) || time.Now().After(deadline) {
+				t.Fatal("browser input was not accepted", err)
+			}
+			select {
+			case err := <-browserDone:
+				t.Fatalf("browser exited before input: %v", err)
+			case <-time.After(150 * time.Millisecond):
+			}
 		}
 	} else {
 		chat = call("POST", base+"/sessions", map[string]any{"conversation_id": conv, "mode": "chat", "input": map[string]string{"text": "请在这个对话里生成并交付 " + media}}, "direct-"+media)["id"].(string)
@@ -89,6 +107,11 @@ func verifyChatGeneration(t *testing.T, call func(string, string, any, string) m
 	}
 	if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != digest {
 		t.Fatalf("chat %s project download status=%d bytes=%d err=%v", media, res.StatusCode, len(data), err)
+	}
+	if browserDone != nil {
+		if err := <-browserDone; err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Logf("chat %s: zero tasks, one supplier submission, one charge, downloaded %d bytes", media, len(data))
 }

@@ -67,6 +67,9 @@ type EmployeePrompt struct {
 	Instruction string
 }
 
+const taskCardDeliveryInstruction = "按实际进展回报步骤。对已建卡的交付传对应 task_id 逐个发布文件，按用户要求核验后 finish_task。交办的是对外发送或发布时，须核实原渠道的回执才能结案，未获回执时保留办理状态。有最终视频仍在生成时按原请求等待，若还需剪辑则交接剩余工作。使用 read_task_artifact 读取用户指定的固定版本。"
+const chatTaskCardInstruction = "普通问答直接回复，顺手交文件调用 artifact_publish。用户交办有独立目标、验收点或跨轮次的工作时先 begin_task，写明用户要求的文件名或媒体类型，再按实际阶段 update_task_progress。用户明确要求本人验收时设置 needs_acceptance。优先沿用用户引用的任务或文件，无明确引用先 list_task_cards，只有一个明确匹配就续办，多项匹配时确认对象。转后台时把原 task_id 传给 task_delegation_create_session，交接已核实的进展、生成请求和剩余工作；已经在后台就 task_delegation_supplement_task。另有可独立验收的新目标时可用 related_task_id 引用原工作。"
+
 // ApplyHarnessPrompt renders once for the authorized Engine response. It does
 // not update persisted Session configuration or task inputs.
 func ApplyHarnessPrompt(cfg *HarnessConfig) {
@@ -84,6 +87,9 @@ func ApplyHarnessPrompt(cfg *HarnessConfig) {
 		employee := cfg.Employee
 		employee.Instruction = cfg.Configuration.Instruction
 		sections := []string{employeePrompt(employee), platformTaskInstruction}
+		if cfg.CardToken != "" {
+			sections = append(sections, taskCardDeliveryInstruction)
+		}
 		if cfg.TodoStarted {
 			sections = append(sections, todoStartedInstruction)
 		}
@@ -110,6 +116,9 @@ func chatTurnInstruction(cfg HarnessConfig) string {
 		return strings.Join(sections, "\n\n")
 	}
 	var sections []string
+	if cfg.CardToken != "" && !cfg.ConfirmationOnly {
+		sections = append(sections, chatTaskCardInstruction, taskCardDeliveryInstruction)
+	}
 	if cfg.DelegationToken != "" && !cfg.ConfirmationOnly {
 		sections = append(sections, chatAttachmentInstruction, chatDelegationInstruction)
 		if cfg.ChatCatalogPrivate {

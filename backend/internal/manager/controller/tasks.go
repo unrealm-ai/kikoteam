@@ -9,6 +9,8 @@ import (
 
 func (s *Server) taskRoutes(mux *http.ServeMux) {
 	base := "/api/v1/workspaces/{workspace_id}/tasks"
+	mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/sessions/{session_id}/artifacts/{artifact_id}/content", s.wrap("getSessionArtifactContent", s.sessionArtifact))
+	mux.HandleFunc("POST "+base+"/{task_id}/decision", s.wrap("decideTaskCard", s.decideCard))
 	mux.HandleFunc("GET "+base+"/{task_id}/artifacts/{artifact_id}/content", s.wrap("getTaskArtifactContent", s.taskArtifact))
 	mux.HandleFunc("GET "+base, s.wrap("listTasks", s.listTasks))
 	mux.HandleFunc("GET "+base+"/{task_id}", s.wrap("getTask", s.getTask))

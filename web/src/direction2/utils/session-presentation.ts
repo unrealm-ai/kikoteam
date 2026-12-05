@@ -6,6 +6,7 @@ export const videoStates: Record<string, string> = {
   ready: '已保存', failed: '生成失败', pending_review: '待核对',
 };
 
+const cardStates = { working: '办理中', awaiting_files: '等待文件', review: '待你验收', delivered: '已交付', stopped: '已取消' };
 export function taskCardState(task: TaskRecord) {
   const { execution, latest_turn: turn, reported_progress: progress } = task;
   const pending = execution.required_actions?.[0];
@@ -17,6 +18,14 @@ export function taskCardState(task: TaskRecord) {
   else if (state === 'idle') {
     state = execution.background_process_count ? 'background_active' : turn?.status || 'idle';
     if (turn?.has_unknown_tool_results) state = 'unknown';
+  }
+
+  if (task.card && !pending) {
+    const card = task.card;
+    const executionNeedsAttention = ['blocked', 'failed', 'stopping', 'stopped', 'interrupted', 'unknown', 'archived', 'canceled', 'rejected'].includes(state);
+    if (card.state !== 'working' || !executionNeedsAttention && !task.video_generation_status) {
+      return { label: cardStates[card.state], state: card.state, showProgress: !!progress, message: card.result || progress?.summary || '' };
+    }
   }
 
   let label = taskPhases[state] || sessionStatus(state);
@@ -193,7 +202,11 @@ export function taskReport(event: SessionEvent) {
             size: typeof a.size_bytes === 'number' && Number.isSafeInteger(a.size_bytes) && a.size_bytes >= 0 ? a.size_bytes : undefined,
           }))
       : [];
-    return { task, images: media('image/png'), videos: media('video/mp4'), turnID: text(value.turn_id), outcome: value.outcome, result: value.result, unknown: value.has_unknown_tool_results === true, background: typeof value.background_process_count === 'number' ? value.background_process_count : null, queued: typeof value.queued_input_count === 'number' ? value.queued_input_count : 0 };
+    const files = task.kind==='task' && uuid.test(task.id) && Array.isArray(value.artifact_candidates)
+      ? value.artifact_candidates.map(record).filter(a=>uuid.test(text(a.artifact_id)) && typeof a.media_type==='string' && !['image/png','video/mp4'].includes(a.media_type))
+          .map(a=>({artifact_id:text(a.artifact_id),name:text(a.name)||'文件',size_bytes:typeof a.size_bytes==='number'?a.size_bytes:0,media_type:text(a.media_type),version:text(a.version),session_id:''}))
+      : [];
+    return { task,files, images: media('image/png'), videos: media('video/mp4'), turnID: text(value.turn_id), outcome: value.outcome, result: value.result, unknown: value.has_unknown_tool_results === true, background: typeof value.background_process_count === 'number' ? value.background_process_count : null, queued: typeof value.queued_input_count === 'number' ? value.queued_input_count : 0 };
   } catch { return null; }
 }
 export type SessionTaskReport = NonNullable<ReturnType<typeof taskReport>>;

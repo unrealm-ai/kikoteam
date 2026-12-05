@@ -239,6 +239,10 @@ paths:
     $ref: ./modules/manager/tasks.yaml#/collection
   /api/v1/workspaces/{workspace_id}/tasks/{task_id}:
     $ref: ./modules/manager/tasks.yaml#/item
+  /api/v1/workspaces/{workspace_id}/sessions/{session_id}/artifacts/{artifact_id}/content:
+    $ref: ./modules/manager/tasks.yaml#/sessionArtifact
+  /api/v1/workspaces/{workspace_id}/tasks/{task_id}/decision:
+    $ref: ./modules/manager/tasks.yaml#/decision
   /api/v1/workspaces/{workspace_id}/tasks/{task_id}/reports:
     $ref: ./modules/manager/tasks.yaml#/reports
   /api/v1/workspaces/{workspace_id}/tasks/{task_id}/artifacts/{artifact_id}:

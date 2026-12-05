@@ -108,7 +108,7 @@ content:
     security: *session
     parameters: [*workspace, {name: task_id, in: path, required: true, schema: *uuid}, {name: artifact_id, in: path, required: true, schema: *uuid}, {name: download, in: query, schema: {const: '1'}}]
     responses:
-      '200': {description: Authorized immutable published version, content: {video/mp4: {}, image/png: {}, application/octet-stream: {}}}
+      '200': {description: Authorized immutable published version, content: {video/mp4: {}, image/png: {}, image/jpeg: {}, application/octet-stream: {}}}
       default: *error
 schemas:
   Summary:

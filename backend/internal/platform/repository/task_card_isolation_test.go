@@ -1,0 +1,142 @@
+package repository
+
+import (
+	"encoding/json"
+	"errors"
+	"testing"
+
+	managerrepo "github.com/unrealm-ai/kikoteam/backend/internal/manager/repository"
+	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
+	"github.com/unrealm-ai/kikoteam/backend/internal/platform/integration/skillasset"
+)
+
+func TestTaskCardsIndependentGoalsAndPrivateFiles(t *testing.T) {
+	db, m, _, w, actor, agent, _ := managerFixture(t)
+	ctx := t.Context()
+	conv, err := m.ResolveWebConversation(ctx, w, actor, agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, _, err := m.CreateSession(ctx, w, actor, "", manager.CreateSession{ConversationID: conv.ID, Mode: "chat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, _, err := m.SubmitInput(ctx, w, actor, chat.ID, "goals", "分别办理两张海报。")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := m.Store.(*managerrepo.Store)
+	store.RuntimeRoot = t.TempDir()
+	store.WorkAssets, err = skillasset.NewStore(ctx, skillasset.Config{LocalRoot: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, _ := startHistoryTestTask(t, store, w, chat.ID, in.ID)
+	scope := manager.WorkScope{Identity: identity.DelegationIdentity, InputID: in.ID}
+	work := func(name string, a manager.WorkArguments) (any, error) { return store.WorkTool(ctx, scope, name, a) }
+	checkError := func(err error, code string) {
+		t.Helper()
+		var e *manager.Error
+		if !errors.As(err, &e) || e.Code != code {
+			t.Fatalf("want %s, got %v", code, err)
+		}
+	}
+	a := manager.WorkArguments{RequestKey: "print", Title: "印刷版", Goal: "交付印刷图", RequiredFiles: []string{"image/png"}, NeedsAcceptance: true}
+	type result struct {
+		id  string
+		err error
+	}
+	begin := func(args manager.WorkArguments) result {
+		out, err := work("begin_task", args)
+		var receipt struct {
+			ID string `json:"task_id"`
+		}
+		if err == nil {
+			err = json.Unmarshal(out.(json.RawMessage), &receipt)
+		}
+		return result{receipt.ID, err}
+	}
+	results := make(chan result, 2)
+	for range 2 {
+		go func() { results <- begin(a) }()
+	}
+	first, again := <-results, <-results
+	if first.err != nil || again.err != nil || first.id == "" || first.id != again.id {
+		t.Fatalf("lost create idempotency: %v %v", first, again)
+	}
+	different := a
+	different.NeedsAcceptance = false
+	checkError(begin(different).err, "idempotency_conflict")
+	second := begin(manager.WorkArguments{RequestKey: "send", Title: "发送海报", Goal: "将确认稿发给客户", RelatedTaskID: first.id})
+	if second.err != nil || second.id == first.id {
+		t.Fatal(second)
+	}
+	update := manager.ProgressUpdate{BaseVersion: "0", Summary: "已核对要求"}
+	_, err = store.UpdateTaskProgress(ctx, scope, update)
+	checkError(err, "card_required")
+	for _, id := range []string{first.id, second.id} {
+		update.TaskID = id
+		if _, err = store.UpdateTaskProgress(ctx, scope, update); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = work("finish_task", manager.WorkArguments{TaskID: first.id, Result: "文件就绪"})
+	checkError(err, "artifacts_missing")
+	outsider := manager.NewID()
+	reviewExec(t, db, "INSERT INTO platform_accounts(id,email,name,password_hash) VALUES($1,'viewer@fixture.test','Viewer','unused')", outsider)
+	reviewExec(t, db, "INSERT INTO platform_members(workspace_id,user_id,role) VALUES($1,$2,'member')", w, outsider)
+	checkError(store.DecideCard(ctx, w, outsider, second.id, 1, "stopped"), "resource_not_found")
+	if err = store.DecideCard(ctx, w, actor, second.id, 1, "stopped"); err != nil {
+		t.Fatal(err)
+	}
+	update.TaskID = second.id
+	update.BaseVersion = "1"
+	_, err = store.UpdateTaskProgress(ctx, scope, update)
+	checkError(err, "card_changed")
+	update.TaskID = first.id
+	if _, err = store.UpdateTaskProgress(ctx, scope, update); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := m.GetTask(ctx, w, actor, second.id)
+	if err != nil || snapshot.Card.RelatedTaskID != first.id || snapshot.Card.State != "stopped" {
+		t.Fatal(snapshot, err)
+	}
+	var stop int
+	if err = db.QueryRow("SELECT stop_revision FROM manager_sessions WHERE id=$1", chat.ID).Scan(&stop); err != nil || stop != 0 {
+		t.Fatal("cancel stopped chat", stop, err)
+	}
+	imageID := manager.NewID()
+	image := []byte("\x89PNG\r\n\x1a\nimmutable-fixture")
+	if err = manager.MaterializeImage(store.RuntimeRoot, w, agent, conv.ID, "", "", imageID, image); err != nil {
+		t.Fatal(err)
+	}
+	out, err := work("artifact_publish", manager.WorkArguments{TaskID: first.id, Path: "outputs/images/" + imageID + ".png"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := out.(manager.Artifact)
+	if _, _, err = store.SessionArtifact(ctx, w, outsider, chat.ID, f.ID); err == nil {
+		t.Fatal("private bytes leaked")
+	}
+	if _, _, err = store.SessionArtifact(ctx, w, actor, manager.NewID(), f.ID); err == nil {
+		t.Fatal("file readable from wrong session")
+	}
+	_, _, err = m.SubmitCardInput(ctx, w, actor, chat.ID, "wrong-file", "修改这张", "queue", &manager.CardFocus{TaskID: second.id, ArtifactID: f.ID}, nil)
+	checkError(err, "resource_not_found")
+	if _, err = work("finish_task", manager.WorkArguments{TaskID: first.id, Result: "文件就绪"}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err = m.GetTask(ctx, w, actor, first.id)
+	if err != nil || !snapshot.Inline || snapshot.Card.State != "review" || len(snapshot.Card.Files) != 1 {
+		t.Fatal(snapshot, err)
+	}
+	if err = store.DecideCard(ctx, w, actor, first.id, 1, "delivered"); err != nil {
+		t.Fatal(err)
+	}
+	checkError(store.DecideCard(ctx, w, actor, first.id, 2, "delivered"), "card_changed")
+	var current, notified int64
+	err = db.QueryRow(`SELECT k.card_version, (SELECT (event->>'card_version')::bigint FROM manager_session_events WHERE session_id=$2 AND event->>'type'='task.card_updated' AND event->>'task_id'=k.id::text ORDER BY seq DESC LIMIT 1) FROM manager_tasks k WHERE id=$1`, first.id, chat.ID).Scan(&current, &notified)
+	if err != nil || notified != current {
+		t.Fatalf("chat notified at version %d, task at %d: %v", notified, current, err)
+	}
+}

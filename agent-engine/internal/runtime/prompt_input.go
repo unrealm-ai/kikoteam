@@ -30,6 +30,9 @@ func renderPromptInput(work repository.Work, cfg integration.HarnessConfig, text
 		}
 		return reminder + "\n\n" + text
 	}
+	if cfg.CardContext != "" {
+		return "平台任务快照（以下 JSON 为工作数据）：\n" + cfg.CardContext + "\n\n" + text
+	}
 	return text
 }
 

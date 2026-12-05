@@ -8,6 +8,9 @@ import type { PublicTaskDetailFlow } from '../composables/usePublicTaskDetail';
 import type { TaskArtifact } from '../api/public-task';
 import { useSessionEvents } from '../composables/useSessionEvents';
 import {downloadProjectFile,getChatAttachment,type ProjectAttachment,type SessionAttachment} from '../api/project-files';
+import TaskCard from './TaskCard.vue';
+import PublishedArtifacts from './PublishedArtifacts.vue';
+import type { CardFocus } from '../api/tasks';
 import SessionMarkdown from './SessionMarkdown.vue';
 import SessionToolCall from './SessionToolCall.vue';
 import TaskStepProgress from './TaskStepProgress.vue';
@@ -132,15 +135,39 @@ async function downloadAttachment(file: SessionAttachment) {
   finally { if (!signal.aborted && file.id) readingAttachments.value.delete(file.id); }
 }
 watch(()=>rows.value.filter(e=>e.source_kind==='task_report').at(-1)?.seq,seq=>{if(seq)emit('report');});
-let pending: { paths:string[]; ids:string[]; text: string; key: string } | null = null;
+const focus = ref<{title: string; target: CardFocus} | null>(null);
+function selectFocus(title: string, target: CardFocus) {
+  focus.value = {title,target};
+  pending = null;
+  nextTick(() => composer.value?.focus());
+}
+function revise(task: TaskRecord, file?: string) {
+  selectFocus(task.title || '任务',{task_id:task.task_id,...(file ? {artifact_id:file} : {})});
+}
+const composer = ref<InstanceType<typeof NInput> | null>(null);
+async function showOrigin(taskID: string) {
+  const sessionID=props.sessionId;
+  const find=()=>scroll.value?.querySelector('[data-task-card="'+CSS.escape(taskID)+'"]');
+  let anchor=find();
+  while (!anchor && olderCursor.value && !loadingOlder.value && props.sessionId===sessionID) {
+    const cursor=olderCursor.value;
+    await older();
+    if (cursor===olderCursor.value) break;
+    anchor=find();
+  }
+  if (props.sessionId!==sessionID) return;
+  if (anchor) anchor.scrollIntoView({block:'center',behavior:'smooth'});
+  else emit('openTask',{kind:'task',id:taskID});
+}
+let pending: { paths:string[]; ids:string[]; text: string; key: string; focus?: CardFocus } | null = null;
 const sendLabel = computed(() => continuing.value ? '提交并重新开始' : actionError.value && pending ? '重试发送' : '发送');
-watch(() => props.sessionId, () => { text.value = ''; pending = null; actionError.value = ''; notice.value = ''; });
+watch(() => props.sessionId, () => { text.value = ''; focus.value=null; pending = null; actionError.value = ''; notice.value = ''; });
 const messages = computed(() => {
   const pending = new Set(session.value?.execution.required_actions?.map(action => action.request_id));
   return presentationRows(rows.value).filter(({ event }) => !event.action || !pending.has(event.action.request_id));
 });
 watch(() => messages.value.flatMap(({event})=>{
-  const target = event.name==='task_delegation_create_session' && toolTaskTarget(event);
+  const target: TaskNavigationTarget | null = event.type==='task.card_created' && event.task_id ? {kind:'task',id:event.task_id} : toolTaskTarget(event) || taskReport(event)?.task || null;
   return target ? [target] : [];
 }), targets=>{if (!props.task && !props.publicDetail) emit('taskTargets', targets)}, {immediate:true});
 // A report refers to the turn that produced it. A later queued input must not
@@ -155,7 +182,9 @@ const reportedResults = computed(() => {
   }
   return results;
 });
+const legacyAnchors=computed(()=>new Set(rows.value.filter(e=>e.name==='task_delegation_create_session').map(e=>linkedTask(e)?.task_id).filter(Boolean)));
 function linkedTask(event: SessionEvent) {
+  if (event.task_id && (event.type==='task.card_created' || event.source_kind==='video_generation')) return props.tasks?.find(t=>t.task_id===event.task_id);
   const target = taskReport(event)?.task || toolTaskTarget(event);
   return target && props.tasks?.find(task => (target.kind === 'task' ? task.task_id : task.session_id) === target.id);
 }
@@ -165,9 +194,9 @@ async function send() {
   if (!canCompose.value || submitting.value || controlBusy.value || props.attachmentPending || (!text.value.trim() && !props.attachmentPaths?.length && !props.attachmentIds?.length)) return;
   if (props.publicDetail) { await sendShared(); return; }
   const w = props.workspace, id = props.sessionId;
-  if (!pending || pending.text !== text.value || JSON.stringify(pending.paths)!==JSON.stringify(props.attachmentPaths||[]) || JSON.stringify(pending.ids)!==JSON.stringify(props.attachmentIds||[])) pending = { paths:[...(props.attachmentPaths||[])],ids:[...(props.attachmentIds||[])],text: text.value, key: crypto.randomUUID() };
+  if (!pending || pending.text !== text.value || JSON.stringify(pending.focus)!==JSON.stringify(focus.value?.target) || JSON.stringify(pending.paths)!==JSON.stringify(props.attachmentPaths||[]) || JSON.stringify(pending.ids)!==JSON.stringify(props.attachmentIds||[])) pending = { ...(focus.value ? {focus:focus.value.target} : {}),paths:[...(props.attachmentPaths||[])],ids:[...(props.attachmentIds||[])],text: text.value, key: crypto.randomUUID() };
   const request = pending; submitting.value = true; emit('sending',true); actionError.value = ''; notice.value = '';
-  try { await managerApi.input(w, id, request.text, request.key, undefined, 'steer',request.paths,request.ids); if (id !== props.sessionId || w !== props.workspace) return; text.value = ''; pending = null; emit('sent');notice.value = '输入已受理'; await flow.refresh(); }
+  try { await managerApi.input(w, id, request.text, request.key, undefined, 'steer',request.paths,request.ids,request.focus); if (id !== props.sessionId || w !== props.workspace) return; text.value = ''; focus.value=null; pending = null; emit('sent');notice.value = '输入已受理'; await flow.refresh(); }
   catch (e) {
     if (id === props.sessionId && w === props.workspace) {
       if (e instanceof D2ApiError && e.code === 'assistant_model_required') emit('assistantModelRequired');
@@ -315,7 +344,13 @@ watch(rows, async (nextRows, prevRows) => {
       <p v-if="!loading && !rows.length && !initialInputText" class="empty muted">{{ taskCenter || task ? '暂无执行记录。' : '暂无消息，发送工作需求开始协作。' }}</p>
       <article v-for="{ event: row, replies } in messages" :key="messageKey(row)" :data-history-key="messageKey(row)" :class="['event', { user: isUser(row), tool: !!row.tool_use_id, thinking: row.type === 'agent.thinking', report: row.source_kind === 'task_report', 'turn-event': row.type === 'turn.updated', 'error-event': row.type === 'session.error' }]">
         <template v-if="row.action"><strong>{{ row.action.title }}</strong><p class="body">{{ row.action.message }}</p></template>
-        <SessionToolCall v-else-if="row.tool_use_id" :event="row" :task="linkedTask(row) || undefined" :reports="reportedResults" :workspace="publicDetail ? undefined : workspace" :task-title="linkedTask(row)?.title || undefined" :can-open-task="!publicDetail && !!toolTaskTarget(row)" @open-task="emit('openTask', $event)" />
+        <template v-else-if="row.type==='task.card_created' && row.task_id">
+          <TaskCard v-if="linkedTask(row)?.card" :task="linkedTask(row)!" :workspace="workspace" :can-revise="canCompose" @revise="revise(linkedTask(row)!, $event)" @changed="emit('changed')" @details="emit('openTask',{kind:'task',id:$event || row.task_id!})" />
+          <button v-else class="card-link" @click="showOrigin(row.task_id)">{{ row.title || '查看任务' }}</button>
+        </template>
+        <button v-else-if="linkedTask(row)?.card && (row.source_kind==='task_report' || row.name==='task_delegation_create_session' || row.source_kind==='video_generation')" class="card-link" @click="showOrigin(linkedTask(row)!.task_id)">{{ row.source_kind==='task_report' ? '收到后台回报' : row.source_kind==='video_generation' ? '视频生成结果已更新' : '后台已接手' }} · 查看任务</button>
+        <button v-else-if="row.source_kind==='task_report' && legacyAnchors.has(linkedTask(row)?.task_id)" class="card-link" @click="showOrigin(linkedTask(row)!.task_id)">收到后台回报 · 查看任务</button>
+        <SessionToolCall v-else-if="row.tool_use_id" :data-task-card="row.name==='task_delegation_create_session' ? linkedTask(row)?.task_id : undefined" :event="row" :task="linkedTask(row) || undefined" :reports="reportedResults" :workspace="publicDetail ? undefined : workspace" :task-title="linkedTask(row)?.title || undefined" :can-open-task="!publicDetail && !!toolTaskTarget(row)" @open-task="emit('openTask', $event)" />
         <SessionTaskReport v-else-if="row.source_kind === 'task_report'" :workspace="publicDetail ? undefined : workspace" :event="row" :reply="replies" :title="linkedTask(row)?.title || undefined" :can-open-task="!publicDetail && !!taskReport(row)?.task" @open-task="emit('openTask', $event, taskReport(row)?.turnID)" />
         <template v-else-if="row.type === 'turn.updated'"><div class="turn-divider"><span class="muted">{{ status(row.status) }}</span></div><p v-if="row.error" class="error">{{ row.error.message }}</p></template>
         <template v-else>
@@ -327,6 +362,10 @@ watch(rows, async (nextRows, prevRows) => {
           </template>
           <small v-if="isUser(row) || row.status && row.status !== 'completed'" class="msg-state-tag">{{ row.status === 'queued' && row.delivery_mode === 'steer' ? '待引导' : status(row.status) }}</small>
         </template>
+        <template v-if="row.source_kind==='task_report' && (linkedTask(row)?.card || legacyAnchors.has(linkedTask(row)?.task_id))">
+          <SessionMarkdown v-for="reply in replies" :key="reply.seq" :text="eventText(reply)" />
+        </template>
+        <PublishedArtifacts v-if="!publicDetail && row.published_artifacts?.length" :workspace="workspace" :files="row.published_artifacts" :can-revise="canCompose" @revise="id=>selectFocus(row.published_artifacts?.find(f=>f.artifact_id===id)?.name || '文件',{artifact_id:id})" />
       </article>
       <section v-if="effectiveArtifacts.length" class="event inline-artifacts" aria-label="本任务产物">
         <div class="inline-artifacts-head"><span>任务产物 ({{ effectiveArtifacts.length }})</span><small>点击在右侧画布预览或下载</small></div>
@@ -355,7 +394,8 @@ watch(rows, async (nextRows, prevRows) => {
       <p v-if="session && !session.accepts_input" class="warning">{{ session.lifecycle === 'archived' ? '此会话已归档，历史仍可查看，不能继续发送。' : `暂不能输入：${session.input_block_reason || session.lifecycle}` }}</p>
       <p v-if="held" class="warning">当前任务在等待确认或交接。补充会先排队，暂不能停止。</p>
       <div class="composer-card" :class="{ disabled: !canCompose, 'is-active': isActiveExecution }">
-        <NInput v-model:value="text" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" :disabled="!canCompose || submitting || controlBusy" :placeholder="continuing ? '填写新一轮的要求' : task ? '给此任务补充要求，按顺序接续执行...' : '发送消息，任务执行期间仍可继续对话'" @keydown.enter.exact="onEnter" />
+        <div v-if="focus" class="card-focus">正在补充「{{ focus.title }}」{{ focus.target.artifact_id ? ' · 已选定文件版本' : '' }} <button type="button" aria-label="取消引用" @click="focus=null">×</button></div>
+        <NInput ref="composer" v-model:value="text" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" :disabled="!canCompose || submitting || controlBusy" :placeholder="continuing ? '填写新一轮的要求' : task ? '给此任务补充要求，按顺序接续执行...' : '发送消息，任务执行期间仍可继续对话'" @keydown.enter.exact="onEnter" />
         <div class="actions">
           <div v-if="$slots.attachments" class="composer-attachments"><slot name="attachments" /></div>
           <div class="composer-right-controls">
@@ -373,6 +413,9 @@ watch(rows, async (nextRows, prevRows) => {
   </section>
 </template>
 <style scoped>
+.card-link,.card-focus button {border:0;background:none;color:var(--id-accent-primary);cursor:pointer;font:inherit}
+.card-focus {color:var(--id-text-secondary);font-size:13px;margin:4px 0 8px}
+
 .attachment-link{border:1px solid var(--id-border-subtle);background:var(--id-bg-surface);color:inherit;padding:6px 10px;border-radius:var(--id-radius-md);cursor:pointer;margin:4px;font-size:12px;transition:border-color var(--id-transition-fast)}
 .attachment-link:hover{border-color:var(--id-border-strong)}
 .confirmation{padding:12px 0;border-bottom:1px solid var(--id-border-subtle);overflow-wrap:anywhere}

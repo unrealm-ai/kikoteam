@@ -106,7 +106,14 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 			}
 		}
 		if name == "create_session" || name == "supplement_task" {
-			if len(tool.Schema.Properties) != 5 {
+			count := 5
+			if name == "create_session" {
+				count++
+				if _, exists := tool.Schema.Properties["task_id"]; !exists {
+					t.Error("create_session must support adopting a task card")
+				}
+			}
+			if len(tool.Schema.Properties) != count {
 				t.Errorf("%s unexpectedly changed its field set", name)
 			}
 			for _, phrase := range []string{"逐字引用相关用户原话", "不能把引用当成新授权", "未选文件"} {

@@ -3,6 +3,8 @@ package service
 import "time"
 
 type Target struct {
+	AdoptTaskID                                        string
+	Focus                                              *CardFocus
 	Control                                            bool
 	Workspace, Actor, Conversation, Session, DedupLock string
 	TaskSpaceID, AgentID                               string

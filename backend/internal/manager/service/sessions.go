@@ -75,6 +75,7 @@ func (s *Service) createSessionWithSchedule(ctx context.Context, w, actor, key s
 	if source != nil {
 		target.Source = &source.Identity
 		target.SourceInputID = source.InputID
+		target.AdoptTaskID = source.CardTaskID
 		if scheduled == nil {
 			target.DelegatedFiles = &DelegatedFiles{IDs: r.AttachmentIDs, Paths: r.AttachmentPaths, SourceFilesUnused: source.SourceFilesUnused}
 		}
@@ -121,7 +122,10 @@ func (s *Service) createSessionWithSchedule(ctx context.Context, w, actor, key s
 		}
 		v := Session{ID: id, WorkspaceID: w, AgentID: st.AgentID, ConversationID: r.ConversationID, TaskSpaceID: st.TaskSpaceID, CreatedBy: actor, Mode: r.Mode, Title: r.Title, Lifecycle: "active", Revision: 1, Configuration: cfg, CreatedAt: time.Now().UTC()}
 		if r.Mode == "task" {
-			task := NewID()
+			task := target.AdoptTaskID
+			if task == "" {
+				task = NewID()
+			}
 			v.TaskID = &task
 			var chat *string
 			if target.Source != nil {
@@ -189,6 +193,12 @@ func sessionCreateDedup(r CreateSession, key string, source *DelegationScope, sc
 			return d, err
 		}
 	case source != nil:
+		if source.CardTaskID != "" {
+			d.Fingerprint, err = fingerprint([]string{source.CardTaskID, d.Fingerprint})
+			if err != nil {
+				return d, err
+			}
+		}
 		sum := sha256.Sum256([]byte("task_delegation_create:" + source.Identity.SessionID + ":" + source.InputID + ":" + d.Fingerprint))
 		d.Kind = "delegated_initial_input"
 		d.Key = hex.EncodeToString(sum[:])
@@ -295,6 +305,37 @@ func DeliveryMode(mode string) (string, error) {
 	return mode, nil
 }
 func (s *Service) submitInputVersion(ctx context.Context, w, actor, id, key, text, requestedMode string, source *DelegationScope, expected *int64, ids []string, paths ...string) (Input, bool, error) {
+	return s.submitFocused(ctx, w, actor, id, key, text, requestedMode, source, expected, nil, ids, paths...)
+}
+
+func (s *Service) SubmitCardInput(ctx context.Context, w, actor, id, key, text, mode string, focus *CardFocus, ids []string, paths ...string) (Input, bool, error) {
+	if focus != nil {
+		if focus.TaskID == "" && focus.ArtifactID == "" || focus.TaskID != "" && !ValidID(focus.TaskID) || focus.ArtifactID != "" && !ValidID(focus.ArtifactID) {
+			return Input{}, false, Fail("invalid_card", 400, "引用的任务或文件无效")
+		}
+		mode = "queue"
+	}
+	return s.submitFocused(ctx, w, actor, id, key, text, mode, nil, nil, focus, ids, paths...)
+}
+
+// Keep fingerprints for inputs without focus compatible with earlier clients.
+func inputFingerprint(text, mode string, ids, paths []string, focus *CardFocus) (string, error) {
+	var payload any = []string{text, mode}
+	if len(ids) > 0 || len(paths) > 0 {
+		files := []any{text, mode, nil, paths}
+		if len(ids) > 0 {
+			files = append(files, ids)
+		}
+		payload = files
+	}
+	hash, err := fingerprint(payload)
+	if err == nil && focus != nil {
+		return fingerprint([]any{hash, focus})
+	}
+	return hash, err
+}
+
+func (s *Service) submitFocused(ctx context.Context, w, actor, id, key, text, requestedMode string, source *DelegationScope, expected *int64, focus *CardFocus, ids []string, paths ...string) (Input, bool, error) {
 	mode, modeErr := DeliveryMode(requestedMode)
 	if modeErr != nil {
 		return Input{}, false, modeErr
@@ -309,26 +350,15 @@ func (s *Service) submitInputVersion(ctx context.Context, w, actor, id, key, tex
 	if !validKey(key) {
 		return Input{}, false, Fail("idempotency_key_required", 400, "提交输入需要有效去重键")
 	}
-	fp, err := fingerprint([]string{text, mode})
+	fp, err := inputFingerprint(text, mode, ids, paths, focus)
 	if err != nil {
 		return Input{}, false, err
 	}
 	d := Dedup{Kind: "session_input", Target: id, Key: key, Fingerprint: fp}
-	if len(ids) > 0 || len(paths) > 0 {
-		payload := []any{text, mode, nil, paths}
-		if len(ids) > 0 {
-			payload = append(payload, ids)
-		}
-		fp, err = fingerprint(payload)
-		if err != nil {
-			return Input{}, false, err
-		}
-		d.Fingerprint = fp
-	}
 	initialDedup := d
 	var out Input
 	replayed := false
-	target := Target{Workspace: w, Actor: actor, Session: id, DedupLock: d.Kind + ":" + id + ":" + key}
+	target := Target{Focus: focus, Workspace: w, Actor: actor, Session: id, DedupLock: d.Kind + ":" + id + ":" + key}
 	if source != nil {
 		target.Source = &source.Identity
 		target.SourceInputID = source.InputID

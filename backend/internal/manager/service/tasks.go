@@ -12,6 +12,8 @@ import (
 // Tasks are read projections of existing Task/Session facts. All commands still
 // enter the Session use cases; this projection owns no execution state.
 type Task struct {
+	Card                  *TaskCard             `json:"card,omitempty"`
+	Inline                bool                  `json:"inline,omitempty"`
 	VideoGenerationStatus *string               `json:"video_generation_status,omitempty"`
 	ReportedProgress      *ReportedProgress     `json:"reported_progress"`
 	WorkItemID            *string               `json:"work_item_id,omitempty"`

@@ -12,14 +12,19 @@ import (
 // Keep execution filtering identical to scanSession, including unknown local
 // activity and outstanding stop acknowledgements.
 const taskExecutionSQL = `CASE WHEN ` + publicBlockReason + ` IS NOT NULL OR s.background_process_count IS NULL THEN 'blocked' WHEN s.stop_revision>s.applied_stop_revision THEN 'stopping' WHEN s.active_turn_id IS NOT NULL THEN 'running' WHEN EXISTS(SELECT 1 FROM manager_inputs q WHERE q.session_id=s.id AND q.status='queued') THEN 'queued' ELSE 'idle' END`
-const taskFrom = sessionFrom + ` JOIN manager_tasks k ON k.id=s.task_id
- LEFT JOIN LATERAL (SELECT to_jsonb(i)-'text' AS value FROM manager_inputs i WHERE i.session_id=s.id ORDER BY seq DESC LIMIT 1) li ON true
- LEFT JOIN LATERAL (SELECT (to_jsonb(t)-'result_summary'-'error'-'usage')||jsonb_build_object('turn_no',t.turn_no::text) AS value FROM manager_turns t WHERE t.session_id=s.id ORDER BY turn_no DESC LIMIT 1) lt ON true `
+const taskOwner = ` FROM manager_tasks k JOIN manager_sessions s ON s.id=COALESCE((SELECT ex.id FROM manager_sessions ex WHERE ex.task_id=k.id),CASE WHEN k.card_title IS NOT NULL THEN k.source_chat_session_id END)` + sessionJoins
+const cardExecution = `CASE WHEN s.mode='chat' THEN CASE WHEN lt.value->>'status'='running' THEN 'running' WHEN li.value->>'status'='queued' THEN 'queued' ELSE 'idle' END ELSE ` + taskExecutionSQL + ` END`
+const taskFrom = taskOwner + ` LEFT JOIN manager_task_card_editions ed ON (ed.task_id,ed.edition)=(k.id,k.card_edition)
+ LEFT JOIN LATERAL (SELECT to_jsonb(i)-'text' AS value FROM manager_inputs i WHERE i.session_id=s.id AND (s.mode<>'chat' OR EXISTS(SELECT FROM manager_task_card_inputs ci WHERE ci.input_id=i.id AND ci.task_id=k.id AND ci.edition=k.card_edition)) ORDER BY seq DESC LIMIT 1) li ON true
+ LEFT JOIN LATERAL (SELECT (to_jsonb(t)-'result_summary'-'error'-'usage')||jsonb_build_object('turn_no',t.turn_no::text) AS value FROM manager_turns t WHERE t.session_id=s.id AND (s.mode<>'chat' OR EXISTS(SELECT FROM manager_task_card_inputs ci WHERE ci.input_id=t.input_id AND ci.task_id=k.id AND ci.edition=k.card_edition)) ORDER BY turn_no DESC LIMIT 1) lt ON true `
 const taskColumns = publicSessionColumns + `,k.id,k.created_at,a.name,a.avatar,k.source_chat_session_id,k.source_chat_input_id,li.value,lt.value,
  (SELECT e.event FROM manager_session_events e WHERE e.session_id=s.id AND e.event->>'type'='task.progress_updated'
  AND e.event->>'turn_id'=COALESCE(s.active_turn_id::text,lt.value->>'id') ORDER BY e.seq DESC LIMIT 1),
  (SELECT g.status FROM platform_video_generations g WHERE g.task_id=k.id AND g.stop_revision=s.stop_revision
- AND g.status IN ('submitting','queued','in_progress','saving','pending_review') ORDER BY g.started_at DESC,g.id DESC LIMIT 1)`
+ AND g.status IN ('submitting','queued','in_progress','saving','pending_review') ORDER BY g.started_at DESC,g.id DESC LIMIT 1),
+ CASE WHEN ed.task_id IS NOT NULL THEN jsonb_build_object('title',k.card_title,'goal',k.card_goal,'related_task_id',k.related_task_id,'edition',ed.edition,'version',k.card_version::text,'requirements',ed.requirements,'required_files',ed.required_files,'needs_acceptance',ed.needs_acceptance,'state',ed.state,'result',ed.result,'progress',ed.progress-'request_digest'-'metric_key','files',COALESCE((SELECT jsonb_agg(` + fileFields + `||jsonb_build_object('edition',ca.edition) ORDER BY ca.edition DESC,f.created_at,f.id)
+ FROM manager_task_card_artifacts ca JOIN manager_task_artifacts f ON f.id=ca.artifact_id JOIN manager_turns ft ON ft.id=f.turn_id WHERE ca.task_id=k.id),'[]'::jsonb)) END`
+const fileFields = `jsonb_build_object('artifact_id',f.id,'name',f.name,'version',f.version,'size_bytes',f.size_bytes,'media_type',f.media_type,'session_id',ft.session_id)`
 
 // scanSession remains the single implementation of execution/admission reads.
 type appendedScanner struct {
@@ -30,8 +35,8 @@ type appendedScanner struct {
 func (r appendedScanner) Scan(dest ...any) error { return r.scanner.Scan(append(dest, r.extra...)...) }
 func scanTask(row scanner) (service.Task, error) {
 	var out service.Task
-	var input, turn, progress []byte
-	r := appendedScanner{scanner: row, extra: []any{&out.TaskID, &out.CreatedAt, &out.Agent.Name, &out.Agent.Avatar, &out.Source.ChatSessionID, &out.Source.ChatInputID, &input, &turn, &progress, &out.VideoGenerationStatus, &out.WorkItemID}}
+	var input, turn, progress, card []byte
+	r := appendedScanner{scanner: row, extra: []any{&out.TaskID, &out.CreatedAt, &out.Agent.Name, &out.Agent.Avatar, &out.Source.ChatSessionID, &out.Source.ChatInputID, &input, &turn, &progress, &out.VideoGenerationStatus, &card, &out.WorkItemID}}
 	st, err := scanSession(r)
 	if err != nil {
 		return out, err
@@ -90,6 +95,35 @@ func scanTask(row scanner) (service.Task, error) {
 		stopReason, archiveReason = "task_waiting_for_action", "task_waiting_for_action"
 	}
 	out.Actions = map[string]service.TaskAction{"rename": taskAction(rename, renameReason), "stop": taskAction(canStop, stopReason), "archive": taskAction(archive, archiveReason)}
+	if len(card) > 0 {
+		if err = json.Unmarshal(card, &out.Card); err != nil {
+			return out, err
+		}
+		out.Title = &out.Card.Title
+		out.ReportedProgress = out.Card.Progress
+		out.Inline = v.Mode == "chat"
+		if out.Inline {
+			out.Source.Kind = "chat"
+			out.SessionID = ""
+			out.PlanningState = "started"
+			out.PlanningVersion = 1
+			out.Execution = service.Execution{State: "idle", RequiredActions: []service.RequiredAction{}}
+			for _, action := range v.Execution.RequiredActions {
+				if out.LatestTurn != nil && action.TurnID == out.LatestTurn.ID {
+					out.Execution.RequiredActions = append(out.Execution.RequiredActions, action)
+				}
+			}
+			if out.LatestTurn != nil && out.LatestTurn.Status == "running" {
+				out.Execution.State = "running"
+				out.Execution.ActiveTurnID = &out.LatestTurn.ID
+			} else if out.LatestInput != nil && out.LatestInput.Status == "queued" {
+				out.Execution.State = "queued"
+			}
+			for _, op := range []string{"rename", "stop", "archive"} {
+				out.Actions[op] = taskAction(false, "inline_task")
+			}
+		}
+	}
 	return out, nil
 }
 func taskAction(allowed bool, reason string) service.TaskAction {
@@ -108,7 +142,7 @@ const taskReadColumns = taskColumns + `,(SELECT w.id` + relatedWork + ` ORDER BY
 
 func taskSelection(ctx context.Context, actor string) string {
 	return taskFrom + ` WHERE s.workspace_id=$1 AND ` + sessionRead(ctx, actor) + `
- AND p.debug_package_ids IS NULL AND ($3='' OR position(lower($3) in lower(COALESCE(s.title,'')))>0 OR k.id::text=lower($3))
+ AND p.debug_package_ids IS NULL AND ($3='' OR position(lower($3) in lower(COALESCE(k.card_title,s.title,'')))>0 OR k.id::text=lower($3))
  AND ($4='' OR s.agent_id::text=$4) AND ($5='' OR s.conversation_id::text=$5)
  AND ($6='' OR lt.value->>'status'=$6) AND ($7='' OR s.lifecycle=$7) AND ($8='' OR s.task_space_id::text=$8)
  AND ($9='' OR EXISTS(SELECT 1` + relatedWork + ` AND w.id=NULLIF($9,'')::uuid))`
@@ -117,7 +151,7 @@ func taskArgs(w, actor string, f service.TaskFilter) []any {
 	return []any{w, actor, f.Q, f.Agent, f.Conversation, f.LatestTurnStatus, f.Lifecycle, f.TaskSpace, f.WorkItem}
 }
 func (s *Store) TaskCounts(ctx context.Context, w, actor string, f service.TaskFilter) (map[string]int, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+taskExecutionSQL+`, count(*)`+taskSelection(ctx, actor)+` GROUP BY 1`, taskArgs(w, actor, f)...)
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+cardExecution+`, count(*)`+taskSelection(ctx, actor)+` GROUP BY 1`, taskArgs(w, actor, f)...)
 	return readStatusCounts(rows, err)
 }
 func readStatusCounts(rows *sql.Rows, err error) (map[string]int, error) {
@@ -139,7 +173,7 @@ func readStatusCounts(rows *sql.Rows, err error) (map[string]int, error) {
 func (s *Store) Tasks(ctx context.Context, w, actor string, f service.TaskFilter) ([]service.Task, error) {
 	args := append(taskArgs(w, actor, f), f.ExecutionState, f.BeforeID, f.BeforeTime, f.Limit)
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+taskReadColumns+taskSelection(ctx, actor)+`
- AND ($10='' OR (`+taskExecutionSQL+`)=$10) AND ($11='' OR (k.created_at,k.id)<($12::timestamptz,NULLIF($11,'')::uuid))
+ AND ($10='' OR (`+cardExecution+`)=$10) AND ($11='' OR (k.created_at,k.id)<($12::timestamptz,NULLIF($11,'')::uuid))
  ORDER BY k.created_at DESC,k.id DESC LIMIT $13`, args...)
 	if err != nil {
 		return nil, err
@@ -173,6 +207,11 @@ func (s *Store) Task(ctx context.Context, w, actor, id string) (service.TaskDeta
 	v, err := scanTask(appendedScanner{scanner: row, extra: []any{&workSpace, &preparing, &stopped}})
 	if err != nil {
 		return out, err
+	}
+	if v.Inline {
+		out.Task = v
+		out.Actions["supplement"] = taskAction(v.AcceptsInput, "session_archived")
+		return out, tx.Commit()
 	}
 	if out.Progress, err = authenticatedTaskProgress(ctx, tx, w, actor, v, preparing, stopped); err != nil {
 		return out, err
@@ -240,9 +279,12 @@ func taskResultPreview(turn, text string) *service.TaskResultPreview {
 func (s *Store) TaskReports(ctx context.Context, w, actor, id string, f service.ReportFilter) ([]service.TaskReportEntry, error) {
 	// An empty list must still distinguish an inaccessible Task from no reports.
 	var session string
-	err := s.DB.QueryRowContext(ctx, `SELECT s.id`+sessionFrom+` JOIN manager_tasks k ON k.id=s.task_id WHERE s.workspace_id=$1 AND `+sessionRead(ctx, actor)+` AND k.id=$3`, w, actor, id).Scan(&session)
+	err := s.DB.QueryRowContext(ctx, `SELECT CASE WHEN s.mode='task' THEN s.id::text ELSE '' END`+taskOwner+` WHERE s.workspace_id=$1 AND `+sessionRead(ctx, actor)+` AND k.id=$3`, w, actor, id).Scan(&session)
 	if err != nil {
 		return nil, visibleError(err)
+	}
+	if session == "" {
+		return []service.TaskReportEntry{}, nil
 	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT r.id,i.id,i.seq,t.id,CASE WHEN t.error->>'code'='awaiting_confirmation' THEN 'awaiting_confirmation' ELSE COALESCE(t.status,i.status) END,
  CASE WHEN r.id IS NOT NULL THEN r.status WHEN k.source_chat_session_id IS NULL THEN 'not_applicable' WHEN NOT i.report_enabled THEN 'not_enabled' ELSE 'pending' END,

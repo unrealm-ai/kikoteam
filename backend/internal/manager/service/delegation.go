@@ -18,6 +18,7 @@ type DelegationIdentity struct {
 	Generation   int64  `json:"generation,string"`
 }
 type DelegationScope struct {
+	CardTaskID                                                string
 	SourceFilesUnused                                         bool
 	WebGroup                                                  *WebGroupExecution
 	Group                                                     bool
@@ -294,6 +295,12 @@ func (d *Delegation) createTask(ctx context.Context, scope DelegationScope, args
 	}
 	if !ValidID(scope.InputID) {
 		return nil, Fail("delegation_input_changed", 409, "无法核实本次委派的来源输入")
+	}
+	if args.TaskID != "" {
+		if !ValidID(args.TaskID) || scope.Channel != nil || scope.Group {
+			return nil, Fail("invalid_card", 400, "任务标识或来源无效")
+		}
+		scope.CardTaskID = args.TaskID
 	}
 	req := CreateSession{AttachmentIDs: args.AttachmentIDs, AttachmentPaths: args.AttachmentPaths, ConversationID: scope.ConversationID, Mode: "task", Title: args.Title}
 	req.Input = &struct {

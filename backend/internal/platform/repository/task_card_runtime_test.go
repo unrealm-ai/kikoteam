@@ -1,0 +1,185 @@
+package repository
+
+import (
+	"database/sql"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+var cardFieldID = regexp.MustCompile(`"task_id"\s*:\s*"([0-9a-f-]{36})"`)
+var selectedFileID = regexp.MustCompile(`"selected_artifact_id"\s*:\s*"([0-9a-f-]{36})"`)
+var pinnedPath = regexp.MustCompile(`inputs/task-artifacts/[0-9a-f-]{36}/[0-9a-f-]{36}\.png`)
+
+// Exercise the native model/tool protocol while keeping business decisions reproducible.
+func cardRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) bool {
+	var user string
+	var results []string
+	for _, m := range body.Messages {
+		if m.Role == "user" {
+			user = fmt.Sprint(m.Content)
+			results = nil
+		}
+		if m.Role == "tool" {
+			results = append(results, fmt.Sprint(m.Content))
+		}
+	}
+	// Only the current request drives actions, since history retains prior markers.
+	stages := []string{"CARD-FILE", "CARD-BEGIN", "CARD-HANDOFF", "CARD-WORK", "CARD-AMEND", "CARD-DELIVER", "CARD-REVISE", "CARD-RENDER"}
+	stage := ""
+	plain := strings.ReplaceAll(user, `\"`, `"`)
+	for _, s := range stages {
+		if strings.Contains(plain, s) {
+			stage = s
+		}
+	}
+	if stage == "" {
+		return false
+	}
+	if strings.Contains(user, "本轮任务回报") || strings.Contains(user, "平台的主动任务回报") {
+		humanTextStream(t, w, "已收到任务回报。")
+		return true
+	}
+	call := func(tool string, args any) { humanToolStream(t, w, []string{"mcp__" + tool}, []any{args}) }
+	write := func() { humanTextStream(t, w, "任务卡已更新。") }
+	id := ""
+	source := plain + " " + strings.ReplaceAll(strings.Join(results, " "), `\"`, `"`)
+	if m := cardFieldID.FindStringSubmatch(source); m != nil {
+		id = m[1]
+	}
+	path := generatedPath.FindString(source)
+	step := func(version, status, summary string) {
+		call("task_progress__update_task_progress", map[string]any{"task_id": id, "base_plan_version": version, "summary": summary, "steps": []map[string]string{{"id": "source", "label": "核对原图", "status": "done"}, {"id": "export", "label": "导出海报", "status": status}}})
+	}
+	appendTask := func(instruction string) {
+		call("task_delegation__task_delegation_supplement_task", map[string]any{"task_id": id, "user_requirements": instruction})
+	}
+	n := len(results)
+	if n > 0 && strings.Contains(results[n-1], `"error"`) {
+		humanTextStream(t, w, "工具调用失败。")
+		t.Errorf("card flow %s tool %d: %.400s", stage, n, results[n-1])
+		return true
+	}
+	switch stage {
+	case "CARD-FILE":
+		switch n {
+		case 0:
+			match := selectedFileID.FindStringSubmatch(plain)
+			if match == nil {
+				t.Error("direct file lost its selection")
+				write()
+				break
+			}
+			call("task_cards__read_task_artifact", map[string]string{"file_id": match[1]})
+		case 1:
+			call("artifacts__artifact_publish", map[string]string{"path": pinnedPath.FindString(results[0])})
+		default:
+			humanTextStream(t, w, "已取回选定版本。")
+		}
+	case "CARD-BEGIN":
+		switch n {
+		case 0:
+			call("task_cards__begin_task", map[string]any{"goal": "交付一张海报，供用户验收。", "title": "海报交付", "request_key": "poster", "required_files": []string{"image/png"}, "needs_acceptance": true})
+		case 1:
+			step("0", "pending", "原图已经核对")
+		case 2:
+			call("artifacts__artifact_publish", map[string]string{"task_id": id, "path": path})
+		default:
+			write()
+		}
+	case "CARD-HANDOFF":
+		switch n {
+		case 0:
+			call("task_cards__begin_task", map[string]any{"task_id": id, "goal": "由后台接手导出。"})
+		case 1, 2:
+			call("task_delegation__task_delegation_create_session", map[string]string{"task_id": id, "user_requirements": "CARD-WORK 接着办理，核对原图已完成，等我补充导出要求。", "title": "海报交付"})
+		default:
+			write()
+		}
+	case "CARD-WORK":
+		if n == 0 {
+			step("1", "in_progress", "后台已接手，等待补充导出要求")
+		} else {
+			write()
+		}
+	case "CARD-AMEND":
+		if n == 0 {
+			appendTask("CARD-DELIVER 按已发布的原图交付本版。")
+		} else {
+			write()
+		}
+	case "CARD-DELIVER":
+		switch n {
+		case 0:
+			step("2", "done", "已核对本版交付")
+		case 1:
+			call("task_cards__finish_task", map[string]string{"task_id": id, "result": "原图已发布，可验收。"})
+		default:
+			write()
+		}
+	case "CARD-REVISE":
+		if n == 0 {
+			appendTask("CARD-RENDER 从我选中的固定原图额外导出 JPEG，保留 PNG。")
+		} else {
+			write()
+		}
+	case "CARD-RENDER":
+		match := selectedFileID.FindStringSubmatch(plain)
+		if len(match) < 2 {
+			t.Error("revision lost the selected immutable file")
+			write()
+			return true
+		}
+		switch n {
+		case 0:
+			call("task_cards__read_task_artifact", map[string]string{"task_id": id, "file_id": match[1]})
+		case 1:
+			p := pinnedPath.FindString(results[0])
+			if p == "" {
+				t.Error("immutable copy missing")
+				write()
+				break
+			}
+			call("builtin__bash_start", map[string]any{"command": "ffmpeg -loglevel error -y -i " + p + " -frames:v 1 outputs/poster-revised.jpg", "yield_time_ms": 20000})
+		case 2:
+			call("work_items__artifact_publish", map[string]string{"task_id": id, "path": "outputs/poster-revised.jpg"})
+		case 3:
+			call("work_items__artifact_publish", map[string]string{"task_id": id, "path": pinnedPath.FindString(results[0])})
+		case 4:
+			step("0", "done", "已导出第二版")
+		case 5:
+			call("task_cards__finish_task", map[string]string{"task_id": id, "result": "第二版 PNG 和 JPEG 已发布。"})
+		default:
+			write()
+		}
+	}
+	return true
+}
+
+func verifyTaskCardBrowser(t *testing.T, db *sql.DB, server, token, workspace, agent string) {
+	script := os.Getenv("KIKO_TEST_TASK_CARD_BROWSER")
+	if script == "" {
+		return
+	}
+	var path, conv string
+	err := db.QueryRow(`SELECT a.path,s.conversation_id FROM manager_task_artifacts a JOIN manager_turns t ON t.id=a.turn_id JOIN manager_sessions s ON s.id=t.session_id WHERE s.mode='chat' AND s.agent_id=$1 ORDER BY a.created_at DESC LIMIT 1`, agent).Scan(&path, &conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "node", script, server, workspace, agent, path)
+	cmd.Stdin = strings.NewReader(token)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("task card browser: %v %.1800s", err, output)
+	}
+	var tasks, sessions, editions, anchors int
+	err = db.QueryRow(`SELECT count(*),(SELECT count(*) FROM manager_sessions WHERE conversation_id=$1 AND mode='task'),(SELECT count(*) FROM manager_task_card_editions e JOIN manager_tasks k ON k.id=e.task_id WHERE k.conversation_id=$1),(SELECT count(*) FROM manager_session_events e JOIN manager_sessions s ON s.id=e.session_id WHERE s.conversation_id=$1 AND e.event->>'type'='task.card_created') FROM manager_tasks WHERE conversation_id=$1`, conv).Scan(&tasks, &sessions, &editions, &anchors)
+	if err != nil || tasks != 1 || sessions != 1 || editions != 2 || anchors != 1 {
+		t.Fatalf("tasks=%d sessions=%d editions=%d anchors=%d err=%v", tasks, sessions, editions, anchors, err)
+	}
+	t.Log("已通过真实浏览器操作完成主聊建卡、后台接手、补充、验收、指定旧稿修订和两种文件下载。")
+}

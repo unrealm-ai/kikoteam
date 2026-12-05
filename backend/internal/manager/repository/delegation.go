@@ -51,7 +51,8 @@ func (s *Store) lockDelegationSource(ctx context.Context, tx *sql.Tx, target ser
 }
 func (s *Store) checkDelegationTx(ctx context.Context, tx *sql.Tx, target service.Target) error {
 	var id string
-	err := tx.QueryRowContext(ctx, `SELECT s.id FROM manager_sessions s JOIN manager_tasks t ON t.id=s.task_id WHERE s.id=$1 AND s.workspace_id=$2 AND s.mode='task' AND t.source_chat_session_id=$3`, target.Session, target.Workspace, target.Source.SessionID).Scan(&id)
+	err := tx.QueryRowContext(ctx, `SELECT s.id FROM manager_sessions s JOIN manager_tasks t ON t.id=s.task_id WHERE s.id=$1 AND s.workspace_id=$2 AND s.mode='task' AND t.source_chat_session_id=$3
+ AND NOT EXISTS(SELECT FROM manager_inputs i WHERE i.id=NULLIF($4,'')::uuid AND i.focus_task_id IS NOT NULL AND i.focus_task_id<>t.id)`, target.Session, target.Workspace, target.Source.SessionID, target.SourceInputID).Scan(&id)
 	return visibleError(err)
 }
 func (s *Store) DelegatedSession(ctx context.Context, scope service.DelegationScope, id string) (service.Session, error) {

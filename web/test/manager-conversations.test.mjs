@@ -80,6 +80,36 @@ test('concurrent chat creation conflict submits once to winner without inventing
 test('revoked subscription closes and clears history, does not blindly reconnect',async()=>{
  const m=await mount();try{assert.match(m.host.textContent,/最近消息/);const source=FakeSource.all[0];globalThis.fetch=async()=>Response.json({error:{code:'forbidden',message:'已撤权'}},{status:403});source.emit({type:'stream.error',message:'已撤权'},'');await pause();assert.equal(source.closed,true);assert.doesNotMatch(m.host.textContent,/最近消息/);assert.match(m.host.textContent,/已撤权/);assert.equal(FakeSource.all.length,1);}finally{await m.cleanup()}
 });
+test('the same tracked card shows worker approval and recovers its newer version through chat events', async () => {
+ const request = {type:'confirmation',request_id:'approve-frame',turn_id:'turn',title:'片头',message:'使用这个片头吗？'};
+ const id = 'business-task1';
+ const anchor = {type:'task.card_created',seq:'10',session_id:'chat',task_id:id,title:'制作短片'};
+ const record = {...taskDetail(id),card:{title:'制作短片',edition:1,version:'1',state:'working',files:[],required_files:[],requirements:'确定片头'}};
+ let answered = false;
+ const m = await mount({override:(url, init) => {
+   if (url.includes('/tasks?')) return Response.json({items:[{...record,
+     execution:{...record.execution,required_actions:answered ? [] : [request]},
+     card:{...record.card,version:answered ? '2' : '1',state:answered ? 'delivered' : 'working'}}],next_cursor:null});
+   if (url.includes('/chat/events?')) return Response.json({items:[anchor],next_cursor:null,resume_cursor:'H'});
+   if (url.endsWith('/task1/inputs')) {
+     assert.deepEqual(JSON.parse(init.body),{confirmation:{request_id:request.request_id,confirmed:true}});
+     answered = true;
+     return Response.json({id:'answer'});
+   }
+ }});
+ try {
+   const card = m.host.querySelector('[data-task-card]');
+   assert.match(card.textContent,/使用这个片头吗/);
+   [...card.querySelectorAll('button')].find(b => b.textContent === '是').click();
+   await pause();
+   assert.equal(answered,true);
+   FakeSource.all[0].emit({type:'task.card_updated',seq:'11',session_id:'chat',task_id:id,card_version:'2'});
+   for (let i = 0; i < 45 && !card.textContent.includes('已交付'); i++) await pause();
+   assert.match(card.textContent,/已交付/);
+   assert.equal(m.host.querySelectorAll('[data-task-card]').length,1);
+   assert.equal(m.calls.filter(c => c.url.endsWith('/chat/inputs')).length,0);
+ } finally {await m.cleanup()}
+});
 test('native confirmation is restored from the session and submits an explicit negative answer', async () => {
  const request = {type:'confirmation',request_id:'question',turn_id:'turn',title:'报告范围',message:'包含海外订单吗？'};
  let actions=[request];
@@ -199,7 +229,7 @@ test('completed trigger card shows its own published image above the visible ste
   } finally { await m.cleanup(); }
 });
 
-test('video-only task updates its trigger card and displays the published MP4 in both cards', async () => {
+test('video-only task updates its original card and links the report back to the same MP4', async () => {
   const taskID = '00000000-0000-4000-8000-000000000002';
   const artifact = '00000000-0000-4000-8000-000000000003';
   const report = {task_id:taskID, turn_id:'turn-a', outcome:'completed', result:'短片已发布',
@@ -223,12 +253,11 @@ test('video-only task updates its trigger card and displays the published MP4 in
     await new Promise(resolve => setTimeout(resolve, 1050));
     document.dispatchEvent(new window.Event('visibilitychange'));
     await pause();
-    for (const selector of ['.task-action', '.report-card']) {
-      const container = m.host.querySelector(selector);
-      const expected = '/api/v1/workspaces/w/tasks/'+taskID+'/artifacts/'+artifact+'/content';
-      assert.equal(container.querySelector('video[controls]').getAttribute('src'), expected);
-      assert.equal(container.querySelector('a[download]').getAttribute('href'), expected+'?download=1');
-    }
+    const expected = '/api/v1/workspaces/w/tasks/'+taskID+'/artifacts/'+artifact+'/content';
+    assert.equal(card.querySelector('video[controls]').getAttribute('src'), expected);
+    assert.equal(card.querySelector('a[download]').getAttribute('href'), expected+'?download=1');
+    assert.equal(m.host.querySelectorAll('video[controls]').length, 1);
+    assert.match(m.host.querySelector('.card-link').textContent, /查看任务/);
   } finally { await m.cleanup(); }
 });
 

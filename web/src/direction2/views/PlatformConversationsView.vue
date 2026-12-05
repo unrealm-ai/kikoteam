@@ -14,7 +14,7 @@ import { activeWorkspaceId, D2ApiError } from '../api/client';
 import { agentsApi, type Agent } from '../api/agents';
 import { managerApi, type Conversation, type ManagerSession } from '../api/manager';
 import { taskApi, type TaskRecord } from '../api/tasks';
-import { sessionStatus, workItemProgress, type TaskNavigationTarget } from '../utils/session-presentation';
+import { taskCardState, sessionStatus, workItemProgress, type TaskNavigationTarget } from '../utils/session-presentation';
 const props = defineProps<{ accountId?: string | undefined; canConfigureModels?: boolean; canTrace?: boolean; selectedEmployeeId?: string | undefined; selectedConversationId?: string | undefined; assistantEntry?: AssistantEntry | undefined; assistantOpenRequest?: number | undefined;
  assistantDemo?: {card: AssistantCard; workspace: string; agent: string; key: string} | undefined }>();
 const emit = defineEmits<{configureModels: []; demoConsumed: [key: string]; selectEmployee: [id: string, direct?: boolean]}>();
@@ -66,6 +66,8 @@ function dragFiles(e:DragEvent){return !!e.dataTransfer?.types.includes('Files')
 function dragEnter(e:DragEvent){if(dragFiles(e)){e.preventDefault();dragDepth.value++;}}
 function dropFiles(e:DragEvent){dragDepth.value=0;if(!dragFiles(e))return;e.preventDefault();void draft.enqueue(Array.from(e.dataTransfer!.files));}
 let lastTaskRefresh = 0, loadedTaskPages = 1;
+let taskRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+let refreshAfterRequest = false;
 let cardTargets: TaskNavigationTarget[] = [];
 const olderCards = ref<TaskRecord[]>([]);
 const cardTasks = computed(()=>[...tasks.value,...olderCards.value]);
@@ -176,8 +178,15 @@ async function loadAgents() {
   finally { if (!signal.aborted) loading.value = false; }
 }
 async function refreshTasks(more = false) {
-  if (taskBusy || !conversation.value || document.hidden) return;
-  if (!more && Date.now() - lastTaskRefresh < 1000) return;
+  if (!conversation.value || document.hidden) return;
+  if (taskBusy) { refreshAfterRequest = true; return; }
+  const delay = 1000 - (Date.now() - lastTaskRefresh);
+  if (!more && delay > 0) {
+    taskRefreshTimer ??= setTimeout(() => { taskRefreshTimer = undefined; void refreshTasks(); }, delay);
+    return;
+  }
+  clearTimeout(taskRefreshTimer);
+  taskRefreshTimer = undefined;
   lastTaskRefresh = Date.now();
   const g = generation, w = activeWorkspaceId.value, c = conversation.value.id, signal = controller.signal;
   taskBusy = true;
@@ -208,7 +217,11 @@ async function refreshTasks(more = false) {
     const other = await Promise.all([...missing.values()].map(target => loadOlderCard(w, c, target, signal)));
     if (g !== generation) return;
     olderCards.value = other.filter((item): item is TaskRecord => !!item);
-    tasks.value = [...new Map(items.map(task => [task.task_id, task])).values()];
+    const previous = new Map(tasks.value.map(t=>[t.task_id,t]));
+    tasks.value = [...new Map(items.map(task => {
+      const prior=previous.get(task.task_id);
+      return [task.task_id,prior?.card && task.card && BigInt(prior.card.version)>BigInt(task.card.version) ? prior : task] as const;
+    })).values()];
     taskCursor.value = cursor;
     loadedTaskPages = pages;
     tasksError.value = '';
@@ -220,12 +233,16 @@ async function refreshTasks(more = false) {
     }
     tasksError.value = e instanceof Error ? e.message : '任务列表加载失败';
   } finally {
-    if (g === generation) taskBusy = false;
+    if (g === generation) {
+      taskBusy = false;
+      if (refreshAfterRequest) { refreshAfterRequest = false; void refreshTasks(); }
+    }
   }
 }
 async function open() {
   modelRequired.value=false;draft.reset();showFiles.value=false;treeMounted.value=false;rightTab.value=showTasks.value?'tasks':'files';dragDepth.value=0;chatSending.value=false;
   const g = ++generation; controller.abort(); controller = new AbortController();
+  clearTimeout(taskRefreshTimer); taskRefreshTimer = undefined; refreshAfterRequest = false;
   conversation.value = null; chatID.value = ''; taskID.value = ''; taskFullscreen.value = false; tasks.value = []; taskCursor.value = null; taskBusy = false; lastTaskRefresh = 0; loadedTaskPages = 1; cardTargets=[]; olderCards.value=[];
   opening.value = false; firstText.value = ''; firstRequest = null; error.value = ''; tasksError.value = ''; sending.value = false;
   if (!selected.value || !activeWorkspaceId.value) return;
@@ -312,9 +329,9 @@ async function openTask(target: TaskNavigationTarget, turn = '') {
   if (!conversation.value) return;
   try {
     const task = await locateTask(target, w, controller.signal);
-    if (g !== generation || attempt !== taskOpenGeneration || task.conversationID !== conversation.value?.id || !task.taskMode || !task.taskID || !task.sessionID) return;
+    if (g !== generation || attempt !== taskOpenGeneration || task.conversationID !== conversation.value?.id || !task.taskMode || !task.taskID) return;
     if (detailTaskID.value !== task.taskID) taskFullscreen.value = false;
-    taskID.value = task.sessionID; detailTaskID.value = task.taskID; detailTurnID.value = turn; rightTab.value = 'tasks'; showTasks.value = true; showFiles.value = false;
+    taskID.value = task.sessionID || task.taskID; detailTaskID.value = task.taskID; detailTurnID.value = turn; rightTab.value = 'tasks'; showTasks.value = true; showFiles.value = false;
   } catch (e) { if (g === generation && attempt === taskOpenGeneration) tasksError.value = e instanceof Error ? e.message : '任务详情不可读取'; }
 }
 watch(selected, id => { if (id) emit('selectEmployee', id); });
@@ -327,7 +344,7 @@ watch(() => props.assistantOpenRequest, () => {
 }, { flush: 'post' });
 watch([activeWorkspaceId, () => props.accountId], () => { selected.value = ''; newChatOpen.value = false; modalSearch.value = ''; void loadAgents(); });
 onMounted(() => { void loadAgents(); timer = setInterval(() => { void refreshTasks(); }, 5000); document.addEventListener('visibilitychange', visibility); });
-onUnmounted(() => { generation++; controller.abort(); listController.abort(); if (timer) clearInterval(timer); document.removeEventListener('visibilitychange', visibility); });
+onUnmounted(() => { generation++; controller.abort(); listController.abort(); if (timer) clearInterval(timer); clearTimeout(taskRefreshTimer); document.removeEventListener('visibilitychange', visibility); });
 </script>
 <template>
   <div class="conversation-workspace" :class="{ 'mobile-chat': mobileChat }">
@@ -382,7 +399,7 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
                 <span>任务与文件</span>
-                <span class="drawer-toggle-count">{{ tasks.length }}</span>
+                <span v-if="tasks.length" class="drawer-toggle-count">{{ tasks.length }}{{ taskCursor ? '+' : '' }} 项任务</span>
               </button>
             </div>
           </header>
@@ -437,7 +454,7 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
                   <span>任务与文件</span>
-                  <span class="drawer-toggle-count">{{ tasks.length }}</span>
+                  <span v-if="tasks.length" class="drawer-toggle-count">{{ tasks.length }}{{ taskCursor ? '+' : '' }} 项任务</span>
                 </button>
               </template>
               <template #attachments>
@@ -529,13 +546,12 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
                 <h3>本会话任务 <span>{{ tasks.length }}</span></h3>
                 <NButton v-if="taskID" size="tiny" secondary @click="taskID = ''">返回任务列表</NButton>
               </div>
-              <p v-if="!taskID" class="muted">后台任务独立并行执行，本轮结束后仍可继续。</p>
               <p v-if="tasksError" class="error">{{ tasksError }}</p>
             </div>
             <div class="task-list">
-              <button v-for="task in tasks" :key="task.task_id" :class="['task', { selected: taskID === task.session_id }]" @click="openTask({kind:'task',id:task.task_id})">
+              <button v-for="task in tasks" :key="task.task_id" :class="['task', { selected: !!taskID && detailTaskID === task.task_id }]" @click="openTask({kind:'task',id:task.task_id})">
                 <strong>{{ task.title || '任务' }}</strong>
-                <small>{{ workItemProgress(task.execution) || (task.execution.required_actions?.length ? '待确认' : sessionStatus(task.execution.state)) }} · {{ sessionStatus(task.lifecycle) }}</small>
+                <small>{{ task.card ? taskCardState(task).label : workItemProgress(task.execution) || (task.execution.required_actions?.length ? '待确认' : sessionStatus(task.execution.state)) }} · {{ sessionStatus(task.lifecycle) }}</small>
               </button>
               <p v-if="!tasks.length" class="muted">尚未触发任务</p>
               <NButton v-if="taskCursor" size="small" @click="refreshTasks(true)">加载更多任务</NButton>

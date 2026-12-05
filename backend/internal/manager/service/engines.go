@@ -46,6 +46,9 @@ type HarnessConfig struct {
 	HumanMCPToken              string                    `json:"human_mcp_token,omitempty"`
 	GroupHistoryToken          string                    `json:"group_history_token,omitempty"`
 	TaskSpaceHistoryToken      string                    `json:"task_space_history_token,omitempty"`
+	CardEnabled                bool                      `json:"-"`
+	CardToken                  string                    `json:"task_card_token,omitempty"`
+	CardContext                string                    `json:"task_card_context,omitempty"`
 	TaskProgressToken          string                    `json:"task_progress_token,omitempty"`
 	TriggerID                  string                    `json:"-"`
 	TriggerVersion             int64                     `json:"-"`
@@ -78,6 +81,14 @@ type HarnessConfig struct {
 }
 
 // EmployeeResourcesAllowed is evaluated from the trusted source of the active Input.
+func (c *HarnessConfig) ConfigureClientFeatures(cards, promptSections bool) {
+	c.ChatPromptSections = promptSections
+	c.CardEnabled = c.CardEnabled && cards
+	if !c.CardEnabled {
+		c.CardContext = ""
+	}
+}
+
 func (c HarnessConfig) EmployeeResourcesAllowed() bool {
 	return c.Mode == "task" || (c.Mode == "chat" && c.ChatExecution && !c.ReportOnly && !c.ConfirmationOnly)
 }

@@ -150,6 +150,18 @@ var generatedPath = regexp.MustCompile(`outputs/images/[0-9a-f-]{36}\.png`)
 const imageProgressSummary = "已发布翠鸟水彩原图。"
 
 func imageRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) {
+	for i := len(body.Messages) - 1; i >= 0; i-- {
+		if body.Messages[i].Role == "user" {
+			if strings.Contains(fmt.Sprint(body.Messages[i].Content), "平台内部任务回报") {
+				humanTextStream(t, w, "已收到任务回报。")
+				return
+			}
+			break
+		}
+	}
+	if cardRuntimeReply(t, w, body) {
+		return
+	}
 	const generate = "mcp__image_generation__generate_image"
 	var results []string
 	for _, m := range body.Messages {
@@ -352,6 +364,7 @@ completed:
 	}
 	if source.ID == agent.ID && os.Getenv("KIKO_TEST_ARK_MODEL") == "" {
 		verifyChatGeneration(t, call, f.service.DB, workspace, agent.ID, "image", server, token, f.calls.Load, nil)
+		verifyTaskCardBrowser(t, f.service.DB, server, token, workspace, agent.ID)
 	}
 	if script := os.Getenv("KIKO_TEST_IMAGE_BROWSER"); script != "" {
 		cmd := exec.CommandContext(t.Context(), "node", script, server, token, workspace, taskID, digest)

@@ -71,6 +71,20 @@ func MaterializeVideo(root, workspace, agent, conversation, space, task, id stri
 	}
 	return putGeneratedFile(root, path.Join(base, "outputs/videos"), id+".mp4", b)
 }
+
+// Give an executing input a content-verified copy without replacing the working original.
+func MaterializeTaskArtifact(root, workspace, agent, conversation, id, name string, data []byte) (string, error) {
+	if !ValidID(id) || name == "" || name == "." || name == ".." || path.Base(name) != name {
+		return "", Fail("invalid_argument", 400, "产物文件名无效")
+	}
+	base, err := workProjectBase(workspace, agent, conversation, "", "")
+	if err != nil {
+		return "", err
+	}
+	dir := path.Join("inputs", "task-artifacts", id)
+	return path.Join(dir, name), putGeneratedFile(root, path.Join(base, dir), name, data)
+}
+
 func putGeneratedFile(root, base, name string, data []byte) error {
 	dir, err := projectDir(root, base, true)
 	if err != nil {

@@ -9,6 +9,7 @@
       "summary"
     ],
     "properties": {
+      "task_id": {"type":"string","format":"uuid","description":"主聊办理时明确本次卡片；后台任务可省略。以当前卡片版本的步骤回执为准。"},
       "base_plan_version": {
         "type": "string",
         "pattern": "^(0|[1-9][0-9]*)$",

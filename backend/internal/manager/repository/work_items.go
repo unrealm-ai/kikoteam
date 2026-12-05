@@ -94,12 +94,26 @@ func (s *Store) WorkTool(ctx context.Context, scope service.WorkScope, op string
 	if err != nil {
 		return nil, err
 	}
+	if op == "read_task_artifact" || op == "begin_task" || op == "finish_task" || op == "list_task_cards" {
+		out, cardErr := s.cardOperation(ctx, tx, src, op, arg)
+		if cardErr != nil {
+			return nil, cardErr
+		}
+		return out, tx.Commit()
+	}
 	if src.role == "chat" && op != "artifact_publish" {
 		return nil, service.Fail("work_tool_forbidden", 403, "此操作需要任务角色")
 	}
 	if op == "artifact_publish" {
+		card, err := boundCard(ctx, tx, src, arg.TaskID)
+		if err != nil {
+			return nil, err
+		}
 		a, err := s.publishArtifact(ctx, tx, src, arg.Path)
 		if err != nil {
+			return nil, err
+		}
+		if err = attachCardArtifact(ctx, tx, card, a.ID); err != nil {
 			return nil, err
 		}
 		return a, tx.Commit()

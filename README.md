@@ -1,11 +1,11 @@
 <div align="center">
-  <img src="web/public/brand/mark.svg" alt="KIKO" height="56" />
-  <h1>KIKO · KikoTeam</h1>
+  <h1><img src="web/public/brand/mark.svg" alt="KIKO" height="36" align="absmiddle" />&nbsp; KIKO · KikoTeam</h1>
   <p>开源企业级 AI 员工平台，把岗位职责、Skill 工作方法与业务 MCP 工具配置成团队专属「AI 员工」，在 Web 与飞书、钉钉、企业微信中随时协作。</p>
   <p>
     <a href="https://kikoteam.com">官方站点</a> ·
+    <a href="#截图预览">截图预览</a> ·
+    <a href="#真实案例">真实案例</a> ·
     <a href="#快速开始">快速开始</a> ·
-    <a href="#功能列表">功能列表</a> ·
     <a href="docs/deployment.md">部署文档</a> ·
     <a href="docs/README.md">文档中心</a> ·
     <a href="https://github.com/unrealm-ai/kikoteam/issues">反馈讨论</a>
@@ -29,19 +29,107 @@
 - **在线体验**：[kikoteam.com](https://kikoteam.com) — 打开浏览器即可使用，工作区数据独立隔离。
 - **开源自托管**：本仓库提供完整源码，支持 `./start.sh` 一键本地运行或企业内网容器化部署，模型凭据与业务数据留在自有环境。
 
-## 效果预览
+## 截图预览
+
+以下界面均截取自线上真实环境 [kikoteam.com](https://kikoteam.com)，自动轮播展示 **前台对话与后台任务并行 · AI 员工广场 · 企业级 IM 接入 · 企业管理后台**：
+
+<p align="center">
+  <img src="docs/assets/readme/preview-carousel.gif" alt="KIKO 界面轮播预览：前台沟通与后台任务并行、AI 员工广场、企业级 IM 接入、企业管理后台" width="100%" />
+</p>
+
+<details>
+<summary>🔍 展开查看各场景高清静图与端到端交互动图</summary>
+
+<table>
+  <tr>
+    <td align="center">
+      <img src="docs/assets/readme/chat-tasks.png" alt="前台沟通与后台任务并行" />
+      <br /><sub><b>前台对话 + 后台任务区同屏</b>（持续沟通不阻塞，多任务并行推进）</sub>
+    </td>
+    <td align="center">
+      <img src="docs/assets/readme/market.png" alt="AI 员工广场与样例场景体验" />
+      <br /><sub><b>AI 员工广场</b>（样例场景体验 + 分类 / 行业 / 标签筛选）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="docs/assets/readme/im-channels.png" alt="企业级 IM 主动长连接接入" />
+      <br /><sub><b>企业级 IM 接入</b>（飞书 / 企业微信 / 钉钉长连接、群历史与通讯录同步）</sub>
+    </td>
+    <td align="center">
+      <img src="docs/assets/readme/admin-console.png" alt="企业管理后台与官方模型计费" />
+      <br /><sub><b>企业管理后台</b>（平台账户、官方模型、积分计费与全局策略）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="docs/assets/readme/skills.png" alt="官方 Skill 技能库" />
+      <br /><sub><b>官方 Skill 技能库</b>（12 个开箱即用的企业 SOP 工作方法包）</sub>
+    </td>
+    <td align="center">
+      <img src="docs/assets/readme/plugins.png" alt="官方 MCP 插件生态" />
+      <br /><sub><b>官方 MCP 业务插件</b>（飞书云文档、GitHub、CRM、行情与联网搜索）</sub>
+    </td>
+  </tr>
+</table>
 
 <p align="center">
   <img src="docs/assets/demo-overview.gif" alt="KIKO 使用流程预览：从市场选模板、委派任务、边聊边做并行执行到下载交付报告" width="100%" />
+  <br /><sub><b>端到端交互动图</b>（选模板 → 委派任务 → 边聊边做 → 下载报告）</sub>
 </p>
+
+</details>
+
+## 真实案例
+
+<details>
+<summary><strong>🎨 案例一：内容运营编辑 — 一句话交付品牌宣传海报与短视频</strong></summary>
+
+- **委派方式**：在「内容运营编辑」对话中直接输入「为 `kikoteam.com` 制作 1080×1080 朋友圈/企微品牌亮相海报」与「制作宣传短视频」。
+- **后台交付**：后台任务自动核验官网文案与品牌色，263.9 秒内交付 3 份可下载产物（海报原图 `kiko_debut_poster_1080x1080.png`、缩略图与设计规范 `kiko_debut_poster_spec.md`）；同一会话中调用 `generate_video` 生成 10 秒竖版宣传短片写入 `project/outputs/videos/`。
+- **体验亮点**：前台随时沟通改版式、改比例，耗时制作与成果文件沉淀全部在后台与共享目录完成，随时在线预览或下载原文件。
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/assets/readme/chat-workbench.png" alt="边聊边做工作台与共享项目文件" /><br /><sub><b>对话中调用视频生成 + 共享项目目录</b></sub></td>
+    <td align="center"><img src="docs/assets/readme/task-artifacts.png" alt="后台任务与海报产物在线预览" /><br /><sub><b>后台任务产物在线预览与下载</b></sub></td>
+  </tr>
+</table>
+
+</details>
+
+<details>
+<summary><strong>⚡ 案例二：并行处理两单紧急客诉 — 自动核查、生成话术并严守授权边界</strong></summary>
+
+- **委派方式**：同一对话中同时跟进 `ORD-1042`（驿站代收丢件）与 `ORD-1087`（发错型号且客户明早活动急用）两起客诉。
+- **后台交付**：拆分为两条独立后台任务并行执行（分别用时 `19.8s` 与 `46.8s`），核实发货记录后自动产出核查报告 `ORD-1087_case_report.md` 以及可直接发给客户的安抚话术。
+- **体验亮点**：AI 严格守住授权边界——**未获批准前只查数据、不动单据、不代发消息**，列出「换货（路径 A）/ 退回+补发（路径 B）」交由人工拍板后，在底部输入框即可直接接续执行。
+
+<p align="center">
+  <img src="docs/assets/readme/case-parallel-orders.png" alt="急件客诉 ORD-1087 并行核查结果、可发话术与产物报告" width="96%" />
+</p>
+
+</details>
+
+<details>
+<summary><strong>🛡️ 案例三：能力包分场景授权 — 精细隔离私聊、群聊与自动触发边界</strong></summary>
+
+- **配置方式**：为「内容运营编辑」挂载基础交付、智谱联网搜索、Exa 公开资料检索等 4 个版本化能力包（`v1`）。
+- **权限控制**：每个能力包独立限定**私聊 / 群聊 / 触发器**三类场景的可用范围，并在每轮执行前实时复核权限与账号状态；手动升级能力包版本不会中断正在运行的任务轮次。
+
+<p align="center">
+  <img src="docs/assets/readme/case-capability-packages.png" alt="AI 员工能力包与分场景授权配置界面" width="96%" />
+</p>
+
+</details>
 
 ## 功能列表
 
 <details>
 <summary><strong>🤖 AI 员工与模板市场</strong> — 从官方模板一键建岗，沉淀并复用团队配置</summary>
 <ul>
-  <li>内置 7 个官方岗位模板：经营数据分析师、会议跟进专员、客户跟进助理、内容运营编辑、用户反馈分析师、研发交付助理、行情简报员</li>
-  <li>支持自定义岗位职责、绑定模型与能力包，并发布为工作区团队模板复用</li>
+  <li>内置 7 个官方岗位模板（经营数据分析师、会议跟进专员、客户跟进助理、内容运营编辑、用户反馈分析师、研发交付助理、行情简报员）与 3 个样例体验场景，支持按分类、行业与标签筛选</li>
+  <li>支持通过「KIKO 助手」对话式建岗，或自定义岗位职责、绑定模型与能力包并发布为工作区模板复用</li>
   <li>模板创建采用独立副本，后续修改互不干扰</li>
 </ul>
 </details>
@@ -50,8 +138,8 @@
 <summary><strong>💬 边聊边做与后台任务</strong> — 前台持续沟通，耗时工作转入后台并行执行</summary>
 <ul>
   <li>前台主对话负责澄清需求与同步进度，文件处理、多步分析与工具调用自动转入后台任务</li>
-  <li>任务运行期间可照常聊天，也支持运行中追加补充要求（即时引导或排队）、随时停止与归档</li>
-  <li>每个业务会话配备持久项目目录，支持上传附件、读写检索、运行脚本并下载交付产物</li>
+  <li>任务运行期间可照常聊天，也支持运行中追加补充要求（即时引导或排队）、随时停止、归档与 Trace 回放</li>
+  <li>每个业务会话配备持久项目目录，支持上传附件、读写检索、运行脚本以及产物在线预览与下载</li>
 </ul>
 </details>
 

@@ -113,6 +113,26 @@ test('the same tracked card shows worker approval and recovers its newer version
    assert.equal(m.calls.filter(c => c.url.endsWith('/chat/inputs')).length,0);
  } finally {await m.cleanup()}
 });
+test('a delivered legacy card shows only its edition’s execution records above its previews', async () => {
+ const id = 'business-task1';
+ const file = (edition, name) => ({edition, name, artifact_id:name, session_id:'task1', version:name, media_type:'image/png', size_bytes:400});
+ const card = {title:'两张海报', edition:2, version:'4', state:'delivered', required_files:[], requirements:'交付海报',
+   files:[file(1,'旧稿.png'), file(2,'海报甲.png'), file(2,'海报乙.png')]};
+ const m = await mount({override:url => {
+   if (url.includes('/tasks?')) return Response.json({items:[{...taskDetail(id), card, reported_progress:null}],next_cursor:null});
+   if (url.includes('/chat/events?')) return Response.json({items:[{type:'task.card_created',seq:'10',session_id:'chat',task_id:id,title:card.title}],next_cursor:null,resume_cursor:'H'});
+ }});
+ try {
+   button('查看任务 · 两张海报').click();
+   await pause();
+   const el = m.host.querySelector('[data-task-card]');
+   const progress = el.querySelector('.card-progress');
+   assert.match(progress.querySelector('summary').textContent,/执行记录.*已发布 2 份文件/);
+   assert.match(progress.querySelector('.record').textContent,/海报甲.png.*海报乙.png/);
+   assert.doesNotMatch(progress.textContent,/旧稿|已记录完成/);
+   assert.ok(progress.compareDocumentPosition(el.querySelector('img')) & Node.DOCUMENT_POSITION_FOLLOWING);
+ } finally { await m.cleanup(); }
+});
 test('native confirmation is restored from the session and submits an explicit negative answer', async () => {
  const request = {type:'confirmation',request_id:'question',turn_id:'turn',title:'报告范围',message:'包含海外订单吗？'};
  let actions=[request];
@@ -316,6 +336,23 @@ test('hidden tool data never renders or creates task navigation, and nested MCP 
 test('command results expose stderr, exit code and incomplete output without claiming success',async()=>{
  const m=await mount({override:url=>url.includes('/events?')?Response.json({items:[toolEvent({name:'bash_start',input:{command:'python analyze.py',cwd:'/project'},output:{structuredContent:{state:'exited',exit_code:2,chunks:[{stream:'stderr',text:'missing input'}],has_more:true}}})],next_cursor:null,resume_cursor:'H'}):null});
  try{assert.match(m.host.textContent,/执行命令/);assert.match(m.host.textContent,/执行失败/);assert.match(m.host.textContent,/退出码 2/);assert.match(m.host.textContent,/\[stderr\] missing input/);assert.match(m.host.textContent,/当前输出不完整/);m.host.querySelector('[role=tab]').click();await pause();assert.match(m.host.querySelector('[role=tabpanel]').textContent,/python analyze.py/);assert.match(m.host.querySelector('[role=tabpanel]').textContent,/工作目录/);}finally{await m.cleanup()}
+});
+test('docking a card preserves ordinary commands and errors from other turns', async () => {
+ const command = (seq, turn, text) => toolEvent({seq, turn_id:turn, tool_use_id:'cmd-'+seq, name:'bash_start',
+   input:{command:text}, output:{structuredContent:{state:'exited',exit_code:2,chunks:[{stream:'stderr',text}]}}});
+ const items = [
+   command('8','ordinary','ordinary missing file'),
+   {type:'task.card_created',seq:'10',turn_id:'card',session_id:'chat',task_id:'business-task1',title:'制作短片'},
+   command('11','card','card process output'),
+   command('12','later','later missing file'),
+ ];
+ const m = await mount({override:url=>url.includes('/chat/events?') ? Response.json({items,next_cursor:null,resume_cursor:'H'}) : null});
+ try {
+   assert.match(m.host.textContent,/ordinary missing file/);
+   assert.match(m.host.textContent,/later missing file/);
+   assert.doesNotMatch(m.host.textContent,/card process output/);
+   assert.ok(button('查看任务 · 制作短片'));
+ } finally {await m.cleanup()}
 });
 test('report folds only its own reply and keeps original result accessible after SSE snapshots',async()=>{
  const m=await mount({override:url=>url.includes('/chat/events?')?Response.json({items:[reportEvent()],next_cursor:null,resume_cursor:'H'}):null});

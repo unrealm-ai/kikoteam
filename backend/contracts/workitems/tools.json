@@ -1,7 +1,7 @@
 {
   "create_task": {
     "name": "create_task",
-    "description": "为新目标建一项可追踪任务，返回稳定 task_id。需要人工验收时设置 needs_acceptance。",
+    "description": "为新目标建一项可追踪任务，同时在 steps 中给出实际计划，如核对网站定位、分别制作两张海报、校验并发布。返回稳定 task_id 及当前计划版本。需要人工验收时设置 needs_acceptance。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -11,6 +11,7 @@
         "request_key"
       ],
       "properties": {
+        "steps": {"type":"array","minItems":1,"maxItems":12,"items":{"type":"string","minLength":1,"maxLength":80},"description":"按先后列出与本次目标直接相关的工作，每项一句。"},
         "related_task_id": {
           "type": "string",
           "format": "uuid",
@@ -54,6 +55,26 @@
             },
             "description": "指定 media_type 或 filename 其中一项。"
           }
+        }
+      }
+    }
+  },
+  "revise_task": {
+    "name": "revise_task",
+    "description": "在主聊按用户的新要求续办原任务，已提交的版本会开启新版。已有子会话时用 send_to_sub_session。",
+    "inputSchema": {
+      "type": "object", "additionalProperties": false, "required": ["task_id", "goal"],
+      "properties": {
+        "task_id": {"type": "string", "format": "uuid"},
+        "goal": {"type": "string", "description": "本轮新增或修改的交付要求"},
+        "steps": {"type":"array","minItems":1,"maxItems":12,"items":{"type":"string","minLength":1,"maxLength":80},"description":"开新版时的执行计划。办理中的版本通过 update_task_progress 调整步骤。"},
+        "new_edition": {"type": "boolean", "description": "未完成的旧版仍有异步产物、需要另起新版时使用"},
+        "needs_acceptance": {"type": "boolean"},
+        "deliverables": {
+          "type": "array", "maxItems": 32,
+          "items": {"type": "object", "additionalProperties": false, "properties": {
+            "media_type": {"type": "string"}, "filename": {"type": "string"}, "criteria": {"type": "string"}
+          }, "description": "指定精确 MIME 类型或文件名其中一项，以及核验条件。"}
         }
       }
     }

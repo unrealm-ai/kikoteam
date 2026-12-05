@@ -1,6 +1,6 @@
 # 任务记录与共用详情
 
-2026-11-17：主 chat 通过 task_delegation MCP 创建的 Task，就是任务记录页展示的业务对象。一 Task 对应唯一 task Session；输入、轮次、工具和回报保持现有身份。Web 通过用户 Cookie 读取 Manager；写操作复用 Session，不使用 Engine 委派凭据。
+任务记录页按 Task 展示业务工作。Web 私聊可以直接办理任务，转后台时在同一 Task 下创建唯一子会话。用户通过 Web 会话查看和操作任务；模型通过各自输入绑定的工具操作任务。
 
 ## 读取接口
 
@@ -28,7 +28,9 @@
 
 ## 对话卡片与执行计划
 
-Web 私聊用 `task_id` 标识一项可独立验收的工作。主会话用 `create_task` 建卡，用 `list_tasks` 和 `get_task` 找回已有工作。步骤、已发布文件和交付版本均归这项任务。接到跨轮次的续办要求时，可用原任务 ID 更新步骤、交付或交接。
+Web 私聊用 `task_id` 标识一项可独立验收的工作。主会话用 `create_task` 建卡，同时在 `steps` 中填写与目标相关的计划。建卡和初始计划一起提交，回执包含步骤 ID 和 `plan_version`。更新时使用回执或 `get_task` 返回的版本。执行者按实际进展更新步骤，已发布文件和提交状态由平台按任务和交付版本记录。交付后仍可展开计划；历史卡片缺少步骤时展示已有执行记录。
+
+用 `list_tasks` 和 `get_task` 找回已有工作。主聊用 `revise_task` 修改原卡，已转交的任务在原子会话中续办。
 
 `start_sub_session(task_id, instructions)` 在同一任务上启动执行会话，返回 `sub_session_id`。重复交接返回已有会话。主会话用 `inspect_sub_session` 读取子会话自己的执行状态及最近的公开活动，用返回的 `after_cursor` 续读。查询不占用子会话轮次，也无需子会话汇报步骤。新增要求通过 `send_to_sub_session` 提交，`stop_sub_session` 只请求停止执行。已发布的文件和任务验收状态归原卡管理。
 
@@ -36,9 +38,9 @@ Web 私聊用 `task_id` 标识一项可独立验收的工作。主会话用 `cre
 
 任务列表和已登录任务详情的 `reported_progress` 是同一份快照。已有 `progress` 继续表示平台观察到的执行、人工交接和送达事实。卡片以委派回执的任务或 Session 身份匹配任务，优先展示停止、待确认、受阻或排队。活动 Turn 只读本轮快照；本轮尚未上报或旧数据返回 null。空闲任务可展示最近一轮进展并标明归属。完成一个 Turn 后仍允许用户追加需求。
 
-普通 task 的 Pi 使用内部 MCP `/mcp/task-progress` 的 `update_task_progress`。专用 Bearer 和 `X-Kiko-Progress-Input` 绑定当前执行归属和输入。服务端在 Session 锁内重验归属、代次、活动 Turn、输入主体和停止状态。主 chat、仅回报和仅修订计划的执行不挂载此工具。任务空间共享摘要继续使用原有独立接口。
+普通 task 和有任务卡授权的 Web 私聊使用内部 MCP `/mcp/task-progress` 的 `update_task_progress`。专用 Bearer 和 `X-Kiko-Progress-Input` 绑定当前执行归属和输入。服务端在 Session 锁内重验归属、代次、活动 Turn、输入主体和停止状态。仅回报和仅修订计划的执行不挂载此工具。任务空间共享摘要继续使用原有独立接口。
 
-开工或阶段变化时提交一句业务摘要。首次 `base_plan_version="0"`，成功返回 `plan_version`、`event_seq` 和 UTC 更新时间。可选的 `steps` 提交完整计划，省略保留现状，空数组清空。稳定步骤 ID 可跨更新复用，状态为 pending、in_progress、done 或 skipped。重复提交同一版本和内容返回原回执；冲突返回 progress_conflict 和最新快照，调用者重新核对。上报不会创建主对话输入或触发模型。详见[工具契约](../contracts/taskprogress/tool.json)。
+开工或阶段变化时提交一句业务摘要。主聊和子会话均以当前卡片返回的 `plan_version` 为 `base_plan_version`；未建立计划的历史任务从 `"0"` 开始。成功返回 `plan_version`、`event_seq` 和 UTC 更新时间。可选的 `steps` 提交完整计划，省略保留现状，空数组清空。稳定步骤 ID 可跨更新复用，状态为 pending、in_progress、done 或 skipped。重复提交同一版本和内容返回原回执；冲突返回 progress_conflict 和最新快照，调用者重新核对。上报不会创建主对话输入或触发模型。详见[工具契约](../contracts/taskprogress/tool.json)。
 
 计数只来自实际执行器。首个生产接入为 `work_item_read_file`，调用时可指定 `progress_step_id` 与 `progress_plan_version`。后端按同一固定文件版本连续读出的实际字节数更新，忽略已读范围、跳读和迟到版本。尚无可测总量时只展示摘要和计划。渲染器等后续执行器须显式关联当前步骤和执行身份，并使用可验证的计量结果。
 

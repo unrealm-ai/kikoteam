@@ -39,13 +39,13 @@ func cardVideoReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) bool 
 	switch {
 	case strings.Contains(user, "CLIP-REVISION"):
 		if n == 0 {
-			call("task_cards__begin_task", map[string]any{"task_id": id, "new_edition": true, "goal": "另做第二版短片"})
+			call("task_cards__revise_task", map[string]any{"task_id": id, "new_edition": true, "goal": "另做第二版短片"})
 		} else {
 			text()
 		}
 	case strings.Contains(user, "视频生成已完成") && strings.Contains(user, "CLIP-ADOPT"):
 		if n == 0 {
-			call("task_cards__finish_task", map[string]string{"task_id": id, "result": "后台已核对原生成请求交付的成片。"})
+			call("task_cards__submit_task_result", map[string]string{"task_id": id, "result": "后台已核对原生成请求交付的成片。"})
 		} else {
 			text()
 		}
@@ -59,14 +59,14 @@ func cardVideoReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) bool 
 		}
 		switch n {
 		case 0:
-			call("task_cards__begin_task", map[string]any{"request_key": "clip", "title": title, "goal": user, "required_files": []string{"video/mp4"}})
+			call("task_cards__create_task", map[string]any{"request_key": "clip", "title": title, "goal": user, "deliverables": []map[string]string{{"media_type": "video/mp4"}}})
 		case 1:
 			call("video_generation__generate_video", map[string]any{"task_id": id, "prompt": "A blue teacup on a plain table.", "aspect_ratio": "landscape", "seconds": 1, "request_key": "clip-v1"})
 		case 2:
 			if adopt {
-				call("task_delegation__task_delegation_create_session", map[string]string{"task_id": id, "user_requirements": "CLIP-WORK 等待主聊已提交的成片再核验。", "title": title})
+				call("task_delegation__start_sub_session", map[string]string{"task_id": id, "instructions": "CLIP-WORK 等待主聊已提交的成片再核验。"})
 			} else {
-				call("task_cards__finish_task", map[string]string{"task_id": id, "result": "等待本版成片。"})
+				call("task_cards__submit_task_result", map[string]string{"task_id": id, "result": "等待本版成片。"})
 			}
 		default:
 			text()

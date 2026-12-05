@@ -3,6 +3,7 @@ package repository
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	managerrepo "github.com/unrealm-ai/kikoteam/backend/internal/manager/repository"
@@ -41,7 +42,7 @@ func TestTaskCardsIndependentGoalsAndPrivateFiles(t *testing.T) {
 			t.Fatalf("want %s, got %v", code, err)
 		}
 	}
-	a := manager.WorkArguments{RequestKey: "print", Title: "印刷版", Goal: "交付印刷图", RequiredFiles: []string{"image/png"}, NeedsAcceptance: true}
+	a := manager.WorkArguments{RequestKey: "print", Title: "印刷版", Goal: "交付两张印刷图", RequiredFiles: []string{"image/png", "image/png"}, NeedsAcceptance: true}
 	type result struct {
 		id  string
 		err error
@@ -97,6 +98,16 @@ func TestTaskCardsIndependentGoalsAndPrivateFiles(t *testing.T) {
 	if _, err = store.UpdateTaskProgress(ctx, scope, update); err != nil {
 		t.Fatal(err)
 	}
+	revision := manager.WorkArguments{TaskID: first.id, Goal: "补充印刷说明"}
+	for range 2 {
+		if _, err = work("revise_task", revision); err != nil {
+			t.Fatal(err)
+		}
+	}
+	revised, err := m.GetTask(ctx, w, actor, first.id)
+	if err != nil || revised.Card.Edition != 1 || strings.Count(revised.Card.Requirements, revision.Goal) != 1 {
+		t.Fatal("revision after an existing progress binding was lost or duplicated", err)
+	}
 	snapshot, err := m.GetTask(ctx, w, actor, second.id)
 	if err != nil || snapshot.Card.RelatedTaskID != first.id || snapshot.Card.State != "stopped" {
 		t.Fatal(snapshot, err)
@@ -116,8 +127,29 @@ func TestTaskCardsIndependentGoalsAndPrivateFiles(t *testing.T) {
 	}
 	f := out.(manager.Artifact)
 	replayed, err := work("artifact_publish", manager.WorkArguments{TaskID: first.id, Path: "outputs/images/" + imageID + ".png"})
-	if err != nil || replayed.(manager.Artifact).ID != f.ID || f.NextAction == "" {
-		t.Fatal("published version must be reusable and prompt submission once files are ready", err)
+	if err != nil || replayed.(manager.Artifact).ID != f.ID || f.NextAction != "" {
+		t.Fatal("replaying the first file must not fulfill both requested posters", err)
+	}
+	_, err = work("finish_task", manager.WorkArguments{TaskID: first.id, Result: "文件就绪"})
+	checkError(err, "artifacts_missing")
+	nextImage := manager.NewID()
+	if err = manager.MaterializeImage(store.RuntimeRoot, w, agent, conv.ID, "", "", nextImage, image); err != nil {
+		t.Fatal(err)
+	}
+	out, err = work("artifact_publish", manager.WorkArguments{TaskID: first.id, Path: "outputs/images/" + nextImage + ".png"})
+	if err != nil || out.(manager.Artifact).NextAction == "" {
+		t.Fatal("missing submission hint after both files were published", err)
+	}
+	source, err := store.DelegationSource(ctx, identity.DelegationIdentity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{first.id, second.id} {
+		path := "outputs/images/" + imageID + ".png"
+		ids, paths, err := store.CardSourceAttachments(ctx, source, target, []string{f.ID}, []string{path, "uploads/user.txt"})
+		if err != nil || len(ids) != len(paths)-1 || (len(ids) == 0) != (target == first.id) || paths[len(paths)-1] != "uploads/user.txt" {
+			t.Fatal("only already shared artifacts of the selected task may be omitted", ids, paths, err)
+		}
 	}
 	if _, _, err = store.SessionArtifact(ctx, w, outsider, chat.ID, f.ID); err == nil {
 		t.Fatal("private bytes leaked")
@@ -131,7 +163,7 @@ func TestTaskCardsIndependentGoalsAndPrivateFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapshot, err = m.GetTask(ctx, w, actor, first.id)
-	if err != nil || !snapshot.Inline || snapshot.Card.State != "review" || len(snapshot.Card.Files) != 1 {
+	if err != nil || !snapshot.Inline || snapshot.Card.State != "review" || len(snapshot.Card.Files) != 2 {
 		t.Fatal(snapshot, err)
 	}
 	if err = store.DecideCard(ctx, w, actor, first.id, 1, "delivered"); err != nil {
@@ -169,7 +201,7 @@ func TestSubSessionCursorAndStopAreScoped(t *testing.T) {
 	d := manager.Delegation{Manager: m, Store: store}
 	start := func(title string) (string, string) {
 		t.Helper()
-		out, err := store.WorkTool(ctx, manager.WorkScope{Identity: id.DelegationIdentity, InputID: input.ID}, "create_task", manager.WorkArguments{Title: title, Goal: title, RequestKey: title})
+		out, err := store.WorkTool(ctx, manager.WorkScope{Identity: id.DelegationIdentity, InputID: input.ID}, "create_task", manager.WorkArguments{Title: title, Goal: title, RequestKey: title, Steps: []string{"检查" + title, "交付" + title}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -178,6 +210,11 @@ func TestSubSessionCursorAndStopAreScoped(t *testing.T) {
 		}
 		if err = json.Unmarshal(out.(json.RawMessage), &card); err != nil {
 			t.Fatal(err)
+		}
+		initial, err := m.GetTask(ctx, w, actor, card.ID)
+		if err != nil || initial.ReportedProgress == nil || initial.ReportedProgress.PlanVersion != "1" ||
+			len(initial.ReportedProgress.Steps) != 2 || initial.ReportedProgress.Steps[0].Label != "检查"+title || initial.ReportedProgress.Steps[0].Status != "pending" {
+			t.Fatal("card created without its own initial plan", err)
 		}
 		run, err := d.Call(ctx, scope, "start_sub_session", manager.DelegationArgs{TaskID: card.ID, Instruction: "检查现有成果。"})
 		if err != nil {

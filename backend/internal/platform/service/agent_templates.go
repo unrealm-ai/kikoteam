@@ -205,8 +205,20 @@ func validateTemplate(c TemplateContent, publish bool) error {
 	if err != nil {
 		return err
 	}
+	if err := validateTemplateExamples(c.Examples, keys, publish); err != nil {
+		return err
+	}
+	for _, m := range templatePlaceholder.FindAllStringSubmatch(c.Instruction, -1) {
+		if !params[m[1]] {
+			return Fail("invalid_template_content", 400, "指令占位符未声明")
+		}
+	}
+	return nil
+}
+
+func validateTemplateExamples(items []TemplateExample, keys map[string]bool, publish bool) error {
 	examples := map[string]bool{}
-	for _, ex := range c.Examples {
+	for _, ex := range items {
 		if !templateKey.MatchString(ex.Key) || examples[ex.Key] || publish && (strings.TrimSpace(ex.Text) == "" || strings.TrimSpace(ex.Output) == "") {
 			return Fail("invalid_template_content", 400, "示例需有唯一标识、任务和交付样例")
 		}
@@ -215,11 +227,6 @@ func validateTemplate(c TemplateContent, publish bool) error {
 			if !keys[k] {
 				return Fail("invalid_template_content", 400, "示例引用了不存在的能力")
 			}
-		}
-	}
-	for _, m := range templatePlaceholder.FindAllStringSubmatch(c.Instruction, -1) {
-		if !params[m[1]] {
-			return Fail("invalid_template_content", 400, "指令占位符未声明")
 		}
 	}
 	return nil

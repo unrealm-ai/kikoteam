@@ -22,6 +22,7 @@ type WorkAssets interface {
 	GetWorkFile(context.Context, string, string, int64) ([]byte, error)
 }
 type WorkArguments struct {
+	Steps               []string      `json:"steps,omitempty"`
 	Deliverables        []Deliverable `json:"deliverables,omitempty"`
 	RelatedTaskID       string        `json:"related_task_id,omitempty"`
 	TaskID              string        `json:"task_id,omitempty"`

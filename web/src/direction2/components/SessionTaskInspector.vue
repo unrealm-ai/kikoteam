@@ -11,7 +11,7 @@ const tab = ref<'overview' | 'live'>('overview');
 const session = computed(() => props.task.inline ? '' : props.task.session_id);
 const flow = useSessionEvents(toRef(props, 'workspace'), session);
 const activity = computed(() => flow.rows.value.filter(row =>
-  !!row.tool_use_id || row.type === 'agent.message' || row.type === 'turn.updated' ||
+  !!row.tool_use_id || row.type === 'agent.message' || row.type === 'turn.updated' || row.type === 'input.updated' || row.type === 'user.message' ||
   row.type === 'session.error' || !!row.action));
 const latest = computed(() => activity.value.reduce<(typeof activity.value)[number] | undefined>((last, row) =>
   !last || BigInt(row.seq) > BigInt(last.seq) ? row : last, undefined));
@@ -67,10 +67,10 @@ async function earlier() {
       <article v-for="row in activity" :key="row.tool_use_id || row.message_id || row.seq">
         <time>{{ clockTime(row.occurred_at) }}</time>
         <div>
-          <strong>{{ row.tool_use_id ? toolName(row) : row.action?.title || (row.type==='turn.updated' ? '执行轮次' : '子会话') }}</strong>
+          <strong>{{ row.tool_use_id ? toolName(row) : row.action?.title || (row.type==='turn.updated' ? '执行轮次' : row.type==='input.updated' || row.type==='user.message' ? '收到输入' : '子会话') }}</strong>
           <small v-if="row.status"> · {{ row.tool_use_id ? toolStatus(row) : sessionStatus(row.status) }}</small>
           <code v-if="row.tool_use_id && toolTarget(row)" :title="toolTarget(row)">{{ toolTarget(row) }}</code>
-          <p v-if="row.type==='agent.message' || row.error || row.action">{{ row.error?.message || row.action?.message || eventText(row) }}</p>
+          <p v-if="!row.tool_use_id">{{ row.error?.message || row.action?.message || row.message || eventText(row) }}</p>
         </div>
       </article>
     </div>

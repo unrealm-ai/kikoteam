@@ -26,7 +26,7 @@ func RegisterProgress(mux *http.ServeMux, store service.ProgressStore, secret st
 		if err == nil {
 			receipt := map[string]any{"plan_version": current.PlanVersion, "event_seq": current.Seq, "updated_at": current.UpdatedAt}
 			if update.TaskID != "" {
-				receipt["next_action"] = "若本版交付已完成核验，请调用 submit_task_result 提交后再回复用户；尚有制作工作就继续当前步骤。"
+				receipt["next_action"] = "若本版交付已完成核验，请调用当前任务的交付工具提交后再回复用户；尚有制作工作就继续当前步骤。"
 			}
 			return nil, receipt, nil
 		}

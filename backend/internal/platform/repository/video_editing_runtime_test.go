@@ -54,12 +54,8 @@ func videoEditingReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) {
 	}
 	tool := func(name string, args any) { humanToolStream(t, w, []string{name}, []any{args}) }
 	for _, entry := range b.Tools {
-		if entry.Function.Name == "mcp__task_delegation__task_delegation_create_session" {
-			if len(results) == 0 {
-				tool(entry.Function.Name, map[string]any{"user_requirements": videoInstruction, "attachment_ids": ids})
-			} else {
-				humanTextStream(t, w, "已安排剪辑")
-			}
+		if entry.Function.Name == "mcp__task_delegation__start_sub_session" {
+			fixtureHandoff(t, w, b, "剪辑短片", videoInstruction, map[string]any{"attachment_ids": ids})
 			return
 		}
 	}

@@ -145,18 +145,24 @@ func updateCardProgress(ctx context.Context, tx *sql.Tx, src workSource, card ca
 	if u.Steps != nil {
 		p.Steps = *u.Steps
 	}
-	p.UpdatedAt = time.Now().UTC()
-	if p.Seq, err = advanceCardVersion(ctx, tx, card.ID); err != nil {
-		return nil, err
-	}
-	body, err = json.Marshal(p)
-	if err != nil {
-		return nil, err
-	}
-	if _, err = tx.ExecContext(ctx, "UPDATE manager_task_card_editions SET progress=$3 WHERE task_id=$1 AND edition=$2", card.ID, card.Edition, body); err != nil {
+	if err = saveCardProgress(ctx, tx, card, &p); err != nil {
 		return nil, err
 	}
 	return &p.ReportedProgress, tx.Commit()
+}
+
+func saveCardProgress(ctx context.Context, tx *sql.Tx, card cardBinding, p *progressRecord) error {
+	var err error
+	p.UpdatedAt = time.Now().UTC()
+	if p.Seq, err = advanceCardVersion(ctx, tx, card.ID); err != nil {
+		return err
+	}
+	body, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE manager_task_card_editions SET progress=$3 WHERE task_id=$1 AND edition=$2", card.ID, card.Edition, body)
+	return err
 }
 
 func (r progressRecord) activeStep(id string) bool {

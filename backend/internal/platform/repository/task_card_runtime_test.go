@@ -16,6 +16,43 @@ var selectedFileID = regexp.MustCompile(`"selected_artifact_id"\s*:\s*"([0-9a-f-
 var childFieldID = regexp.MustCompile(`"sub_session_id"\s*:\s*"([0-9a-f-]{36})"`)
 var pinnedPath = regexp.MustCompile(`inputs/task-artifacts/[0-9a-f-]{36}/[0-9a-f-]{36}\.png`)
 
+func receiptID(b runtimeRequest, field *regexp.Regexp) string {
+	for i := len(b.Messages) - 1; i >= 0 && b.Messages[i].Role != "user"; i-- {
+		if b.Messages[i].Role == "tool" {
+			text := strings.ReplaceAll(fmt.Sprint(b.Messages[i].Content), `\"`, `"`)
+			if m := field.FindStringSubmatch(text); m != nil {
+				return m[1]
+			}
+		}
+	}
+	return ""
+}
+
+// Script the same two model decisions a private chat makes for a new background job.
+func fixtureHandoff(t *testing.T, w http.ResponseWriter, b runtimeRequest, title, instruction string, files map[string]any) {
+	t.Helper()
+	if b.Messages[len(b.Messages)-1].Role == "user" {
+		humanToolStream(t, w, []string{"mcp__task_cards__create_task"}, []any{map[string]string{"title": title, "goal": instruction, "request_key": "handoff"}})
+		return
+	}
+	if receiptID(b, childFieldID) != "" {
+		humanTextStream(t, w, "已安排后台处理")
+		return
+	}
+	id := receiptID(b, cardFieldID)
+	last := fmt.Sprint(b.Messages[len(b.Messages)-1].Content)
+	if id == "" || strings.Contains(last, `"error"`) {
+		t.Errorf("background handoff lacked a valid receipt: %.500s", last)
+		humanTextStream(t, w, "交接失败")
+		return
+	}
+	args := map[string]any{"task_id": id, "instructions": instruction}
+	for k, v := range files {
+		args[k] = v
+	}
+	humanToolStream(t, w, []string{"mcp__task_delegation__start_sub_session"}, []any{args})
+}
+
 // Exercise the native model/tool protocol while keeping business decisions reproducible.
 func cardRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) bool {
 	var user string
@@ -92,7 +129,7 @@ func cardRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 		case 0:
 			call("task_cards__create_task", map[string]any{"goal": "交付一张海报，供用户验收。", "title": "海报交付", "request_key": "poster", "deliverables": []map[string]string{{"media_type": "image/png", "criteria": "图像可读"}}, "needs_acceptance": true})
 		case 1:
-			step("0", "pending", "原图已经核对")
+			step("1", "pending", "原图已经核对")
 		case 2:
 			call("artifacts__artifact_publish", map[string]string{"task_id": id, "path": path})
 		default:
@@ -137,7 +174,7 @@ func cardRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 	case "CARD-DELIVER":
 		switch n {
 		case 0:
-			step("1", "done", "已核对本版交付")
+			step("2", "done", "已核对本版交付")
 		case 1:
 			call("task_cards__submit_task_result", map[string]string{"task_id": id, "result": "原图已发布，可验收。"})
 		default:

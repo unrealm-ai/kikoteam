@@ -227,7 +227,7 @@ func (s *Store) cardOperation(ctx context.Context, tx *sql.Tx, src workSource, o
 	if err = arg.ValidateCard(); err != nil {
 		return nil, err
 	}
-	return beginCard(ctx, tx, src, conversation, arg)
+	return beginCard(ctx, tx, src, conversation, arg, op)
 }
 
 func (s *Store) materializeCardFile(ctx context.Context, tx *sql.Tx, src workSource, a service.WorkArguments) (any, error) {
@@ -260,9 +260,9 @@ func (s *Store) materializeCardFile(ctx context.Context, tx *sql.Tx, src workSou
 	return map[string]string{"artifact_id": f.ID, "version": f.Version, "path": path}, err
 }
 
-func beginCard(ctx context.Context, tx *sql.Tx, src workSource, conversation string, arg service.WorkArguments) (any, error) {
-	var focused string
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(focus_task_id::text,'') FROM manager_inputs WHERE id=$1`, src.input).Scan(&focused); err != nil {
+func beginCard(ctx context.Context, tx *sql.Tx, src workSource, conversation string, arg service.WorkArguments, op string) (any, error) {
+	var focused, actor string
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(focus_task_id::text,''),submitted_by FROM manager_inputs WHERE id=$1`, src.input).Scan(&focused, &actor); err != nil {
 		return nil, err
 	}
 	if focused != "" && arg.TaskID != focused && arg.RelatedTaskID != focused {
@@ -307,17 +307,29 @@ func beginCard(ctx context.Context, tx *sql.Tx, src workSource, conversation str
 	if err := tx.QueryRowContext(ctx, `SELECT card_edition FROM manager_tasks k WHERE id=$1 AND source_chat_session_id=$2 AND card_title IS NOT NULL AND NOT EXISTS(SELECT FROM manager_sessions ex WHERE ex.task_id=k.id) FOR UPDATE`, id, src.session).Scan(&edition); err != nil {
 		return nil, visibleError(err)
 	}
-	var replay bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM manager_task_card_inputs WHERE input_id=$1 AND task_id=$2 AND edition=$3)`, src.input, id, edition).Scan(&replay); err != nil {
+	var boundEdition int
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT edition FROM manager_task_card_inputs WHERE input_id=$1 AND task_id=$2),0)`, src.input, id).Scan(&boundEdition); err != nil {
 		return nil, err
+	}
+	if boundEdition != 0 && boundEdition != edition {
+		return nil, cardConflict()
+	}
+	replay := boundEdition != 0
+	if op == "revise_task" {
+		var err error
+		replay, err = revisionReplay(ctx, tx, src, actor, arg)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if !replay {
 		var err error
+		previous := edition
 		edition, err = startCardEdition(ctx, tx, id, edition, arg, fresh)
 		if err != nil {
 			return nil, err
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO manager_task_card_inputs(input_id,task_id,edition) VALUES($1,$2,$3)`, src.input, id, edition); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO manager_task_card_inputs(input_id,task_id,edition) VALUES($1,$2,$3) ON CONFLICT (input_id,task_id) DO UPDATE SET edition=EXCLUDED.edition`, src.input, id, edition); err != nil {
 			return nil, err
 		}
 		if fresh {
@@ -326,11 +338,41 @@ func beginCard(ctx context.Context, tx *sql.Tx, src workSource, conversation str
 				return nil, err
 			}
 		}
-		if err = cardVersion(ctx, tx, cardBinding{id, edition}); err != nil {
+		binding := cardBinding{id, edition}
+		if op == "create_task" || op == "revise_task" && previous != edition {
+			plan := progressRecord{ReportedProgress: service.ReportedProgress{TurnID: src.turn, PlanVersion: "1", Summary: "已建立执行计划", Steps: arg.InitialSteps()}}
+			err = saveCardProgress(ctx, tx, binding, &plan)
+		} else {
+			err = cardVersion(ctx, tx, binding)
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
 	return readCardReceipt(ctx, tx, id)
+}
+
+// Publishing or reporting progress may have bound this input before the first
+// revision. Only the revision receipt proves the requested change was applied.
+func revisionReplay(ctx context.Context, tx *sql.Tx, src workSource, actor string, arg service.WorkArguments) (bool, error) {
+	body, err := json.Marshal(arg)
+	if err != nil {
+		return false, err
+	}
+	digest := sha256.Sum256(body)
+	st := sessionTx{ctx: ctx, tx: tx, target: service.Target{Workspace: src.workspace, Actor: actor}}
+	request := service.Dedup{Kind: "revise_task", Target: arg.TaskID, Key: src.input, Fingerprint: hex.EncodeToString(digest[:]), SessionID: src.session, InputID: src.input}
+	found, err := st.FindDedup(request)
+	if err != nil {
+		return false, err
+	}
+	if found == nil {
+		return false, st.RecordDedup(request)
+	}
+	if found.Fingerprint != request.Fingerprint {
+		return false, service.Fail("idempotency_conflict", 409, "本条输入已提交不同的修订要求")
+	}
+	return true, nil
 }
 
 func startCardEdition(ctx context.Context, tx *sql.Tx, id string, edition int, arg service.WorkArguments, fresh bool) (int, error) {
@@ -344,7 +386,8 @@ func startCardEdition(ctx context.Context, tx *sql.Tx, id string, edition int, a
 		}
 		if !arg.NewEdition && (state == "working" || state == "awaiting_files") {
 			_, err := tx.ExecContext(ctx, `UPDATE manager_task_card_editions SET requirements=CASE WHEN $3='' OR requirements=$3 THEN requirements ELSE requirements||chr(10)||$3 END,
- required_files=ARRAY(SELECT DISTINCT file FROM unnest(required_files||COALESCE($4::text[],'{}')) file ORDER BY file),
+ required_files=ARRAY(SELECT file FROM (SELECT file,row_number() OVER (PARTITION BY file) FROM unnest(required_files) file
+ UNION SELECT file,row_number() OVER (PARTITION BY file) FROM unnest($4::text[]) file) merged ORDER BY file),
  needs_acceptance=needs_acceptance OR $5 WHERE task_id=$1 AND edition=$2`, id, edition, arg.Goal, arg.RequiredFiles, arg.NeedsAcceptance)
 			if err != nil {
 				return 0, err
@@ -404,9 +447,18 @@ func listChatCards(ctx context.Context, tx *sql.Tx, src workSource, arg service.
 	return map[string]any{"items": items}, rows.Err()
 }
 
-const filesReady = `NOT EXISTS(SELECT FROM unnest(e.required_files) required WHERE NOT EXISTS(
- SELECT FROM manager_task_card_artifacts ca JOIN manager_task_artifacts f ON f.id=ca.artifact_id
- WHERE ca.task_id=e.task_id AND ca.edition=e.edition AND required IN (f.name,f.media_type)))`
+// Reserve named deliveries first. Another version of the same published path
+// cannot fulfill a second deliverable.
+const filesReady = `(WITH required AS (
+ SELECT selector,count(*) AS needed FROM unnest(e.required_files) selector GROUP BY selector
+), files AS (
+ SELECT DISTINCT ON (f.path) f.path,f.name,f.media_type FROM manager_task_card_artifacts ca
+ JOIN manager_task_artifacts f ON f.id=ca.artifact_id WHERE (ca.task_id,ca.edition)=(e.task_id,e.edition) ORDER BY f.path,f.id
+), ranked AS (
+ SELECT files.*,row_number() OVER (PARTITION BY name ORDER BY path) AS position,COALESCE(r.needed,0) AS reserved
+ FROM files LEFT JOIN required r ON r.selector=files.name
+) SELECT NOT EXISTS(SELECT FROM required r WHERE needed > (SELECT count(*) FROM ranked f
+ WHERE f.name=r.selector OR (f.media_type=r.selector AND f.position>f.reserved))))`
 
 func finishCard(ctx context.Context, tx *sql.Tx, src workSource, arg service.WorkArguments) (any, error) {
 	// A lost reply can be retried by the same authorized input after delivery.

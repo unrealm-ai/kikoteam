@@ -4,8 +4,37 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
+
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 )
+
+// The child already receives this card's artifacts through its task context.
+// Forward only source attachments. Leave unknown references to normal admission.
+func (s *Store) CardSourceAttachments(ctx context.Context, scope service.DelegationScope, task string, ids, paths []string) ([]string, []string, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT f.id,f.path,EXISTS(
+ SELECT FROM manager_inputs i WHERE i.session_id=k.source_chat_session_id AND i.submitted_by=$3 AND i.source_kind='user'
+ AND i.attachments @> jsonb_build_array(jsonb_build_object('path',f.path)))
+ FROM manager_tasks k JOIN manager_task_card_artifacts ca ON ca.task_id=k.id JOIN manager_task_artifacts f ON f.id=ca.artifact_id
+ WHERE k.id=$1 AND k.source_chat_session_id=$2 AND k.workspace_id=$4 AND (f.id::text=ANY($5::text[]) OR f.path=ANY($6::text[]))`,
+		task, scope.Identity.SessionID, scope.ActorID, scope.WorkspaceID, ids, paths)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close() //nolint:errcheck // Iteration errors checked below.
+	sharedIDs, sharedPaths := map[string]bool{}, map[string]bool{}
+	for rows.Next() {
+		var id, path string
+		var userFile bool
+		if err := rows.Scan(&id, &path, &userFile); err != nil {
+			return nil, nil, err
+		}
+		sharedIDs[id] = true
+		sharedPaths[path] = !userFile
+	}
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return sharedIDs[id] }),
+		slices.DeleteFunc(slices.Clone(paths), func(path string) bool { return sharedPaths[path] }), rows.Err()
+}
 
 const delegationTables = ` FROM manager_sessions s JOIN manager_conversations c ON c.id=s.conversation_id JOIN platform_agents a ON a.id=s.agent_id JOIN manager_turns t ON t.id=s.active_turn_id JOIN manager_inputs i ON i.id=t.input_id`
 const delegationFrom = delegationTables + delegationFilter

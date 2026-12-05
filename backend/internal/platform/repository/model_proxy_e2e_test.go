@@ -101,6 +101,9 @@ func modelProxyFixtureOnDB(t *testing.T, db *sql.DB) *proxyFixture {
 	if err := workitems.Register(mux, managerStore, f.engineToken); err != nil {
 		t.Fatal(err)
 	}
+	if err := workitems.RegisterProgress(mux, managerStore, f.engineToken); err != nil {
+		t.Fatal(err)
+	}
 	(pc.Proxy{Calls: f.store, Secrets: f.secrets, Upstream: upstream}).Routes(mux, strings.Repeat("h", 40))
 	mux.Handle("/api/", (&controller.Server{Assistants: f.assistant, Origin: origin, Auth: auth, Official: &ps.Models{Store: f.store, Secrets: f.secrets, Upstream: upstream, AllowLoopbackHTTP: true},
 		Models: models, Agents: &service.AgentService{Store: &AgentStore{DB: f.db, EnsureKey: f.secrets.EnsureKey}},

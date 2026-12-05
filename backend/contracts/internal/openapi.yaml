@@ -390,6 +390,7 @@ paths:
         - {name: generation, in: query, required: true, schema: {type: string, pattern: '^[1-9][0-9]*$'}}
         - {name: input_id, in: query, required: true, schema: {type: string, format: uuid}}
         - {name: task_cards, in: query, required: false, schema: {const: "1"}, description: Engine supports task cards and per-input focus.}
+        - {name: sub_sessions, in: query, required: false, schema: {const: "1"}, description: Engine supports the task and observable sub-session tool vocabulary.}
         - {name: chat_prompt_sections, in: query, required: false, schema: {type: string, enum: ["1"]}, description: Engine supports the separate chat turn instruction.}
       responses:
         '200':
@@ -425,6 +426,7 @@ paths:
                   delegation_token: {type: string, description: Sensitive chat-only assignment-bound MCP credential. Source actor is resolved from the current started Input for every call; no task recursion.}
                   group_history_token: {type: string, description: Sensitive task-only purpose-bound group-history MCP credential; current input and direct sharing grants are revalidated per call. No TaskSpace or system result authority.}
                   task_card_token: {type: string, description: Input-scoped Web private task card MCP credential.}
+                  sub_sessions: {type: boolean, description: Both the Engine and Manager support the sub-session tool vocabulary for this task card.}
                   task_card_context: {type: string, description: Authorized selected task or immutable file information for this input.}
                   task_progress_token: {type: string, description: Input-scoped credential for task progress.}
                   video_generation_token: {type: string, description: Input and assignment scoped video tool credential.}

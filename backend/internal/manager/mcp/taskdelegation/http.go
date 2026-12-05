@@ -34,6 +34,28 @@ type toolAccess struct {
 	schemaOnly, report, stable bool
 }
 
+func (a toolAccess) canCall(name string) bool {
+	if a.schemaOnly || name == "send_task_detail_link" && !a.taskDetail {
+		return false
+	}
+	return !a.report || a.channel && (name == "select_artifacts_for_delivery" || name == "send_task_detail_link")
+}
+
+func (a chatAudience) listsTool(name string) bool {
+	switch name {
+	case "select_artifacts_for_delivery":
+		return a.channel
+	case "get_trigger_run_result":
+		return a.group
+	case "send_task_detail_link":
+		return a.taskDetail
+	case "start_sub_session", "send_to_sub_session", "inspect_sub_session", "stop_sub_session":
+		return !a.channel && !a.group
+	default:
+		return true
+	}
+}
+
 func Handler(d *manager.Delegation, log *slog.Logger) (http.Handler, error) {
 	var specs []sdk.Tool
 	if err := json.Unmarshal(contract.Tools, &specs); err != nil {
@@ -63,7 +85,7 @@ func Handler(d *manager.Delegation, log *slog.Logger) (http.Handler, error) {
 				return nil, nil, errors.New("unauthenticated")
 			}
 			scope := access.scope
-			if access.schemaOnly || access.report && (!access.channel || name != "select_artifacts_for_delivery" && name != "send_task_detail_link") || name == "send_task_detail_link" && !access.taskDetail {
+			if !access.canCall(name) {
 				return &sdk.CallToolResult{IsError: true}, failedToolResult(name, "user_authorization_required", "当前输入没有调用此工具的授权", args, nil), nil
 			}
 			out, err := d.CallModel(ctx, scope, name, args)
@@ -94,10 +116,7 @@ func Handler(d *manager.Delegation, log *slog.Logger) (http.Handler, error) {
 			sdk.AddTool[delegationToolArgs, any](report, &spec, call)
 		}
 		for audience, server := range catalogs {
-			if strings.HasSuffix(name, "_sub_session") && (audience.channel || audience.group) {
-				continue
-			}
-			if name == "select_artifacts_for_delivery" && !audience.channel || name == "get_trigger_run_result" && !audience.group || name == "send_task_detail_link" && !audience.taskDetail {
+			if !audience.listsTool(name) {
 				continue
 			}
 			sdk.AddTool[delegationToolArgs, any](server, &spec, call)

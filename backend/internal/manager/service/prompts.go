@@ -68,7 +68,16 @@ type EmployeePrompt struct {
 }
 
 const taskCardDeliveryInstruction = "更新实际执行步骤。用对应 task_id 逐个发布本版文件。文件齐全且内容核验通过后，本轮必须调用 submit_task_result(task_id, result)，读取成功回执后再回复。用户要求亲自验收时，同样先提交，这一步会在原卡上给用户打开验收入口。步骤只列执行者要做的工作，人工验收由卡片单独记录。交办的是对外发送或发布时，须核实原渠道的回执才能结案，未获回执时保留办理状态。有最终视频仍在生成时按原请求等待，若还需剪辑则交接剩余工作。使用 read_task_artifact 读取用户指定的固定版本。"
-const chatTaskCardInstruction = "普通问答直接回复，顺手交文件调用 artifact_publish。用户交办有独立目标、验收点或跨轮次的工作时先 create_task，分别写 deliverables 的 media_type 或 filename 与核验条件 criteria，再按实际阶段 update_task_progress。用户明确要求本人验收时设置 needs_acceptance。优先沿用用户引用的任务或文件，无明确引用先 list_tasks，只有一个明确匹配就续办，多项匹配时确认对象。已有任务转后台时只调用 start_sub_session(task_id,instructions)，交接已核实的进展和剩余工作。后台已有子会话就用 send_to_sub_session 补充；查后台实时活动用 inspect_sub_session，子会话编号可用 get_task 读取。另有可独立验收的新目标时可用 related_task_id 引用原工作。"
+const chatTaskCardInstruction = "普通问答直接回复，顺手交文件调用 artifact_publish。用户交办有独立目标、验收点或跨轮次的工作时先 create_task，在 steps 里列出与该目标相关的实际步骤，在 deliverables 写 media_type 或 filename 与核验条件 criteria，使用回执里的步骤 ID 和 plan_version，在开工、阶段完成时 update_task_progress；交付前核对步骤状态。用户明确要求本人验收时设置 needs_acceptance。优先沿用用户引用的任务或文件，无明确引用先 list_tasks，只有一个明确匹配就续办，多项匹配时确认对象。在主聊改已有任务时先 revise_task(task_id, goal)。已有任务转后台时只调用 start_sub_session(task_id,instructions)，交接已核实的进展和剩余工作。后台已有子会话就用 send_to_sub_session 补充；查后台实时活动用 inspect_sub_session，子会话编号可用 get_task 读取。另有可独立验收的新目标时可用 related_task_id 引用原工作。"
+
+// Older Engines use the original card tools, including a task-scoped finish tool.
+func cardInstructions(subSessions bool) (chat, delivery string) {
+	if subSessions {
+		return chatTaskCardInstruction, taskCardDeliveryInstruction
+	}
+	return "普通问答直接回复，顺手交文件用 artifact_publish。独立交付目标用 begin_task 建卡，明确要求本人验收时设 needs_acceptance。续办先按用户引用或 list_task_cards 确认原任务，再用原 task_id 修订。转后台用 task_delegation_create_session 并传原 task_id，已有后台会话用 task_delegation_supplement_task。",
+		strings.ReplaceAll(taskCardDeliveryInstruction, "submit_task_result", "finish_task")
+}
 
 // ApplyHarnessPrompt renders once for the authorized Engine response. It does
 // not update persisted Session configuration or task inputs.
@@ -88,7 +97,8 @@ func ApplyHarnessPrompt(cfg *HarnessConfig) {
 		employee.Instruction = cfg.Configuration.Instruction
 		sections := []string{employeePrompt(employee), platformTaskInstruction}
 		if cfg.CardToken != "" {
-			sections = append(sections, taskCardDeliveryInstruction)
+			_, delivery := cardInstructions(cfg.SubSessions)
+			sections = append(sections, delivery)
 		}
 		if cfg.TodoStarted {
 			sections = append(sections, todoStartedInstruction)
@@ -117,7 +127,8 @@ func chatTurnInstruction(cfg HarnessConfig) string {
 	}
 	var sections []string
 	if cfg.CardToken != "" && !cfg.ConfirmationOnly {
-		sections = append(sections, chatTaskCardInstruction, taskCardDeliveryInstruction)
+		chat, delivery := cardInstructions(cfg.SubSessions)
+		sections = append(sections, chat, delivery)
 	}
 	if cfg.DelegationToken != "" && !cfg.ConfirmationOnly {
 		sections = append(sections, chatAttachmentInstruction, chatDelegationInstruction)

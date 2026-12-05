@@ -37,6 +37,7 @@ type HarnessConfig struct {
 	GroupHistoryToken       string       `json:"group_history_token"`
 	TaskSpaceHistoryToken   string       `json:"task_space_history_token"`
 	CardToken               string       `json:"task_card_token,omitempty"`
+	SubSessions             bool         `json:"sub_sessions,omitempty"`
 	CardContext             string       `json:"task_card_context,omitempty"`
 	TaskProgressToken       string       `json:"task_progress_token,omitempty"`
 	VideoGenerationToken    string       `json:"video_generation_token,omitempty"`
@@ -122,6 +123,7 @@ func (b *Backend) Assignments(ctx context.Context) ([]repository.Assignment, err
 func (b *Backend) Config(ctx context.Context, w repository.Work, input string) (HarnessConfig, error) {
 	q := url.Values{"engine_id": {b.EngineID}, "assignment_id": {w.AssignmentID}, "generation": {strconv.FormatInt(w.Generation, 10)}, "input_id": {input}}
 	q.Set("task_cards", "1")
+	q.Set("sub_sessions", "1")
 	if w.Mode == "chat" {
 		q.Set("chat_prompt_sections", "1")
 	}

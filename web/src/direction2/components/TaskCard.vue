@@ -11,7 +11,7 @@ const emit = defineEmits<{ revise: [file?: string]; changed: []; details: [id?: 
 const card = computed(() => props.task.card);
 const pending = computed(() => props.task.execution.required_actions?.[0]);
 const presentation = computed(() => taskCardState(props.task));
-const filesFirst = computed(() => card.value?.state === 'review' || card.value?.state === 'delivered');
+const submitted = computed(() => card.value?.state === 'review' || card.value?.state === 'delivered');
 const files = computed(() => {
   const seen = new Set<string>();
   return (card.value?.files || []).filter(file => {
@@ -22,6 +22,15 @@ const files = computed(() => {
   });
 });
 const current = computed(() => files.value.filter(file => file.edition === card.value?.edition));
+const progress = computed(() => props.task.reported_progress);
+const facts = computed(() => {
+  const entries: string[] = [];
+  if (current.value.length) entries.push(`已发布 ${current.value.length} 份文件`);
+  if (submitted.value) entries.push(card.value?.state === 'review' ? '已提交，等待验收' : '本版已交付');
+  else if (card.value?.state === 'awaiting_files') entries.push('已提交，等待文件');
+  else if (card.value?.state === 'stopped') entries.push('本版已停止');
+  return entries;
+});
 const history = computed(() => {
   const editions = new Map<number, typeof current.value>();
   for (const file of files.value) {
@@ -73,6 +82,26 @@ function answer(confirmed: boolean) {
       </div>
       <span class="state" :data-state="presentation.state">{{ presentation.label }}</span>
     </header>
+    <div class="card-progress">
+      <details v-if="submitted || card.state === 'stopped'">
+        <summary>
+          <strong>{{ progress?.steps.length ? '执行步骤' : '执行记录' }}</strong>
+          <span>{{ facts.join(' · ') }}</span>
+        </summary>
+        <TaskStepProgress v-if="progress?.steps.length" :progress="progress" submitted in-card />
+        <ul v-else class="record">
+          <li v-for="file in current" :key="file.artifact_id">已发布 {{ file.name }}</li>
+          <li>{{ facts.at(-1) }}</li>
+        </ul>
+      </details>
+      <template v-else>
+        <TaskStepProgress v-if="progress?.steps.length" :progress="progress" in-card />
+        <strong v-else>执行记录</strong>
+        <p v-if="progress && !progress.steps.length" class="facts">{{ progress.summary }}</p>
+        <p v-if="facts.length" class="facts">{{ facts.join(' · ') }}</p>
+        <p v-else-if="!progress" class="facts">等待本版执行记录</p>
+      </template>
+    </div>
     <div v-if="pending" class="question">
       <p>{{ pending.message || pending.title }}</p>
       <template v-if="pending.type === 'confirmation' && canRevise && task.accepts_input">
@@ -82,15 +111,13 @@ function answer(confirmed: boolean) {
       <button v-else-if="canRevise && !task.inline" type="button" @click="emit('details')">查看待处理事项</button>
     </div>
     <p v-else-if="presentation.state === 'blocked' && presentation.message">{{ presentation.message }}</p>
-    <p v-if="card.result && !filesFirst">{{ card.result }}</p>
-    <TaskStepProgress v-if="task.reported_progress && !filesFirst" :progress="task.reported_progress" in-card />
+    <p v-if="card.result && !submitted">{{ card.result }}</p>
     <PublishedArtifacts v-if="current.length" :workspace="workspace" :files="current" :can-revise="!!canRevise" @revise="emit('revise', $event)" />
-    <details v-if="filesFirst && card.result && card.result.length > 160">
+    <details v-if="submitted && card.result && card.result.length > 160">
       <summary>提交说明</summary>
       <p>{{ card.result }}</p>
     </details>
-    <p v-else-if="filesFirst && card.result">{{ card.result }}</p>
-    <TaskStepProgress v-if="task.reported_progress && filesFirst" :progress="task.reported_progress" submitted in-card />
+    <p v-else-if="submitted && card.result">{{ card.result }}</p>
 
     <details v-if="history.length">
       <summary>历史交付</summary>
@@ -119,6 +146,10 @@ function answer(confirmed: boolean) {
 .task-card{min-width:0;background:var(--id-bg-surface);border:1px solid var(--id-border-subtle);border-radius:12px;padding:16px;overflow-wrap:anywhere}
 header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}h3{margin:4px 0;font-size:16px}small,summary{color:var(--id-text-muted);font-size:12px}
 .state{white-space:nowrap;padding:4px 9px;background:var(--id-bg-muted);border-radius:12px;font-size:12px}.state[data-state=delivered]{color:var(--id-status-success);background:var(--id-status-success-soft)}
+.card-progress{margin:12px 0;padding:10px 12px;background:var(--id-bg-muted);border-radius:8px;font-size:13px}
+.card-progress details,.card-progress :deep(.step-progress){padding:0;border:0}
+.card-progress details[open] :deep(.step-progress){padding-top:9px}
+.card-progress summary strong{color:var(--id-text-primary);margin-right:10px}.record,.facts{margin:6px 0 0;color:var(--id-text-secondary);font-size:12px}
 .question{margin:10px 0;padding:10px 12px;background:var(--id-bg-muted);border-radius:8px}.question p{margin:0}.question button{margin-right:16px}
 details{border-top:1px solid var(--id-border-subtle);padding:9px 0}summary,button{cursor:pointer}p{white-space:pre-wrap}footer{justify-content:flex-start;flex-wrap:wrap}
 button{border:0;background:transparent;color:var(--id-accent-primary);font:inherit;font-size:13px;padding:5px 0}button:disabled{opacity:.5}

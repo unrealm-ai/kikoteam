@@ -39,15 +39,18 @@ const detailTaskID = ref(''), detailTurnID = ref('');
 const chatPanel = ref<InstanceType<typeof ManagerSessionPanel>>();
 const inspectDetails = ref(false);
 let autoSelect = true;
+let followNewCards = true;
 const rightTab = ref<'files' | 'tasks'>('files');
 const rightDrawerOpen = computed(() => showFiles.value || showTasks.value);
 function closeRightDrawer() {
+  followNewCards = false;
   autoSelect = false;
   showFiles.value = false;
   showTasks.value = false;
   taskFullscreen.value = false;
 }
 function switchRightTab(tab: 'files' | 'tasks') {
+  followNewCards = false;
   if (tab === 'files' && filesAvailable.value) {
     rightTab.value = 'files';
     treeMounted.value = true;
@@ -94,12 +97,13 @@ async function loadOlderCard(w: string, conversationID: string, target: TaskNavi
         id = known.task_id;
       } else {
         const session = await managerApi.session(w, id, signal);
-        if (session.conversation_id !== conversationID || session.mode !== 'task' || !session.task_id) return;
+        if (session.id !== target.id || session.conversation_id !== conversationID || session.mode !== 'task' || !session.task_id) return;
         id = session.task_id;
       }
     }
     const record = await taskApi.detail(w, id, signal);
-    if (record.conversation_id === conversationID) return record;
+    if (record.task_id === id && record.conversation_id === conversationID &&
+        (target.kind !== 'session' || record.session_id === target.id)) return record;
   } catch (e) {
     if (!(e instanceof D2ApiError && [403, 404].includes(e.status))) throw e;
   }
@@ -268,7 +272,7 @@ async function open() {
   modelRequired.value=false;draft.reset();showFiles.value=false;treeMounted.value=false;rightTab.value=showTasks.value?'tasks':'files';dragDepth.value=0;chatSending.value=false;
   const g = ++generation; controller.abort(); controller = new AbortController();
   clearTimeout(taskRefreshTimer); taskRefreshTimer = undefined; refreshAfterRequest = false;
-  autoSelect=true; inspectDetails.value=false; detailTaskID.value=''; conversation.value = null; chatID.value = ''; taskID.value = ''; taskFullscreen.value = false; tasks.value = []; taskCursor.value = null; taskBusy = false; lastTaskRefresh = 0; loadedTaskPages = 1; cardTargets=[]; olderCards.value=[];
+  autoSelect=true; followNewCards=true; inspectDetails.value=false; detailTaskID.value=''; conversation.value = null; chatID.value = ''; taskID.value = ''; taskFullscreen.value = false; tasks.value = []; taskCursor.value = null; taskBusy = false; lastTaskRefresh = 0; loadedTaskPages = 1; cardTargets=[]; olderCards.value=[];
   opening.value = false; firstText.value = ''; firstRequest = null; error.value = ''; tasksError.value = ''; sending.value = false;
   if (!selected.value || !activeWorkspaceId.value) return;
   opening.value = true;
@@ -339,25 +343,26 @@ watch([() => props.assistantDemo, conversation, selected, demoCards, locked], ([
 });
 
 function visibility() { if (!document.hidden) void refreshTasks(); }
-async function locateTask(target: TaskNavigationTarget, w: string, signal: AbortSignal) {
-  const known = cardTasks.value.find(task => (target.kind === 'task' ? task.task_id : task.session_id) === target.id);
-  if (known) return { taskID: known.task_id, sessionID: known.session_id, conversationID: known.conversation_id, taskMode: true };
-  if (target.kind === 'task') {
-    const v = await taskApi.detail(w, target.id, signal);
-    return { taskID: v.task_id, sessionID: v.session_id, conversationID: v.conversation_id, taskMode: v.task_id === target.id };
-  }
-  const v = await managerApi.session(w, target.id, signal);
-  return { taskID: v.task_id, sessionID: v.id, conversationID: v.conversation_id, taskMode: v.mode === 'task' && v.id === target.id };
+function cardCreated(id: string) {
+  if (followNewCards && window.innerWidth > 1200) void openTask({kind:'task', id}, '', true);
 }
-async function openTask(target: TaskNavigationTarget, turn = '') {
+async function openTask(target: TaskNavigationTarget, turn = '', automatic = false) {
+  if (!automatic) followNewCards = false;
   const g = generation, w = activeWorkspaceId.value, attempt = ++taskOpenGeneration;
   if (!conversation.value) return;
   try {
-    const task = await locateTask(target, w, controller.signal);
-    if (g !== generation || attempt !== taskOpenGeneration || task.conversationID !== conversation.value?.id || !task.taskMode || !task.taskID) return;
-    if (detailTaskID.value !== task.taskID) taskFullscreen.value = false;
-    autoSelect=false; inspectDetails.value=false; rememberTask(task.taskID); taskID.value = task.taskID; detailTaskID.value = task.taskID; detailTurnID.value = turn; rightTab.value = 'tasks'; showTasks.value = true; showFiles.value = false;
+    const known = cardTasks.value.find(task => (target.kind === 'task' ? task.task_id : task.session_id) === target.id);
+    const task = known || await loadOlderCard(w, conversation.value.id, target, controller.signal);
+    if (!task || g !== generation || attempt !== taskOpenGeneration || task.conversation_id !== conversation.value?.id) return;
+    if (!cardTasks.value.some(item => item.task_id === task.task_id)) olderCards.value.push(task);
+    if (detailTaskID.value !== task.task_id) taskFullscreen.value = false;
+    autoSelect=false; inspectDetails.value=false; rememberTask(task.task_id); taskID.value = task.task_id; detailTaskID.value = task.task_id; detailTurnID.value = turn; rightTab.value = 'tasks'; showTasks.value = true; showFiles.value = false;
   } catch (e) { if (g === generation && attempt === taskOpenGeneration) tasksError.value = e instanceof Error ? e.message : '任务详情不可读取'; }
+}
+function closeTaskDetails() {
+  taskFullscreen.value = false;
+  if (inspected.value) inspectDetails.value = false;
+  else taskID.value = '';
 }
 watch(selected, id => { if (id) emit('selectEmployee', id); });
 watch([selected, () => props.selectedConversationId], () => { void open(); }, { flush: 'post' });
@@ -451,6 +456,7 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
               :assistant-avatar-busy="assistantChat ? assistantBusy : undefined"
               :tasks="cardTasks"
               @task-targets="cardTargets = $event"
+              @card-created="cardCreated"
               :attachment-paths="draft.paths.value"
               :attachment-ids="draft.attachmentIds.value"
               :attachment-pending="draft.unreserved.value"
@@ -569,7 +575,7 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
             <div class="task-list-heading">
               <div class="task-heading-row">
                 <h3>{{ taskID ? '当前任务' : '本会话任务' }}</h3>
-                <NButton v-if="taskID" size="tiny" secondary @click="taskID = ''">切换任务</NButton>
+                <NButton v-if="taskID" size="tiny" secondary @click="followNewCards = false; taskID = ''">切换任务</NButton>
               </div>
               <p v-if="tasksError" class="error">{{ tasksError }}</p>
             </div>
@@ -583,7 +589,7 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
             </div>
             <div v-if="taskID && detailTaskID" class="task-detail">
               <SessionTaskInspector v-if="inspected && !inspectDetails" :key="inspected.task_id" :workspace="activeWorkspaceId" :task="inspected" :can-revise="!locked" @revise="reviseSelected" @changed="refreshTasks()" @details="$event ? openTask({kind:'task',id:$event}) : inspectDetails=true" />
-              <TaskDetailPanel v-else :key="detailTaskID" v-model:fullscreen="taskFullscreen" :workspace-id="activeWorkspaceId" :task-id="detailTaskID" :can-trace="!!canTrace" :initial-turn-id="detailTurnID" presentation="sidebar" @task-changed="refreshTasks()" @close="taskFullscreen = false; taskID = ''" @open-source-conversation="taskFullscreen = false" />
+              <TaskDetailPanel v-else :key="detailTaskID" v-model:fullscreen="taskFullscreen" :workspace-id="activeWorkspaceId" :task-id="detailTaskID" :can-trace="!!canTrace" :initial-turn-id="detailTurnID" presentation="sidebar" @task-changed="refreshTasks()" @close="closeTaskDetails" @open-source-conversation="taskFullscreen = false" />
             </div>
           </aside>
         </div>

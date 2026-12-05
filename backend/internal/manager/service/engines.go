@@ -47,6 +47,7 @@ type HarnessConfig struct {
 	GroupHistoryToken          string                    `json:"group_history_token,omitempty"`
 	TaskSpaceHistoryToken      string                    `json:"task_space_history_token,omitempty"`
 	CardEnabled                bool                      `json:"-"`
+	SubSessions                bool                      `json:"sub_sessions,omitempty"`
 	CardToken                  string                    `json:"task_card_token,omitempty"`
 	CardContext                string                    `json:"task_card_context,omitempty"`
 	TaskProgressToken          string                    `json:"task_progress_token,omitempty"`
@@ -80,15 +81,16 @@ type HarnessConfig struct {
 	ChatTurnInstruction        *string `json:"chat_turn_instruction,omitempty"`
 }
 
-// EmployeeResourcesAllowed is evaluated from the trusted source of the active Input.
-func (c *HarnessConfig) ConfigureClientFeatures(cards, promptSections bool) {
+func (c *HarnessConfig) ConfigureClientFeatures(cards, promptSections, subSessions bool) {
 	c.ChatPromptSections = promptSections
 	c.CardEnabled = c.CardEnabled && cards
+	c.SubSessions = c.CardEnabled && subSessions
 	if !c.CardEnabled {
 		c.CardContext = ""
 	}
 }
 
+// EmployeeResourcesAllowed is evaluated from the trusted source of the active Input.
 func (c HarnessConfig) EmployeeResourcesAllowed() bool {
 	return c.Mode == "task" || (c.Mode == "chat" && c.ChatExecution && !c.ReportOnly && !c.ConfirmationOnly)
 }

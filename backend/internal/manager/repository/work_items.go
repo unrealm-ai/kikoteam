@@ -94,13 +94,16 @@ func (s *Store) WorkTool(ctx context.Context, scope service.WorkScope, op string
 	if err != nil {
 		return nil, err
 	}
-	if op == "create_task" {
+	if op == "create_task" || op == "revise_task" {
+		if op == "create_task" && arg.TaskID != "" || op == "revise_task" && !service.ValidID(arg.TaskID) {
+			return nil, service.Fail("invalid_card", 400, "创建新任务时省略 task_id，修订时须指定原任务")
+		}
 		if err := arg.PrepareDeliverables(); err != nil {
 			return nil, err
 		}
-		op = "begin_task"
 	}
-	if op == "read_task_artifact" || op == "begin_task" || op == "finish_task" || op == "list_task_cards" {
+	switch op {
+	case "create_task", "revise_task", "read_task_artifact", "begin_task", "finish_task", "list_task_cards":
 		out, cardErr := s.cardOperation(ctx, tx, src, op, arg)
 		if cardErr != nil {
 			return nil, cardErr
@@ -128,7 +131,7 @@ func (s *Store) WorkTool(ctx context.Context, scope service.WorkScope, op string
 				return nil, err
 			}
 			if ready {
-				a.NextAction = "本版登记的文件已齐。完成内容核验后立即调用 submit_task_result(task_id, result) 提交本版，再告知用户可验收。"
+				a.NextAction = "本版登记的文件已齐。完成内容核验后调用当前任务的交付工具提交本版，再告知用户可验收。"
 			}
 		}
 		return a, tx.Commit()

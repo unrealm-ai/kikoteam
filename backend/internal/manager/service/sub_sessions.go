@@ -16,6 +16,9 @@ func (d *Delegation) subSession(ctx context.Context, scope DelegationScope, name
 		if !ValidID(a.TaskID) || !validText(a.Instruction) {
 			return nil, Fail("invalid_argument", 400, "请指定原任务和交接要求")
 		}
+		if err := d.filterSharedFiles(ctx, scope, a.TaskID, &a); err != nil {
+			return nil, err
+		}
 		// createSession rechecks input focus and ownership inside the transaction.
 		out, createErr := d.createTask(ctx, scope, a)
 		if createErr == nil {
@@ -40,12 +43,26 @@ func (d *Delegation) subSession(ctx context.Context, scope DelegationScope, name
 	}
 	switch name {
 	case "send_to_sub_session":
+		if v.TaskID != nil {
+			if err := d.filterSharedFiles(ctx, scope, *v.TaskID, &a); err != nil {
+				return nil, err
+			}
+		}
 		return d.supplementTask(ctx, scope, v, a)
 	case "stop_sub_session":
 		return d.Manager.controlTarget(ctx, Target{Workspace: scope.WorkspaceID, Actor: scope.ActorID, Session: v.ID, Source: &scope.Identity, SourceInputID: scope.InputID, Control: true, StopExecutionOnly: true}, false, false)
 	default:
 		return d.inspectSubSession(ctx, scope, v, a.AfterCursor)
 	}
+}
+
+func (d *Delegation) filterSharedFiles(ctx context.Context, scope DelegationScope, task string, a *DelegationArgs) error {
+	if len(a.AttachmentIDs)+len(a.AttachmentPaths) == 0 {
+		return nil
+	}
+	var err error
+	a.AttachmentIDs, a.AttachmentPaths, err = d.Store.CardSourceAttachments(ctx, scope, task, a.AttachmentIDs, a.AttachmentPaths)
+	return err
 }
 
 // Expose execution facts and committed replies, never raw tool arguments,
@@ -85,7 +102,7 @@ func (d *Delegation) inspectSubSession(ctx context.Context, scope DelegationScop
 			return nil, err
 		}
 		item.Text = ""
-		if item.Type == "agent.message" {
+		if item.Type == "agent.message" && item.Status == "completed" {
 			var msg struct{ Content []struct{ Type, Text string } }
 			if err = json.Unmarshal(raw, &msg); err != nil {
 				return nil, err

@@ -30,6 +30,7 @@ type DelegationScope struct {
 	WorkspaceID, ActorID, ConversationID, AgentID, Name, Role string
 }
 type DelegationStore interface {
+	CardSourceAttachments(context.Context, DelegationScope, string, []string, []string) ([]string, []string, error)
 	DelegationSource(context.Context, DelegationIdentity) (DelegationScope, error)
 	DelegatedSession(context.Context, DelegationScope, string) (Session, error)
 	LatestTurn(context.Context, string, string, string) (*Turn, error)

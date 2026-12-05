@@ -140,7 +140,7 @@ func (s *Server) harnessConfig(r *http.Request) (any, int, error) {
 	} else {
 		v.APIKey, err = s.ResolveModelKey(ctx, v.WorkspaceID, actor, v.Configuration)
 	}
-	v.ConfigureClientFeatures(q.Get("task_cards") == "1", q.Get("chat_prompt_sections") == "1")
+	v.ConfigureClientFeatures(q.Get("task_cards") == "1", q.Get("chat_prompt_sections") == "1", q.Get("sub_sessions") == "1")
 	if err == nil && v.EmployeeResourcesAllowed() && s.Runtime != nil {
 		v.Resources, err = s.Runtime.Resolve(ctx, v.WorkspaceID, actor, v.AgentID, v.Configuration.Capabilities, v.SessionID, true)
 		if err == nil {

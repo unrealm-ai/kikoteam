@@ -11,7 +11,8 @@ flowchart TB
     employee["AI 员工 Employee"] --> conversation["业务会话 Conversation"]
     conversation -->|"首次聊天创建，最多一个"| chat["主对话 Session · chat"]
     conversation -->|"包含多个"| task["任务 Task"]
-    task -->|"首版一对一"| session["执行 Session · task"]
+    chat -->|"可直接办理"| task
+    task -->|"转后台后有一个"| session["执行 Session · task"]
     conversation -->|"chat 或 task 首次执行时创建，最多一个当前实例"| sandbox["共享 Sandbox · Runner / MCP / 工作目录"]
     chat -.->|"按轮次授权使用"| sandbox
     session -.->|"按 Session 身份和权限使用"| sandbox
@@ -22,7 +23,7 @@ flowchart TB
 | 对象 | 归属与作用 | 首版约束 |
 | --- | --- | --- |
 | Conversation | 某工作区、AI 员工下持续的业务交流范围 | 创建只登记元数据；最多一个主 chat Session、多个 Task、最多一个当前 Sandbox |
-| Task | 一件业务工作，保存目标、来源和业务结果关联 | 必须属于 Conversation；与自己的 task Session 同事务创建且一对一，使用不同 ID |
+| Task | 一件业务工作，保存目标、来源和业务结果关联 | Web 私聊建卡时由主会话办理。转后台后，同一 Task 持有一个独立的 task Session，两者使用不同 ID |
 | Session | 独立配置快照、模型上下文、输入和轮次 | 必须属于 Conversation；chat 没有 task_id，task 必须关联唯一 Task；mode 和归属不可修改 |
 | Sandbox | Conversation 的工作环境 | chat 与 task Session 共用项目目录，各自持有执行窗口与权限 |
 
@@ -40,12 +41,14 @@ flowchart TB
 | --- | --- | --- |
 | 创建 Conversation | 核验工作区和员工，保存业务范围及 active 生命周期 | 不分配模型进程，不创建 Sandbox |
 | 首次聊天 | 在 Conversation 内唯一创建 chat Session；携带输入时同事务受理 Input；后续聊天向该 Session 提交 Input | 有待执行输入时取得 Conversation 的共享环境，准备 Runner，再启动或恢复本 Session 的 Pi |
-| 创建 Task | 一次建立 Task、task Session、配置快照；立即开始时将首条 Input 一并提交 | 空任务 Session 不启动 Pi 或 Sandbox；开始执行时取得共享环境 |
+| 私聊建卡 | 同时保存 Task、首版交付要求和步骤 | 主会话继续当前轮次 |
+| 私聊转后台 | 为原 Task 建立唯一子会话、配置快照和首条 Input | 子会话在共享环境中执行，步骤和产物仍归属原 Task |
+| 直接创建后台任务 | 同时建立 Task、task Session 和配置快照，立即开始时一并提交首条 Input | 开始执行时取得共享环境 |
 | 后续任务 | 新建独立 Task/Session，保留同一 Conversation 关联 | 复用该业务会话的 Sandbox，各自使用独立 Pi 上下文与授权绑定 |
 
 业务入口调用同一 Backend 用例，不要求客户端先创建 Task 再创建 Session。Session 底座仍使用统一的 14 个操作；调用方必须提供或由可信业务入口解析出 Conversation，Backend 校验归属并创建 Task 关联，不允许创建脱离业务会话的执行记录。具体 HTTP 候选字段见[Session API](../../backend/docs/session-api.md)，Conversation 管理和任务业务结果端点后续单独细化。
 
-主 chat 通过[task_delegation MCP](../../backend/docs/task-delegation-mcp.md)进入上述同一用例：从专用运行身份解析 Conversation / 来源 chat，原子建立 Task、唯一 task Session、首条 Input 和来源关联；不接受模型自报父级、不另建委派状态机。六个工具仅为已确认的预设计，仍待实现。轮次回报不等于业务 Task 完成，自动投递到主会话上下文及唤醒的具体接入由整体对话契约继续细化。
+Web 私聊以 `create_task` 建卡，以 `start_sub_session` 把这项工作交给子会话。Manager 从运行身份解析来源主会话并核对任务归属。主会话可查询子会话的执行事件，双方按同一 `task_id` 和交付版本读取步骤和文件。其他后台任务入口继续支持在创建业务任务时一并创建执行会话。工具契约见[任务委派设计](../../backend/docs/task-delegation-mcp.md)。
 
 首次主对话的并发创建通过 Conversation 锁和唯一约束裁决。只有 Input 提交使用去重键；含首条输入的创建重放返回原对象，不能重复创建 Task。普通空 task 创建没有请求级去重承诺，可能产生多个不同 Task/Session；空 chat 创建受“最多一个主对话”约束，不创建第二个。
 

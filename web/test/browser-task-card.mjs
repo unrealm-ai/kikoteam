@@ -52,7 +52,8 @@ try {
   const before=await history.evaluate(el=>({top:el.scrollTop,overflow:el.scrollHeight-el.clientHeight}));
   assert.ok(before.overflow>80,'chat overflows and can be read away from the bottom');
   release.resolve();
-  await card.getByText('已核对本版交付',{exact:true}).waitFor();
+  const stepUpdate=card.getByText('已核对本版交付',{exact:true});
+  await stepUpdate.waitFor({state:'attached'});
   assert.equal(await history.evaluate(el=>el.scrollTop),before.top,'live step update moved the chat');
   await page.unroute(tasksURL);
   await card.getByRole('button',{name:'确认验收'}).click();

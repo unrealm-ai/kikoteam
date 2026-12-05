@@ -2,7 +2,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 import { D2ApiError } from '../api/client';
 import { eventTypes, managerApi, mergeEvents, projectEvents, type ManagerSession, type SessionEvent } from '../api/manager';
 
-export function useSessionEvents(workspace: Ref<string>, sessionID: Ref<string>, changed?: () => void, turnID?: Ref<string | undefined>) {
+export function useSessionEvents(workspace: Ref<string>, sessionID: Ref<string>, changed?: (event: SessionEvent) => void, turnID?: Ref<string | undefined>) {
   const events = shallowRef<SessionEvent[]>([]);
   const session = shallowRef<ManagerSession | null>(null);
   const loading = ref(false), loadingOlder = ref(false), error = ref(''), connection = ref('');
@@ -54,9 +54,9 @@ export function useSessionEvents(workspace: Ref<string>, sessionID: Ref<string>,
         // The progress event is already a full snapshot. A counter update
         // does not invalidate the session or task detail resources.
         if (value.type === 'task.progress_updated') return;
-        if (value.type === 'task.card_updated') { changed?.(); return; }
+        if (value.type === 'task.card_updated') { changed?.(value); return; }
         if (value.type.endsWith('.updated') || value.type === 'session.requires_action') void refresh();
-        changed?.();
+        changed?.(value);
       } catch (e) { stream.close(); error.value = e instanceof Error ? e.message : '事件格式错误'; connection.value = '订阅已停止'; }
     });
     stream.addEventListener('stream.error', raw => {

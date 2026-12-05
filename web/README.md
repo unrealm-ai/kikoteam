@@ -36,7 +36,7 @@ Web 私聊在右侧「当前任务」查看执行步骤、验收状态和已发�
 
 ## 对话与事件订阅
 
-目标业务组织是一个 Conversation 含唯一主 chat、多个 Task，每个 Task 关联唯一 task Session，详见[生命周期设计](../docs/architecture/conversation-lifecycle.md)。停止主对话不停止任务；任务停止/归档只作用自身；前端不提供主对话归档入口；后端手动归档 API 保留原有停稳后归档规则，任务归档只作用任务自身。页面须区分已受理、已归档和运行资源已释放，不能从 Turn 完成推断环境已回收；Web 不直接控制 Engine/Runner。Web 固定私聊和任务查看已接 Manager；自动任务结果回告按 `source_kind: task_report` 展示，实际验收见下方会话呈现记录。
+目标业务组织是一个 Conversation 含唯一主 chat、多个 Task，私聊任务可在主 chat 办理，转后台时在原 Task 下建立唯一子会话，详见[生命周期设计](../docs/architecture/conversation-lifecycle.md)。停止主对话不停止任务；任务停止/归档只作用自身；前端不提供主对话归档入口；后端手动归档 API 保留原有停稳后归档规则，任务归档只作用任务自身。页面须区分已受理、已归档和运行资源已释放，不能从 Turn 完成推断环境已回收；Web 不直接控制 Engine/Runner。Web 固定私聊和任务查看已接 Manager；自动任务结果回告按 `source_kind: task_report` 展示，实际验收见下方会话呈现记录。
 
 SSE 按最后处理的可靠事件序号续读，过滤重连时的重复事件。临时文本用于即时呈现，轮次结果、后台进程概况与后续产物发布依据已提交的事件或查询结果。用户可以在后台任务进行时继续对话。进度、人工请求、业务结果和渠道送达分别展示。
 

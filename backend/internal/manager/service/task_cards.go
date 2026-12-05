@@ -4,6 +4,7 @@ import (
 	"context"
 	"mime"
 	"path"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -60,8 +61,16 @@ type Deliverable struct {
 }
 
 func (a *WorkArguments) PrepareDeliverables() error {
-	if len(a.Deliverables) > 32 || a.TaskID != "" {
-		return Fail("invalid_card", 400, "新任务的交付要求无效")
+	if len(a.Steps) > 12 {
+		return Fail("invalid_progress", 400, "计划最多包含 12 个步骤")
+	}
+	for _, label := range a.Steps {
+		if !workText(label, 80) {
+			return Fail("invalid_progress", 400, "步骤名称须在 1 至 80 字之间")
+		}
+	}
+	if len(a.Deliverables) > 32 {
+		return Fail("invalid_card", 400, "任务的交付要求无效")
 	}
 	for _, d := range a.Deliverables {
 		var selector string
@@ -72,7 +81,7 @@ func (a *WorkArguments) PrepareDeliverables() error {
 				return Fail("invalid_deliverable", 400, "media_type 请填精确 MIME 类型，如 video/mp4")
 			}
 			selector = parsed
-		case d.Filename != "" && d.MediaType == "" && path.Base(d.Filename) == d.Filename && path.Ext(d.Filename) != "":
+		case d.Filename != "" && d.MediaType == "" && path.Base(d.Filename) == d.Filename && len(path.Ext(d.Filename)) > 1 && !strings.Contains(d.Filename, `\`):
 			selector = d.Filename
 		default:
 			return Fail("invalid_deliverable", 400, "请选择 media_type 或带扩展名的 filename")
@@ -83,4 +92,21 @@ func (a *WorkArguments) PrepareDeliverables() error {
 		}
 	}
 	return nil
+}
+
+func (a WorkArguments) InitialSteps() []ProgressStep {
+	labels := a.Steps
+	if len(labels) == 0 {
+		goal := strings.TrimSpace(a.Title)
+		if goal == "" {
+			goal = strings.TrimSpace(a.Goal)
+		}
+		chars := []rune(goal)
+		labels = []string{string(chars[:min(len(chars), 80)]), "核对并提交成果"}
+	}
+	steps := make([]ProgressStep, len(labels))
+	for i, label := range labels {
+		steps[i] = ProgressStep{ID: "step-" + strconv.Itoa(i+1), Label: strings.TrimSpace(label), Status: "pending"}
+	}
+	return steps
 }

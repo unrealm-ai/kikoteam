@@ -17,11 +17,14 @@ import TaskStepProgress from './TaskStepProgress.vue';
 import type { TaskRecord, ReportedProgress } from '../api/tasks';
 import SessionTaskReport from './SessionTaskReport.vue';
 import D2EmployeeAvatar from './D2EmployeeAvatar.vue';
-import { clockTime, eventText, presentationRows, sessionStatus as status, taskReport, toolTaskTarget, type TaskNavigationTarget } from '../utils/session-presentation';
+import { clockTime, eventText, presentationRows, sessionStatus as status, taskReport, toolFailed, toolTaskTarget, type TaskNavigationTarget } from '../utils/session-presentation';
 import { classifyArtifact, formatArtifactSize } from '../utils/artifact-preview';
 const props = withDefaults(defineProps<{ workspace: string; sessionId: string; dockedTasks?: boolean; attachmentPaths?:string[]; attachmentIds?:string[]; attachmentPending?:boolean; attachmentLookup?:boolean; uploadedAttachments?:Record<string, ProjectAttachment>; title: string; subtitle?: string | undefined; agentAvatar?: string | undefined; assistantAvatar?: boolean | undefined; assistantAvatarBusy?: boolean | undefined; agentId?: string | undefined; task?: boolean; taskCenter?: boolean; stopDisabled?: boolean; readOnly?: boolean; tasks?: TaskRecord[]; initialProgress?: ReportedProgress | null | undefined; turnId?: string | undefined; embedded?: boolean; publicDetail?: PublicTaskDetailFlow | undefined; artifacts?: TaskArtifact[] | undefined; initialInputText?: string | undefined; initialInputTime?: string | undefined; selectedArtifactId?: string | undefined }>(), { assistantAvatarBusy: undefined });
-const emit = defineEmits<{ assistantModelRequired: []; taskTargets: [targets: TaskNavigationTarget[]]; changed: []; sent: []; stopped: []; sending:[busy:boolean]; report:[]; close: []; openTask: [target: TaskNavigationTarget, turn?: string]; selectArtifact: [file: TaskArtifact]; downloadArtifact: [file: TaskArtifact] }>();
-const flow = useSessionEvents(toRef(props, 'workspace'), toRef(props, 'sessionId'), () => emit('changed'), toRef(props, 'turnId'));
+const emit = defineEmits<{ cardCreated: [id: string]; assistantModelRequired: []; taskTargets: [targets: TaskNavigationTarget[]]; changed: []; sent: []; stopped: []; sending:[busy:boolean]; report:[]; close: []; openTask: [target: TaskNavigationTarget, turn?: string]; selectArtifact: [file: TaskArtifact]; downloadArtifact: [file: TaskArtifact] }>();
+const flow = useSessionEvents(toRef(props, 'workspace'), toRef(props, 'sessionId'), event => {
+  if (props.dockedTasks && event.type === 'task.card_created' && event.task_id) emit('cardCreated', event.task_id);
+  emit('changed');
+}, toRef(props, 'turnId'));
 const { session } = flow;
 const loading = computed(() => props.publicDetail?.loading.value ?? flow.loading.value);
 const loadingOlder = computed(() => props.publicDetail?.loadingOlder.value ?? flow.loadingOlder.value);
@@ -164,18 +167,32 @@ async function showOrigin(taskID: string) {
 let pending: { paths:string[]; ids:string[]; text: string; key: string; focus?: CardFocus } | null = null;
 const sendLabel = computed(() => continuing.value ? '提交并重新开始' : actionError.value && pending ? '重试发送' : '发送');
 watch(() => props.sessionId, () => { text.value = ''; focus.value=null; pending = null; actionError.value = ''; notice.value = ''; });
+const cardOperations = new Set(['revise_task', 'submit_task_result', 'start_sub_session', 'send_to_sub_session', 'stop_sub_session']);
+const cardQueries = new Set(['get_task', 'list_tasks', 'inspect_sub_session']);
 const messages = computed(() => {
   const pending = new Set(session.value?.execution.required_actions?.map(action => action.request_id));
-  const tracked = props.dockedTasks && (props.tasks?.some(task => task.card) || rows.value.some(row => row.type === 'task.card_created'));
+  const trackedTurns = new Set<string>();
+  if (props.dockedTasks) {
+    for (const event of rows.value) {
+      if (!event.turn_id) continue;
+      const name = event.name?.split('__').at(-1) || '';
+      const input = event.input_state === 'available' ? event.input : null;
+      const publishesToCard = name === 'artifact_publish' && input && typeof input === 'object' && 'task_id' in input && input.task_id;
+      if (event.type === 'task.card_created' || (cardOperations.has(name) && !toolFailed(event)) || publishesToCard ||
+          (name === 'task_delegation_create_session' && linkedTask(event)?.card)) trackedTurns.add(event.turn_id);
+    }
+  }
   return presentationRows(rows.value).filter(({event}) => {
     if (event.action && pending.has(event.action.request_id)) return false;
-    if (!tracked) return true;
+    if (!props.dockedTasks) return true;
+    if (event.tool_use_id && cardQueries.has(event.name?.split('__').at(-1) || '') && !toolFailed(event)) return false;
+    if (!event.turn_id || !trackedTurns.has(event.turn_id)) return true;
     if (event.type === 'agent.thinking') return false;
     if (event.tool_use_id) return false;
     return event.type !== 'turn.updated' || !!event.error || !!event.published_artifacts?.length;
   });
 });
-watch(() => messages.value.flatMap(({event})=>{
+watch(() => rows.value.flatMap(event=>{
   const target: TaskNavigationTarget | null = event.type==='task.card_created' && event.task_id ? {kind:'task',id:event.task_id} : toolTaskTarget(event) || taskReport(event)?.task || null;
   return target ? [target] : [];
 }), targets=>{if (!props.task && !props.publicDetail) emit('taskTargets', targets)}, {immediate:true});

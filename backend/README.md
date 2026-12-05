@@ -27,7 +27,7 @@
 
 **实施进度（2026-11-16）**：Manager 已实现 4 个 Conversation 与 14 个 Session 操作、输入去重/排队、停止/归档、可靠历史/SSE、Engine 注册心跳与分配，以及受限 Runner 配置。manager/mcp/taskdelegation 通过官方 Go MCP SDK 1.8.0 提供八个主对话任务工具，复用 Manager 并记录来源 chat。配置 KIKO_ENGINE_TOKEN（至少 32 字节）后开启执行分配；内部服务、Runner 配置、委派 MCP 和浏览器凭据分别授权。实际 Engine/Runner/Pi 链路使用确定性模型服务验证；范围和限制见[运行说明](../docs/operations/minimal-agent-runtime.md)。
 
-> **2026-11-16 关系与生命周期已确认**：一 Task 一 task Session，共享环境归 Conversation；创建、停止、归档、首版放置及三层回收按[业务会话与共享环境生命周期](../docs/architecture/conversation-lifecycle.md)。下文保留完整目标范围；当前最小实现与限制见仓库运行说明和实施计划。
+> **2026-11-16 关系与生命周期已确认**：普通后台任务各有一个执行 Session，Web 私聊可先在主会话办任务，转后台时关联原 Task，共享环境归 Conversation；创建、停止、归档、首版放置及三层回收按[业务会话与共享环境生命周期](../docs/architecture/conversation-lifecycle.md)。下文保留完整目标范围；当前最小实现与限制见仓库运行说明和实施计划。
 
 **存储配置**　Backend 将 Skill 和已交付的固定文件版本写入本地或 S3 资产后端。项目文件与上传回执使用持久工作盘。现行配置见[统一存储配置](../docs/architecture/storage-configuration.md)，确认的目标布局见[存储目录设计](../docs/architecture/storage-paths.md)。
 

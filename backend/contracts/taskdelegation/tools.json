@@ -1,7 +1,7 @@
 [
   {
     "name": "start_sub_session",
-    "description": "让当前私聊的已有任务转后台执行。原 task_id 保持不变。返回 sub_session_id；重复交接不追加一轮。",
+    "description": "让当前私聊的已有任务转后台执行。原 task_id 保持不变，子会话自动看到原卡各版产物及步骤，可用 read_task_artifact 读取原稿。已有交付需要修改时先 revise_task，再交接。只有额外的用户上传文件需要填写 attachment_ids 或 attachment_paths。返回 sub_session_id；重复交接不追加一轮。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,

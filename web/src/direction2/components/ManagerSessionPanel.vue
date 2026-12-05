@@ -19,7 +19,7 @@ import SessionTaskReport from './SessionTaskReport.vue';
 import D2EmployeeAvatar from './D2EmployeeAvatar.vue';
 import { clockTime, eventText, presentationRows, sessionStatus as status, taskReport, toolTaskTarget, type TaskNavigationTarget } from '../utils/session-presentation';
 import { classifyArtifact, formatArtifactSize } from '../utils/artifact-preview';
-const props = withDefaults(defineProps<{ workspace: string; sessionId: string; attachmentPaths?:string[]; attachmentIds?:string[]; attachmentPending?:boolean; attachmentLookup?:boolean; uploadedAttachments?:Record<string, ProjectAttachment>; title: string; subtitle?: string | undefined; agentAvatar?: string | undefined; assistantAvatar?: boolean | undefined; assistantAvatarBusy?: boolean | undefined; agentId?: string | undefined; task?: boolean; taskCenter?: boolean; stopDisabled?: boolean; readOnly?: boolean; tasks?: TaskRecord[]; initialProgress?: ReportedProgress | null | undefined; turnId?: string | undefined; embedded?: boolean; publicDetail?: PublicTaskDetailFlow | undefined; artifacts?: TaskArtifact[] | undefined; initialInputText?: string | undefined; initialInputTime?: string | undefined; selectedArtifactId?: string | undefined }>(), { assistantAvatarBusy: undefined });
+const props = withDefaults(defineProps<{ workspace: string; sessionId: string; dockedTasks?: boolean; attachmentPaths?:string[]; attachmentIds?:string[]; attachmentPending?:boolean; attachmentLookup?:boolean; uploadedAttachments?:Record<string, ProjectAttachment>; title: string; subtitle?: string | undefined; agentAvatar?: string | undefined; assistantAvatar?: boolean | undefined; assistantAvatarBusy?: boolean | undefined; agentId?: string | undefined; task?: boolean; taskCenter?: boolean; stopDisabled?: boolean; readOnly?: boolean; tasks?: TaskRecord[]; initialProgress?: ReportedProgress | null | undefined; turnId?: string | undefined; embedded?: boolean; publicDetail?: PublicTaskDetailFlow | undefined; artifacts?: TaskArtifact[] | undefined; initialInputText?: string | undefined; initialInputTime?: string | undefined; selectedArtifactId?: string | undefined }>(), { assistantAvatarBusy: undefined });
 const emit = defineEmits<{ assistantModelRequired: []; taskTargets: [targets: TaskNavigationTarget[]]; changed: []; sent: []; stopped: []; sending:[busy:boolean]; report:[]; close: []; openTask: [target: TaskNavigationTarget, turn?: string]; selectArtifact: [file: TaskArtifact]; downloadArtifact: [file: TaskArtifact] }>();
 const flow = useSessionEvents(toRef(props, 'workspace'), toRef(props, 'sessionId'), () => emit('changed'), toRef(props, 'turnId'));
 const { session } = flow;
@@ -144,8 +144,10 @@ function selectFocus(title: string, target: CardFocus) {
 function revise(task: TaskRecord, file?: string) {
   selectFocus(task.title || '任务',{task_id:task.task_id,...(file ? {artifact_id:file} : {})});
 }
+defineExpose({revise});
 const composer = ref<InstanceType<typeof NInput> | null>(null);
 async function showOrigin(taskID: string) {
+  if (props.dockedTasks) { emit('openTask',{kind:'task',id:taskID}); return; }
   const sessionID=props.sessionId;
   const find=()=>scroll.value?.querySelector('[data-task-card="'+CSS.escape(taskID)+'"]');
   let anchor=find();
@@ -164,7 +166,14 @@ const sendLabel = computed(() => continuing.value ? '提交并重新开始' : ac
 watch(() => props.sessionId, () => { text.value = ''; focus.value=null; pending = null; actionError.value = ''; notice.value = ''; });
 const messages = computed(() => {
   const pending = new Set(session.value?.execution.required_actions?.map(action => action.request_id));
-  return presentationRows(rows.value).filter(({ event }) => !event.action || !pending.has(event.action.request_id));
+  const tracked = props.dockedTasks && (props.tasks?.some(task => task.card) || rows.value.some(row => row.type === 'task.card_created'));
+  return presentationRows(rows.value).filter(({event}) => {
+    if (event.action && pending.has(event.action.request_id)) return false;
+    if (!tracked) return true;
+    if (event.type === 'agent.thinking') return false;
+    if (event.tool_use_id) return false;
+    return event.type !== 'turn.updated' || !!event.error || !!event.published_artifacts?.length;
+  });
 });
 watch(() => messages.value.flatMap(({event})=>{
   const target: TaskNavigationTarget | null = event.type==='task.card_created' && event.task_id ? {kind:'task',id:event.task_id} : toolTaskTarget(event) || taskReport(event)?.task || null;
@@ -290,7 +299,10 @@ async function older() {
   }
 }
 
-watch(rows, async (nextRows, prevRows) => {
+// Only rendered message changes can move the chat viewport. A card/step SSE
+// refresh can replace the entire projection while leaving its content intact.
+const scrollSignature = computed(() => JSON.stringify(messages.value.map(({event,replies}) => [messageKey(event),event.seq,replies.at(-1)?.seq])));
+watch(scrollSignature, async () => {
   if (prepend) {
     // Vue's pre-update watcher sees the old DOM. Capture the reader's
     // current position even if they kept scrolling during the request.
@@ -299,7 +311,7 @@ watch(rows, async (nextRows, prevRows) => {
   }
   if (loadingOlder.value) return;
   const elBefore = scroll.value;
-  const firstLoad = initialBottomPending.value && nextRows.length > 0 && (!prevRows || prevRows.length === 0);
+  const firstLoad = initialBottomPending.value && messages.value.length > 0;
   const atBottomBefore = !elBefore || elBefore.scrollHeight === 0 || (elBefore.scrollHeight - elBefore.scrollTop - elBefore.clientHeight <= 80);
   const shouldFollow = firstLoad || (stickToBottom.value && atBottomBefore);
   await nextTick();
@@ -309,7 +321,7 @@ watch(rows, async (nextRows, prevRows) => {
     el.scrollTop = el.scrollHeight;
     lastScrollTop = el.scrollTop;
     stickToBottom.value = true;
-    if (nextRows.length > 0) initialBottomPending.value = false;
+    if (messages.value.length > 0) initialBottomPending.value = false;
   }
 }, { immediate: true });
 </script>
@@ -345,7 +357,8 @@ watch(rows, async (nextRows, prevRows) => {
       <article v-for="{ event: row, replies } in messages" :key="messageKey(row)" :data-history-key="messageKey(row)" :class="['event', { user: isUser(row), tool: !!row.tool_use_id, thinking: row.type === 'agent.thinking', report: row.source_kind === 'task_report', 'turn-event': row.type === 'turn.updated', 'error-event': row.type === 'session.error' }]">
         <template v-if="row.action"><strong>{{ row.action.title }}</strong><p class="body">{{ row.action.message }}</p></template>
         <template v-else-if="row.type==='task.card_created' && row.task_id">
-          <TaskCard v-if="linkedTask(row)?.card" :task="linkedTask(row)!" :workspace="workspace" :can-revise="canCompose" @revise="revise(linkedTask(row)!, $event)" @changed="emit('changed')" @details="emit('openTask',{kind:'task',id:$event || row.task_id!})" />
+          <button v-if="dockedTasks" class="card-link" @click="showOrigin(row.task_id)">查看任务 · {{ row.title || linkedTask(row)?.title }}</button>
+          <TaskCard v-else-if="linkedTask(row)?.card" :task="linkedTask(row)!" :workspace="workspace" :can-revise="canCompose" @revise="revise(linkedTask(row)!, $event)" @changed="emit('changed')" @details="emit('openTask',{kind:'task',id:$event || row.task_id!})" />
           <button v-else class="card-link" @click="showOrigin(row.task_id)">{{ row.title || '查看任务' }}</button>
         </template>
         <button v-else-if="linkedTask(row)?.card && (row.source_kind==='task_report' || row.name==='task_delegation_create_session' || row.source_kind==='video_generation')" class="card-link" @click="showOrigin(linkedTask(row)!.task_id)">{{ row.source_kind==='task_report' ? '收到后台回报' : row.source_kind==='video_generation' ? '视频生成结果已更新' : '后台已接手' }} · 查看任务</button>

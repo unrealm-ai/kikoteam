@@ -94,6 +94,12 @@ func (s *Store) WorkTool(ctx context.Context, scope service.WorkScope, op string
 	if err != nil {
 		return nil, err
 	}
+	if op == "create_task" {
+		if err := arg.PrepareDeliverables(); err != nil {
+			return nil, err
+		}
+		op = "begin_task"
+	}
 	if op == "read_task_artifact" || op == "begin_task" || op == "finish_task" || op == "list_task_cards" {
 		out, cardErr := s.cardOperation(ctx, tx, src, op, arg)
 		if cardErr != nil {
@@ -109,12 +115,21 @@ func (s *Store) WorkTool(ctx context.Context, scope service.WorkScope, op string
 		if err != nil {
 			return nil, err
 		}
-		a, err := s.publishArtifact(ctx, tx, src, arg.Path)
+		a, err := s.publishArtifact(ctx, tx, src, arg.Path, card)
 		if err != nil {
 			return nil, err
 		}
 		if err = attachCardArtifact(ctx, tx, card, a.ID); err != nil {
 			return nil, err
+		}
+		if card.ID != "" {
+			var ready bool
+			if err = tx.QueryRowContext(ctx, `SELECT state='working' AND cardinality(required_files)>0 AND `+filesReady+` FROM manager_task_card_editions e WHERE task_id=$1 AND edition=$2`, card.ID, card.Edition).Scan(&ready); err != nil {
+				return nil, err
+			}
+			if ready {
+				a.NextAction = "本版登记的文件已齐。完成内容核验后立即调用 submit_task_result(task_id, result) 提交本版，再告知用户可验收。"
+			}
 		}
 		return a, tx.Commit()
 	}

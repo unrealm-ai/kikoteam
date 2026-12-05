@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import type { ReportedProgress } from '../api/tasks';
 import { clockTime } from '../utils/session-presentation';
 
-const props = defineProps<{ progress: ReportedProgress; previous?: boolean; inCard?: boolean; hasResultPreview?: boolean }>();
+const props = defineProps<{ progress: ReportedProgress; previous?: boolean; inCard?: boolean; hasResultPreview?: boolean; submitted?: boolean }>();
 const labels = { pending: '待开始', in_progress: '进行中', done: '已完成', skipped: '已跳过' };
 const completed = computed(() => props.progress.steps.filter(step => step.status === 'done').length);
 const activeSteps = computed(() => props.progress.steps.filter(step => step.status === 'in_progress'));
@@ -11,9 +11,9 @@ const summaryStep = computed(() => activeSteps.value.length === 1 ? activeSteps.
 </script>
 
 <template>
-  <section class="step-progress" :aria-label="previous ? '上一轮进展' : '当前进展'">
+  <section class="step-progress" :class="{submitted}" :aria-label="submitted ? '提交时的步骤' : previous ? '上一轮进展' : '当前进展'">
     <header class="step-heading">
-      <strong>{{ progress.steps.length ? '执行步骤' : previous ? '上一轮进展' : '当前进展' }}</strong>
+      <strong>{{ submitted ? '提交时的步骤' : progress.steps.length ? '执行步骤' : previous ? '上一轮进展' : '当前进展' }}</strong>
       <span v-if="progress.steps.length">{{ completed }} / {{ progress.steps.length }} 已完成</span>
     </header>
     <p v-if="!summaryStep && !(hasResultPreview && progress.steps.length)" class="summary">{{ progress.summary }}</p>
@@ -51,6 +51,7 @@ p { margin: 3px 0 0; color: var(--id-text-secondary); font-size: 12px; line-heig
 .in_progress .marker { border: 3px solid var(--id-accent-primary); }
 .in_progress .step-label { color: var(--id-accent-primary); font-weight: 600; }
 .pending, .skipped { color: var(--id-text-muted); }
+.submitted .in_progress {background:transparent}.submitted .in_progress .marker {border:1px solid var(--id-border-strong)}.submitted .in_progress .step-label {color:var(--id-text-secondary)}
 .step-label { font-size: 13px; line-height: 19px; overflow-wrap: anywhere; }
 small { margin-left: 6px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

@@ -67,8 +67,8 @@ type EmployeePrompt struct {
 	Instruction string
 }
 
-const taskCardDeliveryInstruction = "按实际进展回报步骤。对已建卡的交付传对应 task_id 逐个发布文件，按用户要求核验后 finish_task。交办的是对外发送或发布时，须核实原渠道的回执才能结案，未获回执时保留办理状态。有最终视频仍在生成时按原请求等待，若还需剪辑则交接剩余工作。使用 read_task_artifact 读取用户指定的固定版本。"
-const chatTaskCardInstruction = "普通问答直接回复，顺手交文件调用 artifact_publish。用户交办有独立目标、验收点或跨轮次的工作时先 begin_task，写明用户要求的文件名或媒体类型，再按实际阶段 update_task_progress。用户明确要求本人验收时设置 needs_acceptance。优先沿用用户引用的任务或文件，无明确引用先 list_task_cards，只有一个明确匹配就续办，多项匹配时确认对象。转后台时把原 task_id 传给 task_delegation_create_session，交接已核实的进展、生成请求和剩余工作；已经在后台就 task_delegation_supplement_task。另有可独立验收的新目标时可用 related_task_id 引用原工作。"
+const taskCardDeliveryInstruction = "更新实际执行步骤。用对应 task_id 逐个发布本版文件。文件齐全且内容核验通过后，本轮必须调用 submit_task_result(task_id, result)，读取成功回执后再回复。用户要求亲自验收时，同样先提交，这一步会在原卡上给用户打开验收入口。步骤只列执行者要做的工作，人工验收由卡片单独记录。交办的是对外发送或发布时，须核实原渠道的回执才能结案，未获回执时保留办理状态。有最终视频仍在生成时按原请求等待，若还需剪辑则交接剩余工作。使用 read_task_artifact 读取用户指定的固定版本。"
+const chatTaskCardInstruction = "普通问答直接回复，顺手交文件调用 artifact_publish。用户交办有独立目标、验收点或跨轮次的工作时先 create_task，分别写 deliverables 的 media_type 或 filename 与核验条件 criteria，再按实际阶段 update_task_progress。用户明确要求本人验收时设置 needs_acceptance。优先沿用用户引用的任务或文件，无明确引用先 list_tasks，只有一个明确匹配就续办，多项匹配时确认对象。已有任务转后台时只调用 start_sub_session(task_id,instructions)，交接已核实的进展和剩余工作。后台已有子会话就用 send_to_sub_session 补充；查后台实时活动用 inspect_sub_session，子会话编号可用 get_task 读取。另有可独立验收的新目标时可用 related_task_id 引用原工作。"
 
 // ApplyHarnessPrompt renders once for the authorized Engine response. It does
 // not update persisted Session configuration or task inputs.

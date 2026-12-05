@@ -13,6 +13,7 @@ import (
 
 var cardFieldID = regexp.MustCompile(`"task_id"\s*:\s*"([0-9a-f-]{36})"`)
 var selectedFileID = regexp.MustCompile(`"selected_artifact_id"\s*:\s*"([0-9a-f-]{36})"`)
+var childFieldID = regexp.MustCompile(`"sub_session_id"\s*:\s*"([0-9a-f-]{36})"`)
 var pinnedPath = regexp.MustCompile(`inputs/task-artifacts/[0-9a-f-]{36}/[0-9a-f-]{36}\.png`)
 
 // Exercise the native model/tool protocol while keeping business decisions reproducible.
@@ -29,7 +30,7 @@ func cardRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 		}
 	}
 	// Only the current request drives actions, since history retains prior markers.
-	stages := []string{"CARD-FILE", "CARD-BEGIN", "CARD-HANDOFF", "CARD-WORK", "CARD-AMEND", "CARD-DELIVER", "CARD-REVISE", "CARD-RENDER"}
+	stages := []string{"CARD-FILE", "CARD-BEGIN", "CARD-HANDOFF", "CARD-WORK", "CARD-AMEND", "CARD-DELIVER", "CARD-REVISE", "CARD-RENDER", "CARD-INSPECT"}
 	stage := ""
 	plain := strings.ReplaceAll(user, `\"`, `"`)
 	for _, s := range stages {
@@ -56,7 +57,13 @@ func cardRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 		call("task_progress__update_task_progress", map[string]any{"task_id": id, "base_plan_version": version, "summary": summary, "steps": []map[string]string{{"id": "source", "label": "核对原图", "status": "done"}, {"id": "export", "label": "导出海报", "status": status}}})
 	}
 	appendTask := func(instruction string) {
-		call("task_delegation__task_delegation_supplement_task", map[string]any{"task_id": id, "user_requirements": instruction})
+		child := childFieldID.FindStringSubmatch(source)
+		if len(child) < 2 {
+			t.Error("focused task lost its child session")
+			write()
+			return
+		}
+		call("task_delegation__send_to_sub_session", map[string]any{"sub_session_id": child[1], "message": instruction})
 	}
 	n := len(results)
 	if n > 0 && strings.Contains(results[n-1], `"error"`) {
@@ -83,7 +90,7 @@ func cardRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 	case "CARD-BEGIN":
 		switch n {
 		case 0:
-			call("task_cards__begin_task", map[string]any{"goal": "交付一张海报，供用户验收。", "title": "海报交付", "request_key": "poster", "required_files": []string{"image/png"}, "needs_acceptance": true})
+			call("task_cards__create_task", map[string]any{"goal": "交付一张海报，供用户验收。", "title": "海报交付", "request_key": "poster", "deliverables": []map[string]string{{"media_type": "image/png", "criteria": "图像可读"}}, "needs_acceptance": true})
 		case 1:
 			step("0", "pending", "原图已经核对")
 		case 2:
@@ -92,17 +99,32 @@ func cardRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 			write()
 		}
 	case "CARD-HANDOFF":
+		if n < 2 {
+			call("task_delegation__start_sub_session", map[string]string{"task_id": id, "instructions": "CARD-WORK 接着办理，核对原图已完成，等我补充导出要求。"})
+		} else {
+			write()
+		}
+	case "CARD-INSPECT":
 		switch n {
 		case 0:
-			call("task_cards__begin_task", map[string]any{"task_id": id, "goal": "由后台接手导出。"})
-		case 1, 2:
-			call("task_delegation__task_delegation_create_session", map[string]string{"task_id": id, "user_requirements": "CARD-WORK 接着办理，核对原图已完成，等我补充导出要求。", "title": "海报交付"})
+			call("task_cards__get_task", map[string]string{"task_id": id})
+		case 1:
+			matched := childFieldID.FindStringSubmatch(strings.ReplaceAll(results[0], `\"`, `"`))
+			if len(matched) < 2 {
+				t.Error("missing sub_session_id")
+				write()
+				return true
+			}
+			call("task_delegation__inspect_sub_session", map[string]string{"sub_session_id": matched[1]})
 		default:
-			write()
+			if !strings.Contains(results[1], "agent.tool_result") {
+				t.Errorf("missing observed runtime activity: %.400s", results[1])
+			}
+			humanTextStream(t, w, "已核对后台工具活动。")
 		}
 	case "CARD-WORK":
 		if n == 0 {
-			step("1", "in_progress", "后台已接手，等待补充导出要求")
+			call("builtin__bash_start", map[string]any{"command": "pwd", "yield_time_ms": 1000})
 		} else {
 			write()
 		}
@@ -115,9 +137,9 @@ func cardRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 	case "CARD-DELIVER":
 		switch n {
 		case 0:
-			step("2", "done", "已核对本版交付")
+			step("1", "done", "已核对本版交付")
 		case 1:
-			call("task_cards__finish_task", map[string]string{"task_id": id, "result": "原图已发布，可验收。"})
+			call("task_cards__submit_task_result", map[string]string{"task_id": id, "result": "原图已发布，可验收。"})
 		default:
 			write()
 		}
@@ -152,7 +174,7 @@ func cardRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 		case 4:
 			step("0", "done", "已导出第二版")
 		case 5:
-			call("task_cards__finish_task", map[string]string{"task_id": id, "result": "第二版 PNG 和 JPEG 已发布。"})
+			call("task_cards__submit_task_result", map[string]string{"task_id": id, "result": "第二版 PNG 和 JPEG 已发布。"})
 		default:
 			write()
 		}

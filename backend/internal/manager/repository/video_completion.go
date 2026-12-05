@@ -112,7 +112,7 @@ func (s *Store) recordCardVideo(ctx context.Context, tx *sql.Tx, workspace, turn
 	if err != nil {
 		return service.Artifact{}, err
 	}
-	file, err := s.recordArtifact(ctx, tx, workspace, turn, "outputs/videos/"+id+".mp4", data)
+	file, err := s.recordArtifact(ctx, tx, workspace, turn, "outputs/videos/"+id+".mp4", data, card)
 	if err == nil {
 		err = attachCardArtifact(ctx, tx, card, file.ID)
 	}

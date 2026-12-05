@@ -28,6 +28,12 @@
 
 ## 对话卡片与执行计划
 
+Web 私聊用 `task_id` 标识一项可独立验收的工作。主会话用 `create_task` 建卡，用 `list_tasks` 和 `get_task` 找回已有工作。步骤、已发布文件和交付版本均归这项任务。接到跨轮次的续办要求时，可用原任务 ID 更新步骤、交付或交接。
+
+`start_sub_session(task_id, instructions)` 在同一任务上启动执行会话，返回 `sub_session_id`。重复交接返回已有会话。主会话用 `inspect_sub_session` 读取子会话自己的执行状态及最近的公开活动，用返回的 `after_cursor` 续读。查询不占用子会话轮次，也无需子会话汇报步骤。新增要求通过 `send_to_sub_session` 提交，`stop_sub_session` 只请求停止执行。已发布的文件和任务验收状态归原卡管理。
+
+有格式要求的交付在建卡时用 `deliverables` 登记，每项选择文件名或精确媒体类型，规格写入 `criteria`。发布后由执行者核验内容，再调用 `submit_task_result`。右侧概览从任务读取版本与产物，“执行实况”从选中子会话独立订阅事件。
+
 任务列表和已登录任务详情的 `reported_progress` 是同一份快照。已有 `progress` 继续表示平台观察到的执行、人工交接和送达事实。卡片以委派回执的任务或 Session 身份匹配任务，优先展示停止、待确认、受阻或排队。活动 Turn 只读本轮快照；本轮尚未上报或旧数据返回 null。空闲任务可展示最近一轮进展并标明归属。完成一个 Turn 后仍允许用户追加需求。
 
 普通 task 的 Pi 使用内部 MCP `/mcp/task-progress` 的 `update_task_progress`。专用 Bearer 和 `X-Kiko-Progress-Input` 绑定当前执行归属和输入。服务端在 Session 锁内重验归属、代次、活动 Turn、输入主体和停止状态。主 chat、仅回报和仅修订计划的执行不挂载此工具。任务空间共享摘要继续使用原有独立接口。

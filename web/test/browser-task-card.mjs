@@ -5,7 +5,7 @@ const [server,workspace,agent,original]=process.argv.slice(2);
 const token=(await readFile('/dev/stdin','utf8')).trim();
 const browser=await chromium.launch({channel:process.env.KIKO_PLAYWRIGHT_CHANNEL||'chrome'});
 try {
-  const ctx=await browser.newContext();
+  const ctx=await browser.newContext({viewport:{width:1480,height:980}});
   await ctx.addCookies([{name:'kiko_session',value:token,url:server,httpOnly:true}]);
   const page=await ctx.newPage();
   page.setDefaultTimeout(60000);
@@ -24,10 +24,41 @@ try {
   assert.ok(id);
   async function supplement(text){await card.getByRole('button',{name:'继续修改'}).click();await send(text)}
   await supplement('CARD-HANDOFF 转到后台接着做。');
-  await card.getByText('后台已接手，等待补充导出要求',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'执行实况',exact:true}).click();
+  const live=page.getByLabel('子会话执行实况');
+  await live.getByText('执行命令',{exact:true}).first().waitFor();
+  await page.getByRole('button',{name:'任务概览',exact:true}).click();
+  assert.equal(await card.getAttribute('data-task-card'),id);
+  assert.equal(await page.locator('.chat-column [data-task-card]').count(),0);
+  await supplement('CARD-INSPECT 查子会话现在做到了哪里。');
+  await page.getByText('已核对后台工具活动。',{exact:true}).waitFor();
+  await page.setViewportSize({width:1480,height:560});
+  const history=page.locator('.chat-column .messages');
+  // Hold the actual task snapshot so we measure across a known step update.
+  const received=Promise.withResolvers(), release=Promise.withResolvers();
+  const tasksURL='**/tasks?**';
+  await page.route(tasksURL,async route=>{
+    const reply=await route.fetch();
+    if ((await reply.json()).items?.some(task=>task.reported_progress?.summary==='已核对本版交付')) {
+      received.resolve();
+      await release.promise;
+    }
+    await route.fulfill({response:reply});
+  });
   await supplement('CARD-AMEND 请按原图交付。');
+  const deadline=setTimeout(()=>received.reject(new Error('step update was not observed')),60000);
+  try { await received.promise; } finally { clearTimeout(deadline); }
+  await history.evaluate(el=>{el.scrollTop=40});
+  const before=await history.evaluate(el=>({top:el.scrollTop,overflow:el.scrollHeight-el.clientHeight}));
+  assert.ok(before.overflow>80,'chat overflows and can be read away from the bottom');
+  release.resolve();
+  await card.getByText('已核对本版交付',{exact:true}).waitFor();
+  assert.equal(await history.evaluate(el=>el.scrollTop),before.top,'live step update moved the chat');
+  await page.unroute(tasksURL);
   await card.getByRole('button',{name:'确认验收'}).click();
   await card.getByText('已交付',{exact:true}).waitFor();
+  assert.equal(await history.evaluate(el=>el.scrollTop),before.top,'task update moved the chat');
+  await page.setViewportSize({width:1480,height:980});
   const first=await card.locator('img').first().getAttribute('src');
   await card.getByRole('button',{name:'基于此版修改'}).first().click();
   await send('CARD-REVISE 用选中的版本导出 JPEG，保留 PNG。');
@@ -35,9 +66,6 @@ try {
   await card.getByRole('button',{name:'确认验收'}).click();
   await card.getByText('已交付',{exact:true}).waitFor();
   await page.reload();
-  // A long task can push its origin outside the most recent history page.
-  await page.getByText('加载更早历史消息').or(card).first().waitFor();
-  if (await card.count()===0) await page.getByRole('button',{name:'收到后台回报 · 查看任务'}).last().click();
   await card.getByText('第二版 PNG 和 JPEG 已发布。',{exact:true}).waitFor();
   assert.equal(await card.count(),1);
   assert.equal(await card.getAttribute('data-task-card'),id);
@@ -49,4 +77,15 @@ try {
   const jpg=await ctx.request.get(new URL(await second.getAttribute('href'),server).href);
   assert.equal(jpg.headers()['content-type'],'image/jpeg');
   assert.equal((await jpg.body()).readUInt16BE(0),0xffd8);
+  await page.setViewportSize({width:390,height:844});
+  await page.reload();
+  const toggle=page.getByRole('button',{name:'任务与文件'});
+  await toggle.click();
+  await card.getByText('已交付',{exact:true}).waitFor();
+  assert.equal(await card.getAttribute('data-task-card'),id);
+  const rect=await card.boundingBox();
+  assert.ok(rect.x>=0 && rect.x+rect.width<=391,'mobile task drawer fits the viewport');
+  await page.getByRole('button',{name:'收起任务栏'}).click();
+  await toggle.click();
+  await card.waitFor();
 } finally {await browser.close()}

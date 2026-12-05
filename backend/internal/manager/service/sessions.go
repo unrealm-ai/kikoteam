@@ -454,7 +454,11 @@ func (s *Service) controlSession(ctx context.Context, w, actor, id string, archi
 }
 
 func (s *Service) controlSessionMode(ctx context.Context, w, actor, id string, archive bool, source *DelegationIdentity, web bool) (Session, error) {
-	err := s.Store.WithSession(ctx, Target{Workspace: w, Actor: actor, Session: id, Source: source, Control: true}, func(tx SessionTx) error {
+	return s.controlTarget(ctx, Target{Workspace: w, Actor: actor, Session: id, Source: source, Control: true}, archive, web)
+}
+func (s *Service) controlTarget(ctx context.Context, target Target, archive, web bool) (Session, error) {
+	w, actor, id, source := target.Workspace, target.Actor, target.Session, target.Source
+	err := s.Store.WithSession(ctx, target, func(tx SessionTx) error {
 		st := tx.State()
 		if source != nil && !archive && st.Session.PlanningState == "canceled" {
 			return CanceledTodoError{}

@@ -98,7 +98,10 @@ test('the same tracked card shows worker approval and recovers its newer version
    }
  }});
  try {
+   button('查看任务 · 制作短片').click();
+   await pause();
    const card = m.host.querySelector('[data-task-card]');
+   assert.equal(m.host.querySelector('.chat-column [data-task-card]'),null);
    assert.match(card.textContent,/使用这个片头吗/);
    [...card.querySelectorAll('button')].find(b => b.textContent === '是').click();
    await pause();

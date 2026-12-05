@@ -12,10 +12,19 @@ const card = computed(() => props.task.card);
 const pending = computed(() => props.task.execution.required_actions?.[0]);
 const presentation = computed(() => taskCardState(props.task));
 const filesFirst = computed(() => card.value?.state === 'review' || card.value?.state === 'delivered');
-const current = computed(() => card.value?.files.filter(file => file.edition === card.value?.edition) || []);
+const files = computed(() => {
+  const seen = new Set<string>();
+  return (card.value?.files || []).filter(file => {
+    const key = JSON.stringify([file.edition, file.name, file.version || file.artifact_id]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+});
+const current = computed(() => files.value.filter(file => file.edition === card.value?.edition));
 const history = computed(() => {
   const editions = new Map<number, typeof current.value>();
-  for (const file of card.value?.files || []) {
+  for (const file of files.value) {
     if (!file.edition || file.edition === card.value?.edition) continue;
     const files = editions.get(file.edition) || [];
     files.push(file);
@@ -59,7 +68,7 @@ function answer(confirmed: boolean) {
   <section v-if="card" class="task-card" :data-task-card="task.task_id" :aria-label="card.title">
     <header>
       <div>
-        <small>{{ task.inline ? '主对话任务' : '后台任务' }} · 第 {{ card.edition }} 版</small>
+        <small>{{ task.inline ? '主对话执行' : '子会话执行' }} · 第 {{ card.edition }} 版</small>
         <h3>{{ card.title }}</h3>
       </div>
       <span class="state" :data-state="presentation.state">{{ presentation.label }}</span>
@@ -73,10 +82,15 @@ function answer(confirmed: boolean) {
       <button v-else-if="canRevise && !task.inline" type="button" @click="emit('details')">查看待处理事项</button>
     </div>
     <p v-else-if="presentation.state === 'blocked' && presentation.message">{{ presentation.message }}</p>
-    <p v-if="card.result">{{ card.result }}</p>
+    <p v-if="card.result && !filesFirst">{{ card.result }}</p>
     <TaskStepProgress v-if="task.reported_progress && !filesFirst" :progress="task.reported_progress" in-card />
     <PublishedArtifacts v-if="current.length" :workspace="workspace" :files="current" :can-revise="!!canRevise" @revise="emit('revise', $event)" />
-    <TaskStepProgress v-if="task.reported_progress && filesFirst" :progress="task.reported_progress" in-card />
+    <details v-if="filesFirst && card.result && card.result.length > 160">
+      <summary>提交说明</summary>
+      <p>{{ card.result }}</p>
+    </details>
+    <p v-else-if="filesFirst && card.result">{{ card.result }}</p>
+    <TaskStepProgress v-if="task.reported_progress && filesFirst" :progress="task.reported_progress" submitted in-card />
 
     <details v-if="history.length">
       <summary>历史交付</summary>
@@ -91,7 +105,7 @@ function answer(confirmed: boolean) {
       <small v-if="card.required_files.length">交付文件 · {{ card.required_files.join('、') }}</small>
     </details>
     <footer>
-      <button v-if="card.state === 'review'" type="button" :disabled="busy" @click="decide('delivered')">确认验收</button>
+      <button v-if="card.state === 'review' && canRevise" class="accept" type="button" :disabled="busy" @click="decide('delivered')">确认验收</button>
       <button v-if="canRevise" type="button" @click="emit('revise')">继续修改</button>
       <button v-if="canCancel" type="button" :disabled="busy" @click="decide('stopped')">取消任务</button>
       <button v-if="card.related_task_id && canRevise" type="button" @click="emit('details', card.related_task_id)">查看关联任务</button>
@@ -108,4 +122,5 @@ header,footer{display:flex;align-items:center;justify-content:space-between;gap:
 .question{margin:10px 0;padding:10px 12px;background:var(--id-bg-muted);border-radius:8px}.question p{margin:0}.question button{margin-right:16px}
 details{border-top:1px solid var(--id-border-subtle);padding:9px 0}summary,button{cursor:pointer}p{white-space:pre-wrap}footer{justify-content:flex-start;flex-wrap:wrap}
 button{border:0;background:transparent;color:var(--id-accent-primary);font:inherit;font-size:13px;padding:5px 0}button:disabled{opacity:.5}
+.accept{padding:6px 12px;border-radius:6px;background:var(--id-accent-primary);color:white}
 </style>

@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"mime"
+	"path"
 	"strings"
 	"unicode/utf8"
 )
@@ -46,6 +48,38 @@ func (a WorkArguments) ValidateCard() error {
 	for _, file := range a.RequiredFiles {
 		if strings.TrimSpace(file) == "" || utf8.RuneCountInString(file) > 240 || strings.ContainsRune(file, 0) {
 			return Fail("invalid_card", 400, "交付文件名称或媒体类型无效")
+		}
+	}
+	return nil
+}
+
+type Deliverable struct {
+	Filename  string `json:"filename,omitempty"`
+	MediaType string `json:"media_type,omitempty"`
+	Criteria  string `json:"criteria,omitempty"`
+}
+
+func (a *WorkArguments) PrepareDeliverables() error {
+	if len(a.Deliverables) > 32 || a.TaskID != "" {
+		return Fail("invalid_card", 400, "新任务的交付要求无效")
+	}
+	for _, d := range a.Deliverables {
+		var selector string
+		switch {
+		case d.MediaType != "" && d.Filename == "":
+			parsed, _, err := mime.ParseMediaType(d.MediaType)
+			if err != nil || parsed != d.MediaType || !strings.Contains(parsed, "/") || strings.Contains(parsed, "*") {
+				return Fail("invalid_deliverable", 400, "media_type 请填精确 MIME 类型，如 video/mp4")
+			}
+			selector = parsed
+		case d.Filename != "" && d.MediaType == "" && path.Base(d.Filename) == d.Filename && path.Ext(d.Filename) != "":
+			selector = d.Filename
+		default:
+			return Fail("invalid_deliverable", 400, "请选择 media_type 或带扩展名的 filename")
+		}
+		a.RequiredFiles = append(a.RequiredFiles, selector)
+		if d.Criteria != "" {
+			a.Goal += "\n" + selector + " 核验要求：" + d.Criteria
 		}
 	}
 	return nil

@@ -391,7 +391,7 @@ func (t *sessionTx) InsertTask(id string, source *string) error {
 		if err := t.tx.QueryRowContext(t.ctx, `SELECT turn.input_id FROM manager_sessions s JOIN manager_turns turn ON turn.id=s.active_turn_id JOIN manager_inputs authority ON authority.id=$2 WHERE s.id=$1 AND authority.turn_id=turn.id AND (authority.focus_task_id IS NULL OR authority.focus_task_id=$3 OR EXISTS(SELECT FROM manager_tasks k WHERE k.id=$3 AND k.related_task_id=authority.focus_task_id))`, *source, t.target.SourceInputID, id).Scan(&root); err != nil {
 			return visibleError(err)
 		}
-		card, err := boundCard(t.ctx, t.tx, workSource{session: *source, input: root}, id)
+		card, err := boundCard(t.ctx, t.tx, workSource{session: *source, input: root, role: "chat"}, id)
 		if err != nil {
 			return err
 		}
@@ -603,7 +603,7 @@ func (t *sessionTx) UpdateTitle(title *string, revision int64) error {
 	return err
 }
 func (t *sessionTx) Stop(archive bool) error {
-	if task := t.state.Session.TaskID; task != nil {
+	if task := t.state.Session.TaskID; task != nil && !t.target.StopExecutionOnly {
 		if _, err := t.tx.ExecContext(t.ctx, `WITH stopped AS (UPDATE manager_task_card_editions ed SET state='stopped' FROM manager_tasks k WHERE k.id=$1 AND (ed.task_id,ed.edition)=(k.id,k.card_edition) AND ed.state IN ('working','review','awaiting_files') RETURNING ed.task_id) UPDATE manager_tasks k SET card_version=card_version+1 FROM stopped WHERE k.id=stopped.task_id`, *task); err != nil {
 			return err
 		}

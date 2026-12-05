@@ -72,12 +72,32 @@ func cardConflict() error {
 	return service.Fail("card_changed", 409, "任务已交接、停止或修订，请读取当前任务后继续")
 }
 
+// Chat writes name their target explicitly. Preserve an older binding to fence
+// stale writers, and never infer an edition or a task from recency.
+func bindCurrentChatCard(ctx context.Context, tx *sql.Tx, src workSource, id string) error {
+	if src.role != "chat" || id == "" {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO manager_task_card_inputs(input_id,task_id,edition)
+ SELECT i.id,k.id,k.card_edition FROM manager_inputs i JOIN manager_tasks k ON k.source_chat_session_id=i.session_id
+ JOIN manager_task_card_editions e ON (k.id,k.card_edition)=(e.task_id,e.edition)
+ WHERE i.id=$1 AND i.session_id=$2 AND k.id=$3 AND i.source_kind='user'
+ AND (i.focus_task_id IS NULL OR i.focus_task_id=k.id OR i.focus_task_id=k.related_task_id)
+ AND e.state IN ('working','awaiting_files') AND NOT EXISTS(SELECT FROM manager_sessions ex WHERE ex.task_id=k.id)
+ AND NOT EXISTS(SELECT FROM manager_task_card_inputs b WHERE b.input_id=i.id AND b.task_id=k.id)
+ FOR UPDATE OF k ON CONFLICT DO NOTHING`, src.input, src.session, id)
+	return err
+}
+
 // An Input may own several independent goals. Resolve against its durable bindings
 // while the caller holds the executing Session lock. Never infer from recency.
 func boundCard(ctx context.Context, tx *sql.Tx, src workSource, selected string) (cardBinding, error) {
 	var b cardBinding
 	if selected != "" && !service.ValidID(selected) {
 		return b, service.Fail("invalid_card", 400, "任务标识无效")
+	}
+	if err := bindCurrentChatCard(ctx, tx, src, selected); err != nil {
+		return b, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT k.id,b.edition,k.card_edition=b.edition AND e.state IN ('working','awaiting_files')
  AND COALESCE(ex.id,k.source_chat_session_id)=$2 FROM manager_task_card_inputs b JOIN manager_tasks k ON k.id=b.task_id
@@ -176,6 +196,9 @@ func (s *Store) cardOperation(ctx context.Context, tx *sql.Tx, src workSource, o
 	if op == "finish_task" {
 		if !service.ValidID(arg.TaskID) || strings.TrimSpace(arg.Result) == "" || len([]rune(arg.Result)) > 4000 {
 			return nil, service.Fail("invalid_card", 400, "请指定任务和交付结果")
+		}
+		if err := bindCurrentChatCard(ctx, tx, src, arg.TaskID); err != nil {
+			return nil, err
 		}
 		return finishCard(ctx, tx, src, arg)
 	}
@@ -348,14 +371,14 @@ func startCardEdition(ctx context.Context, tx *sql.Tx, id string, edition int, a
 
 func readCardReceipt(ctx context.Context, tx *sql.Tx, id string) (any, error) {
 	var data json.RawMessage
-	err := tx.QueryRowContext(ctx, `SELECT jsonb_build_object('task_id',k.id,'title',k.card_title,'edition',e.edition,'state',e.state,'requirements',e.requirements,'required_files',e.required_files,'result',e.result,'background',EXISTS(SELECT FROM manager_sessions ex WHERE ex.task_id=k.id),'progress',e.progress-'request_digest','files',COALESCE((SELECT jsonb_agg(jsonb_build_object('artifact_id',a.id,'edition',ca.edition,'name',a.name)) FROM manager_task_card_artifacts ca JOIN manager_task_artifacts a ON a.id=ca.artifact_id WHERE ca.task_id=k.id),'[]'))
+	err := tx.QueryRowContext(ctx, `SELECT jsonb_build_object('task_id',k.id,'title',k.card_title,'edition',e.edition,'state',e.state,'requirements',e.requirements,'required_files',e.required_files,'result',e.result,'sub_session_id',(SELECT ex.id FROM manager_sessions ex WHERE ex.task_id=k.id),'background',EXISTS(SELECT FROM manager_sessions ex WHERE ex.task_id=k.id),'progress',e.progress-'request_digest','files',COALESCE((SELECT jsonb_agg(jsonb_build_object('artifact_id',a.id,'edition',ca.edition,'name',a.name)) FROM manager_task_card_artifacts ca JOIN manager_task_artifacts a ON a.id=ca.artifact_id WHERE ca.task_id=k.id),'[]'))
  FROM manager_tasks k JOIN manager_task_card_editions e ON (e.task_id,e.edition)=(k.id,k.card_edition) WHERE k.id=$1`, id).Scan(&data)
 	return data, err
 }
 
 // The input scope is authenticated by HarnessConfig before this lookup.
 func (s *Store) cardContext(ctx context.Context, c *service.HarnessConfig) error {
-	return s.DB.QueryRowContext(ctx, `SELECT COALESCE((SELECT jsonb_build_object('task_id',k.id,'background',ex.id IS NOT NULL,'edition',e.edition,'title',k.card_title,'requirements',e.requirements,'required_files',e.required_files,'state',e.state,'progress',e.progress-'request_digest','selected_artifact',f.name,'selected_artifact_id',f.id,'files',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',a.id,'name',a.name,'edition',ca.edition,'path',a.path)) FROM manager_task_card_artifacts ca JOIN manager_task_artifacts a ON a.id=ca.artifact_id WHERE ca.task_id=k.id),'[]'::jsonb),'video_requests',COALESCE((SELECT jsonb_agg(jsonb_build_object('generation_id',g.id,'state',g.status)) FROM platform_video_generations g WHERE (g.card_task_id,g.card_edition)=(e.task_id,e.edition)),'[]'::jsonb))::text
+	return s.DB.QueryRowContext(ctx, `SELECT COALESCE((SELECT jsonb_build_object('task_id',k.id,'sub_session_id',ex.id,'background',ex.id IS NOT NULL,'edition',e.edition,'title',k.card_title,'requirements',e.requirements,'required_files',e.required_files,'state',e.state,'progress',e.progress-'request_digest','selected_artifact',f.name,'selected_artifact_id',f.id,'files',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',a.id,'name',a.name,'edition',ca.edition,'path',a.path)) FROM manager_task_card_artifacts ca JOIN manager_task_artifacts a ON a.id=ca.artifact_id WHERE ca.task_id=k.id),'[]'::jsonb),'video_requests',COALESCE((SELECT jsonb_agg(jsonb_build_object('generation_id',g.id,'state',g.status)) FROM platform_video_generations g WHERE (g.card_task_id,g.card_edition)=(e.task_id,e.edition)),'[]'::jsonb))::text
  FROM manager_inputs i JOIN manager_sessions owner ON owner.id=i.session_id JOIN manager_tasks k ON k.id=COALESCE(i.focus_task_id,owner.task_id)
  JOIN manager_task_card_editions e ON (e.task_id,e.edition)=(k.id,k.card_edition) LEFT JOIN manager_inputs original ON original.id=i.delegated_from_input_id AND original.focus_task_id=k.id LEFT JOIN manager_task_artifacts f ON f.id=COALESCE(i.focus_artifact_id,original.focus_artifact_id) LEFT JOIN manager_sessions ex ON ex.task_id=k.id WHERE i.id=$1),(SELECT jsonb_build_object('selected_artifact_id',f.id,'selected_artifact',f.name)::text FROM manager_inputs i JOIN manager_task_artifacts f ON f.id=i.focus_artifact_id WHERE i.id=$1 AND i.focus_task_id IS NULL),'')`, c.InputID).Scan(&c.CardContext)
 }

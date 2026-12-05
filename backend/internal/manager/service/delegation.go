@@ -77,6 +77,8 @@ type Delegation struct {
 	Secret  string
 }
 type DelegationArgs struct {
+	SubSessionID      string `json:"sub_session_id,omitempty"`
+	AfterCursor       string `json:"after_cursor,omitempty"`
 	Keyword           string `json:"keyword,omitempty"`
 	CapabilityType    string `json:"type,omitempty"`
 	IncludeMessages   bool   `json:"include_messages,omitempty"`
@@ -147,6 +149,8 @@ func (d *Delegation) Call(ctx context.Context, scope DelegationScope, name strin
 		ctx = WithChannelActor(ctx, *scope.Channel)
 	}
 	switch name {
+	case "start_sub_session", "inspect_sub_session", "send_to_sub_session", "stop_sub_session":
+		return d.subSession(ctx, scope, name, args)
 	case "list_delegatable_capabilities":
 		return d.listDelegatableCapabilities(ctx, scope, args)
 	case "send_task_detail_link":
@@ -238,6 +242,9 @@ func (d *Delegation) delegatedTaskTarget(ctx context.Context, scope DelegationSc
 }
 
 func pinsDelegationInput(name string, args DelegationArgs) bool {
+	if name == "start_sub_session" || name == "send_to_sub_session" || name == "stop_sub_session" {
+		return true
+	}
 	return len(args.AttachmentIDs) > 0 || (strings.HasSuffix(name, "_todo") || strings.HasSuffix(name, "_scheduled_task")) || name == "create_session" || name == "supplement_task" || name == "select_artifacts_for_delivery" || name == "get_trigger_run_result" || name == "send_task_detail_link" || name == "list_delegatable_capabilities"
 }
 
@@ -289,7 +296,7 @@ func (d *Delegation) callWorkItem(ctx context.Context, scope DelegationScope, na
 	return d.writeChatWorkItem(ctx, scope, args.AmendmentBasis, content)
 }
 
-func (d *Delegation) createTask(ctx context.Context, scope DelegationScope, args DelegationArgs) (any, error) {
+func (d *Delegation) createTask(ctx context.Context, scope DelegationScope, args DelegationArgs) (map[string]any, error) {
 	if args.EmployeeID != "" && args.EmployeeID != scope.AgentID {
 		return nil, Fail("delegation_target_not_allowed", 403, "首版仅支持委派给当前员工")
 	}

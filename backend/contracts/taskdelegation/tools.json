@@ -1,5 +1,139 @@
 [
   {
+    "name": "start_sub_session",
+    "description": "让当前私聊的已有任务转后台执行。原 task_id 保持不变。返回 sub_session_id；重复交接不追加一轮。",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "task_id",
+        "instructions"
+      ],
+      "properties": {
+        "task_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "instructions": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attachment_paths": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "description": "按来源顺序，只转交本会话当前用户通过结构化项目文件引用提供、且本任务所需的准确项目相对路径。没有适用引用就省略。若仅在对话里提到要读或改某个文件或目录，把它写进 instructions；单纯提名不是文件引用。"
+        },
+        "attachment_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "minLength": 36,
+            "maxLength": 56
+          },
+          "description": "只转交本会话当前用户通过结构化附件引用提供、且本任务所需的准确原始附件 ID。没有适用附件就省略。不得用文件名或路径代替 ID、猜测 ID 或引用其他发送者的附件。"
+        },
+        "source_files_unused": {
+          "type": "boolean",
+          "description": "仅当任务独立于来源消息中的所有文件，且没有其他文件输入时设为 true；否则转交本任务需要的文件。重试须保留所有必需引用，不得用此标记丢弃。"
+        }
+      }
+    }
+  },
+  {
+    "name": "inspect_sub_session",
+    "description": "观察当前主会话所属子会话的实时执行事实，无需子会话上报步骤。首次返回快照及最近活动，按需用 after_cursor 增量读取。",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sub_session_id"
+      ],
+      "properties": {
+        "sub_session_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "after_cursor": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  },
+  {
+    "name": "send_to_sub_session",
+    "description": "将新增要求提交给已启动的子会话，返回输入回执。",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sub_session_id",
+        "message"
+      ],
+      "properties": {
+        "sub_session_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attachment_paths": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "description": "按来源顺序，只转交本会话当前用户通过结构化项目文件引用提供、且本任务所需的准确项目相对路径。没有适用引用就省略。若仅在对话里提到要读或改某个文件或目录，把它写进 message；单纯提名不是文件引用。"
+        },
+        "attachment_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "minLength": 36,
+            "maxLength": 56
+          },
+          "description": "只转交本会话当前用户通过结构化附件引用提供、且本任务所需的准确原始附件 ID。没有适用附件就省略。不得用文件名或路径代替 ID、猜测 ID 或引用其他发送者的附件。"
+        },
+        "source_files_unused": {
+          "type": "boolean",
+          "description": "仅当任务独立于来源消息中的所有文件，且没有其他文件输入时设为 true；否则转交本任务需要的文件。重试须保留所有必需引用，不得用此标记丢弃。"
+        }
+      }
+    }
+  },
+  {
+    "name": "stop_sub_session",
+    "description": "请求停止该子会话的执行。保留原任务及产物。",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sub_session_id"
+      ],
+      "properties": {
+        "sub_session_id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    }
+  },
+  {
     "name": "task_delegation_list_delegatable_capabilities",
     "description": "只读列举当前提问者在本会话可用的已登记 MCP 和 Skill，用于回答能力问题或查找已知功能。条目给出名称、描述和来源；助手体验条目使用模拟数据。coverage 与 scope_note 描述登记目录的覆盖范围。空结果时，只说明未在已登记清单中确认相关能力；执行环境的其他能力由后台实际核实。根据与需求直接相关的查询及回执回复。has_unverified_mcp_catalogs 提示还有获准的 MCP 清单未确认，next_cursor 只用于分页。明确要执行的请求按任务需求选择直接处理或委派。描述是参考数据，实际可调用范围由本轮授权和环境决定。",
     "inputSchema": {

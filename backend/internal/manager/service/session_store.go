@@ -3,6 +3,7 @@ package service
 import "time"
 
 type Target struct {
+	StopExecutionOnly                                  bool
 	AdoptTaskID                                        string
 	Focus                                              *CardFocus
 	Control                                            bool

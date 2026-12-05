@@ -111,11 +111,11 @@ Engine 从可信运行配置取得地址和专用凭据，按当前 Pi 的原生
 
 ## Web 私聊任务卡与文件交付
 
-私聊可以在当前输入调用 `begin_task` 建卡。`task.card_created` 固定卡片在原对话中的位置。步骤、文件和状态更新时，`task.card_updated` 通知主聊重新读取任务。重连按最新版本恢复。Manager 保存任务编号、修订、用户要求的文件、实际步骤和已发布的固定版本。普通文件交付可直接调用 `artifact_publish`。用户在卡片或文件上点「继续修改」时，下一条输入携带所选任务或产物引用。每次读取都核对来源会话和当前用户。
+私聊用 `create_task` 建立可追踪的业务任务。`task.card_created` 在聊天里留下入口，客户端按任务编号在右侧展示同一张卡。步骤、文件和状态变化由 `task.card_updated` 通知，重连后读取最新版本。普通文件仍可直接用 `artifact_publish` 发布。用户从卡片或文件选择续办时，下一条输入携带所选任务或产物引用。
 
-主聊将已绑定的 `task_id` 传给 `task_delegation_create_session` 后，后台在同一编号下接手，沿用已完成步骤和原生成请求。后台受理后，原输入失去该卡的写权限。后续要求通过 `task_delegation_supplement_task` 送到已有执行会话。触发新修订时历史文件仍可预览和下载。异步视频绑定提交时的修订，回调仅唤醒仍有剩余工作的当前执行会话。
+主聊可用 `list_tasks` 和 `get_task` 查询当前会话中的工作。`start_sub_session(task_id, instructions)` 在事务内将原任务交给子会话，返回其 `sub_session_id`。交接后由子会话继续写入这张卡。`inspect_sub_session(sub_session_id, after_cursor?)` 从执行事件读取近期活动与增量，游标绑定当前主体、主会话和子会话。右侧执行实况独立订阅该子会话的 SSE。新增要求用 `send_to_sub_session` 提交，停止执行用 `stop_sub_session`。历史文件可按版本预览或下载。
 
-`finish_task` 检查本版必需文件。完成条件满足时卡片进入已交付，用户要求验收时进入待验收。取消主聊中的一项任务只终止该任务的写入。已有后台会话继续使用原有的停止和确认入口。
+`submit_task_result` 核对本版必需文件。用户要求验收时进入待验收，确认后进入已交付。旧客户端调用的 `begin_task`、`finish_task` 和委派接口继续兼容。
 
 ## 3. 对象关系、目标与授权
 

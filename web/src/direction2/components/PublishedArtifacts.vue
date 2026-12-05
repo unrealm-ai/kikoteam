@@ -5,6 +5,12 @@ import { formatArtifactSize } from '../utils/artifact-preview';
 const props = defineProps<{ workspace: string; files: PublishedArtifact[]; taskId?: string; canRevise?: boolean }>();
 const emit = defineEmits<{ revise: [id: string] }>();
 
+function displayName(file: PublishedArtifact) {
+  if (/^[a-f\d]{8}(-[a-f\d]{4}){3}-[a-f\d]{12}\.(png|jpe?g|mp4)$/i.test(file.name)) {
+    return file.media_type === 'video/mp4' ? 'MP4 视频' : file.media_type === 'image/png' ? 'PNG 图片' : 'JPEG 图片';
+  }
+  return file.name;
+}
 function url(file: PublishedArtifact) {
   const owner = props.taskId
     ? '/tasks/' + encodeURIComponent(props.taskId)
@@ -23,7 +29,7 @@ function url(file: PublishedArtifact) {
       <video v-else-if="file.media_type === 'video/mp4'" :src="url(file)" :aria-label="file.name" controls preload="metadata" playsinline />
       <div class="file-row">
         <span>
-          <strong>{{ file.name }}</strong>
+          <strong :title="file.name">{{ displayName(file) }}</strong>
           <small>{{ formatArtifactSize(file.size_bytes) }}</small>
         </span>
         <a :href="url(file) + '?download=1'" :download="file.name">下载</a>
@@ -36,7 +42,7 @@ function url(file: PublishedArtifact) {
 <style scoped>
 .published-artifacts{list-style:none;margin:10px 0;padding:0;display:grid;gap:10px}
 li{min-width:0;overflow:hidden;border:1px solid var(--id-border-subtle);border-radius:9px}
-img,video{display:block;max-width:100%;max-height:360px;object-fit:contain;margin:auto}
+img,video{display:block;max-width:100%;max-height:360px;object-fit:contain;aspect-ratio:16/9;margin:auto;background:var(--id-bg-subtle)}
 .file-row{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:9px 12px}
 .file-row span{margin-right:auto;min-width:0;overflow-wrap:anywhere}small{display:block;color:var(--id-text-muted)}
 .file-row a,button{color:var(--id-accent-primary);font:inherit;font-size:12px;background:none;border:0;cursor:pointer}

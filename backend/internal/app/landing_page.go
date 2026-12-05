@@ -64,13 +64,35 @@ func webFilesWithLanding(dir string, resolver landingPageResolver, isAuthenticat
 		if tryServeLandingPage(w, r, resolver, log) {
 			return
 		}
-		if dir == "" || filepath.Ext(r.URL.Path) != "" {
+		if dir == "" || !isSPAEntryPath(r.URL.Path) {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Cache-Control", "no-cache")
-		http.ServeFile(w, r, filepath.Join(dir, "index.html"))
+		serveSPAEntry(w, r, dir)
 	})
+}
+
+func isSPAEntryPath(reqPath string) bool {
+	switch reqPath {
+	case "/", "/login", "/login/", "/register", "/register/":
+		return true
+	default:
+		return strings.HasPrefix(reqPath, "/invite/") && len(reqPath) > len("/invite/")
+	}
+}
+
+func serveSPAEntry(w http.ResponseWriter, r *http.Request, dir string) {
+	if strings.HasPrefix(r.URL.Path, "/invite/") {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Robots-Tag", "noindex, nofollow, noarchive")
+	} else {
+		w.Header().Set("Cache-Control", "no-cache")
+		if r.URL.Path != "/" {
+			w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+		}
+	}
+	http.ServeFile(w, r, filepath.Join(dir, "index.html"))
 }
 
 func tryServeRootLandingPage(w http.ResponseWriter, r *http.Request, dir string, resolver landingPageResolver, isAuthenticated sessionValidator, log *slog.Logger) bool {

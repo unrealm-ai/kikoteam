@@ -43,7 +43,7 @@ func TestHostedAssistantProvisioningBothWorkspacePaths(t *testing.T) {
 	manual := makeWorkspace("Manual")
 	newOwner, personal := service.NewID(), service.NewID()
 	auth := &AuthStore{DB: db, InitCredits: pr.Signup}
-	if err := auth.RegisterPassword(ctx, service.Account{ID: newOwner, Email: "assistant-new@example.test", Name: "New Owner", PasswordHash: "fixture"}, service.Workspace{ID: personal, Name: "Personal"}, "synthetic-session-hash", time.Now().Add(time.Hour)); err != nil {
+	if _, err := auth.RegisterPassword(ctx, service.Account{ID: newOwner, Email: "assistant-new@example.test", Name: "New Owner", PasswordHash: "fixture"}, service.Workspace{ID: personal, Name: "Personal"}, "synthetic-session-hash", time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup

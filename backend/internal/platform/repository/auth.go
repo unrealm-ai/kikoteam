@@ -131,18 +131,31 @@ type querier interface {
 
 func findAccount(ctx context.Context, q querier, email string) (service.Account, error) {
 	var a service.Account
-	e := q.QueryRowContext(ctx, `SELECT id,email,name,email_verified,coalesce(password_hash,'') FROM platform_accounts WHERE email=$1`, email).Scan(&a.ID, &a.Email, &a.Name, &a.EmailVerified, &a.PasswordHash)
+	e := q.QueryRowContext(ctx, `SELECT id,email,name,email_verified,is_platform_admin,platform_admin_version,created_at,coalesce(password_hash,'') FROM platform_accounts WHERE mcp_workspace_id IS NULL AND email=$1`, email).
+		Scan(&a.ID, &a.Email, &a.Name, &a.EmailVerified, &a.IsPlatformAdmin, &a.PlatformAdminVersion, &a.CreatedAt, &a.PasswordHash)
 	if errors.Is(e, sql.ErrNoRows) {
 		return a, service.Fail("invalid_credentials", 401, "账号不存在或凭证无效")
 	}
 	return a, e
+}
+func readAccountByID(ctx context.Context, q querier, id string) (service.Account, error) {
+	var a service.Account
+	e := q.QueryRowContext(ctx, `SELECT id,email,name,email_verified,is_platform_admin,platform_admin_version,created_at,coalesce(password_hash,'') FROM platform_accounts WHERE id=$1`, id).
+		Scan(&a.ID, &a.Email, &a.Name, &a.EmailVerified, &a.IsPlatformAdmin, &a.PlatformAdminVersion, &a.CreatedAt, &a.PasswordHash)
+	return a, e
+}
+func (s *AuthStore) InitialAdminSetup(ctx context.Context) (bool, error) {
+	var pending bool
+	e := s.DB.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM platform_admin_state WHERE singleton AND initialized_at IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM platform_accounts WHERE mcp_workspace_id IS NULL)`).Scan(&pending)
+	return pending, e
 }
 func (s *AuthStore) FindAccount(ctx context.Context, email string) (service.Account, error) {
 	return findAccount(ctx, s.DB, email)
 }
 func (t *authTx) FindAccount(ctx context.Context, email string) (service.Account, error) {
 	var a service.Account
-	e := t.tx.QueryRowContext(ctx, `SELECT id,email,name,email_verified,coalesce(password_hash,'') FROM platform_accounts WHERE email=$1 FOR UPDATE`, email).Scan(&a.ID, &a.Email, &a.Name, &a.EmailVerified, &a.PasswordHash)
+	e := t.tx.QueryRowContext(ctx, `SELECT id,email,name,email_verified,is_platform_admin,platform_admin_version,created_at,coalesce(password_hash,'') FROM platform_accounts WHERE mcp_workspace_id IS NULL AND email=$1 FOR UPDATE`, email).
+		Scan(&a.ID, &a.Email, &a.Name, &a.EmailVerified, &a.IsPlatformAdmin, &a.PlatformAdminVersion, &a.CreatedAt, &a.PasswordHash)
 	if errors.Is(e, sql.ErrNoRows) {
 		return a, service.Fail("invalid_credentials", 401, "账号不存在或凭证无效")
 	}
@@ -173,7 +186,16 @@ func (t *authTx) RevokeSessions(ctx context.Context, id string) error {
 	return e
 }
 func createSession(ctx context.Context, q querier, hash, id string, expiry time.Time) error {
-	if _, e := q.ExecContext(ctx, `WITH claim AS (UPDATE platform_admin_state SET initialized_by=$1,initialized_at=now() WHERE singleton AND initialized_at IS NULL RETURNING initialized_by) UPDATE platform_accounts SET is_platform_admin=true,platform_admin_version=platform_admin_version+1 WHERE id IN (SELECT initialized_by FROM claim)`, id); e != nil {
+	if _, e := q.ExecContext(ctx, `WITH claim AS (
+		UPDATE platform_admin_state
+		SET initialized_by=$1, initialized_at=now()
+		WHERE singleton AND initialized_at IS NULL
+			AND EXISTS(SELECT 1 FROM platform_accounts WHERE id=$1 AND mcp_workspace_id IS NULL)
+		RETURNING initialized_by
+	)
+	UPDATE platform_accounts
+	SET is_platform_admin=true, platform_admin_version=platform_admin_version+1
+	WHERE id IN (SELECT initialized_by FROM claim) AND mcp_workspace_id IS NULL`, id); e != nil {
 		return e
 	}
 	_, e := q.ExecContext(ctx, `INSERT INTO platform_sessions(token_hash,account_id,expires_at) VALUES($1,$2,$3)`, hash, id, expiry)
@@ -182,8 +204,11 @@ func createSession(ctx context.Context, q querier, hash, id string, expiry time.
 func (s *AuthStore) CreateSession(ctx context.Context, hash, id string, expiry time.Time) error {
 	return createSession(ctx, s.DB, hash, id, expiry)
 }
-func (t *authTx) CreateSession(ctx context.Context, hash, id string, expiry time.Time) error {
-	return createSession(ctx, t.tx, hash, id, expiry)
+func (t *authTx) CreateSession(ctx context.Context, hash, id string, expiry time.Time) (service.Account, error) {
+	if e := createSession(ctx, t.tx, hash, id, expiry); e != nil {
+		return service.Account{}, e
+	}
+	return readAccountByID(ctx, t.tx, id)
 }
 func (s *AuthStore) SessionAccount(ctx context.Context, hash string) (service.Account, error) {
 	var a service.Account
@@ -200,35 +225,40 @@ func (s *AuthStore) DeleteSession(ctx context.Context, hash string) error {
 
 // PasswordSession serializes session issuance with password reset. The hash
 // verified outside the lock must still be current when the session is committed.
-func (s *AuthStore) PasswordSession(ctx context.Context, email, expectedHash, token string, expiry time.Time) error {
+func (s *AuthStore) PasswordSession(ctx context.Context, email, expectedHash, token string, expiry time.Time) (service.Account, error) {
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
-		return e
+		return service.Account{}, e
 	}
 	defer tx.Rollback() //nolint:errcheck // Best-effort cleanup after commit or original transaction failure.
 	if e = lockAdminInitialization(ctx, tx); e != nil {
-		return e
+		return service.Account{}, e
 	}
-	a, e := (&authTx{tx: tx, initCredits: s.InitCredits, rewardReferral: s.RewardReferral}).FindAccount(ctx, email)
+	auth := &authTx{tx: tx, initCredits: s.InitCredits, rewardReferral: s.RewardReferral}
+	a, e := auth.FindAccount(ctx, email)
 	if e != nil {
-		return e
+		return service.Account{}, e
 	}
 	if a.PasswordHash != expectedHash {
-		return service.Fail("invalid_credentials", 401, "邮箱或密码错误")
+		return service.Account{}, service.Fail("invalid_credentials", 401, "邮箱或密码错误")
 	}
 	if !a.EmailVerified {
 		policy, err := readMailPolicy(ctx, tx)
 		if err != nil {
-			return err
+			return service.Account{}, err
 		}
 		if policy.Enabled && policy.VerificationRequired {
-			return service.Fail("password_login_verification_required", 403, "登录前需要验证邮箱")
+			return service.Account{}, service.Fail("password_login_verification_required", 403, "登录前需要验证邮箱")
 		}
 	}
-	if e = createSession(ctx, tx, token, a.ID, expiry); e != nil {
-		return e
+	issued, e := auth.CreateSession(ctx, token, a.ID, expiry)
+	if e != nil {
+		return service.Account{}, e
 	}
-	return tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return service.Account{}, e
+	}
+	return issued, nil
 }
 
 // CheckChallenge rejects invalid requests before expensive password hashing.
@@ -264,33 +294,37 @@ func (s *AuthStore) CheckChallenge(ctx context.Context, c service.Challenge) err
 	return tx.Commit()
 }
 
-func (s *AuthStore) RegisterPassword(ctx context.Context, a service.Account, workspace service.Workspace, hash string, expiry time.Time) error {
+func (s *AuthStore) RegisterPassword(ctx context.Context, a service.Account, workspace service.Workspace, hash string, expiry time.Time) (service.Account, error) {
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
-		return e
+		return service.Account{}, e
 	}
 	defer tx.Rollback() //nolint:errcheck // Cleanup after commit or original transaction error.
 	if e = lockAdminInitialization(ctx, tx); e != nil {
-		return e
+		return service.Account{}, e
 	}
 	policy, err := readMailPolicy(ctx, tx)
 	if err != nil {
-		return err
+		return service.Account{}, err
 	}
 	if policy.VerificationRequired {
-		return service.Fail("email_verification_required", 403, "当前部署要求邮箱验证码注册")
+		return service.Account{}, service.Fail("email_verification_required", 403, "当前部署要求邮箱验证码注册")
 	}
 	auth := &authTx{tx: tx, initCredits: s.InitCredits, rewardReferral: s.RewardReferral}
 	if e = auth.CreateAccount(ctx, a); e != nil {
-		return e
+		return service.Account{}, e
 	}
 	if e = auth.CreatePersonalWorkspace(ctx, a.ID, workspace); e != nil {
-		return e
+		return service.Account{}, e
 	}
-	if e = auth.CreateSession(ctx, hash, a.ID, expiry); e != nil {
-		return e
+	created, e := auth.CreateSession(ctx, hash, a.ID, expiry)
+	if e != nil {
+		return service.Account{}, e
 	}
-	return tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return service.Account{}, e
+	}
+	return created, nil
 }
 func (t *authTx) VerifyEmail(ctx context.Context, id string) error {
 	_, e := t.tx.ExecContext(ctx, `UPDATE platform_accounts SET email_verified=true WHERE id=$1`, id)

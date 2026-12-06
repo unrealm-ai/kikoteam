@@ -27,18 +27,23 @@ const message = useMessage();
 const isDevMode = import.meta.env.DEV && !realPlatform;
 
 const activeTab = ref<'login' | 'register'>(props.initialTab === 'register' ? 'register' : 'login');
+let userChangedTab = false;
 const loginMethod = ref<'password' | 'code' | 'forgot'>(props.initialMethod || 'password');
 
 const authConfig = ref<AuthConfig | null>(null);
 const configLoading = ref(realPlatform);
 const registrationNeedsCode = computed(() => !realPlatform || (authConfig.value?.registration_verification_required === true || (props.preferCodeRegistration === true && authConfig.value?.email_code_enabled === true)));
 const registrationAvailable = computed(() => !realPlatform || (registrationNeedsCode.value ? authConfig.value?.email_code_enabled === true : authConfig.value?.password_registration_enabled === true));
+const initialAdminSetup = computed(() => realPlatform && authConfig.value?.initial_admin_setup === true);
 const codeEnabled = computed(() => !realPlatform || authConfig.value?.email_code_enabled === true);
 async function loadAuthConfig() {
   if (!realPlatform) return;
   configLoading.value = true;
   try {
     authConfig.value = await platformAuth.getConfig();
+    if (authConfig.value.initial_admin_setup === true && !props.initialTab && !props.initialMethod && !userChangedTab && registrationAvailable.value) {
+      activeTab.value = 'register';
+    }
     if (loginMethod.value === 'forgot' && !authConfig.value.email_code_enabled) {
       loginMethod.value = 'password'; authError.value = '平台暂未开放邮件验证，请联系管理员配置邮件服务后再验证邮箱。';
     }
@@ -289,6 +294,7 @@ const mockGoogleRules: FormRules = {
 
 function handleTabChange(val: string | number) {
   if (isSubmitting.value) return;
+  userChangedTab = true;
   clearPasswordVerification();
   activeTab.value = val === 'register' ? 'register' : 'login';
   authError.value = '';
@@ -491,7 +497,7 @@ async function handleRegister() {
       ...(realPlatform ? { method: registrationNeedsCode.value ? 'code' as const : 'password' as const, ...(props.referralCode ? { referral_code: props.referralCode } : {}) } : {}),
       password: registerModel.password
     });
-    message.success('注册成功，已登录');
+    message.success(realPlatform && session.user.isPlatformAdmin ? '注册成功，已自动成为平台管理员' : '注册成功，已登录');
     completeSession(session, 'registration');
   } catch (err) {
     authError.value = err instanceof Error ? err.message : '注册失败，请检查填写信息';
@@ -636,12 +642,12 @@ onUnmounted(() => {
           <span class="auth-brand-badge">{{ productDescriptor }}</span>
         </div>
         <h1 class="auth-title">
-          {{ activeTab === 'register' ? '创建企业协同账号' : (loginMethod === 'forgot' ? '重置登录密码' : '登录到工作区') }}
+          {{ activeTab === 'register' ? (initialAdminSetup ? '创建首个平台管理员账号' : '创建企业协同账号') : (loginMethod === 'forgot' ? '重置登录密码' : '登录到工作区') }}
         </h1>
         <p class="auth-subtitle">
           {{
             activeTab === 'register'
-              ? '使用企业或个人邮箱创建协同账号'
+              ? (initialAdminSetup ? '系统首次部署完成后，首个成功注册的账号将自动成为平台管理员' : '使用企业或个人邮箱创建协同账号')
               : loginMethod === 'forgot'
                 ? '通过注册邮箱接收验证码并设置新的登录密码'
                 : (realPlatform ? (codeEnabled ? '支持邮箱密码或邮箱验证码登录' : '使用邮箱和密码登录') : '支持邮箱密码、邮箱验证码或 Google 账号快速登录')
@@ -662,6 +668,9 @@ onUnmounted(() => {
       </NAlert>
 
       <NAlert v-if="realPlatform && !configLoading && !authConfig" type="warning"><NButton text @click="loadAuthConfig">重试加载登录配置</NButton></NAlert>
+      <NAlert v-if="initialAdminSetup && registrationAvailable" type="info" :show-icon="true" class="auth-alert">
+        首次部署初始化：首个成功注册的账号将自动成为平台管理员。
+      </NAlert>
       <NAlert v-if="realPlatform && authConfig && activeTab === 'register' && !registrationAvailable" type="warning">当前注册方式暂不可用，请联系管理员配置邮件服务。</NAlert>
       <NTabs
         :value="activeTab"

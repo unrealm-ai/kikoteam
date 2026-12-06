@@ -15,6 +15,7 @@ get:
             - password_registration_enabled
             - email_code_enabled
             - registration_verification_required
+            - initial_admin_setup
             properties:
               password_registration_enabled:
                 type: boolean
@@ -22,6 +23,9 @@ get:
                 type: boolean
               registration_verification_required:
                 type: boolean
+              initial_admin_setup:
+                type: boolean
+                description: True only on a fresh deployment where no human account exists and platform_admin_state has not been initialized yet. The first successfully registered account automatically becomes platform administrator.
     default:
       description: Structured error
       content:

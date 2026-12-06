@@ -82,7 +82,7 @@
 
 官方模板普通读取直接检查当前账号角色，不取得初始化单例行锁。写入在事务内对操作者账号取 FOR SHARE 锁并核验 is_platform_admin，随后按工作区 → 模板顺序取得业务锁；角色变更会锁同一账号，因此撤权与管理写入按事务提交先后裁决。事务外工作完成后，最终写入重新鉴权；已提交动作保持原结果。工作区模板继续使用工作区角色。单例行仅协调首位管理员初始化和管理员资格变更，不作为所有官方模板请求的全局锁。
 
-认证事务返回更新后的账号数据，避免现有登录用例预先读出的 Account 把新管理员错误显示为普通用户。所有写入都成功才返回登录成功；成功后单独读取工作区列表失败不能回滚身份结果。
+认证事务返回更新后的账号数据（含 `is_platform_admin`、`platform_admin_version` 与 `created_at`），避免预先读出的 `Account` 把首个注册成为平台管理员的账号错误显示为普通用户；若 `platform_admin_state` 单例行缺失（例如直接由 `schema.sql` 建库），事务锁会自动按既有管理员状态补建唯一行，不重复授新权。所有写入都成功才返回登录/注册成功；成功后单独读取工作区列表失败不能回滚身份结果。
 
 ### 迁移与待验收
 
@@ -94,7 +94,7 @@
 
 ## 本地入门与邮箱验证策略
 
-- 管理员可在「设置 → 平台管理 → 账户与注册 → 注册与邀请」启用邮箱验证；新实例默认关闭。未保存时保持关闭，不读取旧配置文件或环境变量。`GET /api/v1/auth/options` 返回 `password_registration_enabled`、`email_code_enabled`、`registration_verification_required` 三个布尔值，不暴露邮件服务配置或秘密。
+- 管理员可在「平台管理 → 注册与邀请」启用邮箱验证；新实例默认关闭。未保存时保持关闭，不读取旧配置文件或环境变量。`GET /api/v1/auth/options` 返回 `password_registration_enabled`、`email_code_enabled`、`registration_verification_required` 与 `initial_admin_setup` 四个布尔值，不暴露邮件服务配置、账号信息或秘密。其中 `initial_admin_setup` 仅在全新部署（无人工账号且 `platform_admin_state` 尚未初始化）时为 `true`，首个账号注册提交后立即变为 `false`。
 - `POST /auth/registrations` 使用 `method: password` 时必须提供密码，不携带 code/challenge_id；新账号 `email_verified=false`。可密码登录、建立自己的工作区，不证明邮箱归属，**不能接受邮箱定向邀请**。本期没有自动关联外部企业身份或按邮箱合并已有账号。
 - 启用邮件和强制邮箱验证后，服务端拒绝密码注册，只接受验证码注册；不能靠修改前端开关绕过。保存时拒绝「邮件关闭但强制邮箱验证」组合，旧配置加载仍按原规则校验。
 - `method: code` 保留原流程，省略 method 的旧客户端仍按验证码注册处理。已有邮箱唯一约束，无论是否验证都不会被重复注册覆盖。

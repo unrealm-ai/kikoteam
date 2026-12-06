@@ -77,13 +77,7 @@ func (s *Server) pluginRelay(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	plugin := ""
-	for _, pin := range cfg.Configuration.Capabilities.Accounts {
-		if pin.ID == conn {
-			plugin = pin.PluginID
-			break
-		}
-	}
+	plugin := cfg.Configuration.Capabilities.PluginForAccount(conn)
 	if plugin == "" {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return

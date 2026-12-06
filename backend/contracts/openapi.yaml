@@ -395,6 +395,10 @@ paths:
     $ref: './modules/platform/plugin-connections.yaml#/callback'
   /api/v1/workspaces/{workspace_id}/agents/{agent_id}/plugin-accounts/{plugin_id}:
     $ref: ./modules/platform/plugin-account.yaml
+  /api/v1/workspaces/{workspace_id}/agents/{agent_id}/wechat/accounts:
+    $ref: ./modules/platform/wechat-accounts.yaml
+  /api/v1/workspaces/{workspace_id}/agents/{agent_id}/wechat/accounts/{account_id}:
+    $ref: ./modules/platform/wechat-account-name.yaml
   /api/v1/workspaces/{workspace_id}/agents/{agent_id}/plugins/xiaohongshu/bindings:
     $ref: ./modules/platform/xiaohongshu-binding.yaml
   /api/v1/workspaces/{workspace_id}/agents/{agent_id}/plugins/xiaohongshu/scan:

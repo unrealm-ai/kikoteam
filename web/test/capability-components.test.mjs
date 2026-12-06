@@ -8,8 +8,8 @@ const window=new Window({url:'http://127.0.0.1:5173/'});
 for(const name of ['window','document','navigator','HTMLElement','Element','SVGElement','Node','Text','Comment','Image','InputEvent','MouseEvent','KeyboardEvent','HTMLInputElement','Document','MutationObserver','ResizeObserver','getComputedStyle','requestAnimationFrame','cancelAnimationFrame']){
  if(name==='window')globalThis.window=window;else if(window[name]!==undefined)Object.defineProperty(globalThis,name,{configurable:true,writable:true,value:typeof window[name]==='function'&&['getComputedStyle','requestAnimationFrame','cancelAnimationFrame'].includes(name)?window[name].bind(window):window[name]});
 }
-const built=await esbuild.build({stdin:{contents:"export {default as ResourceDirectory} from './src/direction2/views/ResourceDirectory.vue'; export {default as PlatformPluginAccount} from './src/direction2/views/PlatformPluginAccount.vue'; export {default as PlatformSkillsPanel} from './src/direction2/views/PlatformSkillsPanel.vue'; export {default as PlatformPluginsPanel} from './src/direction2/views/PlatformPluginsPanel.vue'; export {default as PlatformPackagesPanel} from './src/direction2/views/PlatformPackagesPanel.vue'; export {skillsApi,pluginsApi,packagesApi} from './src/direction2/api/capabilities'; export {activeWorkspaceId} from './src/direction2/api/client'; export {createApp,h,nextTick} from 'vue'; export {NMessageProvider,NDialogProvider} from 'naive-ui';",resolveDir:process.cwd(),loader:'ts'},bundle:true,write:false,format:'esm',platform:'node',define:{'import.meta.env.VITE_PLATFORM_REAL':'true','import.meta.env.DEV':'false'},plugins:[{name:'vue-test',setup(build){build.onLoad({filter:/\.css$/},()=>({contents:'',loader:'text'}));build.onLoad({filter:/\.vue$/},async({path})=>{const source=await fs.readFile(path,'utf8');const {descriptor}=parse(source);return {contents:compileScript(descriptor,{id:path,inlineTemplate:true}).content,loader:'ts'};});}}]});
-const {ResourceDirectory,skillsApi,pluginsApi,packagesApi,PlatformPluginAccount,PlatformSkillsPanel,PlatformPluginsPanel,PlatformPackagesPanel,activeWorkspaceId,createApp,h,NMessageProvider,NDialogProvider,nextTick}=await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
+const built=await esbuild.build({stdin:{contents:"export {default as PlatformWechatAccounts} from './src/direction2/views/PlatformWechatAccounts.vue'; export {default as ResourceDirectory} from './src/direction2/views/ResourceDirectory.vue'; export {default as PlatformPluginAccount} from './src/direction2/views/PlatformPluginAccount.vue'; export {default as PlatformSkillsPanel} from './src/direction2/views/PlatformSkillsPanel.vue'; export {default as PlatformPluginsPanel} from './src/direction2/views/PlatformPluginsPanel.vue'; export {default as PlatformPackagesPanel} from './src/direction2/views/PlatformPackagesPanel.vue'; export {skillsApi,pluginsApi,packagesApi} from './src/direction2/api/capabilities'; export {activeWorkspaceId} from './src/direction2/api/client'; export {createApp,h,nextTick} from 'vue'; export {NMessageProvider,NDialogProvider} from 'naive-ui';",resolveDir:process.cwd(),loader:'ts'},bundle:true,write:false,format:'esm',platform:'node',define:{'import.meta.env.VITE_PLATFORM_REAL':'true','import.meta.env.DEV':'false'},plugins:[{name:'vue-test',setup(build){build.onLoad({filter:/\.css$/},()=>({contents:'',loader:'text'}));build.onLoad({filter:/\.vue$/},async({path})=>{const source=await fs.readFile(path,'utf8');const {descriptor}=parse(source);return {contents:compileScript(descriptor,{id:path,inlineTemplate:true}).content,loader:'ts'};});}}]});
+const {PlatformWechatAccounts,ResourceDirectory,skillsApi,pluginsApi,packagesApi,PlatformPluginAccount,PlatformSkillsPanel,PlatformPluginsPanel,PlatformPackagesPanel,activeWorkspaceId,createApp,h,NMessageProvider,NDialogProvider,nextTick}=await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 const pause=async(ms=40)=>{await new Promise(r=>setTimeout(r,ms));await nextTick()};
 const button=text=>[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===text);
 const manifest={format_version:1,files:[{path:'SKILL.md',size:40,sha256:'digest'},{path:'scripts/run.py',size:12,sha256:'script'}],digest:'bundle'};
@@ -781,19 +781,28 @@ test('A Xiaohongshu drawer hides the QR before identity and retries verification
 test('Official WeChat shows the egress IP and binds AppID plus a write-only AppSecret', async () => {
   const wechat={...plugin,scope:'official',name:'微信公众号',endpoint:'https://api.weixin.qq.com/cgi-bin/draft/add',auth_type:'api_key'};
   const appID='wx0123456789abcdef', secret='0123456789abcdef0123456789abcdef';
+  let privateAccount;
   const m=await mount(PlatformPluginAccount,{props:{employeeId:'employee',plugin:wechat,versionId:'pv1',canManage:true},handle:(url,init)=>{
     if(url.endsWith('/integrations/wechat-drafts/setup'))return Response.json({egress_ip:'8.8.8.8'});
-    if(url.includes('/connection-source'))return Response.json({source:'workspace',revision:0});
-    if(init.method==='PUT')return Response.json({id:'bound',version:1,plugin_version_id:'pv1',enabled:true,validated:true,tools:[]});
+    if(url.includes('/connection-source'))return Response.json({source:privateAccount?'agent':'workspace',revision:privateAccount?1:0,workspace_available:false,account:privateAccount});
+    if(!init.method || init.method==='GET')return new Response(null,{status:404});
+    if(init.method==='PUT'){
+      privateAccount={id:'bound',name:'测试公众号',version:1,plugin_version_id:'pv1',enabled:true,validated:true,tools:[]};
+      return Response.json(privateAccount);
+    }
   }});
   try{
     assert.match(document.body.textContent,/8\.8\.8\.8/);
-    assert.ok(document.querySelector('a[href="https://mp.weixin.qq.com/"]'));
-    assert.match(document.body.textContent,/只写入公众号草稿箱，不发表、不群发/);
+    assert.equal(document.querySelector('a[href="https://mp.weixin.qq.com/"]'),null);
+    assert.ok(document.querySelector('a[href="https://developers.weixin.qq.com/"]'));
+    assert.match(document.body.textContent,/我的业务与服务 → 公众号/);
+    assert.match(document.body.textContent,/IP 白名单/);
     const set=(field,value)=>{field.value=value;field.dispatchEvent(new window.Event('input',{bubbles:true}));};
     set(document.querySelector('input[type=password]'),secret);
     await pause();
-    const submit=button('测试并保存为空间共享账号');
+    assert.equal(document.querySelector('.n-base-selection'),null);
+    assert.equal(m.calls.some(c=>c.init.method==='PUT'),false);
+    const submit=button('测试并保存账号');
     assert.ok(submit.disabled);
     const field=document.querySelector('input[aria-label="公众号 AppID"]');
     assert.ok(field);
@@ -802,7 +811,57 @@ test('Official WeChat shows the egress IP and binds AppID plus a write-only AppS
     assert.equal(submit.disabled,false);
     submit.click();await pause();
     const saved=m.calls.find(c=>c.init.method==='PUT');
+    assert.match(saved.url,/\/agents\/employee\/plugin-accounts\//);
     assert.deepEqual(JSON.parse(saved.body.secret),{app_id:appID,app_secret:secret});
+    assert.equal(saved.body.name,'');
     assert.equal(document.querySelector('input[type=password]'),null);
   } finally {await m.cleanup();}
+});
+
+test('Official WeChat keeps the source dropdown with a verified shared account while private is selected', async()=>{
+  const wechat={...plugin,scope:'official',name:'微信公众号',endpoint:'https://api.weixin.qq.com/cgi-bin/draft/add',auth_type:'api_key'};
+  const privateAccount={id:'own',name:'我的公众号',version:1,plugin_version_id:'pv1',enabled:true,validated:true,tools:[]};
+  const m=await mount(PlatformPluginAccount,{props:{employeeId:'employee',plugin:wechat,versionId:'pv1',canManage:true},handle:url=>{
+    if(url.endsWith('/integrations/wechat-drafts/setup'))return Response.json({egress_ip:'8.8.8.8'});
+    if(url.includes('/connection-source'))return Response.json({source:'agent',revision:1,account:privateAccount,workspace_available:true});
+  }});
+  try{
+    const picker=document.querySelector('.n-base-selection');
+    assert.ok(picker);
+    assert.match(picker.textContent,/此数字人独享账号/);
+  }finally{await m.cleanup();}
+});
+
+test('Official WeChat multi-account selector saves without a name and allows renaming the verified account', async () => {
+  const first={id:'existing',name:'已选公众号',app_id:'wxaaaaaaaaaaaaaaaa'};
+  const second={id:'new',name:'微信返回名称',app_id:'wxbbbbbbbbbbbbbbbb'};
+  const selection=[first.id];
+  const m=await mount(PlatformWechatAccounts,{props:{workspaceId:'w',employeeId:'employee',disabled:false,modelValue:selection,
+    'onUpdate:modelValue':value=>selection.splice(0,selection.length,...value)},handle:(url,init,body)=>{
+    if(url.endsWith('/integrations/wechat-drafts/setup'))return Response.json({egress_ip:'8.8.8.8'});
+    if(url.endsWith('/wechat/accounts')&&init.method==='POST')return Response.json(second,{status:201});
+    if(url.endsWith('/wechat/accounts'))return Response.json([first]);
+    if(url.endsWith('/wechat/accounts/new')&&init.method==='PATCH')return Response.json({...second,name:body.name});
+  }});
+  try{
+    button('添加公众号账号').click();await pause();
+    assert.ok(document.querySelector('a[href="https://developers.weixin.qq.com/"]'));
+    assert.equal(document.querySelector('input[aria-label="公众号账号名称"]'),null);
+    const set=(label,value)=>{const field=document.querySelector(`input[aria-label="${label}"]`);assert.ok(field);field.value=value;field.dispatchEvent(new window.Event('input',{bubbles:true}));};
+    set('公众号 AppID',second.app_id);
+    set('公众号 AppSecret','0123456789abcdef0123456789abcdef');
+    await pause();
+    button('测试并保存账号').click();await pause();
+    assert.deepEqual(selection,[first.id,second.id]);
+    const create=m.calls.find(c=>c.init.method==='POST');
+    assert.deepEqual(Object.keys(create.body).sort(),['app_id','app_secret']);
+    assert.equal(document.querySelector('input[type=password]'),null);
+    const label=[...document.querySelectorAll('.resource-fieldset-head')].find(row=>row.textContent.includes(second.name));
+    assert.ok(label);label.querySelector('button').click();await pause();
+    set('公众号账号名称','新的显示名称');await pause();
+    button('保存名称').click();await pause();
+    const rename=m.calls.find(c=>c.init.method==='PATCH');
+    assert.deepEqual(rename.body,{name:'新的显示名称'});
+    assert.match(document.body.textContent,/新的显示名称/);
+  }finally{await m.cleanup();}
 });

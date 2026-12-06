@@ -90,7 +90,7 @@ func (s *PluginService) PutAccount(ctx context.Context, w, a, employee, plugin s
 		return PluginAccount{}, Fail("invalid_plugin_credential", 400, "请从 OAuth 入口配置应用")
 	}
 	r.Name = strings.TrimSpace(r.Name)
-	if r.Name == "" || utf8.RuneCountInString(r.Name) > 100 || !agentUUID(r.PluginVersionID) || r.Version < 0 {
+	if (r.Name == "" && !IsWechatDraftPlugin(plugin)) || utf8.RuneCountInString(r.Name) > 100 || !agentUUID(r.PluginVersionID) || r.Version < 0 {
 		return PluginAccount{}, Fail("invalid_plugin_account", 400, "账号名称或版本无效")
 	}
 	if r.Secret != nil && (len(*r.Secret) > 8192 || strings.ContainsAny(*r.Secret, "\r\n\x00")) {
@@ -115,7 +115,7 @@ func (s *PluginService) PutAccount(ctx context.Context, w, a, employee, plugin s
 	} else if secret == "" {
 		return PluginAccount{}, Fail("plugin_secret_required", 400, "请填写账号凭据")
 	}
-	tools, e := s.probeAccount(ctx, p, secret)
+	tools, e := s.verifyStaticAccount(ctx, p, secret, &r.Name)
 	if e != nil {
 		return PluginAccount{}, e
 	}
@@ -174,6 +174,24 @@ func (s *PluginService) PutAccount(ctx context.Context, w, a, employee, plugin s
 	})
 	return out, e
 }
+func (s *PluginService) verifyStaticAccount(ctx context.Context, p Plugin, secret string, name *string) ([]MCPTool, error) {
+	if !IsWechatDraftPlugin(p.ID) || *name != "" {
+		return s.probeAccount(ctx, p, secret)
+	}
+	var in struct {
+		AppID string `json:"app_id"`
+	}
+	if json.Unmarshal([]byte(secret), &in) != nil || in.AppID == "" {
+		return nil, Fail("wechat_credential_invalid", 422, "公众号 AppID 无效")
+	}
+	verified, err := s.verifyWechatName(ctx, p, secret, in.AppID)
+	if err != nil {
+		return nil, err
+	}
+	*name = verified
+	return WechatDraftTools()
+}
+
 func (s *PluginService) RevokeAccount(ctx context.Context, w, a, employee, plugin string, version int64, versions ...string) error {
 	var upstream OAuthTokens
 	var materialErr error

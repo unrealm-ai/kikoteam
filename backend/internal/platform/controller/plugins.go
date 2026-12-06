@@ -26,6 +26,9 @@ func (s *Server) pluginRoutes(m *http.ServeMux) {
 		complete(w, r)
 	})
 	for pattern, op := range map[string]operation{
+		"GET /api/v1/workspaces/{workspace_id}/agents/{agent_id}/wechat/accounts":                              s.wechatAccounts,
+		"POST /api/v1/workspaces/{workspace_id}/agents/{agent_id}/wechat/accounts":                             s.createWechatAccount,
+		"PATCH /api/v1/workspaces/{workspace_id}/agents/{agent_id}/wechat/accounts/{account_id}":               s.renameWechatAccount,
 		"GET /api/v1/workspaces/{workspace_id}/plugin-accounts":                                                s.sharedAccounts,
 		"GET /api/v1/workspaces/{workspace_id}/plugin-accounts/{plugin_id}":                                    s.pluginAccountGet,
 		"PUT /api/v1/workspaces/{workspace_id}/plugin-accounts/{plugin_id}":                                    s.pluginAccountPut,

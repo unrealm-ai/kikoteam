@@ -1,0 +1,66 @@
+parameters:
+- name: workspace_id
+  in: path
+  required: true
+  schema: &uuid
+    type: string
+    format: uuid
+- name: agent_id
+  in: path
+  required: true
+  schema: *uuid
+get:
+  operationId: listEmployeeWechatAccounts
+  description: List verified WeChat Official Accounts available to this employee. Requires employee management permission.
+  security:
+  - sessionCookie: []
+  responses:
+    '200':
+      description: Accounts with no credentials.
+      content:
+        application/json:
+          schema:
+            type: array
+            items: &account
+              type: object
+              required: [id, app_id, name]
+              properties:
+                id: *uuid
+                app_id:
+                  type: string
+                name:
+                  type: string
+    default: &error
+      description: Authentication, validation or authorization failed.
+      content:
+        application/json:
+          schema:
+            $ref: ../../openapi.yaml#/components/schemas/Error
+post:
+  operationId: createEmployeeWechatAccount
+  description: Perform an official read-only draft permission check and store encrypted credentials for the employee. Does not attach the account to a capability package.
+  security:
+  - sessionCookie: []
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          additionalProperties: false
+          required: [app_id, app_secret]
+          properties:
+            app_id:
+              type: string
+              pattern: '^[wW][xX][0-9a-fA-F]{16}$'
+            app_secret:
+              type: string
+              pattern: '^[0-9a-fA-F]{32}$'
+              writeOnly: true
+  responses:
+    '201':
+      description: Account verified and saved. Name defaults to AppID if WeChat does not supply a nickname. No credentials are returned.
+      content:
+        application/json:
+          schema: *account
+    default: *error

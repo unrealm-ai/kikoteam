@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 )
@@ -21,7 +22,12 @@ var wechatAppID = regexp.MustCompile(`^wx[0-9a-fA-F]{16}$`)
 var wechatSecret = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
 
 type wechatReply struct {
-	Code    int    `json:"errcode"`
+	Code         int    `json:"errcode"`
+	NickName     string `json:"nick_name"`
+	Nickname     string `json:"nickname"`
+	NickNameInfo struct {
+		NickName string `json:"nick_name"`
+	} `json:"nick_name_info"`
 	Token   string `json:"access_token"`
 	MediaID string `json:"media_id"`
 	URL     string `json:"url"`
@@ -105,21 +111,49 @@ func (p *MCPProber) checkWechatSetup(ctx context.Context) error {
 	return nil
 }
 func (p *MCPProber) verifyWechatDrafts(ctx context.Context, secret string) error {
+	_, err := p.verifyWechatAccount(ctx, secret, false)
+	return err
+}
+
+// VerifyWechatAccount first verifies draft access. The read-only profile is
+// optional: not all verified official accounts expose profile metadata.
+func (p *MCPProber) VerifyWechatAccount(ctx context.Context, secret string) (string, error) {
+	return p.verifyWechatAccount(ctx, secret, true)
+}
+func (p *MCPProber) verifyWechatAccount(ctx context.Context, secret string, profile bool) (string, error) {
 	if err := p.checkWechatSetup(ctx); err != nil {
-		return err
+		return "", err
 	}
 	client := p.client()
 	defer client.CloseIdleConnections()
 	c := wechatDraftClient{client}
 	token, err := c.token(ctx, secret)
 	if err != nil {
-		return err
+		return "", err
 	}
-	out, err := c.request(ctx, "/cgi-bin/draft/count", wxTokenQuery(token, nil), "", nil)
-	if err == nil && out.Count == nil {
-		err = mcpProtocolError()
+	q := wxTokenQuery(token, nil)
+	out, err := c.request(ctx, "/cgi-bin/draft/count", q, "", nil)
+	if err != nil {
+		return "", err
 	}
-	return err
+	if out.Count == nil {
+		return "", mcpProtocolError()
+	}
+	if !profile {
+		return "", nil
+	}
+	lookup, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	out, err = c.request(lookup, "/cgi-bin/account/getaccountbasicinfo", q, "", nil)
+	if err != nil {
+		return "", nil
+	}
+	for _, name := range []string{out.NickName, out.Nickname, out.NickNameInfo.NickName} {
+		if label := strings.TrimSpace(name); label != "" {
+			return label, nil
+		}
+	}
+	return "", nil
 }
 func wxTokenQuery(token string, q url.Values) string {
 	if q == nil {

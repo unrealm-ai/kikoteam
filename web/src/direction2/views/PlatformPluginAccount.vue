@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { NAlert, NButton, NCheckbox, NInput, NPopconfirm, NSelect, useMessage } from 'naive-ui';
+import WechatCredentialHelp from '../components/WechatCredentialHelp.vue';
 import { platformSettings } from '../api/platform-settings';
 import { activeWorkspaceId, D2ApiError } from '../api/client';
 import { pluginsApi, type AuthType, type Plugin, type PluginAccount, type ConnectionOwner } from '../api/capabilities';
@@ -53,7 +54,8 @@ const credentialLabel = computed(() => {
 });
 const replace = ref(false);
 const source = ref<ConnectionOwner>('workspace'), revision = ref(0);
-const pendingPrivate = ref(false);
+const pendingPrivate = ref(false), sharedAvailable = ref(false);
+const showSourceOptions = computed(() => !!props.employeeId && props.plugin.auth_type !== 'none' && (!wechat.value || sharedAvailable.value));
 const owner = computed(() => source.value==='agent' ? props.employeeId : '');
 const oauth = computed(() => authMethod.value === 'oauth');
 watch(authMethod, () => { secret.value = ''; replace.value = false; });
@@ -93,16 +95,27 @@ let epoch = 0;
 let controller: AbortController | undefined;
 const mustReplace = computed(() => !account.value || account.value.plugin_version_id !== props.versionId || !account.value.enabled || methodChanged.value);
 async function load() {
-  pendingPrivate.value = false;
+  pendingPrivate.value = false; sharedAvailable.value = false;
   authMethod.value = defaultMethod.value;
   appID.value='';tenantTools.value='';tenantScopes.value='';tenantEndpoint.value='';tenantIssuer.value='';tenantClient.value='';tenantSecret.value='';
   const current = ++epoch; ready.value=false; name.value=''; controller?.abort(); loading.value = true; error.value = ''; account.value = undefined; secret.value = ''; replace.value = false; emit('account', undefined);
   const w = activeWorkspaceId.value;
   try {
     const selected = props.employeeId ? await pluginsApi.source(w,props.employeeId,props.plugin.id,props.versionId) : undefined;
-    const a = selected ? selected.account : await pluginsApi.account(w,'',props.plugin.id,props.versionId);
+    let a = selected ? selected.account : await pluginsApi.account(w,'',props.plugin.id,props.versionId);
     if (current !== epoch) return;
-    source.value=selected?.source ?? 'workspace';revision.value=selected?.revision ?? 0;
+    if (wechat.value && selected) {
+      sharedAvailable.value = selected.workspace_available ?? (selected.source === 'workspace' && !!a?.enabled && !!a.validated);
+      if (!sharedAvailable.value && selected.source === 'workspace') {
+        let privateAccount: PluginAccount | undefined;
+        try { privateAccount = await pluginsApi.account(w,props.employeeId,props.plugin.id,props.versionId); }
+        catch(e) { if (!(e instanceof D2ApiError && e.status === 404)) throw e; }
+        if (current !== epoch) return;
+        a = privateAccount;
+        pendingPrivate.value = true;
+      }
+    }
+    source.value=pendingPrivate.value ? 'agent' : selected?.source ?? 'workspace';revision.value=selected?.revision ?? 0;
     authMethod.value=a ? (a.auth_method ?? props.plugin.auth_type) : defaultMethod.value;
     if(a && consent && source.value===consent.source && a.version>consent.version)consent=undefined;
     ready.value=true;account.value = a; name.value = a?.name ?? props.plugin.name+'账号'; emit('account', a);
@@ -115,9 +128,9 @@ async function load() {
 }
 watch(() => [props.employeeId, props.plugin.id, props.versionId, activeWorkspaceId.value], () => { consent=undefined; void load(); }, { immediate: true });
 watch(() => props.versionId, () => { secret.value = ''; });
-watch(() => pendingPrivate.value || !!secret.value || replace.value || methodChanged.value || (ready.value && !loading.value && name.value !== baselineName.value), value => emit('dirty', value));
+watch(() => (pendingPrivate.value && (!wechat.value || sharedAvailable.value)) || !!secret.value || !!appID.value.trim() || replace.value || methodChanged.value || (ready.value && !loading.value && name.value !== baselineName.value), value => emit('dirty', value));
 const needsAppID = computed(() => feishu.value || wechat.value);
-const canSave = computed(() => (!wechat.value || !!wechatEgress.value) && (!(mustReplace.value || replace.value) || !needsAppID.value || !!appID.value.trim()) && props.canManage && ready.value && !loading.value && !saving.value && !!name.value.trim() && (oauth.value || authMethod.value === 'none' || (!(mustReplace.value || replace.value) || !!secret.value)));
+const canSave = computed(() => (!wechat.value || !!wechatEgress.value) && (!(mustReplace.value || replace.value) || !needsAppID.value || !!appID.value.trim()) && props.canManage && ready.value && !loading.value && !saving.value && (wechat.value && mustReplace.value || !!name.value.trim()) && (oauth.value || authMethod.value === 'none' || (!(mustReplace.value || replace.value) || !!secret.value)));
 async function save() {
   if (!canSave.value) return;
   const current = epoch; const w = activeWorkspaceId.value;
@@ -133,7 +146,7 @@ async function save() {
     }
     const result = await pluginsApi.saveAccount(
       w, owner.value, props.plugin.id,
-      { name: name.value.trim(), plugin_version_id: props.versionId, version: account.value?.version || 0, ...(methods.value.length > 1 ? {auth_method: authMethod.value} : {}), ...(authMethod.value !== 'none' && (mustReplace.value || replace.value) ? { secret: needsAppID.value ? JSON.stringify({app_id:appID.value.trim(),app_secret:secret.value}) : secret.value } : {}) },
+      { name: wechat.value && mustReplace.value ? '' : name.value.trim(), plugin_version_id: props.versionId, version: account.value?.version || 0, ...(methods.value.length > 1 ? {auth_method: authMethod.value} : {}), ...(authMethod.value !== 'none' && (mustReplace.value || replace.value) ? { secret: needsAppID.value ? JSON.stringify({app_id:appID.value.trim(),app_secret:secret.value}) : secret.value } : {}) },
       controller.signal
     );
     if (current !== epoch) return;
@@ -141,7 +154,7 @@ async function save() {
       saving.value = false; emit('busy', false);
       await load();
     } else {
-      account.value = result; baselineName.value = name.value; secret.value = ''; replace.value = false; emit('account', result);
+      account.value = result; name.value = result.name || name.value; baselineName.value = name.value; secret.value = ''; replace.value = false; emit('account', result);
     }
     message.success('账号已验证并保存');
   } catch (e) { if (current === epoch) error.value = e instanceof Error ? e.message : '账号探测失败'; }
@@ -168,14 +181,14 @@ onUnmounted(() => { window.removeEventListener("focus",refreshConsent); ++epoch;
         <span>{{ connectionStatus }}</span>
       </span>
     </div>
-    <NSelect v-if="employeeId && plugin.auth_type!=='none'" :value="source" :virtual-scroll="false" :options="[{label:'空间共享账号（默认）',value:'workspace'},{label:'此数字人独享账号',value:'agent'}]" :disabled="allowSourceChange===false || !canManage || loading || saving" @update:value="changeSource" />
-    <p v-if="plugin.auth_type!=='none'" class="resource-hint-sm">{{source==='workspace'?'配置了此插件的数字人可以通过各自获准的能力包使用这份连接。':'只有此数字人使用这份连接。撤销后需要重新连接，或手动切换账号来源。'}}</p>
+    <NSelect v-if="showSourceOptions" aria-label="账号来源" :value="source" :virtual-scroll="false" :options="[{label:'空间共享账号（默认）',value:'workspace'},{label:'此数字人独享账号',value:'agent'}]" :disabled="allowSourceChange===false || !canManage || loading || saving" @update:value="changeSource" />
+    <p v-if="plugin.auth_type!=='none' && !wechat" class="resource-hint-sm">{{source==='workspace'?'配置了此插件的数字人可以通过各自获准的能力包使用这份连接。':'只有此数字人使用这份连接。撤销后需要重新连接，或手动切换账号来源。'}}</p>
     <NAlert v-if="wechat" :type="wechatEgress ? 'info' : 'warning'">
-      <p>此插件只写入公众号草稿箱，不发表、不群发。请在<a href="https://developers.weixin.qq.com/" target="_blank" rel="noopener noreferrer">微信开发者平台</a>选择公众号，在开发配置里将下方 IP 加入白名单，再测试并保存。草稿可到<a href="https://mp.weixin.qq.com/" target="_blank" rel="noopener noreferrer">公众号后台</a>查看。</p>
+      <WechatCredentialHelp />
       <p v-if="wechatEgress"><code>{{ wechatEgress }}</code> <NButton size="tiny" secondary @click="copyWechatIP">复制出口 IP</NButton></p>
       <p v-else>{{ wechatSetupError || '暂未取得出口 IP，请确认平台管理员已完成设置。' }}</p>
     </NAlert>
-    <p v-if="pendingPrivate" class="resource-hint-sm">独享账号验证成功后生效。验证期间，此 AI 员工继续使用空间共享账号。</p>
+    <p v-if="pendingPrivate && (!wechat || sharedAvailable)" class="resource-hint-sm">独享账号验证成功后生效。验证期间，此 AI 员工继续使用空间共享账号。</p>
     <label v-if="methods.length > 1" class="resource-form-label">认证方式
       <select v-model="authMethod" aria-label="认证方式" :disabled="!canManage || !ready || loading || saving">
         <option v-for="method in methods" :key="method" :value="method">{{ method==='bearer' ? '个人访问令牌（PAT）' : '网页授权（OAuth）' }}</option>
@@ -206,7 +219,7 @@ onUnmounted(() => { window.removeEventListener("focus",refreshConsent); ++epoch;
       </div>
     </div>
     <div v-if="canManage" style="display: flex; flex-direction: column; gap: 10px;">
-      <label v-if="plugin.auth_type!=='none'" class="resource-form-label">
+      <label v-if="plugin.auth_type!=='none' && (!wechat || !mustReplace)" class="resource-form-label">
         账号名称
         <NInput v-model:value="name" :disabled="saving || loading" />
       </label>
@@ -218,7 +231,7 @@ onUnmounted(() => { window.removeEventListener("focus",refreshConsent); ++epoch;
         <NInput v-model:value="appID" :input-props="{ 'aria-label': wechat ? '公众号 AppID' : '飞书 App ID' }" :disabled="saving" />
       </label>
       <label v-if="!oauth && plugin.auth_type !== 'none' && (mustReplace || replace)" class="resource-form-label">
-        {{ credentialLabel }}（保存后不回显）
+        {{ credentialLabel }}<template v-if="!wechat">（保存后不回显）</template>
         <NInput v-model:value="secret" type="password" autocomplete="new-password" :disabled="saving" />
       </label>
       <NAlert v-if="mustReplace && account && !methodChanged" type="warning">{{ oauth ? '请重新授权以启用此连接。' : '请重新提供凭据以启用此连接。' }}</NAlert>

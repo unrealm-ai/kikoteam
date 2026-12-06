@@ -4694,6 +4694,36 @@ CREATE TABLE public.platform_wechat_draft_settings (
 
 
 --
+-- Name: platform_wechat_employee_accounts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_wechat_employee_accounts (
+    id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    app_id text NOT NULL,
+    name text NOT NULL,
+    plugin_version_id uuid NOT NULL,
+    credential bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT platform_wechat_employee_accounts_app_id_check CHECK ((app_id ~ '^wx[0-9a-f]{16}$'::text)),
+    CONSTRAINT platform_wechat_employee_accounts_name_check CHECK (((char_length(name) >= 1) AND (char_length(name) <= 100)))
+);
+
+
+--
+-- Name: platform_wechat_package_bindings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_wechat_package_bindings (
+    workspace_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    package_id uuid NOT NULL,
+    binding_id uuid NOT NULL
+);
+
+
+--
 -- Name: platform_wecom_contacts; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -7000,6 +7030,38 @@ ALTER TABLE ONLY public.platform_wechat_draft_settings
 
 
 --
+-- Name: platform_wechat_employee_accounts platform_wechat_employee_accou_workspace_id_agent_id_app_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_wechat_employee_accounts
+    ADD CONSTRAINT platform_wechat_employee_accou_workspace_id_agent_id_app_id_key UNIQUE (workspace_id, agent_id, app_id);
+
+
+--
+-- Name: platform_wechat_employee_accounts platform_wechat_employee_accounts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_wechat_employee_accounts
+    ADD CONSTRAINT platform_wechat_employee_accounts_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: platform_wechat_employee_accounts platform_wechat_employee_accounts_workspace_id_agent_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_wechat_employee_accounts
+    ADD CONSTRAINT platform_wechat_employee_accounts_workspace_id_agent_id_id_key UNIQUE (workspace_id, agent_id, id);
+
+
+--
+-- Name: platform_wechat_package_bindings platform_wechat_package_bindings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_wechat_package_bindings
+    ADD CONSTRAINT platform_wechat_package_bindings_pkey PRIMARY KEY (package_id, binding_id);
+
+
+--
 -- Name: platform_wecom_contacts platform_wecom_contacts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -7984,6 +8046,13 @@ CREATE INDEX platform_videos_task_started ON public.platform_video_generations U
 --
 
 CREATE UNIQUE INDEX platform_web_group_one_owner ON public.platform_web_group_members USING btree (group_id) WHERE ((role = 'owner'::text) AND (status = 'active'::text));
+
+
+--
+-- Name: platform_wechat_package_bindings_account; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_wechat_package_bindings_account ON public.platform_wechat_package_bindings USING btree (workspace_id, agent_id, binding_id);
 
 
 --
@@ -11321,6 +11390,38 @@ ALTER TABLE ONLY public.platform_web_groups
 
 ALTER TABLE ONLY public.platform_wechat_draft_settings
     ADD CONSTRAINT platform_wechat_draft_settings_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.platform_accounts(id) ON DELETE SET NULL;
+
+
+--
+-- Name: platform_wechat_employee_accounts platform_wechat_employee_accounts_plugin_version_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_wechat_employee_accounts
+    ADD CONSTRAINT platform_wechat_employee_accounts_plugin_version_id_fkey FOREIGN KEY (plugin_version_id) REFERENCES public.platform_plugin_versions(id);
+
+
+--
+-- Name: platform_wechat_employee_accounts platform_wechat_employee_accounts_workspace_id_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_wechat_employee_accounts
+    ADD CONSTRAINT platform_wechat_employee_accounts_workspace_id_agent_id_fkey FOREIGN KEY (workspace_id, agent_id) REFERENCES public.platform_agents(workspace_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_wechat_package_bindings platform_wechat_package_bindi_workspace_id_agent_id_bindin_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_wechat_package_bindings
+    ADD CONSTRAINT platform_wechat_package_bindi_workspace_id_agent_id_bindin_fkey FOREIGN KEY (workspace_id, agent_id, binding_id) REFERENCES public.platform_wechat_employee_accounts(workspace_id, agent_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_wechat_package_bindings platform_wechat_package_bindi_workspace_id_agent_id_packag_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_wechat_package_bindings
+    ADD CONSTRAINT platform_wechat_package_bindi_workspace_id_agent_id_packag_fkey FOREIGN KEY (workspace_id, agent_id, package_id) REFERENCES public.platform_capability_packages(workspace_id, agent_id, id) ON DELETE CASCADE;
 
 
 --

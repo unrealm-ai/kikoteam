@@ -420,6 +420,10 @@
       },
       "account": {
         "$ref": "#/PluginAccount"
+      },
+      "workspace_available": {
+        "type": "boolean",
+        "description": "Whether a verified shared account is available for the selected WeChat plugin version."
       }
     },
     "required": [

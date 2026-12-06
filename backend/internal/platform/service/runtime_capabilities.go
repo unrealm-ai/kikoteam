@@ -39,7 +39,10 @@ func (c *ExecutionCapabilities) ForPlugin(id string) *ExecutionCapabilities {
 			}
 		}
 		p.Plugins = plugins
-		if len(plugins) > 0 {
+		if !IsWechatDraftPlugin(id) {
+			p.WechatBindingIDs = nil
+		}
+		if len(plugins) > 0 || len(p.WechatBindingIDs) > 0 {
 			out.Packages = append(out.Packages, p)
 		}
 	}
@@ -49,6 +52,21 @@ func (c *ExecutionCapabilities) ForPlugin(id string) *ExecutionCapabilities {
 		}
 	}
 	return out
+}
+
+// PluginForAccount identifies only accounts admitted into this execution snapshot.
+func (c *ExecutionCapabilities) PluginForAccount(id string) string {
+	for _, pin := range c.Accounts {
+		if pin.ID == id {
+			return pin.PluginID
+		}
+	}
+	for _, p := range c.Packages {
+		if slices.Contains(p.WechatBindingIDs, id) {
+			return CatalogID("plugin", WechatDraftKey)
+		}
+	}
+	return ""
 }
 
 type RuntimeAccountPin struct {
@@ -145,6 +163,12 @@ func (s *RuntimeService) Effective(ctx context.Context, w, actor, employee strin
 		p := old
 		p.Skills = []PackageSkill{}
 		p.Plugins = []PackagePlugin{}
+		p.WechatBindingIDs = nil
+		for _, id := range old.WechatBindingIDs {
+			if slices.Contains(current.WechatBindingIDs, id) {
+				p.WechatBindingIDs = append(p.WechatBindingIDs, id)
+			}
+		}
 		p.XiaohongshuBindingIDs = nil
 		for _, binding := range old.XiaohongshuBindingIDs {
 			if slices.Contains(current.XiaohongshuBindingIDs, binding) {
@@ -206,6 +230,9 @@ func (r RuntimeResources) hasPackageResource(pack CapabilityPackage) bool {
 		}
 	}
 	for _, plugin := range r.Plugins {
+		if IsWechatDraftPlugin(plugin.PluginID) && slices.Contains(pack.WechatBindingIDs, plugin.AccountID) {
+			return true
+		}
 		for _, pin := range pack.Plugins {
 			if plugin.PluginID != pin.PluginID || plugin.VersionID != pin.VersionID {
 				continue
@@ -292,7 +319,7 @@ func (s *RuntimeService) resolveResources(ctx context.Context, w, actor, employe
 			out.Plugins = append(out.Plugins, v)
 		}
 	}
-	return out, nil
+	return s.addRuntimeWechat(ctx, w, actor, employee, packs, out)
 }
 
 func intersectRuntime(discovered, current RuntimeResources) RuntimeResources {

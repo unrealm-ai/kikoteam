@@ -58,6 +58,9 @@ func (t *packageTx) Get(ctx context.Context, agent, id string) (service.Capabili
 	if e == nil {
 		e = t.loadXiaohongshuBindings(ctx, &p)
 	}
+	if e == nil {
+		e = t.loadWechatBindings(ctx, &p)
+	}
 	return p, e
 }
 func (t *packageTx) List(ctx context.Context, agent string, page, size int) (result []service.CapabilityPackage, count int, resultErr error) {
@@ -84,6 +87,9 @@ func (t *packageTx) List(ctx context.Context, agent string, page, size int) (res
 	}
 	for i := range out {
 		if e = t.loadResources(ctx, &out[i]); e != nil {
+			return out, 0, e
+		}
+		if e = t.loadWechatBindings(ctx, &out[i]); e != nil {
 			return out, 0, e
 		}
 		if e = t.loadXiaohongshuBindings(ctx, &out[i]); e != nil {
@@ -187,6 +193,9 @@ func (t *packageTx) Save(ctx context.Context, p service.CapabilityPackage, creat
 		return e
 	}
 	if e = t.persistXiaohongshuBinding(ctx, p); e != nil {
+		return e
+	}
+	if e = t.saveWechatBindings(ctx, p); e != nil {
 		return e
 	}
 	return t.recordVersion(ctx, p.AgentID, p.ID)

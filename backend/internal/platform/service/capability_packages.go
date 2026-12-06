@@ -26,6 +26,7 @@ type PackagePlugin struct {
 	VersionID string `json:"version_id"`
 }
 type CapabilityPackage struct {
+	WechatBindingIDs      []string                  `json:"wechat_binding_ids,omitempty"`
 	XiaohongshuBindingIDs []string                  `json:"xiaohongshu_binding_ids,omitempty"`
 	AssistantToolSet      string                    `json:"assistant_tool_set,omitempty"`
 	WorkScope             *WorkScope                `json:"work_scope,omitempty"`
@@ -60,6 +61,7 @@ func NewDefaultEmployeePackage(employee string) CapabilityPackage {
 }
 
 type PackageCreate struct {
+	WechatBindingIDs    *[]string                      `json:"wechat_binding_ids,omitempty"`
 	XiaohongshuAccounts *[]XiaohongshuAccountSelection `json:"xiaohongshu_accounts,omitempty"`
 	WorkScope           *WorkScope                     `json:"work_scope,omitempty"`
 	ConversationScope   *PackageConversationScope      `json:"conversation_scope,omitempty"`
@@ -72,6 +74,7 @@ type PackageCreate struct {
 	Plugins             []PackagePlugin                `json:"plugins"`
 }
 type PackagePatch struct {
+	WechatBindingIDs    *[]string                      `json:"wechat_binding_ids,omitempty"`
 	XiaohongshuAccounts *[]XiaohongshuAccountSelection `json:"xiaohongshu_accounts,omitempty"`
 	WorkScope           *WorkScope                     `json:"work_scope,omitempty"`
 	ConversationScope   *PackageConversationScope      `json:"conversation_scope,omitempty"`
@@ -176,6 +179,12 @@ func (s *PackageService) Create(ctx context.Context, w, actor, employee string, 
 	if r.TriggerScope != nil {
 		v.TriggerScope = *r.TriggerScope
 	}
+	if r.WechatBindingIDs != nil {
+		v.WechatBindingIDs = *r.WechatBindingIDs
+	}
+	if err := validateWechatBindings(v); err != nil {
+		return CapabilityPackage{}, err
+	}
 	return s.createPackage(ctx, w, actor, v)
 }
 func (s *PackageService) createPackage(ctx context.Context, w, actor string, v CapabilityPackage) (CapabilityPackage, error) {
@@ -218,7 +227,7 @@ func (s *PackageService) Update(ctx context.Context, w, actor, employee, id stri
 		if e != nil {
 			return e
 		}
-		if v.AssistantToolSet != "" && (r.Name != nil || r.Description != nil || r.Skills != nil || r.Plugins != nil) {
+		if v.AssistantToolSet != "" && (r.Name != nil || r.Description != nil || r.Skills != nil || r.Plugins != nil || r.WechatBindingIDs != nil) {
 			return Fail("builtin_package_read_only", 409, "内置包只能修改启停和使用范围")
 		}
 		if v.Version != r.Version {
@@ -231,6 +240,12 @@ func (s *PackageService) Update(ctx context.Context, w, actor, employee, id stri
 		oldConversationScope := v.ConversationScope
 		oldScope := v.Scope
 		applyPackagePatch(&v, r)
+		if r.WechatBindingIDs != nil {
+			v.WechatBindingIDs = *r.WechatBindingIDs
+		}
+		if e = validateWechatBindings(v); e != nil {
+			return e
+		}
 		if e = validatePackage(&v); e != nil {
 			return e
 		}

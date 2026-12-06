@@ -23,9 +23,10 @@ type OAuthClientInput struct {
 	Scopes       string   `json:"scopes"`
 }
 type ConnectionSource struct {
-	Source   string         `json:"source"`
-	Revision int64          `json:"revision"`
-	Account  *PluginAccount `json:"account,omitempty"`
+	Source             string         `json:"source"`
+	Revision           int64          `json:"revision"`
+	Account            *PluginAccount `json:"account,omitempty"`
+	WorkspaceAvailable *bool          `json:"workspace_available,omitempty"`
 }
 type OAuthAttempt struct {
 	TenantClientID, GitHubAppPin                                                         string
@@ -86,7 +87,7 @@ func (s *PluginService) ConnectionSource(ctx context.Context, w, actor, agent, p
 		}
 		if version == "" {
 			version = p.VersionID
-		} else if _, e = t.GetVersion(ctx, plugin, version); e != nil {
+		} else if p, e = t.GetVersion(ctx, plugin, version); e != nil {
 			return e
 		}
 		if revision != nil {
@@ -105,13 +106,26 @@ func (s *PluginService) ConnectionSource(ctx context.Context, w, actor, agent, p
 			owner = agent
 		}
 		a, e := t.ManagedAccount(ctx, owner, plugin, version)
-		if errors.Is(e, ErrWorkspaceMissing) {
-			return nil
+		if e != nil && !errors.Is(e, ErrWorkspaceMissing) {
+			return e
 		}
 		if e == nil {
 			out.Account = &a
 		}
-		return e
+		if p.Scope == "official" && p.Endpoint == WechatDraftEndpoint {
+			shared := a
+			if owner != "" {
+				shared, e = t.Account(ctx, "", plugin, version)
+				if e != nil && !errors.Is(e, ErrWorkspaceMissing) {
+					return e
+				}
+			}
+			// When a private connection is selected, reveal only whether the
+			// shared connection can be selected, not its account metadata.
+			available := shared.Enabled && shared.Validated
+			out.WorkspaceAvailable = &available
+		}
+		return nil
 	})
 	return out, err
 }

@@ -86,12 +86,19 @@ func TestWechatDraftCatalogBindsEncryptedAccountAndCapability(t *testing.T) {
 	runtime := runtimeCapabilityServices(t, db)
 	setup := &WechatDraftSettingsStore{DB: db}
 	reviewExec(t, db, `INSERT INTO platform_wechat_draft_settings(version,egress_ip) VALUES(1,'8.8.8.8')`)
+	profileAvailable := true
 	runtime.Plugins.Probe = &integration.MCPProber{WechatSettings: setup.Current, Client: &http.Client{Transport: wechatTransportFixture(func(r *http.Request) (*http.Response, error) {
 		body := `{"access_token":"fixture-token"}`
 		switch r.URL.Path {
 		case "/cgi-bin/stable_token":
 		case "/cgi-bin/draft/count":
 			body = `{"total_count":0}`
+		case "/cgi-bin/account/getaccountbasicinfo":
+			if profileAvailable {
+				body = `{"nick_name":"真实公众号名"}`
+			} else {
+				body = `{"errcode":48001}`
+			}
 		default:
 			t.Fatalf("unexpected discovery write: %s", r.URL.Path)
 		}
@@ -101,6 +108,10 @@ func TestWechatDraftCatalogBindsEncryptedAccountAndCapability(t *testing.T) {
 	actual, err := runtime.Plugins.Get(ctx, workspace, actor, plugin.ID)
 	if err != nil || actual.Name != "微信公众号" || !actual.Listed {
 		t.Fatalf("%+v %v", actual, err)
+	}
+	source, err := runtime.Plugins.ConnectionSource(ctx, workspace, actor, employee, plugin.ID, plugin.VersionID, "", nil)
+	if err != nil || source.WorkspaceAvailable == nil || *source.WorkspaceAvailable || source.Account != nil || source.Source != "workspace" {
+		t.Fatalf("unconfigured workspace connection: %+v %v", source, err)
 	}
 	secret := `{"app_id":"wx0123456789abcdef","app_secret":"0123456789abcdef0123456789abcdef"}`
 	account, err := runtime.Plugins.PutAccount(ctx, workspace, actor, "", plugin.ID, service.PluginAccountPut{Name: "测试公众号", PluginVersionID: plugin.VersionID, Secret: &secret})
@@ -124,4 +135,112 @@ func TestWechatDraftCatalogBindsEncryptedAccountAndCapability(t *testing.T) {
 	if err != nil || len(admitted.Accounts) != 1 || admitted.Accounts[0].ID != account.ID {
 		t.Fatalf("capability account not admitted: %v", err)
 	}
+	if err = read.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	private, err := runtime.Plugins.PutAccount(ctx, workspace, actor, employee, plugin.ID, service.PluginAccountPut{Name: "独享公众号", PluginVersionID: plugin.VersionID, Secret: &secret})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err = runtime.Plugins.ConnectionSource(ctx, workspace, actor, employee, plugin.ID, plugin.VersionID, "", nil)
+	if err != nil || source.WorkspaceAvailable == nil || !*source.WorkspaceAvailable || source.Account == nil || source.Account.ID != private.ID {
+		t.Fatalf("shared availability with private selection: %+v %v", source, err)
+	}
+	if err = runtime.Plugins.RevokeAccount(ctx, workspace, actor, "", plugin.ID, account.Version, plugin.VersionID); err != nil {
+		t.Fatal(err)
+	}
+	source, err = runtime.Plugins.ConnectionSource(ctx, workspace, actor, employee, plugin.ID, plugin.VersionID, "", nil)
+	if err != nil || source.WorkspaceAvailable == nil || *source.WorkspaceAvailable || source.Account == nil || source.Account.ID != private.ID {
+		t.Fatalf("revoked shared availability with private selection: %+v %v", source, err)
+	}
+	t.Run("multi account packages remain independent", func(t *testing.T) {
+		create := func(id string) (service.WechatAccount, error) {
+			return runtime.Plugins.CreateWechatAccount(ctx, workspace, employee, actor, service.WechatAccountInput{AppID: id, AppSecret: "0123456789abcdef0123456789abcdef"})
+		}
+		alpha, e := create("wx0123456789abcdef")
+		if e != nil || alpha.Name != "真实公众号名" {
+			t.Fatalf("verified nickname not used: %v", e)
+		}
+		if _, e = create("WX0123456789ABCDEF"); e == nil {
+			t.Fatal("duplicate AppID accepted")
+		}
+		profileAvailable = false
+		beta, e := create("wx1111111111111111")
+		if e != nil || beta.Name != beta.AppID {
+			t.Fatalf("AppID fallback not used: %v", e)
+		}
+		renamed, e := runtime.Plugins.RenameWechatAccount(ctx, workspace, employee, actor, beta.ID, "可修改名称")
+		if e != nil || renamed.Name != "可修改名称" || renamed.AppID != beta.AppID {
+			t.Fatalf("rename failed: %v", e)
+		}
+		rows, e := runtime.Plugins.ListWechatAccounts(ctx, workspace, employee, actor)
+		if e != nil || len(rows) != 2 {
+			t.Fatalf("unexpected account list: %d %v", len(rows), e)
+		}
+		for _, a := range rows {
+			if len(a.Credential) != 0 {
+				t.Fatal("credential was selected for list")
+			}
+		}
+		// Remove the old package from this test to leave exactly the multi-bindings.
+		off := false
+		if _, e = runtime.Packages.Update(ctx, workspace, actor, employee, pack.ID, service.PackagePatch{Version: pack.Version, Enabled: &off}); e != nil {
+			t.Fatal(e)
+		}
+		build := func(name string, ids ...string) (service.CapabilityPackage, error) {
+			return runtime.Packages.Create(ctx, workspace, actor, employee, service.PackageCreate{Name: name, WechatBindingIDs: &ids})
+		}
+		if _, e = build("重复公众号", alpha.ID, alpha.ID); e == nil {
+			t.Fatal("one account accepted twice in a package")
+		}
+		if _, e = build("无权公众号", service.NewID()); e == nil {
+			t.Fatal("unowned account accepted")
+		}
+		one, e := build("包含两个号", alpha.ID, beta.ID)
+		if e != nil || len(one.WechatBindingIDs) != 2 {
+			t.Fatalf("two account setup: %v", e)
+		}
+		two, e := build("复用第一个号", alpha.ID)
+		if e != nil || len(two.WechatBindingIDs) != 1 {
+			t.Fatalf("cross-package reuse: %v", e)
+		}
+		tx, e := db.BeginTx(ctx, nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		snap, e := SnapshotCapabilities(ctx, tx, workspace, actor, employee)
+		if txErr := tx.Rollback(); e != nil || txErr != nil {
+			t.Fatalf("snapshot: %v %v", e, txErr)
+		}
+		if snap.PluginForAccount(alpha.ID) != plugin.ID || snap.PluginForAccount(service.NewID()) != "" {
+			t.Fatal("incorrect relay admission")
+		}
+		resolve := func(want int) service.RuntimeResources {
+			t.Helper()
+			r, e := runtime.Resolve(ctx, workspace, actor, employee, snap.ForPlugin(plugin.ID), service.NewID(), true)
+			if e != nil || len(r.Plugins) != want {
+				t.Fatalf("runtime resolved %d, expected %d: %v", len(r.Plugins), want, e)
+			}
+			return r
+		}
+		r := resolve(2)
+		for _, p := range r.Plugins {
+			if len(p.Tools) != 1 || !strings.Contains(p.Tools[0].Description, "AppID") || p.Headers[service.WechatDraftHeader] == "" {
+				t.Fatal("incorrect account-specific runtime definition")
+			}
+		}
+		nothing := []string{}
+		if _, e = runtime.Packages.Update(ctx, workspace, actor, employee, one.ID, service.PackagePatch{Version: one.Version, WechatBindingIDs: &nothing}); e != nil {
+			t.Fatal(e)
+		}
+		r = resolve(1)
+		if r.Plugins[0].AccountID != alpha.ID {
+			t.Fatal("another package should retain only the shared account")
+		}
+		if _, e = runtime.Packages.Update(ctx, workspace, actor, employee, two.ID, service.PackagePatch{Version: two.Version, WechatBindingIDs: &nothing}); e != nil {
+			t.Fatal(e)
+		}
+		resolve(0)
+	})
+
 }

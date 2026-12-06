@@ -72,6 +72,12 @@ CapabilityPackage:
       maxItems: 100
       items:
         $ref: ./capability-schemas.yaml#/PackagePlugin
+    wechat_binding_ids: &wechatBindings
+      type: array
+      maxItems: 10
+      uniqueItems: true
+      items: *id002
+      description: Verified WeChat account references belonging to this employee. Omit on writes to preserve links; empty removes the package links.
     xiaohongshu_binding_ids:
       type: array
       maxItems: 10
@@ -121,6 +127,7 @@ PackageCreate:
     scope: *id006
     skills: *id007
     plugins: *id008
+    wechat_binding_ids: *wechatBindings
     xiaohongshu_accounts: &xhsAccounts
       type: array
       maxItems: 10
@@ -149,6 +156,7 @@ PackagePatch:
     scope: *id006
     skills: *id007
     plugins: *id008
+    wechat_binding_ids: *wechatBindings
     xiaohongshu_accounts: *xhsAccounts
     version:
       type: integer

@@ -1,0 +1,53 @@
+patch:
+  operationId: renameEmployeeWechatAccount
+  description: Change the display name used in this employee's packages. Does not change the AppID or credentials.
+  security:
+  - sessionCookie: []
+  parameters:
+  - name: workspace_id
+    in: path
+    required: true
+    schema: &uuid
+      type: string
+      format: uuid
+  - name: agent_id
+    in: path
+    required: true
+    schema: *uuid
+  - name: account_id
+    in: path
+    required: true
+    schema: *uuid
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          type: object
+          required: [name]
+          additionalProperties: false
+          properties:
+            name:
+              type: string
+              minLength: 1
+              maxLength: 100
+  responses:
+    '200':
+      description: Updated account metadata.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [id, app_id, name]
+            properties:
+              id: *uuid
+              app_id:
+                type: string
+              name:
+                type: string
+    default:
+      description: Invalid name or account not available to the employee.
+      content:
+        application/json:
+          schema:
+            $ref: ../../openapi.yaml#/components/schemas/Error

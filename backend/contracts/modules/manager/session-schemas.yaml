@@ -7,7 +7,7 @@ Configuration:
     model_profile_id: {type: string, anyOf: [{format: uuid}, {const: ""}]}
     platform_model_id: {type: string, format: uuid}
     model_version: {type: string, pattern: '^[1-9][0-9]*$'}
-    harness: {const: pi}
+    harness: {enum: [pi, codex], description: Codex is available only on the opt-in local Engine lab.}
     skills: {type: array, uniqueItems: true, items: {type: string, format: uuid}, description: Resource identities pinned by authorized packages at Session creation. Runtime still intersects current permission.}
     plugins: {type: array, uniqueItems: true, items: {type: string, format: uuid}, description: Resource identities only; package scopes and account material are private.}
 RequiredActions:

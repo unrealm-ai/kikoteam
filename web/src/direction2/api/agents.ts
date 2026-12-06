@@ -13,7 +13,7 @@ export interface Agent extends AgentConfiguration {
   web_access?:{mode:'workspace'|'allowlist';allow_member_ids:string[];deny_member_ids:string[]};
   template_origin?:{template_id:string;template_version_id:string;parameters:Record<string,unknown>};
   id: string; model_name: string; model_available: boolean; enabled: boolean; version: number;
-  config_version: number; admission_epoch: number; harness: 'pi'; created_at: string; updated_at: string;
+  config_version: number; admission_epoch: number; harness: 'pi' | 'codex'; created_at: string; updated_at: string;
 }
 export interface AgentStatusCounts { enabled: number; disabled: number }
 export interface AgentDirectoryFilter { search?: string; enabled?: boolean }

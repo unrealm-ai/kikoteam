@@ -3,8 +3,10 @@ package runtime
 import (
 	"context"
 	"errors"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/codexlab"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
@@ -23,7 +25,7 @@ type Worker struct {
 }
 
 func (w *Worker) Run(ctx context.Context, a repository.Assignment) {
-	var client *pi.Client
+	var client harnessClient
 	var priorModel string
 	var runner *integration.Runner
 	harnessID := NewID()
@@ -163,7 +165,7 @@ func (w *Worker) prepareRunner(ctx context.Context, current repository.Work) (*i
 	return runner, err
 }
 
-func closeUnresolvedPi(work repository.Work, client *pi.Client) (*pi.Client, error) {
+func closeUnresolvedPi(work repository.Work, client harnessClient) (harnessClient, error) {
 	if client == nil || work.BlockReason == nil || *work.BlockReason != "remote_tool_outcome_unknown" {
 		return client, nil
 	}
@@ -185,7 +187,7 @@ func (w *Worker) ready(ctx context.Context, current *repository.Work, runner *in
 	return current.BlockReason == nil && current.BackgroundCount != nil
 }
 
-func (w *Worker) cleanupSession(ctx context.Context, current repository.Work, client *pi.Client, runner *integration.Runner) {
+func (w *Worker) cleanupSession(ctx context.Context, current repository.Work, client harnessClient, runner *integration.Runner) {
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	if client != nil {
@@ -247,7 +249,7 @@ func prepareTurnEndpoint(ctx context.Context, runner *integration.Runner, sessio
 	return endpoint, err
 }
 
-func (w *Worker) execute(ctx context.Context, current repository.Work, turn repository.Turn, client *pi.Client, prior string, harness string, runner *integration.Runner) (*pi.Client, string, string, bool) {
+func (w *Worker) execute(ctx context.Context, current repository.Work, turn repository.Turn, client harnessClient, prior string, harness string, runner *integration.Runner) (harnessClient, string, string, bool) {
 	cfg, err := w.Backend.Config(ctx, current, turn.Input.ID)
 	var endpoint integration.Endpoint
 	if err == nil {
@@ -255,9 +257,30 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 	}
 	var prepared pi.Config
 	var signature string
+	isCodex := cfg.Configuration.Protocol == "codex_local"
+	var servers map[string]codexlab.MCPServer
+	var instruction string
+	if err == nil && os.Getenv("KIKO_CODEX_ENGINE_LAB") == "1" && !isCodex {
+		err = errors.New("Pi fallback disabled in Codex-only lab")
+	}
 	if err == nil {
 		prepared, signature, err = w.prepareConfiguration(ctx, current, turn, cfg, endpoint)
 		prepared.HumanTools.ChatClock = chatScheduleClock(current, cfg, time.Now())
+	}
+	if err == nil && isCodex {
+		if os.Getenv("KIKO_CODEX_ENGINE_LAB") != "1" || turn.Input.CorrectionOnly || cfg.WorkRole == "assignee" || cfg.WorkRole == "review" {
+			err = errors.New("Codex lab does not support this execution scope")
+		} else {
+			servers = labServers(prepared, endpoint)
+			instruction = prepared.Instruction
+			if prepared.HumanTools.ChatTurnInstruction != "" {
+				instruction += "\n" + prepared.HumanTools.ChatTurnInstruction
+			}
+			if prepared.HumanTools.ChatClock != "" {
+				instruction += "\n" + prepared.HumanTools.ChatClock
+			}
+			signature = labSignature(cfg.Configuration.ModelID, instruction, servers)
+		}
 	}
 	starting := err == nil && (client == nil || !client.Alive() || prior != signature)
 	if starting {
@@ -265,7 +288,7 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 			err = client.Close()
 			client = nil
 		}
-		if err == nil {
+		if err == nil && !isCodex {
 			err = prepared.PrepareHumanTools()
 		}
 		if err == nil {
@@ -274,7 +297,18 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 			if current.NativeSessionID != nil {
 				nativeID = *current.NativeSessionID
 			}
-			client, err = pi.Start(ctx, prepared, nativeID)
+			if isCodex {
+				cwd := filepath.Join(filepath.Dir(w.nativeDirectory(current)), "codex-lab-work")
+				if err = ensurePrivateDir(cwd); err == nil {
+					client, err = codexlab.Start(ctx, cfg.Configuration.ModelID, cwd, instruction, nativeID, servers)
+				}
+			} else {
+				var nativeClient *pi.Client
+				nativeClient, err = pi.Start(ctx, prepared, nativeID)
+				if err == nil {
+					client = nativeClient
+				}
+			}
 			if err == nil {
 				prior = signature
 				err = w.Store.SetNative(ctx, current, client.SessionID())
@@ -288,16 +322,19 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 		}
 	}
 	status, code, summary := "failed", "configuration_unusable", ""
+	if err != nil && isCodex && w.Log != nil {
+		w.Log.Warn("Codex lab setup refused", "event", "codex.lab_setup_failed", "session_id", current.SessionID, "error", err)
+	}
 	if err == nil && endpoint.URL != "" {
 		err = runner.Open(ctx, current, turn.ID, harness)
 	}
-	if err == nil && !starting {
+	if err == nil && !starting && !isCodex {
 		// Publish the next credentials only after the previous prompt settled
 		// and Runner admitted this Turn in the same harness.
 		err = prepared.PrepareHumanTools()
 	}
 	if err == nil {
-		status, code, summary = w.prompt(ctx, current, turn, client, runner, renderPromptInput(current, cfg, turn.Input.Text), prepared.HumanTools.Token != "", prepared.HumanTools.WorkToken != "", current.Mode == "chat" && cfg.HumanMCPToken != "")
+		status, code, summary = w.prompt(ctx, current, turn, client, runner, renderPromptInput(current, cfg, turn.Input.Text), !isCodex && prepared.HumanTools.Token != "", !isCodex && prepared.HumanTools.WorkToken != "", current.Mode == "chat" && cfg.HumanMCPToken != "")
 	}
 	if ctx.Err() != nil {
 		status = "interrupted"
@@ -365,7 +402,7 @@ func wait(ctx context.Context, t *time.Ticker) bool {
 	}
 }
 
-func (w *Worker) prompt(ctx context.Context, work repository.Work, turn repository.Turn, client *pi.Client, runner *integration.Runner, inputText string, humanEnabled, workEnabled, humanReplyEnabled bool) (string, string, string) {
+func (w *Worker) prompt(ctx context.Context, work repository.Work, turn repository.Turn, client harnessClient, runner *integration.Runner, inputText string, humanEnabled, workEnabled, humanReplyEnabled bool) (string, string, string) {
 	latest, err := w.Store.Refresh(ctx, work.Assignment)
 	if err != nil {
 		return "failed", "execution_state_unavailable", ""
@@ -485,7 +522,7 @@ func promptStopped(work repository.Work, turn repository.Turn) bool {
 		(work.StopRevision > work.AppliedStopRevision && turn.Input.Seq <= work.StopSeq)
 }
 
-func (w *Worker) finishPrompt(ctx context.Context, writer *eventWriter, client *pi.Client, steeringState *steering, pending, parked, stopped bool, err, confirmErr error) (string, string, string) {
+func (w *Worker) finishPrompt(ctx context.Context, writer *eventWriter, client harnessClient, steeringState *steering, pending, parked, stopped bool, err, confirmErr error) (string, string, string) {
 	if pending && !client.Alive() && !stopped && confirmErr == nil {
 		// EOF alone is insufficient evidence that the old process is gone.
 		confirmErr = client.Close()
@@ -548,7 +585,7 @@ func promptSetupFailure(u pi.Update) error {
 	return nil
 }
 
-func (w *Worker) readPrompt(ctx, promptCtx context.Context, cancel context.CancelCauseFunc, writer *eventWriter, client *pi.Client, promptText string, requests chan<- pi.Update, state *steering) error {
+func (w *Worker) readPrompt(ctx, promptCtx context.Context, cancel context.CancelCauseFunc, writer *eventWriter, client harnessClient, promptText string, requests chan<- pi.Update, state *steering) error {
 	var setupErr error
 	recordRoot := func(status string) {
 		if writer.turn.Input.NeedsContextReceipt {

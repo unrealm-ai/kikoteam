@@ -257,7 +257,7 @@ func ValidateAgentModel(ctx context.Context, t AgentTx, v *Agent) error {
 	if e != nil {
 		return e
 	}
-	if m.Protocol == LocalCodexProtocol {
+	if m.Protocol == LocalCodexProtocol && !LocalCodexEngineLabEnabled() {
 		return Fail("local_codex_runtime_pending", 409, "本地 Codex 已支持连接配置，员工执行尚未接入")
 	}
 	if !m.Enabled || !m.Validated {
@@ -343,18 +343,18 @@ func (s *AgentService) Update(ctx context.Context, w, a, id string, r AgentPatch
 				return e
 			}
 		}
-		if selecting && v.Payer == nil && v.PlatformModelID != "" {
-			e = t.EnsureModelKey(ctx, v.ID)
-			if e != nil {
-				return e
-			}
-		}
 		if changed {
 			v.ConfigVersion++
 		}
 		v.Version++
 		if e := t.Update(ctx, v, changed); e != nil {
 			return e
+		}
+		if selecting && v.Payer == nil && v.PlatformModelID != "" {
+			e = t.EnsureModelKey(ctx, v.ID)
+			if e != nil {
+				return e
+			}
 		}
 		v, e = t.Get(ctx, id)
 		v.CanManage = e == nil

@@ -21,7 +21,9 @@ export const modelProtocols = [
   { label: '本地 Codex', value: 'codex_local' }
 ] satisfies {label:string;value:ModelProtocol}[];
 export const modelProtocolLabel = (protocol: ModelProtocol) => modelProtocols.find(p => p.value === protocol)?.label ?? protocol;
-export const canRunModel = (m: ModelChoice) => m.protocol !== 'codex_local' && m.enabled && !!m.validated;
+export const localCodexLab = import.meta.env?.VITE_KIKO_CODEX_ENGINE_LAB === '1' &&
+  typeof window !== 'undefined' && ['localhost', '127.0.0.1'].includes(window.location.hostname);
+export const canRunModel = (m: ModelChoice) => (m.protocol !== 'codex_local' || localCodexLab) && m.enabled && !!m.validated;
 export const choiceValue = (m: ModelChoice) => `${m.source ?? 'workspace'}:${m.id}`;
 export function modelSelection(value: string) {
   const [source, id] = value.split(':');
@@ -30,7 +32,7 @@ export function modelSelection(value: string) {
 export function modelOptions(models: ModelChoice[]) {
   return (['platform', 'workspace'] as const).flatMap(source => {
     const children = models.filter(m => (m.source ?? 'workspace') === source).map(m => ({
-      label: `${m.name}${m.protocol === 'codex_local' ? '（待接入运行）' : ''}${m.is_default ? '（默认）' : ''}${m.prices ? ` · 输入 ${m.prices.input} / 输出 ${m.prices.output} 积分 / 百万 Token` : ''}`,
+      label: `${m.name}${m.protocol === 'codex_local' ? (localCodexLab ? '（本机运行实验）' : '（待接入运行）') : ''}${m.is_default ? '（默认）' : ''}${m.prices && m.protocol !== 'codex_local' ? ` · 输入 ${m.prices.input} / 输出 ${m.prices.output} 积分 / 百万 Token` : ''}`,
       value: choiceValue(m), disabled: !canRunModel(m)
     }));
     return children.length ? [{ type: 'group' as const, key: source, label: source === 'platform' ? '官方模型' : '自备模型', children }] : [];

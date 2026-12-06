@@ -38,7 +38,8 @@ Agent:
       type: string
     harness:
       type: string
-      const: pi
+      enum: [pi, codex]
+      description: Codex is available only on the opt-in local Engine lab.
     created_at:
       type: string
       format: date-time

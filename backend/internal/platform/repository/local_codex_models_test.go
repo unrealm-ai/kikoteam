@@ -21,6 +21,7 @@ func (localCodexFixture) Verify(_ context.Context, id string) error {
 }
 
 func TestPostgresLocalCodexModelsRequireProofAndDoNotExecuteViaPi(t *testing.T) {
+	t.Setenv("KIKO_CODEX_ENGINE_LAB", "0")
 	db, models, workspace, actor := modelFixture(t)
 	ctx := context.Background()
 	models.LocalCodex = localCodexFixture{}
@@ -75,5 +76,31 @@ func TestPostgresLocalCodexModelsRequireProofAndDoNotExecuteViaPi(t *testing.T) 
 	selection, err := models.Selection(ctx, workspace, actor, 1, 20)
 	if err != nil || selection.Total != 0 {
 		t.Fatalf("employee list lists configuration-only providers: %+v, %v", selection, err)
+	}
+
+	t.Setenv("KIKO_CODEX_ENGINE_LAB", "1")
+	secrets := mpservice.Secrets{Root: models.Secret}
+	agents.Store = &AgentStore{DB: db, EnsureKey: secrets.EnsureKey}
+	selection, err = models.Selection(ctx, workspace, actor, 1, 20)
+	if err != nil || selection.Total != 2 {
+		t.Fatalf("lab model selection: %+v, %v", selection, err)
+	}
+	in.Name = "Codex platform"
+	employee, err := agents.Create(ctx, workspace, actor, in)
+	if err != nil || employee.Harness != "codex" || !employee.ModelAvailable || employee.Payer != nil || employee.PlatformModelID != record.ID {
+		t.Fatalf("platform lab employee: %+v, %v", employee, err)
+	}
+	var keyed bool
+	if err = db.QueryRow(`SELECT EXISTS(SELECT FROM platform_agent_model_keys WHERE agent_id=$1)`, employee.ID).Scan(&keyed); err != nil || keyed {
+		t.Fatalf("lab employee obtained a proxy key: %v, %v", keyed, err)
+	}
+	in = service.AgentCreate{Name: "Codex workspace", ModelProfileID: saved.ID}
+	other, err := agents.Create(ctx, workspace, actor, in)
+	if err != nil || other.Harness != "codex" || !other.ModelAvailable || other.Payer != nil {
+		t.Fatalf("workspace lab employee: %+v, %v", other, err)
+	}
+	patched, err := agents.Update(ctx, workspace, actor, other.ID, service.AgentPatch{PlatformModelID: &record.ID, Version: other.Version})
+	if err != nil || patched.PlatformModelID != record.ID || patched.Payer != nil || !patched.ModelAvailable {
+		t.Fatalf("updated platform lab employee: %+v, %v", patched, err)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
+	platform "github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 	"github.com/unrealm-ai/kikoteam/contracts/prompts"
 )
 
@@ -197,8 +198,8 @@ func bindWorkArguments(src workSource, op string, arg *service.WorkArguments) er
 }
 
 const workReceiverReady = `a.enabled AND (
- EXISTS(SELECT 1 FROM platform_model_profiles p WHERE p.id=a.model_profile_id AND p.workspace_id=a.workspace_id AND p.enabled AND p.validated AND p.protocol<>'codex_local')
- OR EXISTS(SELECT FROM platform_proxy_models p JOIN platform_agent_model_keys k ON k.agent_id=a.id WHERE p.id=a.platform_model_id AND p.enabled AND p.validated AND p.protocol<>'codex_local')
+ EXISTS(SELECT 1 FROM platform_model_profiles p WHERE p.id=a.model_profile_id AND p.workspace_id=a.workspace_id AND p.enabled AND p.validated AND (p.protocol<>'codex_local' OR $4))
+ OR EXISTS(SELECT FROM platform_proxy_models p LEFT JOIN platform_agent_model_keys k ON k.agent_id=a.id WHERE p.id=a.platform_model_id AND p.enabled AND p.validated AND ((p.protocol<>'codex_local' AND k.agent_id IS NOT NULL) OR (p.protocol='codex_local' AND $4)))
  OR (a.follows_default_model AND EXISTS(SELECT FROM platform_workspaces w JOIN LATERAL platform_assistant_default_model(w.id) d ON true WHERE w.id=a.workspace_id AND w.assistant_agent_id=a.id)))`
 
 func discoverWorkEmployees(ctx context.Context, tx *sql.Tx, src workSource, q string) (any, error) {
@@ -212,7 +213,7 @@ func discoverWorkEmployees(ctx context.Context, tx *sql.Tx, src workSource, q st
  WHERE p.workspace_id=a.workspace_id AND p.agent_id=a.id AND manager_work_package_allows(v.snapshot,$2)
  ),'[]'::jsonb)
  FROM platform_agents a WHERE a.workspace_id=$1 AND a.id<>$2 AND manager_work_receiver_allows(a.id,$2) AND `+workReceiverReady+`
- AND ($3='' OR strpos(lower(a.name||' '||a.role),lower($3))>0) ORDER BY a.name,a.id LIMIT 100`, src.workspace, src.agent, strings.TrimSpace(q))
+ AND ($3='' OR strpos(lower(a.name||' '||a.role),lower($3))>0) ORDER BY a.name,a.id LIMIT 100`, src.workspace, src.agent, strings.TrimSpace(q), platform.LocalCodexEngineLabEnabled())
 	if err != nil {
 		return nil, err
 	}
@@ -385,7 +386,7 @@ func checkWorkActionAvailable(ctx context.Context, tx *sql.Tx, session, op, targ
 		return nil
 	}
 	var ready bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM platform_agents a WHERE a.id=$1 AND a.workspace_id=$2 AND a.id<>$3 AND manager_work_receiver_allows(a.id,$3) AND `+workReceiverReady+`)`, target, workspace, source).Scan(&ready)
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM platform_agents a WHERE a.id=$1 AND a.workspace_id=$2 AND a.id<>$3 AND manager_work_receiver_allows(a.id,$3) AND `+workReceiverReady+`)`, target, workspace, source, platform.LocalCodexEngineLabEnabled()).Scan(&ready)
 	if err == nil && !ready {
 		return service.Fail("work_receiver_unavailable", 409, "接手员工当前不可用")
 	}

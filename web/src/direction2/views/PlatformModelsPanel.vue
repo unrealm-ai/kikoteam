@@ -6,7 +6,7 @@ import {
 } from 'naive-ui';
 import { activeWorkspaceId } from '../api/client';
 import { platformRequest } from '../api/platform';
-import { modelProfilesApi, modelProtocolLabel, modelProtocols, type ModelProfile, type ModelConfiguration, type ModelTestResult, type ModelCaseResult } from '../api/models';
+import { modelProfilesApi, modelProtocolLabel, modelProtocols, localCodexLab, type ModelProfile, type ModelConfiguration, type ModelTestResult, type ModelCaseResult } from '../api/models';
 
 const message = useMessage();
 const profiles = ref<ModelProfile[]>([]);
@@ -188,7 +188,7 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
             </div>
             <span class="status-pill" :class="m.validated === false ? 'status-pill--warning' : m.enabled ? 'status-pill--success' : 'status-pill--muted'">
               <span class="status-dot" :class="m.validated === false ? 'dot--warning' : m.enabled ? 'dot--success' : 'dot--muted'"></span>
-              <span>{{ m.validated === false ? '待重新测试' : m.enabled ? (m.protocol === 'codex_local' ? '已验证 · 待运行接入' : '已启用') : '已停用' }}</span>
+              <span>{{ m.validated === false ? '待重新测试' : m.enabled ? (m.protocol === 'codex_local' ? (localCodexLab ? '已验证 · 本机运行实验' : '已验证 · 待运行接入') : '已启用') : '已停用' }}</span>
             </span>
           </div>
 
@@ -266,7 +266,7 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
             <NInput v-model:value="key" type="password" show-password-on="click" autocomplete="new-password" :maxlength="8192"
               :placeholder="existing?.has_key && !needsExplicitKey ? '留空沿用已保存的凭据' : '请输入 API Key'" />
           </NFormItem>
-          <NAlert v-if="localCodex" type="info">使用部署环境中已连接的 Codex，无需填写 API 地址和密钥。验证通过后可保存；员工运行支持尚未接入。</NAlert>
+          <NAlert v-if="localCodex" type="info">使用部署环境中已连接的 Codex，无需填写 API 地址和密钥。{{ localCodexLab ? '验证通过后可供本机实验员工使用，不扣平台模型积分。' : '验证通过后可保存；员工运行支持尚未接入。' }}</NAlert>
           <NAlert v-if="needsExplicitKey" type="warning">API 地址已修改，请填写新凭据，避免将旧密钥发往其他服务。</NAlert>
           <div class="test-receipt-block">
             <div class="trb-header">

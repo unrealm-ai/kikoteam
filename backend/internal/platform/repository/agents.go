@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
+
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 )
 
@@ -50,6 +52,18 @@ func (t *agentTx) EnsureModelKey(ctx context.Context, id string) error {
 	if t.ensureKey == nil {
 		return nil
 	}
+	if service.LocalCodexEngineLabEnabled() {
+		var local bool
+		if err := t.model.tx.QueryRowContext(ctx, `SELECT COALESCE(o.protocol,m.protocol,'')='codex_local'
+ FROM platform_agents a LEFT JOIN platform_proxy_models o ON o.id=a.platform_model_id
+ LEFT JOIN platform_model_profiles m ON m.id=a.model_profile_id AND m.workspace_id=a.workspace_id
+ WHERE a.id=$1 AND a.workspace_id=$2`, id, t.model.workspace).Scan(&local); err != nil {
+			return err
+		}
+		if local {
+			return nil // A native App Server account never creates a model proxy wallet or key.
+		}
+	}
 	return t.ensureKey(ctx, t.model.tx, t.model.workspace, id)
 }
 
@@ -57,14 +71,23 @@ const agentModelJoins = ` LEFT JOIN LATERAL platform_assistant_default_model(a.w
  LEFT JOIN platform_model_profiles m ON m.id=COALESCE(a.model_profile_id,d.model_profile_id) AND m.workspace_id=a.workspace_id
  LEFT JOIN platform_proxy_models o ON o.id=COALESCE(a.platform_model_id,d.platform_model_id) LEFT JOIN platform_agent_model_keys k ON k.agent_id=a.id
  LEFT JOIN platform_accounts p ON p.id=k.payer_account_id`
-const agentColumns = `a.id,a.name,a.role,a.avatar,a.instruction,coalesce(a.model_profile_id::text,''),coalesce(a.platform_model_id::text,''),coalesce(m.name,o.name,''),coalesce(m.enabled AND m.validated AND m.protocol<>'codex_local',o.enabled AND o.validated AND o.protocol<>'codex_local',false),a.enabled,a.version,a.config_version,a.admission_epoch,a.created_at,a.updated_at,a.web_access,COALESCE(a.source_agent_template_version_id::text,''),a.template_parameters,COALESCE((SELECT template_id::text FROM platform_agent_template_versions WHERE id=a.source_agent_template_version_id),''),coalesce(p.id::text,''),coalesce(p.name,''),EXISTS(SELECT 1 FROM platform_workspaces w WHERE w.id=a.workspace_id AND w.assistant_agent_id=a.id)`
+
+func agentColumns() string { return agentColumnsFor(service.LocalCodexEngineLabEnabled()) }
+
+func agentColumnsFor(lab bool) string {
+	cols := `a.id,a.name,a.role,a.avatar,a.instruction,coalesce(a.model_profile_id::text,''),coalesce(a.platform_model_id::text,''),coalesce(m.name,o.name,''),coalesce(m.enabled AND m.validated AND m.protocol<>'codex_local',o.enabled AND o.validated AND o.protocol<>'codex_local',false),a.enabled,a.version,a.config_version,a.admission_epoch,a.created_at,a.updated_at,a.web_access,COALESCE(a.source_agent_template_version_id::text,''),a.template_parameters,COALESCE((SELECT template_id::text FROM platform_agent_template_versions WHERE id=a.source_agent_template_version_id),''),coalesce(p.id::text,''),coalesce(p.name,''),EXISTS(SELECT 1 FROM platform_workspaces w WHERE w.id=a.workspace_id AND w.assistant_agent_id=a.id),CASE WHEN COALESCE(m.protocol,o.protocol)='codex_local' THEN 'codex' ELSE 'pi' END`
+	if lab {
+		cols = strings.NewReplacer("m.protocol<>'codex_local'", "true", "o.protocol<>'codex_local'", "true").Replace(cols)
+	}
+	return cols
+}
 
 func scanAgent(row scanner, extra ...any) (service.Agent, error) {
 	var a service.Agent
 	var access, params []byte
 	var source, template string
 	var payer service.AgentPayer
-	columns := []any{&a.ID, &a.Name, &a.Role, &a.Avatar, &a.Instruction, &a.ModelProfileID, &a.PlatformModelID, &a.ModelName, &a.ModelAvailable, &a.Enabled, &a.Version, &a.ConfigVersion, &a.AdmissionEpoch, &a.CreatedAt, &a.UpdatedAt, &access, &source, &params, &template, &payer.ID, &payer.Name, &a.IsAssistant}
+	columns := []any{&a.ID, &a.Name, &a.Role, &a.Avatar, &a.Instruction, &a.ModelProfileID, &a.PlatformModelID, &a.ModelName, &a.ModelAvailable, &a.Enabled, &a.Version, &a.ConfigVersion, &a.AdmissionEpoch, &a.CreatedAt, &a.UpdatedAt, &access, &source, &params, &template, &payer.ID, &payer.Name, &a.IsAssistant, &a.Harness}
 	e := row.Scan(append(columns, extra...)...)
 	if payer.ID != "" {
 		a.Payer = &payer
@@ -77,11 +100,10 @@ func scanAgent(row scanner, extra ...any) (service.Agent, error) {
 		e = json.Unmarshal(params, &origin.Parameters)
 		a.TemplateOrigin = origin
 	}
-	a.Harness = "pi"
 	return a, workspaceDBError(e)
 }
 func (t *agentTx) Get(ctx context.Context, id string) (service.Agent, error) {
-	return scanAgent(t.model.tx.QueryRowContext(ctx, `SELECT `+agentColumns+` FROM platform_agents a`+agentModelJoins+` WHERE a.workspace_id=$1 AND a.id=$2`, t.model.workspace, id))
+	return scanAgent(t.model.tx.QueryRowContext(ctx, `SELECT `+agentColumns()+` FROM platform_agents a`+agentModelJoins+` WHERE a.workspace_id=$1 AND a.id=$2`, t.model.workspace, id))
 }
 
 // strpos treats wildcard characters in a search term literally.
@@ -111,7 +133,7 @@ func (t *agentTx) List(ctx context.Context, q service.AgentListQuery) (service.A
 	// Page the employees before evaluating any per-card aggregates, including on deep pages.
 	pageFrom := ` FROM (SELECT a.* FROM platform_agents a` + agentSearchScope +
 		` AND ($3::boolean IS NULL OR a.enabled=$3) ORDER BY a.created_at DESC,a.id DESC LIMIT $4 OFFSET $5) a`
-	rows, err := t.model.tx.QueryContext(ctx, `SELECT `+agentColumns+resources+pageFrom+agentModelJoins+
+	rows, err := t.model.tx.QueryContext(ctx, `SELECT `+agentColumns()+resources+pageFrom+agentModelJoins+
 		` ORDER BY a.created_at DESC,a.id DESC`, t.model.workspace, q.Search, q.Enabled, q.PageSize, (q.Page-1)*q.PageSize, q.ViewerID)
 	if err != nil {
 		return page, err

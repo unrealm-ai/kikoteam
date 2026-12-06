@@ -84,9 +84,11 @@ func Load() (Config, error) {
 func Run(ctx context.Context, c Config, log *slog.Logger) error {
 	ctx, cancelWorkers := context.WithCancel(ctx)
 	defer cancelWorkers()
-	for _, name := range []string{"agent-engine/node_modules/.bin/pi", "agent-engine/scripts/pi.sh"} {
-		if _, err := os.Stat(filepath.Join(c.RepoRoot, name)); err != nil {
-			return fmt.Errorf("runtime dependency missing: %s", name)
+	if os.Getenv("KIKO_CODEX_ENGINE_LAB") != "1" {
+		for _, name := range []string{"agent-engine/node_modules/.bin/pi", "agent-engine/scripts/pi.sh"} {
+			if _, err := os.Stat(filepath.Join(c.RepoRoot, name)); err != nil {
+				return fmt.Errorf("runtime dependency missing: %s", name)
+			}
 		}
 	}
 	db, err := sql.Open("pgx", c.DSN)

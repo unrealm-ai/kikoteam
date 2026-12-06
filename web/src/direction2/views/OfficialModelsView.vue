@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { NAlert, NButton, NCheckbox, NDrawer, NDrawerContent, NEmpty, NForm, NFormItem, NInput, NPagination, NSelect, NTable } from 'naive-ui';
 import { platformRequest, post } from '../api/platform';
-import { modelProtocolLabel, modelProtocols, type ModelPrices } from '../api/models';
+import { modelProtocolLabel, modelProtocols, localCodexLab, type ModelPrices } from '../api/models';
 import type { ModelProtocol } from '../types';
 
 interface OfficialModel {
@@ -180,7 +180,7 @@ onUnmounted(() => {listRequest?.abort(); editRequest?.abort(); clearInterval(clo
               <div class="model-status-cell">
                 <span class="status-pill" :class="m.enabled ? 'status-pill--success' : 'status-pill--muted'">
                   <span class="status-dot" :class="m.enabled ? 'dot--success' : 'dot--muted'"></span>
-                  <span>{{m.enabled ? (m.protocol === 'codex_local' ? (m.validated ? '已验证 · 待运行接入' : '待连接测试') : m.is_default ? '默认 · 已启用' : '已启用') : '已停用'}}</span>
+                  <span>{{m.enabled ? (m.protocol === 'codex_local' ? (m.validated ? (localCodexLab ? '已验证 · 本机运行实验' : '已验证 · 待运行接入') : '待连接测试') : m.is_default ? '默认 · 已启用' : '已启用') : '已停用'}}</span>
                 </span>
                 <span v-if="m.protocol !== 'codex_local'" class="neutral-pill">{{ m.has_key ? '已配凭据' : '免认证' }}</span>
               </div>
@@ -216,7 +216,7 @@ onUnmounted(() => {listRequest?.abort(); editRequest?.abort(); clearInterval(clo
               <NFormItem v-if="!localCodex" label="服务地址"><NInput v-model:value="form.base_url" placeholder="https://provider.example/v1"/></NFormItem>
             </div>
 
-            <NAlert v-if="localCodex" type="info">使用部署环境中已连接的 Codex，无需填写 API 地址和密钥。验证通过后可保存；员工运行支持尚未接入。</NAlert>
+            <NAlert v-if="localCodex" type="info">使用部署环境中已连接的 Codex，无需填写 API 地址和密钥。{{ localCodexLab ? '验证通过后可供本机实验员工使用，不扣平台模型积分。' : '验证通过后可保存；员工运行支持尚未接入。' }}</NAlert>
             <div v-else class="drawer-section">
               <h3 class="drawer-section-title">认证凭据</h3>
               <NFormItem label="供应商 API Key">

@@ -283,13 +283,13 @@ func (t *sessionTx) modelConfiguration(mode string) (service.Configuration, erro
  WHERE a.id=$1`, t.state.AgentID).Scan(&v.AgentVersion, &v.Instruction, &model, &official, &assistant, &follow); err != nil {
 		return v, err
 	}
-	query := `SELECT id,version,protocol,base_url,model_id FROM platform_model_profiles WHERE workspace_id=$1 AND enabled AND validated AND protocol<>'codex_local' AND id=NULLIF($2,'')::uuid`
+	query := `SELECT id,version,protocol,base_url,model_id FROM platform_model_profiles WHERE workspace_id=$1 AND enabled AND validated AND (protocol<>'codex_local' OR $3) AND id=NULLIF($2,'')::uuid`
 	if mode == "chat" {
 		v.Instruction = service.PlatformChatInstruction
 	}
 	var err error
 	if official == "" {
-		err = t.tx.QueryRowContext(t.ctx, query, t.target.Workspace, model).Scan(&v.ModelProfileID, &v.ModelVersion, &v.Protocol, &v.BaseURL, &v.ModelID)
+		err = t.tx.QueryRowContext(t.ctx, query, t.target.Workspace, model, platform.LocalCodexEngineLabEnabled()).Scan(&v.ModelProfileID, &v.ModelVersion, &v.Protocol, &v.BaseURL, &v.ModelID)
 	} else {
 		v, err = t.officialConfiguration(v, official, assistant && follow)
 	}
@@ -301,6 +301,9 @@ func (t *sessionTx) modelConfiguration(mode string) (service.Configuration, erro
 	}
 	if err != nil {
 		return v, err
+	}
+	if v.Protocol == platform.LocalCodexProtocol {
+		v.Harness = "codex"
 	}
 	return v, nil
 }
@@ -342,9 +345,12 @@ func (t *sessionTx) Configuration(mode string) (service.Configuration, error) {
 	return v, nil
 }
 func (t *sessionTx) officialConfiguration(v service.Configuration, id string, autoBind bool) (service.Configuration, error) {
-	q := `SELECT id,version,protocol FROM platform_proxy_models WHERE enabled AND validated AND protocol<>'codex_local' AND id=NULLIF($1,'')::uuid FOR SHARE`
-	if e := t.tx.QueryRowContext(t.ctx, q, id).Scan(&v.PlatformModelID, &v.ModelVersion, &v.Protocol); e != nil {
+	q := `SELECT id,version,protocol,upstream_model_id FROM platform_proxy_models WHERE enabled AND validated AND (protocol<>'codex_local' OR $2) AND id=NULLIF($1,'')::uuid FOR SHARE`
+	if e := t.tx.QueryRowContext(t.ctx, q, id, platform.LocalCodexEngineLabEnabled() && !autoBind).Scan(&v.PlatformModelID, &v.ModelVersion, &v.Protocol, &v.ModelID); e != nil {
 		return v, e
+	}
+	if v.Protocol == platform.LocalCodexProtocol {
+		return v, nil
 	}
 	var bound bool
 	if e := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT 1 FROM platform_agent_model_keys WHERE agent_id=$1)`, t.state.AgentID).Scan(&bound); e != nil {
@@ -385,7 +391,7 @@ func (t *sessionTx) CheckAssistantChatModel() error {
 		return service.Fail("assistant_model_change_pending", 409, "请等当前轮处理结束后重试")
 	}
 	old.ModelProfileID, old.PlatformModelID, old.ModelVersion = cfg.ModelProfileID, cfg.PlatformModelID, cfg.ModelVersion
-	old.Protocol, old.BaseURL, old.ModelID = cfg.Protocol, cfg.BaseURL, cfg.ModelID
+	old.Protocol, old.BaseURL, old.ModelID, old.Harness = cfg.Protocol, cfg.BaseURL, cfg.ModelID, cfg.Harness
 	raw, err := json.Marshal(old)
 	if err != nil {
 		return err

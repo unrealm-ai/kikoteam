@@ -93,7 +93,11 @@ const filteredItems = computed(() => {
 const dirty = computed(() => show.value && canManage.value && (JSON.stringify(form.value) !== baseline.value || setupDirty.value));
 const options = computed(() => modelOptions(models.value));
 const initialChoice = (agent: Agent) => agent.platform_model_id ? `platform:${agent.platform_model_id}` : `workspace:${agent.model_profile_id}`;
-const officialApplies = computed(() => form.value.model_profile_id.startsWith('platform:') || models.value.some(m => m.source === 'platform' && m.is_default));
+const officialApplies = computed(() => {
+  const chosen = models.value.find(m => choiceValue(m) === form.value.model_profile_id);
+  if (chosen?.protocol === 'codex_local') return false;
+  return form.value.model_profile_id.startsWith('platform:') || models.value.some(m => m.source === 'platform' && m.is_default);
+});
 const firstBinding = computed(() => !!selected.value && !selected.value.payer && officialApplies.value);
 const confirmBilling = ref(false);
 const validModel = computed(() => models.value.some(m => choiceValue(m) === form.value.model_profile_id && canRunModel(m)));

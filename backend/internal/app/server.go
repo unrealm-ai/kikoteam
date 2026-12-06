@@ -203,6 +203,22 @@ func Run(stderr io.Writer, version string) int {
 		if err := models.AuthorizeOfficialRuntime(ctx, w, actor, agent); err != nil {
 			return "", err
 		}
+		if c.Protocol == service.LocalCodexProtocol {
+			if !service.LocalCodexEngineLabEnabled() {
+				return "", service.Fail("configuration_unusable", 422, "本地 Codex 实验未启用")
+			}
+			var valid bool
+			err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM platform_proxy_models WHERE id=$1
+ AND protocol='codex_local' AND enabled AND validated AND version=$2 AND upstream_model_id=$3)`,
+				c.PlatformModelID, c.ModelVersion, c.ModelID).Scan(&valid)
+			if err != nil {
+				return "", err
+			}
+			if !valid {
+				return "", service.Fail("configuration_unusable", 422, "原会话模型目标已变更、停用或撤销")
+			}
+			return "", nil
+		}
 		c.BaseURL = proxyOrigin + "/model-proxy"
 		if c.Protocol != "anthropic_messages" {
 			c.BaseURL += "/v1"

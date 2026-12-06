@@ -180,8 +180,8 @@ func validateTemplate(c TemplateContent, publish bool) error {
 	if err := validateTemplateTagsAndIndustry(c.Industry, c.Tags); err != nil {
 		return err
 	}
-	if publish && (strings.TrimSpace(c.Name) == "" || strings.TrimSpace(c.Instruction) == "" || len(c.Examples) == 0 || !slices.Contains([]string{"engineering", "marketing", "sales", "analytics", "office"}, c.Category)) {
-		return Fail("invalid_template_content", 400, "请补齐岗位、分类、指令和示例")
+	if publish && (strings.TrimSpace(c.Name) == "" || strings.TrimSpace(c.Instruction) == "" || !slices.Contains([]string{"engineering", "marketing", "sales", "analytics", "office"}, c.Category)) {
+		return Fail("invalid_template_content", 400, "请补齐岗位、分类和指令")
 	}
 	params := map[string]bool{}
 	for _, p := range c.Parameters {

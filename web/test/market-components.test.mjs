@@ -306,3 +306,40 @@ test('market displays industry and tags and filters by tag pills and card tags',
   assert.deepEqual(afterClear.searchParams.getAll('tag'), []);
  } finally { await m.cleanup(); }
 });
+
+test('new template editor defaults to no examples and allows saving and publishing without them', async () => {
+ const m = await mount('owner');
+ try {
+  button('工作区模板', document.querySelector('.template-toolbar')).click();
+  await pause();
+  button('新建模板', document.querySelector('.template-toolbar')).click();
+  await pause();
+  const drawer = document.querySelector('.n-drawer');
+  assert.match(drawer.textContent, /示例与交付（可选）/);
+  assert.match(drawer.textContent, /默认无示例/);
+  assert.equal(drawer.querySelector('input[placeholder="示例标题"]'), null);
+  assert.equal(drawerButton('移除示例'), undefined);
+
+  drawerButton('添加示例').click();
+  await pause();
+  assert.ok(drawer.querySelector('input[placeholder="示例标题"]'));
+  drawerButton('移除示例').click();
+  await pause();
+  assert.equal(drawer.querySelector('input[placeholder="示例标题"]'), null);
+
+  drawerButton('保存草稿').click();
+  await pause();
+  const created = m.calls.find(c => c.url.endsWith('/agent-templates') && c.init.method === 'POST');
+  assert.ok(created);
+  assert.deepEqual(created.body.content.examples, []);
+
+  drawerButton('发布并上架').click();
+  await pause();
+  assert.ok(m.calls.some(c => c.url.endsWith('/agent-templates/workspace-copy/publish') && c.init.method === 'POST'));
+  drawerButton('关闭').click();
+  await pause();
+  button('查看详情').click();
+  await pause();
+  assert.doesNotMatch(document.querySelector('.n-drawer').textContent, /试着交给它/);
+ } finally { await m.cleanup(); }
+});

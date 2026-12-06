@@ -76,3 +76,38 @@ func TestTemplateListQueryValidation(t *testing.T) {
 		t.Fatal("expected too many tag filters error")
 	}
 }
+
+func TestTemplateExamplesOptionalOnPublish(t *testing.T) {
+	base := TemplateContent{
+		SchemaVersion: 1,
+		Name:          "测试员工",
+		Category:      "office",
+		Instruction:   "协助整理文档",
+	}
+	norm := normalizeTemplate(base)
+	if norm.Examples == nil || len(norm.Examples) != 0 {
+		t.Fatalf("expected empty non-nil default examples, got %#v", norm.Examples)
+	}
+	if err := validateTemplate(norm, true); err != nil {
+		t.Fatalf("expected publish without examples to pass, got %v", err)
+	}
+	if err := validateTemplate(base, true); err != nil {
+		t.Fatalf("expected publish with nil examples to pass, got %v", err)
+	}
+
+	incomplete := norm
+	incomplete.Examples = []TemplateExample{{Key: "ex1", Title: "示例", Text: "任务", Output: "", PackageKeys: []string{}}}
+	if err := validateTemplate(incomplete, false); err != nil {
+		t.Fatalf("expected incomplete draft example to pass, got %v", err)
+	}
+	if err := validateTemplate(incomplete, true); err == nil {
+		t.Fatal("expected incomplete published example to fail")
+	}
+
+	missingInstruction := norm
+	missingInstruction.Instruction = "   "
+	err := validateTemplate(missingInstruction, true)
+	if err == nil || !strings.Contains(err.Error(), "请补齐岗位、分类和指令") {
+		t.Fatalf("expected updated missing fields error, got %v", err)
+	}
+}

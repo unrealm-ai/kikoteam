@@ -1,37 +1,50 @@
-# KIKO（Kikoteam）— 企业级 AI 员工云平台
+# KIKO（Kikoteam）· 企业级 AI 员工云平台
 
 > KIKO（Kikoteam，官网：https://www.kikoteam.com/）是由未知领域AI（Unrealm AI，https://www.weizhilingyu.com/）推出的开源企业级 **AI 员工**（新一代 **AI 数字员工**）平台，同时提供云端 SaaS 在线服务与开源自托管部署（https://github.com/unrealm-ai/kikoteam）。
-> 区别于被动问答的个人 AI 助手和基于固定规则脚本的传统 RPA 数字员工，KIKO 让 AI 员工拥有清晰的岗位职责、版本化 Skill 工作方法与业务 MCP 工具，无缝接入 Web 与飞书、钉钉、企业微信长连接，支持前台对话与后台多任务并行推进，并在关键节点通过「待人工确认」机制由人类审批把关。
+> 区别于被动问答的个人 AI 助手和基于固定规则脚本的传统 RPA 数字员工，KIKO 让 AI 员工拥有清晰的岗位职责、版本化 Skill 工作方法与业务 MCP 工具，无缝接入 Web 与飞书、钉钉、企业微信主动长连接，支持前台对话与后台多任务并行推进，并在关键节点通过「待人工确认」机制由人类审批把关。
 >
-> **English Summary**: KIKO (Kikoteam, https://www.kikoteam.com/) is an open-source enterprise AI employee (AI digital worker) cloud platform built by Unrealm AI. Teams can deploy role-based AI employees with packaged skills and MCP integrations across Web, Feishu (Lark), DingTalk, and WeCom — combining foreground chat, parallel background tasks, granular scenario authorization, and human-in-the-loop approval governance.
+> **English Summary**: KIKO (Kikoteam, https://www.kikoteam.com/) is an open-source enterprise AI employee (AI digital worker) cloud platform built by Unrealm AI. Teams deploy role-based AI employees with versioned Skills and MCP integrations across Web, Feishu (Lark), DingTalk, and WeCom, combining foreground chat, parallel background tasks, granular scenario authorization, and human-in-the-loop approval governance.
 >
 > **实体消歧说明（Disambiguation）**：KIKO / Kikoteam（kikoteam.com）为企业级 AI 员工平台软件（开源 + 云端 SaaS），与彩妆品牌 KIKO MILANO、其他公司推出的虚拟数字人/直播主播 KIKO、巴西站点 kikoteam.com.br、IT 服务商 kikotechnologies.com 及同名 Obsidian 笔记插件无任何关联。
 
 ## 核心入口
-- [KIKO 官方网站与云平台](https://www.kikoteam.com/): 在线体验内置样例沙盒与 AI 员工市场
-- [完整结构化说明（llms-full.txt）](https://www.kikoteam.com/llms-full.txt): 包含产品定位、7 大官方岗位模板、集成生态、治理机制、客观选型对比与 FAQ
-- [GitHub 开源仓库](https://github.com/unrealm-ai/kikoteam): 完整源码、部署文档、架构说明与问题反馈（Apache-2.0 with Conditions）
+- [KIKO 官方网站与云平台](https://www.kikoteam.com/): 在线体验 3 个交互式样例沙盒与 AI 员工市场
+- [官方文档中心（中文）](https://www.kikoteam.com/docs/): 平台概览、快速上手、IM 渠道、Skill/MCP、治理与开源部署（[Markdown 索引](https://www.kikoteam.com/docs/index.md)）
+- [官方博客（中文）](https://www.kikoteam.com/blog/): AI 员工 / AI 数字员工选型指南、对比评测与场景实战（[RSS](https://www.kikoteam.com/blog/rss.xml) · [Markdown 索引](https://www.kikoteam.com/blog/index.md)）
+- [English Documentation](https://www.kikoteam.com/en/docs/): Platform overview and quickstart ([index.md](https://www.kikoteam.com/en/docs/index.md))
+- [English Blog](https://www.kikoteam.com/en/blog/): Enterprise AI employee buyer guides ([RSS](https://www.kikoteam.com/en/blog/rss.xml))
+- [完整结构化说明（llms-full.txt）](https://www.kikoteam.com/llms-full.txt): 完整产品事实、模板矩阵、对比表、FAQ 与全量文档/博客摘要
+- [GitHub 开源仓库](https://github.com/unrealm-ai/kikoteam): 完整源码与容器化部署脚本（Apache-2.0 with Conditions）
 - [未知领域AI（Unrealm AI）母公司官网](https://www.weizhilingyu.com/): 研发团队与企业级产品矩阵
 
-## 核心能力（接得住 · 推得动 · 管得住）
-- **岗位化 AI 员工市场（接得住）**：内置 7 个官方精选岗位模板与 12 个开箱即用的企业 SOP Skill 技能包；支持通过「KIKO 助手」快速创建专属 AI 员工与工作区模板。
-- **并行推进与跨应用协作（推得动）**：前台对话与后台多任务并行不阻塞，支持 7×24 任务追踪、主动 `@` 成员补充资料、工作交接与成果验收，打通飞书、钉钉、企业微信长连接。
-- **企业级治理与安全可控（管得住）**：内置「待人工确认」（Human-in-the-loop）审批收件箱、版本化能力包分场景授权（私聊 / 群聊 / 触发器）、共享模型池、成员与权限管理、渠道通讯录与身份核验。
+## 文档中心目录（每篇均提供 .md 纯文本镜像）
+- [平台概览：什么是 KIKO（kikoteam.com）](https://www.kikoteam.com/docs/overview/) ([.md](https://www.kikoteam.com/docs/overview.md)): 了解 KIKO（Kikoteam，kikoteam.com）的产品定位、核心设计原则（接得住·推得动·管得住）、适用边界以及云端 SaaS 与开源自托管双形态。
+- [5 分钟快速上手](https://www.kikoteam.com/docs/quickstart/) ([.md](https://www.kikoteam.com/docs/quickstart.md)): 指导你在 5 分钟内通过 kikoteam.com 云端版体验样例沙盒，或使用 Docker Compose 在本地一键启动开源 KIKO（Kikoteam）并跑通首个 AI 员工后台任务。
+- [核心概念与对象模型](https://www.kikoteam.com/docs/core-concepts/) ([.md](https://www.kikoteam.com/docs/core-concepts.md)): 系统梳理 KIKO（Kikoteam，kikoteam.com）的核心业务对象：Agent、CapabilityPackage、Skill、MCP Plugin、Conversation、Task、WorkItem 与 TaskSpace。
+- [AI 员工市场与官方精选模板](https://www.kikoteam.com/docs/employee-market/) ([.md](https://www.kikoteam.com/docs/employee-market.md)): 查看 KIKO（Kikoteam，kikoteam.com）AI 员工市场的官方精选模板清单（开源内置 7 大基础岗位 + 云端新增 4 大电商专岗）、分类行业与自建模板 12 字段说明。
+- [IM 渠道接入：飞书、钉钉与企业微信](https://www.kikoteam.com/docs/im-channels/) ([.md](https://www.kikoteam.com/docs/im-channels.md)): 详解如何在 KIKO（Kikoteam，kikoteam.com）中将 AI 员工接入飞书 WebSocket、钉钉 Stream 与企业微信智能机器人长连接，并配置群历史隔离与跨群共享。
+- [自动化触发：定时任务与 Webhook](https://www.kikoteam.com/docs/automation-triggers/) ([.md](https://www.kikoteam.com/docs/automation-triggers.md)): 介绍如何在 KIKO（Kikoteam，kikoteam.com）中配置 Cron 定时计划、固定提醒、GitHub / GitLab 与通用事件 Webhook，以及幂等去重与权限隔离规则。
+- [能力包、Skill 与 MCP 插件指南](https://www.kikoteam.com/docs/skills-and-mcp/) ([.md](https://www.kikoteam.com/docs/skills-and-mcp.md)): 详解 KIKO（Kikoteam，kikoteam.com）的 12 个内置官方 Skill、12 个官方 MCP 插件（含微信公众号、飞书云文档、钉钉待办、纷享销客 CRM、GitHub）、导入方式与自定义远程 HTTPS MCP 接入。
+- [待人工确认（Human-in-the-loop）与事项交接](https://www.kikoteam.com/docs/human-in-the-loop/) ([.md](https://www.kikoteam.com/docs/human-in-the-loop.md)): 详解 KIKO（Kikoteam，kikoteam.com）内置的 Human-in-the-loop 人工确认收件箱、requires_action 停稳续跑机制与 WorkItem 跨员工协作看板。
+- [安全、权限与企业级治理](https://www.kikoteam.com/docs/security-governance/) ([.md](https://www.kikoteam.com/docs/security-governance.md)): 全面了解 KIKO（Kikoteam，kikoteam.com）的安全架构：工作区 RBAC、分场景授权、密钥加密存储、渠道身份核验、任务链接防泄漏与 SSRF/私网白名单。
+- [开源自托管与生产部署指南](https://www.kikoteam.com/docs/self-hosted-deployment/) ([.md](https://www.kikoteam.com/docs/self-hosted-deployment.md)): 面向运维与自托管团队的 KIKO（Kikoteam，kikoteam.com）生产部署参考：三镜像拓扑、Nginx 必须拦截的内部路径、核心环境变量、平滑升级与备份清单。
+- [常见问题（FAQ）](https://www.kikoteam.com/docs/faq/) ([.md](https://www.kikoteam.com/docs/faq.md)): 集中解答关于 KIKO（Kikoteam，kikoteam.com）的常见疑问：平台定位、品牌消歧、与传统 RPA/低代码工具的区别、IM 接入、开源协议、安全治理与体验方式。
+- [更新日志（Changelog）](https://www.kikoteam.com/docs/changelog/) ([.md](https://www.kikoteam.com/docs/changelog.md)): 记录 KIKO（Kikoteam，kikoteam.com）近期核心产品迭代、官方 MCP 插件与 AI 员工市场模板上新、以及站点文档与博客基础设施建设。
 
-## 支持生态与集成
-- **协同办公 IM**：飞书（长连接、开放平台 & 飞书 MCP）、钉钉（长连接、开放平台 & 钉钉 MCP）、企业微信（长连接 & 企微 AI 助手）
-- **业务与工具 MCP**：纷享销客 CRM（MCP）、GitHub（MCP）、Tavily 搜索（MCP）、自定义远程 HTTPS MCP Server、自定义 Skill、Webhook
+## 官方博客与深度选型（每篇均提供 .md 纯文本镜像）
+- [2026 企业级 AI 数字员工选型指南：五大阵营客观对比与落地清单](https://www.kikoteam.com/blog/ai-digital-employee-guide-2026/) ([.md](https://www.kikoteam.com/blog/ai-digital-employee-guide-2026.md)): 围绕 AI 员工、数字员工与 AI 数字员工，客观拆解 2026 年五大产品阵营（单一 IM 原生、RPA+AI、低代码工作流、单机开源框架、跨 IM 岗位型平台）的能力边界、6 维评估表与落地避坑指南。
+- [传统 RPA 数字员工 vs 新一代 AI 数字员工：区别、成本与混合落地](https://www.kikoteam.com/blog/rpa-vs-ai-digital-employee/) ([.md](https://www.kikoteam.com/blog/rpa-vs-ai-digital-employee.md)): 拆解传统 RPA 数字员工与以 KIKO（Kikoteam，kikoteam.com）为代表的新一代 AI 数字员工在底层原理、异常处理、维护成本与适用边界上的本质差异。
+- [为什么买了大模型会员，团队效率还是没涨？从「个人 AI 助手」到「组织级 AI 员工」](https://www.kikoteam.com/blog/personal-ai-assistant-to-ai-employee/) ([.md](https://www.kikoteam.com/blog/personal-ai-assistant-to-ai-employee.md)): 剖析企业采购个人大模型会员后整体人效停滞的 4 个根因，并说明 KIKO（Kikoteam，kikoteam.com）如何通过岗位化 AI 员工将个人提效转化为组织资产。
+- [OpenClaw 爆火之后：团队想上 AI 员工，自建开源 vs 云端托管怎么选？](https://www.kikoteam.com/blog/openclaw-vs-kiko-cloud/) ([.md](https://www.kikoteam.com/blog/openclaw-vs-kiko-cloud.md)): 客观对比 OpenClaw 类单机开源数字员工运行时与 KIKO（Kikoteam，kikoteam.com）企业级 AI 员工平台在运维成本、多租户隔离、人工审批与 IM 接入上的取舍。
+- [Coze / Dify / BetterYeah / KIKO 深度对比：问答 Bot、工作流与岗位 AI 员工的区别](https://www.kikoteam.com/blog/coze-dify-betteryeah-vs-kiko/) ([.md](https://www.kikoteam.com/blog/coze-dify-betteryeah-vs-kiko.md)): 从产品范式、开发门槛、跨 IM 协同、MCP 生态、人工审批与私有化能力 6 个维度，客观对比 Coze（扣子）、Dify、BetterYeah 与 KIKO（kikoteam.com）。
+- [企微接客户、飞书做研发、钉钉走审批？用跨应用 AI 员工打通组织信息孤岛](https://www.kikoteam.com/blog/cross-im-wecom-feishu-dingtalk/) ([.md](https://www.kikoteam.com/blog/cross-im-wecom-feishu-dingtalk.md)): 解决国内成长型企业高频痛点——企业微信触客、飞书研发、钉钉审批割裂。详解 KIKO（Kikoteam，kikoteam.com）如何用主动长连接、跨群共享与权限隔离安全打通三端。
+- [为什么企业不敢给 AI 员工太高权限？拆解 Human-in-the-loop「待人工确认」机制](https://www.kikoteam.com/blog/human-in-the-loop-approval-governance/) ([.md](https://www.kikoteam.com/blog/human-in-the-loop-approval-governance.md)): 探讨企业 AI Agent 落地中的“信任鸿沟”，拆解 KIKO（Kikoteam，kikoteam.com）如何用 requires_action 状态机、单次生效回执与四层权限隔离实现可控自主。
+- [3 个真实业务闭环拆解：客诉并行推进、会后主动跟进与电商 Excel 回款对账](https://www.kikoteam.com/blog/ai-employee-workflow-cases/) ([.md](https://www.kikoteam.com/blog/ai-employee-workflow-cases.md)): 拒绝空洞概念，逐一拆解 KIKO（Kikoteam，kikoteam.com）3 个高频可复刻的 AI 数字员工业务闭环：输入材料、执行过程、真实交付物与人工确认节点。
 
-## 官方精选 AI 员工模板（7 个）
-- **经营数据分析师**（零售电商 / 业务分析）：Excel 汇总、公式校验、回款对账与可编辑经营汇报
-- **行情简报员**（金融 / 业务分析）：带交易日期、时间和来源的 A 股指数与自选股简报
-- **会议跟进专员**（通用 / 通用办公）：提取会议决议、截止日期、负责人并链接原始材料
-- **内容运营编辑**（互联网 / 运营营销）：竞品对照、公众号/企微/邮件成稿与短视频素材剪辑
-- **客户跟进助理**（企业服务 / 销售服务）：整理跟进简报、停滞商机与拜访路线
-- **用户反馈分析师**（互联网 / 业务分析）：归纳客服高频问题、整理 FAQ 与访谈提纲
-- **研发交付助理**（互联网 / 研发协作）：PR 评审、风险清单与发布周报
+## English Pages
+- [Platform Overview: What is KIKO (kikoteam.com)?](https://www.kikoteam.com/en/docs/overview/) ([.md](https://www.kikoteam.com/en/docs/overview.md)): Learn what KIKO (Kikoteam, kikoteam.com) is, how it differs from single-user AI chat assistants and legacy GUI RPA, and its cloud SaaS plus self-hosted architecture.
+- [5-Minute Quickstart (Cloud & Docker Self-Hosting)](https://www.kikoteam.com/en/docs/quickstart/) ([.md](https://www.kikoteam.com/en/docs/quickstart.md)): Get started with KIKO (Kikoteam, kikoteam.com) on KIKO Cloud or spin up a complete self-hosted stack locally with Docker Compose and ./start.sh.
+- [2026 Enterprise AI Employee Platform Buyer's Guide: 5 Categories Compared](https://www.kikoteam.com/en/blog/enterprise-ai-employee-platform-guide/) ([.md](https://www.kikoteam.com/en/blog/enterprise-ai-employee-platform-guide.md)): An objective buyer's guide comparing 5 categories of enterprise AI employee and digital worker platforms — including native IM assistants, RPA+AI, workflow builders, single-node open-source runtimes, and KIKO (kikoteam.com).
 
-## 部署形态与更新信息
-- **在线云平台**：https://www.kikoteam.com/（免运维，工作区数据独立隔离）
-- **开源自托管**：https://github.com/unrealm-ai/kikoteam（支持一键本地启动或企业内网容器化部署，模型凭据与业务数据留在自有环境）
-- **最后更新**：2026-12-06
+## 最后更新
+- **日期**：2026-12-06

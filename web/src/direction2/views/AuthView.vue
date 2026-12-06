@@ -1017,7 +1017,16 @@ onUnmounted(() => {
       </div>
 
       <div class="auth-footer-note">
-        通过邀请链接登录或注册后会自动加入工作区；指定邮箱邀请须使用对应邮箱。
+        <div>通过邀请链接登录或注册后会自动加入工作区；指定邮箱邀请须使用对应邮箱。</div>
+        <nav class="auth-public-links" aria-label="公开资源">
+          <a href="/docs/">文档中心</a>
+          <span aria-hidden="true">·</span>
+          <a href="/blog/">博客</a>
+          <span aria-hidden="true">·</span>
+          <a href="/en/docs/">English</a>
+          <span aria-hidden="true">·</span>
+          <a href="https://github.com/unrealm-ai/kikoteam" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
       </div>
     </div>
 
@@ -1256,6 +1265,25 @@ onUnmounted(() => {
   color: var(--id-text-muted);
   border-top: 1px solid var(--id-border-hairline);
   padding-top: 12px;
+}
+
+.auth-public-links {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.auth-public-links a {
+  color: var(--id-text-secondary);
+  text-decoration: none;
+}
+
+.auth-public-links a:hover {
+  color: var(--id-accent-primary);
+  text-decoration: underline;
 }
 
 .google-picker-body {

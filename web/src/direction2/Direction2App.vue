@@ -1026,6 +1026,8 @@ function openApproval(id: string) {
                     <div class="popover-nav-list" role="group" aria-label="账号与工作区操作">
                       <button type="button" class="pop-nav-item pop-nav-item--btn" @click="navigate('settings')">工作区设置</button>
                       <button v-if="realPlatform" type="button" class="pop-nav-item pop-nav-item--btn" @click="navigate('credits')">我的积分</button>
+                      <a href="/docs/" class="pop-nav-item pop-nav-item--link" target="_blank" rel="noopener noreferrer" @click="showAccountPopover = false">文档中心 ↗</a>
+                      <a href="/blog/" class="pop-nav-item pop-nav-item--link" target="_blank" rel="noopener noreferrer" @click="showAccountPopover = false">博客 ↗</a>
                       <button
                         type="button"
                         class="pop-nav-item pop-nav-item--btn pop-nav-item--danger"
@@ -1913,6 +1915,9 @@ function openApproval(id: string) {
   width: 100%;
   text-align: left;
   font-family: inherit;
+}
+.pop-nav-item--link {
+  text-decoration: none;
 }
 .pop-nav-item:hover {
   background: var(--id-bg-muted);

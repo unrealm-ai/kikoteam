@@ -1,9 +1,201 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
     <loc>https://www.kikoteam.com/</loc>
     <lastmod>2026-12-06</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/docs/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://www.kikoteam.com/docs/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://www.kikoteam.com/en/docs/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://www.kikoteam.com/docs/" />
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/blog/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://www.kikoteam.com/blog/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://www.kikoteam.com/en/blog/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://www.kikoteam.com/blog/" />
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/en/docs/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://www.kikoteam.com/docs/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://www.kikoteam.com/en/docs/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://www.kikoteam.com/docs/" />
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/en/blog/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://www.kikoteam.com/blog/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://www.kikoteam.com/en/blog/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://www.kikoteam.com/blog/" />
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/blog/ai-digital-employee-guide-2026/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.85</priority>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://www.kikoteam.com/blog/ai-digital-employee-guide-2026/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://www.kikoteam.com/en/blog/enterprise-ai-employee-platform-guide/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://www.kikoteam.com/blog/ai-digital-employee-guide-2026/" />
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/blog/ai-employee-workflow-cases/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.75</priority>
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/blog/coze-dify-betteryeah-vs-kiko/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.75</priority>
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/blog/cross-im-wecom-feishu-dingtalk/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.75</priority>
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/blog/human-in-the-loop-approval-governance/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.75</priority>
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/blog/openclaw-vs-kiko-cloud/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.75</priority>
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/blog/personal-ai-assistant-to-ai-employee/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.75</priority>
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/blog/rpa-vs-ai-digital-employee/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.75</priority>
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/docs/automation-triggers/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/docs/changelog/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/docs/core-concepts/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/docs/employee-market/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/docs/faq/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/docs/human-in-the-loop/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/docs/im-channels/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/docs/overview/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://www.kikoteam.com/docs/overview/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://www.kikoteam.com/en/docs/overview/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://www.kikoteam.com/docs/overview/" />
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/docs/quickstart/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://www.kikoteam.com/docs/quickstart/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://www.kikoteam.com/en/docs/quickstart/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://www.kikoteam.com/docs/quickstart/" />
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/docs/security-governance/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/docs/self-hosted-deployment/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/docs/skills-and-mcp/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/en/blog/enterprise-ai-employee-platform-guide/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.85</priority>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://www.kikoteam.com/blog/ai-digital-employee-guide-2026/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://www.kikoteam.com/en/blog/enterprise-ai-employee-platform-guide/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://www.kikoteam.com/blog/ai-digital-employee-guide-2026/" />
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/en/docs/overview/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://www.kikoteam.com/docs/overview/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://www.kikoteam.com/en/docs/overview/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://www.kikoteam.com/docs/overview/" />
+  </url>
+  <url>
+    <loc>https://www.kikoteam.com/en/docs/quickstart/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://www.kikoteam.com/docs/quickstart/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://www.kikoteam.com/en/docs/quickstart/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://www.kikoteam.com/docs/quickstart/" />
   </url>
 </urlset>

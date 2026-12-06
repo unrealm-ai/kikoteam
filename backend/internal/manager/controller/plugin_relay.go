@@ -203,7 +203,12 @@ func (s *Server) serveRelayRPC(w http.ResponseWriter, r *http.Request, store rel
 	if len(args) == 0 {
 		args = json.RawMessage("{}")
 	}
-	result, e := caller.CallTool(ctx, current, call.Tool, args)
+	var result json.RawMessage
+	if platform.IsWechatDraftPlugin(current.PluginID) {
+		result, e = s.callWechatDraft(ctx, cfg, current, call.Tool, args)
+	} else {
+		result, e = caller.CallTool(ctx, current, call.Tool, args)
+	}
 	if e != nil {
 		fail(-32000, "Remote operation outcome unavailable")
 		return

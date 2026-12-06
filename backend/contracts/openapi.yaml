@@ -343,6 +343,10 @@ paths:
     $ref: ./modules/platform/referrals.yaml#/link
   /api/v1/platform/referral-settings:
     $ref: ./modules/platform/referrals.yaml#/settings
+  /api/v1/platform/wechat-draft-settings:
+    $ref: ./modules/platform/wechat-drafts.yaml#/settings
+  /api/v1/integrations/wechat-drafts/setup:
+    $ref: ./modules/platform/wechat-drafts.yaml#/setup
   /api/v1/platform/task-link-settings:
     $ref: ./modules/platform/task-link-settings.yaml#/settings
   /api/v1/platform/landing-page-settings:

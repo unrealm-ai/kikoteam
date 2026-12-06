@@ -43,6 +43,9 @@ type ChannelDownloadSettingsWrite = Omit<ChannelDownloadSettings, 'version'> & {
 export interface TimezoneSettings { version: number; timezone: string }
 const timezonePath = '/platform/timezone-settings';
 
+export interface WechatDraftSettings { version: number; egress_ip: string }
+const wechatDraftPath = '/platform/wechat-draft-settings';
+
 export interface TaskLinkSettings { version: number; origin: string; enabled: boolean }
 type TaskLinkSettingsWrite = Omit<TaskLinkSettings, 'version'> & { expected_version: number };
 const taskLinkPath = '/platform/task-link-settings';
@@ -81,6 +84,9 @@ export const platformSettings = {
     platformRequest<{ok: true; test_receipt: string}>(mailPath + '/test', { ...post(data), signal: bounded(signal) }),
   github: (signal: AbortSignal) => platformRequest<GithubOAuthApp>(githubPath, { signal: bounded(signal) }),
   saveGithub: (data: GithubOAuthWrite, signal: AbortSignal) => update<GithubOAuthApp>(githubPath, data, signal),
+  wechatDrafts: (signal: AbortSignal) => platformRequest<WechatDraftSettings>(wechatDraftPath, { signal: bounded(signal) }),
+  saveWechatDrafts: (data: { expected_version: number; egress_ip: string }, signal: AbortSignal) => update<WechatDraftSettings>(wechatDraftPath, data, signal),
+  wechatDraftSetup: (signal: AbortSignal) => platformRequest<{ egress_ip: string }>('/integrations/wechat-drafts/setup', { signal: bounded(signal) }),
   taskLinks: (signal: AbortSignal) => platformRequest<TaskLinkSettings>(taskLinkPath, { signal: bounded(signal) }),
   saveTaskLinks: (data: TaskLinkSettingsWrite, signal: AbortSignal) => update<TaskLinkSettings>(taskLinkPath, data, signal),
   landingPage: (signal: AbortSignal) => platformRequest<LandingPageSettings>(landingPagePath, { signal: bounded(signal) }),

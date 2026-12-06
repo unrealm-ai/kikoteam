@@ -777,3 +777,32 @@ test('A Xiaohongshu drawer hides the QR before identity and retries verification
     assert.deepEqual(writes[0].body.xiaohongshu_accounts,[{binding_id:'xhs-existing'},{draft_id:'draft-b',account_id:'user-b'}]);
   } finally { await m.cleanup(); }
 });
+
+test('Official WeChat shows the egress IP and binds AppID plus a write-only AppSecret', async () => {
+  const wechat={...plugin,scope:'official',name:'微信公众号',endpoint:'https://api.weixin.qq.com/cgi-bin/draft/add',auth_type:'api_key'};
+  const appID='wx0123456789abcdef', secret='0123456789abcdef0123456789abcdef';
+  const m=await mount(PlatformPluginAccount,{props:{employeeId:'employee',plugin:wechat,versionId:'pv1',canManage:true},handle:(url,init)=>{
+    if(url.endsWith('/integrations/wechat-drafts/setup'))return Response.json({egress_ip:'8.8.8.8'});
+    if(url.includes('/connection-source'))return Response.json({source:'workspace',revision:0});
+    if(init.method==='PUT')return Response.json({id:'bound',version:1,plugin_version_id:'pv1',enabled:true,validated:true,tools:[]});
+  }});
+  try{
+    assert.match(document.body.textContent,/8\.8\.8\.8/);
+    assert.ok(document.querySelector('a[href="https://mp.weixin.qq.com/"]'));
+    assert.match(document.body.textContent,/只写入公众号草稿箱，不发表、不群发/);
+    const set=(field,value)=>{field.value=value;field.dispatchEvent(new window.Event('input',{bubbles:true}));};
+    set(document.querySelector('input[type=password]'),secret);
+    await pause();
+    const submit=button('测试并保存为空间共享账号');
+    assert.ok(submit.disabled);
+    const field=document.querySelector('input[aria-label="公众号 AppID"]');
+    assert.ok(field);
+    set(field,appID);
+    await pause();
+    assert.equal(submit.disabled,false);
+    submit.click();await pause();
+    const saved=m.calls.find(c=>c.init.method==='PUT');
+    assert.deepEqual(JSON.parse(saved.body.secret),{app_id:appID,app_secret:secret});
+    assert.equal(document.querySelector('input[type=password]'),null);
+  } finally {await m.cleanup();}
+});

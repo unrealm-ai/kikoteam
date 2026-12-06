@@ -37,7 +37,7 @@ func TestCatalogMCPAdapters(t *testing.T) {
 		t.Fatal(e)
 	}
 	for _, resource := range catalog.Plugins {
-		if resource.Auth != "api_key" && resource.Key != "tavily" {
+		if resource.Key == service.WechatDraftKey || (resource.Auth != "api_key" && resource.Key != "tavily") {
 			continue
 		}
 		t.Run(resource.Key, func(t *testing.T) {

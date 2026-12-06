@@ -24,8 +24,9 @@ import (
 // MCPProber performs only initialize and tools/list, never tools/call.
 // Private CIDRs are an operator-controlled allowlist, not client input.
 type MCPProber struct {
-	PrivateCIDRs []netip.Prefix
-	Client       *http.Client
+	WechatSettings func(context.Context) (service.WechatDraftSettings, error)
+	PrivateCIDRs   []netip.Prefix
+	Client         *http.Client
 }
 
 func mcpAddressAllowed(ip net.IP, allow []netip.Prefix) bool {
@@ -232,6 +233,12 @@ func mcpProtocolError() error {
 	return service.Fail("mcp_protocol_error", 502, "MCP 协议响应无效或超过限制")
 }
 func (p *MCPProber) Probe(ctx context.Context, plugin service.Plugin, secret string) ([]service.MCPTool, error) {
+	if service.IsWechatDraftPlugin(plugin.ID) {
+		if plugin.Endpoint != service.WechatDraftEndpoint || plugin.HeaderName != service.WechatDraftHeader || plugin.AuthType != "api_key" {
+			return nil, mcpProtocolError()
+		}
+		return service.WechatDraftTools()
+	}
 	if e := service.ValidatePlugin(&plugin); e != nil {
 		return nil, e
 	}
@@ -332,6 +339,9 @@ func (c *mcpConversation) initialize(ctx context.Context) (bool, error) {
 	return ok, nil
 }
 func (p *MCPProber) CallTool(ctx context.Context, plugin service.RuntimePlugin, name string, args json.RawMessage) (json.RawMessage, error) {
+	if service.IsWechatDraftPlugin(plugin.PluginID) {
+		return nil, mcpProtocolError()
+	}
 	client := p.client()
 	defer client.CloseIdleConnections()
 	c, e := p.conversation(ctx, client, plugin.PluginID, plugin.Endpoint, plugin.Headers)

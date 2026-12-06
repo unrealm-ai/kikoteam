@@ -1,0 +1,69 @@
+settings:
+  get:
+    operationId: getPlatformWechatDraftSettings
+    summary: Read WeChat draft egress IP as a platform administrator
+    security:
+    - sessionCookie: []
+    responses:
+      '200': { $ref: '#/settingsResponse' }
+      default: { $ref: '#/error' }
+  patch:
+    operationId: updatePlatformWechatDraftSettings
+    summary: Configure the published egress IP as a platform administrator
+    description: A stale version returns 409. Empty disables the integration and does not revoke stored credentials. This value does not route traffic.
+    security:
+    - sessionCookie: []
+    parameters:
+    - name: X-CSRF-Protection
+      in: header
+      required: true
+      schema: { type: string, const: '1' }
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [expected_version, egress_ip]
+            properties:
+              expected_version: { type: integer, minimum: 0 }
+              egress_ip: { type: string, maxLength: 15, description: Empty or a public IPv4 address. }
+    responses:
+      '200': { $ref: '#/settingsResponse' }
+      default: { $ref: '#/error' }
+setup:
+  get:
+    operationId: getWechatDraftSetup
+    summary: Show the configured egress IP to a signed-in user
+    security:
+    - sessionCookie: []
+    responses:
+      '200':
+        description: Public egress IP for the official WeChat IP allowlist. Empty if unconfigured.
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [egress_ip]
+              properties:
+                egress_ip: { type: string, maxLength: 15 }
+      default: { $ref: '#/error' }
+settingsResponse:
+  description: Stored configuration or version zero if unset.
+  content:
+    application/json:
+      schema:
+        type: object
+        additionalProperties: false
+        required: [version, egress_ip]
+        properties:
+          egress_ip: { type: string, maxLength: 15 }
+          version: { type: integer, minimum: 0 }
+error:
+  description: Structured error
+  content:
+    application/json:
+      schema:
+        $ref: ../../openapi.yaml#/components/schemas/Error

@@ -127,6 +127,9 @@ func tenantToken(ctx context.Context, client *http.Client, secret string) (strin
 // Some providers serve tools/list anonymously. Verify the configured account
 // with a bounded read only on an explicit connection test or save.
 func (p *MCPProber) VerifyConnection(ctx context.Context, plugin service.Plugin, secret string) error {
+	if service.IsWechatDraftPlugin(plugin.ID) {
+		return p.verifyWechatDrafts(ctx, secret)
+	}
 	var tool, args string
 	switch plugin.ID {
 	case service.CatalogID("plugin", "tavily"):

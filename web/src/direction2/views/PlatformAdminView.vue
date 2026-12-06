@@ -9,6 +9,7 @@ import MyCreditsView from './MyCreditsView.vue';
 import PlatformMailSettings from './PlatformMailSettings.vue';
 import PlatformGithubOAuthSettings from './PlatformGithubOAuthSettings.vue';
 import PlatformReferralSettings from './PlatformReferralSettings.vue';
+import PlatformWechatDraftSettings from './PlatformWechatDraftSettings.vue';
 import PlatformTaskLinkSettings from './PlatformTaskLinkSettings.vue';
 import PlatformChannelDownloadSettings from './PlatformChannelDownloadSettings.vue';
 import PlatformTimezoneSettings from './PlatformTimezoneSettings.vue';
@@ -38,6 +39,7 @@ const githubEditor = ref<InstanceType<typeof PlatformGithubOAuthSettings>>();
 const downloadsEditor = ref<InstanceType<typeof PlatformChannelDownloadSettings>>();
 const schedulingOpened = ref(false), timezoneEditor = ref<InstanceType<typeof PlatformTimezoneSettings>>();
 const landingOpened = ref(false), landingEditor = ref<InstanceType<typeof PlatformLandingPageSettings>>();
+const wechatDraftEditor = ref<InstanceType<typeof PlatformWechatDraftSettings>>();
 const taskLinksEditor = ref<InstanceType<typeof PlatformTaskLinkSettings>>();
 function selectSection(section: AdminSection) {
   if (section === 'integrations') integrationsOpened.value = true;
@@ -47,9 +49,9 @@ function selectSection(section: AdminSection) {
   if (section === 'images') imagesOpened.value = true;
   tab.value = section;
 }
-const hasUnsaved = () => mailEditor.value?.dirty === true || githubEditor.value?.dirty === true || downloadsEditor.value?.dirty === true || taskLinksEditor.value?.dirty === true || videoEditor.value?.dirty === true || imageEditor.value?.dirty === true || timezoneEditor.value?.dirty === true || landingEditor.value?.dirty === true;
+const hasUnsaved = () => mailEditor.value?.dirty === true || githubEditor.value?.dirty === true || downloadsEditor.value?.dirty === true || wechatDraftEditor.value?.dirty === true || taskLinksEditor.value?.dirty === true || videoEditor.value?.dirty === true || imageEditor.value?.dirty === true || timezoneEditor.value?.dirty === true || landingEditor.value?.dirty === true;
 async function save() {
-  for (const editor of [mailEditor.value, githubEditor.value, downloadsEditor.value, taskLinksEditor.value, imageEditor.value, videoEditor.value, timezoneEditor.value, landingEditor.value]) {
+  for (const editor of [mailEditor.value, githubEditor.value, downloadsEditor.value, taskLinksEditor.value, wechatDraftEditor.value, imageEditor.value, videoEditor.value, timezoneEditor.value, landingEditor.value]) {
     if (editor?.dirty && !await editor.save()) {
       if (editor === imageEditor.value || editor === videoEditor.value) {
         selectSection('images');
@@ -65,6 +67,7 @@ function discard() {
   githubEditor.value?.discard();
   downloadsEditor.value?.discard();
   taskLinksEditor.value?.discard();
+  wechatDraftEditor.value?.discard();
   imageEditor.value?.discard();
   videoEditor.value?.discard();
   timezoneEditor.value?.discard();
@@ -148,7 +151,7 @@ onUnmounted(()=>{mounted=false;controller?.abort();});
       <nav class="admin-subnav" aria-label="平台管理分区">
         <NButton size="small" :quaternary="tab !== 'accounts'" :type="tab==='accounts'?'primary':'default'" :class="{ 'has-unsaved-dot': mailEditor?.dirty }" @click="selectSection('accounts')">账户与注册</NButton>
         <NButton size="small" :quaternary="tab !== 'models'" :type="tab==='models'?'primary':'default'" @click="selectSection('models')">官方模型</NButton>
-        <NButton size="small" :quaternary="tab !== 'sharing'" :type="tab==='sharing'?'primary':'default'" :class="{ 'has-unsaved-dot': downloadsEditor?.dirty || taskLinksEditor?.dirty }" @click="selectSection('sharing')">任务分享与附件</NButton>
+        <NButton size="small" :quaternary="tab !== 'sharing'" :type="tab==='sharing'?'primary':'default'" :class="{ 'has-unsaved-dot': downloadsEditor?.dirty || taskLinksEditor?.dirty || wechatDraftEditor?.dirty }" @click="selectSection('sharing')">任务分享与附件</NButton>
         <NButton size="small" :quaternary="tab !== 'integrations'" :type="tab==='integrations'?'primary':'default'" :class="{ 'has-unsaved-dot': githubEditor?.dirty }" @click="selectSection('integrations')">插件集成</NButton>
         <NButton size="small" :quaternary="tab !== 'images'" :type="tab==='images'?'primary':'default'" :class="{ 'has-unsaved-dot': imageEditor?.dirty || videoEditor?.dirty }" @click="selectSection('images')">默认插件</NButton>
         <NButton size="small" :quaternary="tab !== 'scheduling'" :type="tab==='scheduling'?'primary':'default'" :class="{ 'has-unsaved-dot': timezoneEditor?.dirty }" @click="selectSection('scheduling')">定时设置</NButton>
@@ -167,6 +170,7 @@ onUnmounted(()=>{mounted=false;controller?.abort();});
     <PlatformGenerationSettings v-if="videosOpened" v-show="tab==='images' && generationTab==='video'" kind="video" ref="videoEditor" />
     <div v-if="sharingOpened" v-show="tab==='sharing'" class="accounts-panel-stack">
       <PlatformTaskLinkSettings ref="taskLinksEditor" />
+      <PlatformWechatDraftSettings ref="wechatDraftEditor" />
       <PlatformChannelDownloadSettings ref="downloadsEditor" />
     </div>
     <PlatformGithubOAuthSettings v-if="integrationsOpened" v-show="tab==='integrations'" ref="githubEditor" />

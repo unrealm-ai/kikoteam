@@ -909,3 +909,27 @@ test('Landing page settings validate suffix and HTML, preview full URL, and hand
     assert.deepEqual(m.errors, []);
   } finally { await m.close(); }
 });
+
+test('WeChat egress settings are next to the task link and save only the IP with a version', async()=>{
+  const path=root+'/wechat-draft-settings';
+  let saved={version:1,egress_ip:'8.8.8.8'};
+  const m=await mount(r=>{
+    if(r.url===channelDownloads)return Response.json({version:0,validate_public_ip:true});
+    if(r.url===path&&r.method==='PATCH'){
+      assert.deepEqual(r.body,{expected_version:1,egress_ip:'1.1.1.1'});
+      saved={version:2,egress_ip:r.body.egress_ip};
+    }
+    if(r.url===path)return Response.json(saved);
+    throw Error('unexpected '+r.url);
+  });
+  try{
+    m.button('任务分享与附件').click(); await wait();
+    assert.ok(m.host.querySelector('[aria-label="任务详情链接"]'));
+    assert.equal(m.input('platform-wechat-egress').value,'8.8.8.8');
+    await m.edit('platform-wechat-egress','https://example.com'); await m.submit('[aria-label="微信公众号出口 IP"]');
+    assert.equal(m.requests.filter(r=>r.url===path&&r.method==='PATCH').length,0);
+    await m.edit('platform-wechat-egress','1.1.1.1'); await m.submit('[aria-label="微信公众号出口 IP"]');
+    assert.equal(saved.version,2);
+    assert.deepEqual(m.errors,[]);
+  }finally{await m.close();}
+});

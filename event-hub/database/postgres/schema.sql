@@ -4678,6 +4678,22 @@ CREATE TABLE public.platform_web_groups (
 
 
 --
+-- Name: platform_wechat_draft_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_wechat_draft_settings (
+    singleton boolean DEFAULT true NOT NULL,
+    version bigint NOT NULL,
+    egress_ip text NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    CONSTRAINT platform_wechat_draft_settings_egress_ip_check CHECK ((length(egress_ip) <= 15)),
+    CONSTRAINT platform_wechat_draft_settings_singleton_check CHECK (singleton),
+    CONSTRAINT platform_wechat_draft_settings_version_check CHECK ((version > 0))
+);
+
+
+--
 -- Name: platform_wecom_contacts; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -6973,6 +6989,14 @@ ALTER TABLE ONLY public.platform_web_groups
 
 ALTER TABLE ONLY public.platform_web_groups
     ADD CONSTRAINT platform_web_groups_workspace_id_id_key UNIQUE (workspace_id, id);
+
+
+--
+-- Name: platform_wechat_draft_settings platform_wechat_draft_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_wechat_draft_settings
+    ADD CONSTRAINT platform_wechat_draft_settings_pkey PRIMARY KEY (singleton);
 
 
 --
@@ -11289,6 +11313,14 @@ ALTER TABLE ONLY public.platform_web_groups
 
 ALTER TABLE ONLY public.platform_web_groups
     ADD CONSTRAINT platform_web_groups_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.platform_workspaces(id);
+
+
+--
+-- Name: platform_wechat_draft_settings platform_wechat_draft_settings_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_wechat_draft_settings
+    ADD CONSTRAINT platform_wechat_draft_settings_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.platform_accounts(id) ON DELETE SET NULL;
 
 
 --

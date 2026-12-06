@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -185,6 +186,9 @@ func (s *Server) harnessConfig(r *http.Request) (any, int, error) {
 }
 
 func (s *Server) signResourceCredentials(v *service.HarnessConfig, id service.DelegationIdentity) error {
+	if v.ConversationID == "" {
+		v.Resources.Plugins = slices.DeleteFunc(v.Resources.Plugins, func(p platform.RuntimePlugin) bool { return platform.IsWechatDraftPlugin(p.PluginID) })
+	}
 	for i := range v.Resources.Plugins {
 		p := &v.Resources.Plugins[i]
 		if len(p.Headers) == 0 {

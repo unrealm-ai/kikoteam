@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { NAlert, NButton, NCheckbox, NInput, NPopconfirm, NSelect, useMessage } from 'naive-ui';
+import { platformSettings } from '../api/platform-settings';
 import { activeWorkspaceId, D2ApiError } from '../api/client';
 import { pluginsApi, type AuthType, type Plugin, type PluginAccount, type ConnectionOwner } from '../api/capabilities';
 
@@ -16,6 +17,23 @@ const tenantTools=ref(''), tenantScopes=ref('');
 const tenantEndpoint = ref(''), tenantIssuer = ref(''), tenantClient = ref(''), tenantSecret = ref('');
 const officialProvider = computed(() => props.plugin.scope === 'official' ? props.plugin.endpoint : '');
 const feishu = computed(() => officialProvider.value === 'https://mcp.feishu.cn/mcp');
+const wechat = computed(() => officialProvider.value === 'https://api.weixin.qq.com/cgi-bin/draft/add');
+const wechatEgress = ref(''), wechatSetupError = ref('');
+watch(wechat, (enabled, _, cleanup) => {
+  wechatEgress.value = ''; wechatSetupError.value = '';
+  if (!enabled) return;
+  const request = new AbortController();
+  cleanup(() => request.abort());
+  void platformSettings.wechatDraftSetup(request.signal).then(result => {
+    if (!request.signal.aborted) wechatEgress.value = result.egress_ip;
+  }).catch(() => {
+    if (!request.signal.aborted) wechatSetupError.value = '无法读取公众号出口 IP，请重新打开插件重试。';
+  });
+}, { immediate: true });
+async function copyWechatIP() {
+  try { await navigator.clipboard.writeText(wechatEgress.value); message.success('已复制出口 IP'); }
+  catch { message.warning('无法访问剪贴板，请手动复制出口 IP。'); }
+}
 const crm = computed(() => officialProvider.value === 'https://open.fxiaoke.com/mcp');
 const github = computed(() => officialProvider.value === 'https://api.githubcopilot.com/mcp/readonly');
 const methods = computed(() => props.plugin.supported_auth_methods ?? [props.plugin.auth_type]);
@@ -27,6 +45,7 @@ const credentialLabel = computed(() => {
   if (github.value) return 'GitHub 个人访问令牌（PAT）';
   switch (officialProvider.value) {
     case 'https://mcp.feishu.cn/mcp': return '飞书 App Secret';
+    case 'https://api.weixin.qq.com/cgi-bin/draft/add': return '公众号 AppSecret';
     case 'https://mcp-gw.dingtalk.com/mserver': return '钉钉待办专属服务 URL';
     case 'https://mcp.tavily.com/mcp': return 'Tavily API Key';
     default: return '账号密钥';
@@ -97,7 +116,8 @@ async function load() {
 watch(() => [props.employeeId, props.plugin.id, props.versionId, activeWorkspaceId.value], () => { consent=undefined; void load(); }, { immediate: true });
 watch(() => props.versionId, () => { secret.value = ''; });
 watch(() => pendingPrivate.value || !!secret.value || replace.value || methodChanged.value || (ready.value && !loading.value && name.value !== baselineName.value), value => emit('dirty', value));
-const canSave = computed(() => props.canManage && ready.value && !loading.value && !saving.value && !!name.value.trim() && (oauth.value || authMethod.value === 'none' || (!(mustReplace.value || replace.value) || !!secret.value)));
+const needsAppID = computed(() => feishu.value || wechat.value);
+const canSave = computed(() => (!wechat.value || !!wechatEgress.value) && (!(mustReplace.value || replace.value) || !needsAppID.value || !!appID.value.trim()) && props.canManage && ready.value && !loading.value && !saving.value && !!name.value.trim() && (oauth.value || authMethod.value === 'none' || (!(mustReplace.value || replace.value) || !!secret.value)));
 async function save() {
   if (!canSave.value) return;
   const current = epoch; const w = activeWorkspaceId.value;
@@ -113,7 +133,7 @@ async function save() {
     }
     const result = await pluginsApi.saveAccount(
       w, owner.value, props.plugin.id,
-      { name: name.value.trim(), plugin_version_id: props.versionId, version: account.value?.version || 0, ...(methods.value.length > 1 ? {auth_method: authMethod.value} : {}), ...(authMethod.value !== 'none' && (mustReplace.value || replace.value) ? { secret: feishu.value ? JSON.stringify({app_id:appID.value.trim(),app_secret:secret.value}) : secret.value } : {}) },
+      { name: name.value.trim(), plugin_version_id: props.versionId, version: account.value?.version || 0, ...(methods.value.length > 1 ? {auth_method: authMethod.value} : {}), ...(authMethod.value !== 'none' && (mustReplace.value || replace.value) ? { secret: needsAppID.value ? JSON.stringify({app_id:appID.value.trim(),app_secret:secret.value}) : secret.value } : {}) },
       controller.signal
     );
     if (current !== epoch) return;
@@ -150,6 +170,11 @@ onUnmounted(() => { window.removeEventListener("focus",refreshConsent); ++epoch;
     </div>
     <NSelect v-if="employeeId && plugin.auth_type!=='none'" :value="source" :virtual-scroll="false" :options="[{label:'空间共享账号（默认）',value:'workspace'},{label:'此数字人独享账号',value:'agent'}]" :disabled="allowSourceChange===false || !canManage || loading || saving" @update:value="changeSource" />
     <p v-if="plugin.auth_type!=='none'" class="resource-hint-sm">{{source==='workspace'?'配置了此插件的数字人可以通过各自获准的能力包使用这份连接。':'只有此数字人使用这份连接。撤销后需要重新连接，或手动切换账号来源。'}}</p>
+    <NAlert v-if="wechat" :type="wechatEgress ? 'info' : 'warning'">
+      <p>此插件只写入公众号草稿箱，不发表、不群发。请在<a href="https://developers.weixin.qq.com/" target="_blank" rel="noopener noreferrer">微信开发者平台</a>选择公众号，在开发配置里将下方 IP 加入白名单，再测试并保存。草稿可到<a href="https://mp.weixin.qq.com/" target="_blank" rel="noopener noreferrer">公众号后台</a>查看。</p>
+      <p v-if="wechatEgress"><code>{{ wechatEgress }}</code> <NButton size="tiny" secondary @click="copyWechatIP">复制出口 IP</NButton></p>
+      <p v-else>{{ wechatSetupError || '暂未取得出口 IP，请确认平台管理员已完成设置。' }}</p>
+    </NAlert>
     <p v-if="pendingPrivate" class="resource-hint-sm">独享账号验证成功后生效。验证期间，此 AI 员工继续使用空间共享账号。</p>
     <label v-if="methods.length > 1" class="resource-form-label">认证方式
       <select v-model="authMethod" aria-label="认证方式" :disabled="!canManage || !ready || loading || saving">
@@ -188,9 +213,9 @@ onUnmounted(() => { window.removeEventListener("focus",refreshConsent); ++epoch;
       <div v-if="account && !mustReplace && !oauth && plugin.auth_type !== 'none'">
         <NCheckbox v-model:checked="replace" :disabled="saving">更新凭据</NCheckbox>
       </div>
-      <label v-if="!oauth && plugin.auth_type !== 'none' && (mustReplace || replace) && feishu" class="resource-form-label">
-        飞书 App ID
-        <NInput v-model:value="appID" :disabled="saving" />
+      <label v-if="!oauth && plugin.auth_type !== 'none' && (mustReplace || replace) && needsAppID" class="resource-form-label">
+        {{ wechat ? '公众号 AppID' : '飞书 App ID' }}
+        <NInput v-model:value="appID" :input-props="{ 'aria-label': wechat ? '公众号 AppID' : '飞书 App ID' }" :disabled="saving" />
       </label>
       <label v-if="!oauth && plugin.auth_type !== 'none' && (mustReplace || replace)" class="resource-form-label">
         {{ credentialLabel }}（保存后不回显）

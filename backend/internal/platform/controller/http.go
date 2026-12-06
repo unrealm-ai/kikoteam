@@ -45,6 +45,7 @@ type Server struct {
 	Timezone                  *service.TimezoneSettingsService
 	Assistants                hostedAssistantSettings
 	AssistantToolDescriptions func(string) []service.AssistantToolDescription
+	WechatDrafts              wechatDraftSettings
 	TaskLinks                 *service.TaskLinkSettingsService
 	LandingPage               *service.LandingPageSettingsService
 	Channels                  *service.ChannelService
@@ -81,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	s.channelDownloadSettingsRoutes(m)
 	s.timezoneSettingsRoutes(m)
 	s.taskLinkSettingsRoutes(m)
+	s.wechatDraftSettingsRoutes(m)
 	s.landingPageSettingsRoutes(m)
 	s.hostedAssistantRoutes(m)
 	s.referralRoutes(m)

@@ -370,5 +370,62 @@
       "maps_around_search"
     ],
     "header": "X-Kiko-Connection"
+  },
+  {
+    "key": "wechat-official-drafts",
+    "name": "微信公众号",
+    "description": "将图文保存至绑定公众号的草稿箱，不发表、不群发。",
+    "endpoint": "https://api.weixin.qq.com/cgi-bin/draft/add",
+    "auth": "api_key",
+    "header": "X-Kiko-Wechat-Account",
+    "tools": [
+      "wechat_create_draft"
+    ],
+    "public_tools": [
+      {
+        "name": "wechat_create_draft",
+        "description": "将标题、正文、封面及可选插图写入当前连接的微信公众号草稿箱。成功返回草稿 ID；不发表、不群发。结果不明时先在公众号草稿箱核对，不要重复提交。",
+        "input_schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "title": {
+              "type": "string",
+              "description": "草稿标题。",
+              "minLength": 1,
+              "maxLength": 32
+            },
+            "body": {
+              "type": "string",
+              "description": "正文纯文本，用空行分段。插图作为正文末尾的独立段落，按 image_paths 顺序插入。",
+              "minLength": 1,
+              "maxLength": 20000
+            },
+            "cover_path": {
+              "type": "string",
+              "description": "当前会话项目内的封面 PNG/JPEG 相对路径。",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "image_paths": {
+              "type": "array",
+              "description": "当前会话项目内的正文 PNG/JPEG 相对路径，最多 9 张。",
+              "maxItems": 9,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              }
+            }
+          },
+          "required": [
+            "title",
+            "body",
+            "cover_path"
+          ]
+        },
+        "schema_digest": "1370b2f4bd876dfa6849cb305dcec0fdf862c27711fa0168f9b3a8d5f538b2ad"
+      }
+    ]
   }
 ]

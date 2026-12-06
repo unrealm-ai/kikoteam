@@ -14,6 +14,7 @@ import PlatformTaskLinkSettings from './PlatformTaskLinkSettings.vue';
 import PlatformChannelDownloadSettings from './PlatformChannelDownloadSettings.vue';
 import PlatformTimezoneSettings from './PlatformTimezoneSettings.vue';
 import PlatformLandingPageSettings from './PlatformLandingPageSettings.vue';
+import PlatformOnboardingSettings from './PlatformOnboardingSettings.vue';
 
 
 interface Account { id:string; name:string; email:string; is_platform_admin:boolean; platform_admin_version:number; credit_balance:string }
@@ -26,7 +27,7 @@ function selectGeneration(kind: 'image' | 'video') {
   generationTab.value = kind;
   if (kind === 'video') videosOpened.value = true;
 }
-type AdminSection = 'images' | 'accounts' | 'models' | 'sharing' | 'integrations' | 'scheduling' | 'landing';
+type AdminSection = 'images' | 'accounts' | 'models' | 'sharing' | 'integrations' | 'scheduling' | 'landing' | 'onboarding';
 const tab = ref<AdminSection>('accounts');
 const accountTab = ref<'users' | 'registration'>('users');
 const registrationOpened = ref(false), integrationsOpened = ref(false), sharingOpened = ref(false);
@@ -40,12 +41,14 @@ const downloadsEditor = ref<InstanceType<typeof PlatformChannelDownloadSettings>
 const schedulingOpened = ref(false), timezoneEditor = ref<InstanceType<typeof PlatformTimezoneSettings>>();
 const landingOpened = ref(false), landingEditor = ref<InstanceType<typeof PlatformLandingPageSettings>>();
 const wechatDraftEditor = ref<InstanceType<typeof PlatformWechatDraftSettings>>();
+const onboardingOpened = ref(false);
 const taskLinksEditor = ref<InstanceType<typeof PlatformTaskLinkSettings>>();
 function selectSection(section: AdminSection) {
   if (section === 'integrations') integrationsOpened.value = true;
   if (section === 'sharing') sharingOpened.value = true;
   if (section === 'scheduling') schedulingOpened.value = true;
   if (section === 'landing') landingOpened.value = true;
+  if (section === 'onboarding') onboardingOpened.value = true;
   if (section === 'images') imagesOpened.value = true;
   tab.value = section;
 }
@@ -146,7 +149,7 @@ onUnmounted(()=>{mounted=false;controller?.abort();});
     <header class="platform-admin-banner">
       <div class="admin-banner-copy">
         <h2>平台管理</h2>
-        <p class="sub-desc">管理平台账户、官方模型、任务分享、插件集成与落地页。</p>
+        <p class="sub-desc">管理平台账户、官方模型、任务分享、插件集成、落地页与体验引导。</p>
       </div>
       <nav class="admin-subnav" aria-label="平台管理分区">
         <NButton size="small" :quaternary="tab !== 'accounts'" :type="tab==='accounts'?'primary':'default'" :class="{ 'has-unsaved-dot': mailEditor?.dirty }" @click="selectSection('accounts')">账户与注册</NButton>
@@ -156,11 +159,13 @@ onUnmounted(()=>{mounted=false;controller?.abort();});
         <NButton size="small" :quaternary="tab !== 'images'" :type="tab==='images'?'primary':'default'" :class="{ 'has-unsaved-dot': imageEditor?.dirty || videoEditor?.dirty }" @click="selectSection('images')">默认插件</NButton>
         <NButton size="small" :quaternary="tab !== 'scheduling'" :type="tab==='scheduling'?'primary':'default'" :class="{ 'has-unsaved-dot': timezoneEditor?.dirty }" @click="selectSection('scheduling')">定时设置</NButton>
         <NButton size="small" :quaternary="tab !== 'landing'" :type="tab==='landing'?'primary':'default'" :class="{ 'has-unsaved-dot': landingEditor?.dirty }" @click="selectSection('landing')">落地页</NButton>
+        <NButton size="small" :quaternary="tab !== 'onboarding'" :type="tab==='onboarding'?'primary':'default'" @click="selectSection('onboarding')">体验引导</NButton>
       </nav>
     </header>
 
     <PlatformTimezoneSettings v-if="schedulingOpened" v-show="tab==='scheduling'" ref="timezoneEditor" />
     <PlatformLandingPageSettings v-if="landingOpened" v-show="tab==='landing'" ref="landingEditor" />
+    <PlatformOnboardingSettings v-if="onboardingOpened" v-show="tab==='onboarding'" />
     <OfficialModelsView v-if="tab==='models'"/>
     <nav v-if="tab==='images'" class="account-subnav" aria-label="默认插件类型">
       <NButton size="small" :aria-pressed="generationTab==='image'" :type="generationTab==='image'?'primary':'default'" :class="{ 'has-unsaved-dot': imageEditor?.dirty }" @click="selectGeneration('image')">文生图</NButton>

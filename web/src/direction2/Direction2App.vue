@@ -9,7 +9,7 @@ import HomeDashboard from './views/HomeDashboard.vue';
 import ConversationsView from './views/ConversationsView.vue';
 import PlatformConversationsView from './views/PlatformConversationsView.vue';
 import WorkforceView from './views/WorkforceView.vue';
-import { assistantApi, type AssistantEntry, type AssistantCard } from './api/assistant';
+import { assistantApi, type AssistantEntry, type AssistantCard, type MarketOnboardingCollapseResult } from './api/assistant';
 import AgentMarketView from './views/AgentMarketView.vue';
 import MyCreditsView from './views/MyCreditsView.vue';
 
@@ -159,6 +159,16 @@ watch([activeWorkspaceId, shellStatus, () => currentUser.value?.id, currentView]
 }, {immediate:true});
 const showWorkspaceMcp = ref(false);
 watch(activeWorkspaceId, () => { showWorkspaceMcp.value = false; });
+function handleOnboardingCollapsed(result: MarketOnboardingCollapseResult) {
+  if (!assistantEntry.value) return;
+  const currentReset = assistantEntry.value.onboarding_reset_version ?? 0;
+  if (result.reset_version < currentReset) return;
+  assistantEntry.value = {
+    ...assistantEntry.value,
+    onboarding_collapsed: result.collapsed,
+    onboarding_reset_version: result.reset_version,
+  };
+}
 const workspaces = ref<WorkspaceInfo[]>([]);
 const currentWorkspace = computed(() => workspaces.value.find(w => w.id === activeWorkspaceId.value) ?? workspaces.value[0] ?? null);
 const isLoggingOut = ref(false);
@@ -1097,7 +1107,7 @@ function openApproval(id: string) {
                 :selected-employee-id="targetEmployeeId"
                 @navigate="navigate"
               />
-              <AgentMarketView v-else-if="realPlatform && currentView === 'market'" :key="'market-'+activeWorkspaceId" :initial-tab="subParam" :platform-admin="currentUser?.isPlatformAdmin===true" :assistant-agent-id="assistantEntry?.agent_id" :assistant-cards="assistantEntry?.cards" @assistant-demo="openAssistant" @open-assistant="openAssistant()" @navigate="navigate"/>
+              <AgentMarketView v-else-if="realPlatform && currentView === 'market'" :key="'market-' + (currentUser?.id || '') + '-' + activeWorkspaceId" :initial-tab="subParam" :platform-admin="currentUser?.isPlatformAdmin===true" :assistant-agent-id="assistantEntry?.agent_id" :assistant-cards="assistantEntry?.cards" :onboarding-collapsed="assistantEntry?.onboarding_collapsed" :onboarding-reset-version="assistantEntry?.onboarding_reset_version" @onboarding-collapsed="handleOnboardingCollapsed" @assistant-demo="openAssistant" @open-assistant="openAssistant()" @navigate="navigate"/>
               <MyCreditsView v-else-if="realPlatform && currentView === 'credits' && currentUser" :key="currentUser.id" :account-id="currentUser.id" />
               <WorkforceView
                 v-else-if="currentView === 'employees'"

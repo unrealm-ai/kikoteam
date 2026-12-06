@@ -758,7 +758,7 @@ test('Grouped settings use independent APIs and no longer show the assistant pro
   });
   try {
     const labels = [...m.host.querySelectorAll('.admin-subnav button')].map(n=>n.textContent.trim());
-    assert.deepEqual(labels,['账户与注册','官方模型','任务分享与附件','插件集成','默认插件','定时设置','落地页']);
+    assert.deepEqual(labels,['账户与注册','官方模型','任务分享与附件','插件集成','默认插件','定时设置','落地页','体验引导']);
     m.button('官方模型').click(); await wait();
     assert.match(m.host.textContent,/新模型/);
     assert.equal(m.host.querySelector('.assistant-settings'),null);
@@ -932,4 +932,80 @@ test('WeChat egress settings are next to the task link and save only the IP with
     assert.equal(saved.version,2);
     assert.deepEqual(m.errors,[]);
   }finally{await m.close();}
+});
+
+test('Market onboarding settings lazy-load, require confirmation, send expected_version, and handle conflicts', async () => {
+  const path = root + '/market-onboarding-settings';
+  const resetPath = path + '/reset';
+  let reads = 0;
+  let saved = { reset_version: 0, reset_at: null };
+  let triggerConflict = false;
+  const m = await mount(request => {
+    if (request.url === path && request.method === 'GET') {
+      reads++;
+      return Response.json(saved);
+    }
+    if (request.url === resetPath && request.method === 'POST') {
+      if (triggerConflict) {
+        triggerConflict = false;
+        saved = { reset_version: saved.reset_version + 1, reset_at: '2026-12-06T12:00:00Z' };
+        return Response.json({ error: { code: 'market_onboarding_settings_version_conflict', message: 'conflict' } }, { status: 409 });
+      }
+      saved = { reset_version: saved.reset_version + 1, reset_at: '2026-12-06T12:30:00Z' };
+      return Response.json(saved);
+    }
+    throw new Error('Unexpected request: ' + request.method + ' ' + request.url);
+  });
+  const confirmReset = async () => {
+    m.button('全局重置引导状态').click();
+    await wait();
+    const confirmBtn = [...document.querySelectorAll('.n-popconfirm button')].find(b => ['确认', '确定', 'Confirm'].includes(b.textContent.trim()));
+    assert.ok(confirmBtn, 'popconfirm confirm button');
+    confirmBtn.click();
+    await wait();
+  };
+  try {
+    assert.equal(reads, 0);
+    m.button('体验引导').click();
+    await wait();
+    assert.equal(reads, 1);
+    const card = m.host.querySelector('[aria-label="首页体验引导设置"]');
+    assert.ok(card);
+    assert.match(card.textContent, /版本 v0/);
+    assert.match(card.textContent, /初始状态/);
+
+    // Clicking trigger alone opens confirmation without immediately posting.
+    m.button('全局重置引导状态').click();
+    await wait();
+    assert.equal(m.requests.filter(r => r.url === resetPath).length, 0);
+    const confirmBtn = [...document.querySelectorAll('.n-popconfirm button')].find(b => ['确认', '确定', 'Confirm'].includes(b.textContent.trim()));
+    assert.ok(confirmBtn);
+    confirmBtn.click();
+    await wait();
+
+    const resets = () => m.requests.filter(r => r.url === resetPath && r.method === 'POST');
+    assert.equal(resets().length, 1);
+    assert.equal(resets()[0].headers.get('X-CSRF-Protection'), '1');
+    assert.deepEqual(resets()[0].body, { expected_version: 0 });
+    assert.match(card.textContent, /版本 v1/);
+    assert.match(card.textContent, /已执行过重置/);
+    assert.match(card.textContent, /已全局重置首页体验引导（版本 v1）/);
+
+    // Version conflict disables reset until administrator reloads latest version.
+    triggerConflict = true;
+    await confirmReset();
+    assert.match(card.textContent, /已被其他管理员更新/);
+    assert.equal(m.button('全局重置引导状态').disabled, true);
+
+    m.button('读取最新版本').click();
+    await wait();
+    assert.equal(reads, 2);
+    assert.match(card.textContent, /版本 v2/);
+    assert.equal(m.button('全局重置引导状态').disabled, false);
+
+    await confirmReset();
+    assert.deepEqual(resets().at(-1).body, { expected_version: 2 });
+    assert.match(card.textContent, /版本 v3/);
+    assert.deepEqual(m.errors, []);
+  } finally { await m.close(); }
 });

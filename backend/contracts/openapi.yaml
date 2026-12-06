@@ -349,6 +349,12 @@ paths:
     $ref: ./modules/platform/wechat-drafts.yaml#/setup
   /api/v1/platform/task-link-settings:
     $ref: ./modules/platform/task-link-settings.yaml#/settings
+  /api/v1/me/market-onboarding/collapse:
+    $ref: ./modules/platform/market-onboarding.yaml#/collapse
+  /api/v1/platform/market-onboarding-settings:
+    $ref: ./modules/platform/market-onboarding.yaml#/settings
+  /api/v1/platform/market-onboarding-settings/reset:
+    $ref: ./modules/platform/market-onboarding.yaml#/reset
   /api/v1/platform/landing-page-settings:
     $ref: ./modules/platform/landing-page-settings.yaml#/settings
   /api/v1/platform/mail-settings:

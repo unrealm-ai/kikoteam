@@ -18,6 +18,7 @@ type DelegationIdentity struct {
 	Generation   int64  `json:"generation,string"`
 }
 type DelegationScope struct {
+	CardTaskID                                                string
 	SourceFilesUnused                                         bool
 	WebGroup                                                  *WebGroupExecution
 	Group                                                     bool
@@ -29,6 +30,7 @@ type DelegationScope struct {
 	WorkspaceID, ActorID, ConversationID, AgentID, Name, Role string
 }
 type DelegationStore interface {
+	CardSourceAttachments(context.Context, DelegationScope, string, []string, []string) ([]string, []string, error)
 	DelegationSource(context.Context, DelegationIdentity) (DelegationScope, error)
 	DelegatedSession(context.Context, DelegationScope, string) (Session, error)
 	LatestTurn(context.Context, string, string, string) (*Turn, error)
@@ -76,7 +78,9 @@ type Delegation struct {
 	Secret  string
 }
 type DelegationArgs struct {
-	IncludeMessages   bool `json:"include_messages,omitempty"`
+	SubSessionID      string `json:"sub_session_id,omitempty"`
+	AfterCursor       string `json:"after_cursor,omitempty"`
+	IncludeMessages   bool   `json:"include_messages,omitempty"`
 	modelQuery        bool
 	Enabled           *bool             `json:"enabled,omitempty"`
 	Schedule          *ChatScheduleRule `json:"schedule,omitempty"`
@@ -144,6 +148,8 @@ func (d *Delegation) Call(ctx context.Context, scope DelegationScope, name strin
 		ctx = WithChannelActor(ctx, *scope.Channel)
 	}
 	switch name {
+	case "start_sub_session", "inspect_sub_session", "send_to_sub_session", "stop_sub_session":
+		return d.subSession(ctx, scope, name, args)
 	case "send_task_detail_link":
 		return d.taskDetailDispatch(ctx, scope, args.TaskID, args.Text)
 	case "get_trigger_run_result":
@@ -233,6 +239,9 @@ func (d *Delegation) delegatedTaskTarget(ctx context.Context, scope DelegationSc
 }
 
 func pinsDelegationInput(name string, args DelegationArgs) bool {
+	if name == "start_sub_session" || name == "send_to_sub_session" || name == "stop_sub_session" {
+		return true
+	}
 	return len(args.AttachmentIDs) > 0 || (strings.HasSuffix(name, "_todo") || strings.HasSuffix(name, "_scheduled_task")) || name == "create_session" || name == "supplement_task" || name == "select_artifacts_for_delivery" || name == "get_trigger_run_result" || name == "send_task_detail_link"
 }
 
@@ -284,12 +293,18 @@ func (d *Delegation) callWorkItem(ctx context.Context, scope DelegationScope, na
 	return d.writeChatWorkItem(ctx, scope, args.AmendmentBasis, content)
 }
 
-func (d *Delegation) createTask(ctx context.Context, scope DelegationScope, args DelegationArgs) (any, error) {
+func (d *Delegation) createTask(ctx context.Context, scope DelegationScope, args DelegationArgs) (map[string]any, error) {
 	if args.EmployeeID != "" && args.EmployeeID != scope.AgentID {
 		return nil, Fail("delegation_target_not_allowed", 403, "首版仅支持委派给当前员工")
 	}
 	if !ValidID(scope.InputID) {
 		return nil, Fail("delegation_input_changed", 409, "无法核实本次委派的来源输入")
+	}
+	if args.TaskID != "" {
+		if !ValidID(args.TaskID) || scope.Channel != nil || scope.Group {
+			return nil, Fail("invalid_card", 400, "任务标识或来源无效")
+		}
+		scope.CardTaskID = args.TaskID
 	}
 	req := CreateSession{AttachmentIDs: args.AttachmentIDs, AttachmentPaths: args.AttachmentPaths, ConversationID: scope.ConversationID, Mode: "task", Title: args.Title}
 	req.Input = &struct {

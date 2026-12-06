@@ -10,7 +10,7 @@ import (
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 )
 
-func (s *Store) publishArtifact(ctx context.Context, tx *sql.Tx, src workSource, p string) (service.Artifact, error) {
+func (s *Store) publishArtifact(ctx context.Context, tx *sql.Tx, src workSource, p string, card cardBinding) (service.Artifact, error) {
 	var a service.Artifact
 	var conv, space, task string
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(conversation_id::text,''),COALESCE(task_space_id::text,''),COALESCE(task_id::text,'') FROM manager_sessions WHERE id=$1`, src.session).Scan(&conv, &space, &task); err != nil {
@@ -20,10 +20,10 @@ func (s *Store) publishArtifact(ctx context.Context, tx *sql.Tx, src workSource,
 	if err != nil {
 		return a, err
 	}
-	return s.recordArtifact(ctx, tx, src.workspace, src.turn, p, data)
+	return s.recordArtifact(ctx, tx, src.workspace, src.turn, p, data, card)
 }
 
-func (s *Store) recordArtifact(ctx context.Context, tx *sql.Tx, workspace, turn, p string, data []byte) (service.Artifact, error) {
+func (s *Store) recordArtifact(ctx context.Context, tx *sql.Tx, workspace, turn, p string, data []byte, card cardBinding) (service.Artifact, error) {
 	var a service.Artifact
 	if s.WorkAssets == nil {
 		return a, service.Fail("artifacts_unavailable", 503, "产物存储不可用")
@@ -36,6 +36,16 @@ func (s *Store) recordArtifact(ctx context.Context, tx *sql.Tx, workspace, turn,
 	a.Name = path.Base(p)
 	a.Size = int64(len(data))
 	a.MediaType = http.DetectContentType(data)
+	if card.ID != "" {
+		err = tx.QueryRowContext(ctx, `SELECT f.id FROM manager_task_card_artifacts ca JOIN manager_task_artifacts f ON f.id=ca.artifact_id
+ WHERE ca.task_id=$1 AND ca.edition=$2 AND f.name=$3 AND f.version=$4 ORDER BY f.created_at,f.id LIMIT 1`, card.ID, card.Edition, a.Name, a.Version).Scan(&a.ID)
+		if err == nil {
+			return a, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return a, err
+		}
+	}
 	err = tx.QueryRowContext(ctx, `INSERT INTO manager_task_artifacts(id,turn_id,path,name,media_type,version,size_bytes) VALUES(gen_random_uuid(),$1,$2,$3,$4,$5,$6)
  ON CONFLICT(turn_id,path,version) DO UPDATE SET path=EXCLUDED.path RETURNING id`, turn, p, a.Name, a.MediaType, a.Version, a.Size).Scan(&a.ID)
 	return a, err

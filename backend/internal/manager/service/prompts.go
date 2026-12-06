@@ -38,6 +38,16 @@ type EmployeePrompt struct {
 	Instruction string
 }
 
+// Older Engines use the original card tools, including a task-scoped finish tool.
+func cardInstructions(subSessions bool) (chat, delivery string) {
+	if subSessions {
+		return prompts.Text("turn/chat-task-card"), prompts.Text("turn/task-card-progress") +
+			prompts.Fill("turn/task-card-delivery", map[string]string{"submit_tool": "submit_task_result"})
+	}
+	return prompts.Text("turn/chat-task-card-legacy"),
+		prompts.Fill("turn/task-card-delivery", map[string]string{"submit_tool": "finish_task"})
+}
+
 // ApplyHarnessPrompt renders once for the authorized Engine response. It does
 // not update persisted Session configuration or task inputs.
 func ApplyHarnessPrompt(cfg *HarnessConfig) {
@@ -55,6 +65,10 @@ func ApplyHarnessPrompt(cfg *HarnessConfig) {
 		employee := cfg.Employee
 		employee.Instruction = cfg.Configuration.Instruction
 		sections := []string{employeePrompt(employee), platformTaskInstruction}
+		if cfg.CardToken != "" {
+			_, delivery := cardInstructions(cfg.SubSessions)
+			sections = append(sections, delivery)
+		}
 		if cfg.TodoStarted {
 			sections = append(sections, todoStartedInstruction)
 		}
@@ -81,6 +95,10 @@ func chatTurnInstruction(cfg HarnessConfig) string {
 		return strings.Join(sections, "\n\n")
 	}
 	var sections []string
+	if cfg.CardToken != "" && !cfg.ConfirmationOnly {
+		chat, delivery := cardInstructions(cfg.SubSessions)
+		sections = append(sections, chat, delivery)
+	}
 	if cfg.DelegationToken != "" && !cfg.ConfirmationOnly {
 		sections = append(sections, chatAttachmentInstruction, chatDelegationInstruction)
 		if cfg.ChatCatalogPrivate {

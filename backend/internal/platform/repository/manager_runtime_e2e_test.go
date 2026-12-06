@@ -207,6 +207,10 @@ func testManagerRuntime(t *testing.T, mode string) {
 			// owner. Manager allows the recipient-side confirmation
 			// tools here, not task-side confirmation tools or arbitrary MCPs.
 			switch tool.Function.Name {
+			case "mcp__task_cards__create_task", "mcp__task_cards__revise_task", "mcp__task_cards__get_task", "mcp__task_cards__list_tasks", "mcp__task_cards__read_task_artifact", "mcp__task_cards__submit_task_result", "mcp__task_progress__update_task_progress":
+				if !chat || reportToolCatalog(body)["mcp__task_delegation__start_sub_session"] == "" {
+					t.Errorf("card tool exposed outside eligible private chat: %s", tool.Function.Name)
+				}
 			case "mcp__employee_management__get_employee", "mcp__employee_management__list_employee_resources", "mcp__employee_management__update_employee", "mcp__group_history__group_history_get_query", "mcp__group_history__group_history_list_contexts", "mcp__group_history__group_history_read_messages", "mcp__artifacts__artifact_publish", "mcp__input_attachments__attachment_get", "tool_search", "mcp__human_confirmation__list_pending_human_confirmations", "mcp__human_confirmation__submit_human_confirmation", "mcp__human_confirmation__get_human_confirmation_receipt":
 			default:
 				if chat && strings.HasPrefix(tool.Function.Name, "mcp__builtin__") {

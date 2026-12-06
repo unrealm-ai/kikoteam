@@ -6,6 +6,7 @@ export const videoStates: Record<string, string> = {
   ready: '已保存', failed: '生成失败', pending_review: '待核对',
 };
 
+const cardStates = { working: '办理中', awaiting_files: '等待文件', review: '待你验收', delivered: '已交付', stopped: '已取消' };
 export function taskCardState(task: TaskRecord) {
   const { execution, latest_turn: turn, reported_progress: progress } = task;
   const pending = execution.required_actions?.[0];
@@ -17,6 +18,14 @@ export function taskCardState(task: TaskRecord) {
   else if (state === 'idle') {
     state = execution.background_process_count ? 'background_active' : turn?.status || 'idle';
     if (turn?.has_unknown_tool_results) state = 'unknown';
+  }
+
+  if (task.card && !pending) {
+    const card = task.card;
+    const executionNeedsAttention = ['blocked', 'failed', 'stopping', 'stopped', 'interrupted', 'unknown', 'archived', 'canceled', 'rejected'].includes(state);
+    if (card.state !== 'working' || !executionNeedsAttention && !task.video_generation_status) {
+      return { label: cardStates[card.state], state: card.state, showProgress: !!progress, message: card.result || progress?.summary || '' };
+    }
   }
 
   let label = taskPhases[state] || sessionStatus(state);
@@ -116,7 +125,8 @@ const taskActions: Record<string, string> = {
 export function isTaskDetailLinkTool(name: string | undefined): boolean { return name === 'send_task_detail_link' || name === 'send_task_detail_card'; }
 export function taskAction(event: SessionEvent): string { return taskActions[event.name || ''] || ''; }
 export function toolName(event: SessionEvent): string {
-  return taskAction(event) || ({ read: '读取文件', write: '写入文件', edit: '编辑文件', ls: '浏览目录', find: '查找文件', grep: '搜索内容', bash_start: '执行命令', bash_poll: '查看命令输出', bash_write: '输入命令内容', bash_stop: '停止命令', bash_list: '查看后台进程' } as Record<string, string>)[event.name || ''] || event.name || '工具调用';
+  const name = event.name?.split('__').at(-1) || '';
+  return taskAction(event) || ({ read: '读取文件', write: '写入文件', edit: '编辑文件', ls: '浏览目录', find: '查找文件', grep: '搜索内容', bash_start: '执行命令', bash_poll: '查看命令输出', bash_write: '输入命令内容', bash_stop: '停止命令', bash_list: '查看后台进程', artifact_publish:'发布文件', read_task_artifact:'读取交付版本', submit_task_result:'提交交付', update_task_progress:'更新步骤', start_sub_session:'交接给子会话', inspect_sub_session:'查看执行实况' } as Record<string, string>)[name] || name || '工具调用';
 }
 export function toolFailed(event: SessionEvent): boolean {
   if (event.output_state === 'available') {
@@ -165,6 +175,16 @@ export function outputText(event: SessionEvent): string {
 // A business task ID is not a Session ID. Use the origin-documented namespace
 // so a stale event cannot accidentally navigate to a different resource.
 export type TaskNavigationTarget = { kind: 'task' | 'session'; id: string };
+export function subSessionHandoff(event: SessionEvent) {
+  const source = record(event.source);
+  const delegated = event.name === 'mcp__task_delegation__start_sub_session' ||
+    event.name === 'start_sub_session' && source.kind === 'mcp' && source.name === 'task_delegation';
+  if (!delegated || event.type !== 'agent.tool_result' || event.status !== 'completed' || toolFailed(event)) return;
+  const receipt = record(toolOutput(event));
+  if (!(receipt.accepted === true || receipt.already_started === true)) return;
+  const session = text(receipt.sub_session_id), task = text(receipt.task_id);
+  if (session && task) return { session, task };
+}
 function taskNavigationTarget(value: Record<string, unknown>, input: Record<string, unknown> = {}): TaskNavigationTarget | null {
   const task = text(value.task_id) || text(input.task_id);
   if (task) return { kind: 'task', id: task };
@@ -193,14 +213,18 @@ export function taskReport(event: SessionEvent) {
             size: typeof a.size_bytes === 'number' && Number.isSafeInteger(a.size_bytes) && a.size_bytes >= 0 ? a.size_bytes : undefined,
           }))
       : [];
-    return { task, images: media('image/png'), videos: media('video/mp4'), turnID: text(value.turn_id), outcome: value.outcome, result: value.result, unknown: value.has_unknown_tool_results === true, background: typeof value.background_process_count === 'number' ? value.background_process_count : null, queued: typeof value.queued_input_count === 'number' ? value.queued_input_count : 0 };
+    const files = task.kind==='task' && uuid.test(task.id) && Array.isArray(value.artifact_candidates)
+      ? value.artifact_candidates.map(record).filter(a=>uuid.test(text(a.artifact_id)) && typeof a.media_type==='string' && !['image/png','video/mp4'].includes(a.media_type))
+          .map(a=>({artifact_id:text(a.artifact_id),name:text(a.name)||'文件',size_bytes:typeof a.size_bytes==='number'?a.size_bytes:0,media_type:text(a.media_type),version:text(a.version),session_id:''}))
+      : [];
+    return { task,files, images: media('image/png'), videos: media('video/mp4'), turnID: text(value.turn_id), outcome: value.outcome, result: value.result, unknown: value.has_unknown_tool_results === true, background: typeof value.background_process_count === 'number' ? value.background_process_count : null, queued: typeof value.queued_input_count === 'number' ? value.queued_input_count : 0 };
   } catch { return null; }
 }
 export type SessionTaskReport = NonNullable<ReturnType<typeof taskReport>>;
 
-export function clockTime(value: string): string {
+export function clockTime(value: string, seconds = false): string {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', ...(seconds ? {second:'2-digit'} : {}), hour12: false });
 }
 
 // Only fold replies whose input and turn identities both match. A new input,

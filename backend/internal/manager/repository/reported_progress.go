@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-
 	"time"
 
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
@@ -72,6 +71,16 @@ func (s *Store) UpdateTaskProgress(ctx context.Context, scope service.WorkScope,
 	if err != nil {
 		return nil, err
 	}
+	card, err := boundCard(ctx, tx, src, update.TaskID)
+	if err != nil {
+		return nil, err
+	}
+	if card.ID != "" {
+		return updateCardProgress(ctx, tx, src, card, update, next)
+	}
+	if src.role == "chat" {
+		return nil, service.Fail("card_required", 409, "请先建立或选择任务")
+	}
 	current, err := readProgress(ctx, tx, src, "")
 	if err != nil {
 		return nil, err
@@ -107,6 +116,64 @@ func (s *Store) UpdateTaskProgress(ctx context.Context, scope service.WorkScope,
 		return nil, err
 	}
 	return &current.ReportedProgress, tx.Commit()
+}
+
+func updateCardProgress(ctx context.Context, tx *sql.Tx, src workSource, card cardBinding, u service.ProgressUpdate, next string) (*service.ReportedProgress, error) {
+	var raw []byte
+	if err := tx.QueryRowContext(ctx, "SELECT progress FROM manager_task_card_editions WHERE task_id=$1 AND edition=$2", card.ID, card.Edition).Scan(&raw); err != nil {
+		return nil, err
+	}
+	p := progressRecord{ReportedProgress: service.ReportedProgress{PlanVersion: "0", Steps: []service.ProgressStep{}}}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+	}
+	body, err := json.Marshal(u)
+	if err != nil {
+		return nil, err
+	}
+	hash := sha256.Sum256(body)
+	digest := hex.EncodeToString(hash[:])
+	if p.PlanVersion != u.BaseVersion {
+		if p.Digest == digest && p.TurnID == src.turn {
+			return &p.ReportedProgress, nil
+		}
+		return &p.ReportedProgress, service.Fail("progress_conflict", 409, "请按任务的最新步骤版本更新")
+	}
+	p.Digest, p.PlanVersion, p.Summary, p.TurnID = digest, next, u.Summary, src.turn
+	if u.Steps != nil {
+		p.Steps = *u.Steps
+	}
+	if err = saveCardProgress(ctx, tx, card, &p); err != nil {
+		return nil, err
+	}
+	if src.role != "chat" {
+		// The card version and session sequence are independent cursors.
+		writer := sessionTx{ctx: ctx, tx: tx, target: service.Target{Workspace: src.workspace, Session: src.session}}
+		err = writer.Event(service.ProgressEvent, &src.input, &src.turn, map[string]any{
+			"task_id": card.ID, "edition": card.Edition, "source": "agent",
+			"plan_version": p.PlanVersion, "summary": p.Summary, "steps": p.Steps, "metric": p.Metric,
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &p.ReportedProgress, tx.Commit()
+}
+
+func saveCardProgress(ctx context.Context, tx *sql.Tx, card cardBinding, p *progressRecord) error {
+	var err error
+	p.UpdatedAt = time.Now().UTC()
+	if p.Seq, err = advanceCardVersion(ctx, tx, card.ID); err != nil {
+		return err
+	}
+	body, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE manager_task_card_editions SET progress=$3 WHERE task_id=$1 AND edition=$2", card.ID, card.Edition, body)
+	return err
 }
 
 func (r progressRecord) activeStep(id string) bool {

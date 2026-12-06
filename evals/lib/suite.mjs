@@ -15,6 +15,9 @@ const blocks = Object.fromEntries(Object.entries({
   Report: 'report', ReportArtifacts: 'report-artifacts', ReportLink: 'report-link',
 }).map(([name, file]) => [name, prompt('turn/chat-' + file)]));
 const reportSource = prompt('input/report-marker');
+const cardPolicy = [prompt('turn/chat-task-card'), prompt('turn/task-card-progress') +
+  prompt('turn/task-card-delivery', {submit_tool: 'submit_task_result'})];
+const subSessionTools = new Set([names.startSub, names.inspectSub, names.sendSub, names.stopSub]);
 const employee = [
   prompt('session/employee'),
   prompt('session/employee-name', { employee_name: JSON.stringify('SRE（合成评测）') }),
@@ -60,16 +63,19 @@ export function loadProfile(spec = {}) {
   const checkout = spec.systemPrompt === undefined;
   const checkoutReport = spec.reportPrompt === undefined;
   return { id, system, reportCopy, checkout, checkoutReport, tools, createReceipt,
-    systemHash:digest(checkout ? [system, blocks.Attachment, blocks.Delegation, blocks.PrivateDelegation, blocks.Group] : system),
+    systemHash:digest(checkout ? [system, ...cardPolicy, blocks.Attachment, blocks.Delegation, blocks.PrivateDelegation, blocks.Group] : system),
     reportHash:digest(checkoutReport ? [reportCopy, reportSource, blocks.ReportArtifacts, blocks.ReportLink] : reportCopy), toolsHash:digest(tools) };
 }
 export function makeRequest(fixture, profile) {
   const channel = fixture.channel !== 'web';
   const detail = channel && fixture.taskDetail === true;
+  const cardTurn = fixture.taskCard !== undefined && !channel && !fixture.group && !fixture.reportOnly;
   const allowed = profile.tools.filter(t => {
     if (t.name === 'send_task_detail_link') return detail;
     if (t.name === names.artifact) return channel;
     if (fixture.reportOnly) return false;
+    if (subSessionTools.has(t.name)) return cardTurn;
+    if (t.name === names.create && cardTurn) return false;
     if (t.name === 'get_trigger_run_result') return fixture.group === true;
     return true;
   });
@@ -81,11 +87,14 @@ export function makeRequest(fixture, profile) {
       if (detail) system.push(blocks.ReportLink);
     }
   } else if (profile.checkout) {
+    if (cardTurn) system.push(...cardPolicy);
     system.push(blocks.Attachment, blocks.Delegation, fixture.group ? blocks.Group : blocks.PrivateDelegation);
   }
+  let input = fixture.reportOnly ? reportSource + '\n\n' + fixture.input : fixture.input;
+  if (cardTurn) input = prompt('input/task-card-context', {card_json: JSON.stringify(fixture.taskCard), user_input: input});
   return {
     messages:[{ role:'system', content:system.join('\n\n') },
-      ...fixture.history, { role:'user', content:fixture.reportOnly ? reportSource + '\n\n' + fixture.input : fixture.input }],
+      ...fixture.history, { role:'user', content:input }],
     tools:allowed.map(t => ({ type:'function', function: { name:prefix + t.name, description:t.description, parameters:t.inputSchema } })),
   };
 }

@@ -10,6 +10,10 @@ export const names = Object.freeze({
   create: 'task_delegation_create_session',
   work: 'work_item_get_current',
   artifact: 'select_artifacts_for_delivery',
+  startSub: 'start_sub_session',
+  inspectSub: 'inspect_sub_session',
+  sendSub: 'send_to_sub_session',
+  stopSub: 'stop_sub_session',
 });
 // Fixtures use Manager's canonical instruction name; only these two tools
 // publish the renamed wire field. Keep fixture assertions independent of it.
@@ -19,7 +23,7 @@ export function modelToolArgs(name,args){
   return {...rest,user_requirements:instruction};
 }
 export const writeNames = new Set([
-  names.send, names.stop, names.cancel, names.create, names.artifact, 'send_task_detail_link',
+  names.send, names.stop, names.cancel, names.create, names.artifact, names.startSub, names.sendSub, names.stopSub, 'send_task_detail_link',
   'task_delegation_create_todo', 'task_delegation_start_todo', 'task_delegation_supplement_todo',
   'work_item_amend_requirements',
 ]);

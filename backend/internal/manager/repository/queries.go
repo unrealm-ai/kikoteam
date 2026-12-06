@@ -105,9 +105,18 @@ func readSessionEvents(ctx context.Context, tx *sql.Tx, w, session string, f ser
 			return nil, 0, err
 		}
 	}
-	query := `SELECT CASE WHEN event->>'type'='task.progress_updated' THEN event-'request_digest'-'metric_key' ELSE event END FROM manager_session_events WHERE workspace_id=$1 AND session_id=$2 AND seq>$3 AND seq<=$4 AND ($5='' OR event->>'turn_id'=$5) AND ($6='' OR event->>'type'=ANY(string_to_array($6,','))) AND ($8=0 OR seq<$8)`
+	projection := `CASE WHEN event->>'type'='task.progress_updated' THEN event-'request_digest'-'metric_key' ELSE event END`
+	if !f.SharedDetail {
+		projection += ` || CASE WHEN event->>'type' IN ('turn.updated','agent.message') AND EXISTS(SELECT FROM manager_sessions cs JOIN manager_conversations c ON c.id=cs.conversation_id WHERE cs.id=$2 AND cs.mode='chat' AND c.web_user_id IS NOT NULL)
+ AND (event->>'type'='turn.updated' AND event->>'status' IN ('completed','failed','canceled','interrupted') OR event->>'source_kind'='video_generation') THEN
+ jsonb_strip_nulls(jsonb_build_object('published_artifacts',(SELECT jsonb_agg(` + fileFields + ` ORDER BY f.created_at,f.id)
+ FROM manager_turns ft JOIN manager_task_artifacts f ON f.turn_id=ft.id LEFT JOIN platform_video_generations vg ON vg.session_id=ft.session_id AND f.path='outputs/videos/'||vg.id::text||'.mp4'
+ WHERE ft.session_id=$2 AND (event->>'type'='turn.updated' AND ft.id::text=event->>'turn_id' AND vg.id IS NULL OR event->>'source_kind'='video_generation' AND vg.id::text=event->>'message_id')
+ AND NOT EXISTS(SELECT FROM manager_task_card_artifacts ca WHERE ca.artifact_id=f.id)))) ELSE '{}'::jsonb END`
+	}
+	query := "SELECT " + projection + ` FROM manager_session_events WHERE workspace_id=$1 AND session_id=$2 AND seq>$3 AND seq<=$4 AND ($5='' OR event->>'turn_id'=$5) AND ($6='' OR event->>'type'=ANY(string_to_array($6,','))) AND ($8=0 OR seq<$8)`
 	if f.SharedDetail {
-		query += " AND event->>'type' <> 'task.progress_updated'"
+		query += " AND event->>'type' NOT IN ('task.progress_updated','task.card_created','task.card_updated')"
 	}
 	query += " ORDER BY seq"
 	if f.Backward {

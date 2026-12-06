@@ -4,6 +4,7 @@ import type { SessionEvent } from '../api/manager';
 import type { TaskRecord } from '../api/tasks';
 import TaskStepProgress from './TaskStepProgress.vue';
 import PublishedTaskVideos from './PublishedTaskVideos.vue';
+import PublishedArtifacts from './PublishedArtifacts.vue';
 import PublishedTaskImages from './PublishedTaskImages.vue';
 import { taskCardState, clockTime, type SessionTaskReport } from '../utils/session-presentation';
 import { isTaskDetailLinkTool, availability, duration, jsonText, outputText, record, taskAction, toolTaskTarget, text, toolFailed, toolName, toolOutput, toolStatus, toolTarget, type TaskNavigationTarget } from '../utils/session-presentation';
@@ -56,6 +57,7 @@ function moveTab(event: KeyboardEvent) {
         <p v-if="live.message">{{ live.message }}</p>
         <PublishedTaskImages v-if="showImages && report && workspace && task" compact :workspace="workspace" :task="task.task_id" :images="report.images" />
         <PublishedTaskVideos v-if="showVideos && report && workspace && task" :workspace="workspace" :task="task.task_id" :videos="report.videos" />
+        <PublishedArtifacts v-if="workspace && task && report?.files.length" :workspace="workspace" :task-id="task.task_id" :files="report.files" />
         <TaskStepProgress v-if="progress" :progress="progress" :previous="!task?.execution.active_turn_id" in-card :has-result-preview="showImages || showVideos" />
         <p v-else-if="live.state === 'completed' && !showImages && !showVideos">本轮已结束，可在任务中查看完整结果。</p>
       </template>

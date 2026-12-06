@@ -8,7 +8,7 @@
 
 开发启动：在仓库根目录设置 DATABASE_URL、KIKO_BACKEND_URL、KIKO_ENGINE_TOKEN（32 字节以上）、KIKO_REPO_ROOT，再运行 `go run ./cmd/agent-engine`（工作目录 agent-engine）。KIKO_STORAGE_LOCAL_ROOT 默认为 ~/.kiko，KIKO_ENGINE_HOST_ID 默认为宿主名，KIKO_ENGINE_CAPACITY 默认为 100，表示每个 Engine 同时绑定的 Session 上限。Backend 同时设置相同 KIKO_ENGINE_TOKEN 才开启分配。部署须将同一份支持跨宿主文件锁的 KIKO_STORAGE_LOCAL_ROOT 挂载给 Backend 与所有 Engine，宿主名用于诊断。
 
-> **2026-11-16 关系与生命周期已确认**：一 Task 一 task Session，共享环境归 Conversation；创建、停止、归档、首版放置及三层回收按[业务会话与共享环境生命周期](../docs/architecture/conversation-lifecycle.md)。下文保留完整目标范围；当前最小实现与限制见仓库运行说明和实施计划。
+> **2026-11-16 关系与生命周期已确认**：普通后台任务各有一个执行 Session，Web 私聊可先在主会话办任务，转后台时关联原 Task，共享环境归 Conversation；创建、停止、归档、首版放置及三层回收按[业务会话与共享环境生命周期](../docs/architecture/conversation-lifecycle.md)。下文保留完整目标范围；当前最小实现与限制见仓库运行说明和实施计划。
 
 **存储配置**　Backend 返回获准的 Skill 版本及归属。Mac 原生根默认 `~/.kiko`，容器内根默认 `/mnt/kikoteam`。Pi 历史按平台 `sid` 保留，已选 Skill 由节点本地的 Session 入口链接到正式版本。现行镜像的部署参数见[统一存储配置](../docs/architecture/storage-configuration.md)，目录布局见[文件路径设计](../docs/architecture/storage-paths.md)。
 
@@ -43,7 +43,7 @@ Go 实现，可多实例部署，主动向 backend 注册、心跳和对账。ba
 
 **数据库启动行为**　PostgreSQL 迁移由 [event-hub](../event-hub/README.md#启动与数据库迁移) 统一执行。Engine 不执行迁移、不检查结构版本、不等待迁移才启动；受影响的注册、请求或任务暂时失败，结构补齐后后续访问可恢复，不形成永久失效的初始化状态。
 
-**范围说明**　本期按[会话底座需求](../docs/product/agent-sessions.md)和[生命周期](../docs/architecture/conversation-lifecycle.md)设计可信 Conversation 归属及一 Task 一 task Session，首版不建 Run。主 chat 经 Backend [task_delegation MCP](../backend/docs/task-delegation-mcp.md)创建、查询、追加及停止 task 会话的模块设计已定，Engine 只负责原生配置挂载和执行，不接管委派业务。Chat 和 Task 的原生 Pi 确认及释放后续跑见[原生确认与进程释放](docs/session-runtime.md#原生确认与进程释放)。跨员工委派和 File/Artifact API 仍待实现。
+**范围说明**　本期按[会话底座需求](../docs/product/agent-sessions.md)和[生命周期](../docs/architecture/conversation-lifecycle.md)设计可信 Conversation 归属及后台任务的独立执行 Session，首版不建 Run。主 chat 经 Backend [task_delegation MCP](../backend/docs/task-delegation-mcp.md)创建、查询、追加及停止 task 会话的模块设计已定，Engine 只负责原生配置挂载和执行，不接管委派业务。Chat 和 Task 的原生 Pi 确认及释放后续跑见[原生确认与进程释放](docs/session-runtime.md#原生确认与进程释放)。跨员工委派和 File/Artifact API 仍待实现。
 
 ## 部署与退出
 

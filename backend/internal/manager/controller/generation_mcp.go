@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -31,10 +32,29 @@ func (s *Server) imageMCP(w http.ResponseWriter, r *http.Request) {
 	})
 }
 func (s *Server) videoMCP(w http.ResponseWriter, r *http.Request) {
-	serveGeneration(s, w, r, videoPlugin, s.Videos != nil, func(server *sdk.Server, _ manager.HarnessConfig, scope manager.GenerationScope, tool platform.MCPTool) {
+	serveGeneration(s, w, r, videoPlugin, s.Videos != nil, func(server *sdk.Server, cfg manager.HarnessConfig, scope manager.GenerationScope, tool platform.MCPTool) {
+		if cfg.CardEnabled {
+			tool = videoToolWithCard(tool)
+		}
 		addGenerationTool(server, scope, tool, s.Videos.Run)
 	})
 }
+func videoToolWithCard(tool platform.MCPTool) platform.MCPTool {
+	var schema map[string]any
+	if err := json.Unmarshal(tool.InputSchema, &schema); err != nil {
+		return tool
+	}
+	properties, ok := schema["properties"].(map[string]any)
+	if !ok {
+		return tool
+	}
+	properties["task_id"] = map[string]string{"type": "string", "format": "uuid", "description": "本轮有多个任务时传目标任务编号"}
+	if raw, err := json.Marshal(schema); err == nil {
+		tool.InputSchema = raw
+	}
+	return tool
+}
+
 func (p generationPlugin) tool(cfg manager.HarnessConfig) (platform.MCPTool, string, bool) {
 	if cfg.EmployeeResourcesAllowed() && !cfg.ReportOnly && !cfg.ConfirmationOnly && cfg.Configuration.Capabilities != nil {
 		for _, pin := range cfg.Configuration.Capabilities.DefaultPlugins {

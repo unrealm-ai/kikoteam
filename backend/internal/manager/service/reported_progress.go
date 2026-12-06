@@ -38,6 +38,7 @@ type ReportedProgress struct {
 }
 
 type ProgressUpdate struct {
+	TaskID      string          `json:"task_id,omitempty"`
 	BaseVersion string          `json:"base_plan_version"`
 	Summary     string          `json:"summary"`
 	Steps       *[]ProgressStep `json:"steps,omitempty"`

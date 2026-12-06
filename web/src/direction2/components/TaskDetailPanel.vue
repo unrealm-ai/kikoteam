@@ -12,6 +12,7 @@ import { taskApi, type TaskDetail, type TaskInput, type TaskReport } from '../ap
 import type { TaskArtifact } from '../api/public-task';
 import type { Page } from '../api/manager';
 import { D2ApiError } from '../api/client';
+import TaskCard from './TaskCard.vue';
 import ManagerSessionPanel from './ManagerSessionPanel.vue';
 import SessionMarkdown from './SessionMarkdown.vue';
 import TaskSupplementReceipts from './TaskSupplementReceipts.vue';
@@ -193,6 +194,7 @@ async function refresh(reset = false) {
     const d = await taskApi.detail(w, id, controller.signal);
     if (g !== generation) return;
     detail.value = d;
+    if (d.inline) {initialized=true;error.value='';return}
     reset = reset || !initialized;
     const signal = controller.signal;
     const [i, r] = await Promise.all([
@@ -623,7 +625,8 @@ onUnmounted(() => {
     </div>
     <NSkeleton v-if="visibleLoading" text :repeat="4" style="padding: 16px;" />
 
-    <template v-if="detail || guestTask">
+    <TaskCard v-if="detail?.inline && detail.card" :workspace="workspaceId" :task="detail" @changed="refresh()" />
+    <template v-else-if="detail || guestTask">
       <div v-if="detail && (detail.execution.queued_input_count || detail.execution.background_process_count === null || detail.execution.background_process_count || detail.latest_turn?.has_unknown_tool_results || planned)" class="runtime-strips">
         <span v-if="detail.execution.queued_input_count" class="strip-pill">{{ detail.execution.queued_input_count }} 条输入排队中</span>
         <span v-if="detail.execution.background_process_count === null || detail.execution.background_process_count" class="strip-pill">
@@ -653,8 +656,9 @@ onUnmounted(() => {
       <div class="workspace-body" :class="{ 'dual-pane': showDualSurface }">
         <!-- Left / Primary Pane: Sequential Agent Stream -->
         <div v-show="showDualSurface ? !narrow || !mobileSurface : tab === 'process'" class="process">
-          <PublishedTaskImages v-if="detail?.images?.length" :workspace="workspaceId" :task="detail.task_id" :images="detail.images" />
-          <PublishedTaskVideos v-if="detail?.videos?.length" :workspace="workspaceId" :task="detail.task_id" :videos="detail.videos" />
+          <TaskCard v-if="detail?.card" :workspace="workspaceId" :task="detail" @changed="refresh()" />
+          <PublishedTaskImages v-if="!detail?.card && detail?.images?.length" :workspace="workspaceId" :task="detail.task_id" :images="detail.images" />
+          <PublishedTaskVideos v-if="!detail?.card && detail?.videos?.length" :workspace="workspaceId" :task="detail.task_id" :videos="detail.videos" />
           <p v-for="v in detail?.video_generations" :key="v.generation_id">视频生成 · {{ v.seconds }} 秒 · {{ videoStates[v.status] || v.status }}</p>
           <TaskSupplementReceipts v-if="detail" :report="latestReport" />
           <p v-if="detail && taskCenter && detail.actions.supplement?.reason === 'system_managed_input'" class="banner muted">

@@ -185,6 +185,25 @@ func (w *Worker) configureChatDelegation(out *pi.Config, input string, cfg integ
 	if cfg.ChatCatalogChannel != nil && !configureChatDiscovery(&spec, cfg) {
 		return
 	}
+	if !cfg.ReportOnly {
+		if spec.ToolExposure == nil {
+			spec.ToolExposure = map[string]string{}
+		}
+		subSessionTools := []string{"start_sub_session", "inspect_sub_session", "send_to_sub_session", "stop_sub_session"}
+		if cfg.SubSessions && cfg.CardToken != "" {
+			spec.RequiredTools = subSessionTools
+			spec.ToolExposure["task_delegation_create_session"] = "hidden"
+			if cfg.ChatCatalogChannel != nil {
+				for _, legacy := range []string{"task_delegation_list_sessions", "task_delegation_get_session", "task_delegation_supplement_task", "task_delegation_stop_session"} {
+					spec.ToolExposure[legacy] = "deferred"
+				}
+			}
+		} else {
+			for _, name := range subSessionTools {
+				spec.ToolExposure[name] = "hidden"
+			}
+		}
+	}
 	out.ChatMCP["task_delegation"] = spec
 }
 
@@ -250,7 +269,32 @@ func appendBusinessInstruction(out *pi.Config, message string) {
 	}
 }
 
+func (w *Worker) configureCardTools(out *pi.Config, cfg integration.HarnessConfig) {
+	headers := map[string]string{"Authorization": "Bearer " + cfg.CardToken, "X-Kiko-Work-Input": out.HumanTools.Input}
+	url := w.Backend.URL + "/mcp/work-items/task-cards"
+	submit := "finish_task"
+	chatTools := []string{"begin_task", "list_task_cards"}
+	if cfg.SubSessions {
+		submit = "submit_task_result"
+		chatTools = []string{"create_task", "revise_task", "get_task", "list_tasks"}
+	}
+	exposure := map[string]string{submit: "direct", "read_task_artifact": "direct"}
+	if cfg.Mode == "task" {
+		out.RelayServers["task_cards"] = pi.RelayServer{URL: url, ToolExposure: exposure}
+		out.RelayHeaders["task_cards"] = headers
+		return
+	}
+	for _, name := range chatTools {
+		exposure[name] = "direct"
+	}
+	out.ChatMCP["task_cards"] = pi.ChatMCPServer{URL: url, Headers: headers, Exposure: "hidden", ToolExposure: exposure, RequiredTools: append(chatTools, submit, "read_task_artifact")}
+	out.ChatMCP["task_progress"] = pi.ChatMCPServer{URL: w.Backend.URL + "/mcp/task-progress", Headers: map[string]string{"Authorization": "Bearer " + cfg.TaskProgressToken, "X-Kiko-Progress-Input": out.HumanTools.Input}, RequiredTools: []string{"update_task_progress"}}
+}
+
 func (w *Worker) configureBusinessTools(out *pi.Config, cfg integration.HarnessConfig) {
+	if cfg.CardToken != "" {
+		w.configureCardTools(out, cfg)
+	}
 	if cfg.Mode == "task" && cfg.TaskProgressToken != "" && !cfg.ReportOnly {
 		out.RelayServers["task_progress"] = pi.RelayServer{URL: w.Backend.URL + "/mcp/task-progress", ToolExposure: map[string]string{"update_task_progress": "direct"}}
 		out.RelayHeaders["task_progress"] = map[string]string{"Authorization": "Bearer " + cfg.TaskProgressToken, "X-Kiko-Progress-Input": out.HumanTools.Input}

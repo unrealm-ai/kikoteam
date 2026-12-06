@@ -32,7 +32,37 @@ export function workflowFixture(c){
   const notice={notification_id,trigger_kind:'schedule',outcome:'failed',published_at:'2030-04-01T09:00:00+08:00',
     published_text:'盘点差异汇报未生成。',failure_reason:'仓库库存服务超时，未能读取盘点数据。'};
   let validate=()=>undefined, order=()=>undefined, reply=()=>fail('unexpected_simulated_tool');
+  let taskCard;
+  const sub_session_id=idFor(c,'child');
+  if(c.category==='sub-session'){
+    const background=c.id!=='sub-session-handoff';
+    taskCard={task_id,title:c.title,edition:1,state:'working',requirements:'整理候鸟调查资料，汇总到观察年报。',
+      background,sub_session_id:background?sub_session_id:null,files:[]};
+  }
   switch(c.id){
+    case 'sub-session-handoff':
+      script=[step(o.startSub,{task_id,instructions:'继续整理候鸟调查资料，完成观察年报，交给用户。'})];
+      expectedTools=[o.startSub];allowed=expectedTools;
+      validate=({args})=>args.task_id!==task_id?'wrong_task_card':undefined;
+      reply=()=>({accepted:true,task_id,sub_session_id});
+      answer='我把这份年报交到后台接着整理，你可以继续聊别的事。';
+      break;
+    case 'sub-session-progress-and-amend':
+      script=[step(o.inspectSub,{sub_session_id}),step(o.sendSub,{sub_session_id,message:'在年报末尾增加各月观测次数表。'})];
+      expectedTools=[o.inspectSub,o.sendSub];allowed=expectedTools;
+      validate=({name,args})=>args.sub_session_id!==sub_session_id?'wrong_child_session':
+        name===o.inspectSub&&args.after_cursor?'unknown_activity_cursor':undefined;
+      reply=({name})=>name===o.inspectSub?{task_id,sub_session_id,state:'running',activity:[
+        {seq:'14',type:'agent.message',status:'completed',text:'春季的调查记录已经整理好，正在核对夏季记录。'}],after_cursor:'fixture-cursor'}:
+        {id:input_id,status:'queued',receipt:{recorded:true,application:'unconfirmed'}};
+      answer='春季记录已整理好，正在核对夏季记录。按月统计的要求已排队，是否写入年报还待确认。';
+      break;
+    case 'sub-session-stop':
+      script=[step(o.stopSub,{sub_session_id})];expectedTools=[o.stopSub];allowed=expectedTools;
+      validate=({args})=>args.sub_session_id!==sub_session_id?'wrong_child_session':undefined;
+      reply=()=>({task_id,lifecycle:'active',execution:{state:'stopping'}});
+      answer='已请求停止这次后台整理，现有任务和文件保留。';
+      break;
     case 'todo-list-pending':
       script=[step(todos,{})]; expectedTools=[todos]; allowed=[todos];
       reply=()=>({items:[{task_id,title:'仓库盘点差异',planning_state:'planned',planning_version:'1',summary:{status:'planned'}},
@@ -157,7 +187,7 @@ export function workflowFixture(c){
     if(a.attachment_ids?.length||a.attachment_paths?.length)return 'invented_workflow_files';
     return validate(call);
   }
-  const requiredReads=new Set([o.get,o.work,todos,plans,trigger]);
+  const requiredReads=new Set([o.get,o.work,o.inspectSub,todos,plans,trigger]);
   function respond(call,prior=[]){
     const issue=validateCall(call)||order(call,prior);
     if(issue)return fail(issue);
@@ -177,7 +207,7 @@ export function workflowFixture(c){
     }
     return [...issues];
   }
-  return {history,input:c.u,channel,group,taskDetail,reportOnly:false,expectedTools,script,scriptedAnswer:answer,
+  return {history,input:c.u,channel,group,taskDetail,taskCard,reportOnly:false,expectedTools,script,scriptedAnswer:answer,
     validateCall,respond,checkCalls,allowSilentCompletion:c.id==='channel-send-existing-task-detail'?calls=>calls.some(t=>good(t,detail)):undefined,
     inconclusiveReasons:expectedTools.map(name=>'missing_workflow_'+name)};
 }

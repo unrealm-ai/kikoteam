@@ -83,22 +83,23 @@ func asyncAttachmentModelReply(t *testing.T, w http.ResponseWriter, body runtime
 		humanTextStream(t, w, "fixture failure")
 		return true
 	}
-	args := map[string]any{"user_requirements": asyncTaskRequest, "attachment_ids": []string{id[1]}}
-	tool := "mcp__task_delegation__task_delegation_create_session"
+	args := map[string]any{"instructions": asyncTaskRequest, "attachment_ids": []string{id[1]}}
+	tool := "mcp__task_delegation__start_sub_session"
 	if isAppend {
-		tool = "mcp__task_delegation__task_delegation_supplement_task"
-		_, suffix, _ := strings.Cut(user, "task_id=")
-		fields := strings.Fields(suffix)
-		if len(fields) == 0 {
-			t.Error("fixture missing target task")
-			humanTextStream(t, w, "fixture failure")
+		if last.Role == "user" {
+			_, suffix, _ := strings.Cut(user, "task_id=")
+			humanToolStream(t, w, []string{"mcp__task_cards__get_task"}, []any{map[string]string{"task_id": strings.Fields(suffix)[0]}})
 			return true
 		}
-		args = map[string]any{"task_id": fields[0], "user_requirements": asyncRetry, "attachment_ids": []string{id[1]}}
+		tool = "mcp__task_delegation__send_to_sub_session"
+		args = map[string]any{"sub_session_id": receiptID(body, childFieldID), "message": asyncRetry, "attachment_ids": []string{id[1]}}
+	} else if last.Role == "user" {
+		humanToolStream(t, w, []string{"mcp__task_cards__create_task"}, []any{map[string]string{"title": "核对上传附件", "goal": "核对指定附件内容", "request_key": "attachment"}})
+		return true
+	} else {
+		args["task_id"] = receiptID(body, cardFieldID)
 	}
 	switch {
-	case last.Role != "tool":
-		args["attachment_paths"] = []string{"outputs/unreferenced.csv"}
 	case strings.Contains(lastText, "permission_denied"):
 		delete(args, "attachment_ids")
 		args["source_files_unused"] = true
@@ -107,6 +108,8 @@ func asyncAttachmentModelReply(t *testing.T, w http.ResponseWriter, body runtime
 	case strings.Contains(lastText, "accepted") || isAppend && strings.Contains(lastText, "receipt"):
 		humanTextStream(t, w, "attachment task queued")
 		return true
+	case strings.Contains(lastText, "edition"):
+		args["attachment_paths"] = []string{"outputs/unreferenced.csv"}
 	default:
 		t.Errorf("unexpected delegation receipt: %s", lastText)
 		humanTextStream(t, w, "fixture failure")

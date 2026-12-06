@@ -23,6 +23,14 @@ func Register(mux *http.ServeMux, store service.WorkToolStore, secret string) er
 	artifacts := sdk.NewServer(&sdk.Implementation{Name: "artifacts", Version: "1.0.0"}, nil)
 	addTool(artifacts, specs["artifact_publish"], store, "artifact_publish")
 	mux.Handle("/mcp/work-items/chat-artifacts", handler(artifacts, secret, "chat-artifacts"))
+	cards := sdk.NewServer(&sdk.Implementation{Name: "task_cards", Version: "1.0.0"}, nil)
+	for _, name := range []string{"begin_task", "finish_task", "list_task_cards", "read_task_artifact"} {
+		addTool(cards, specs[name], store, name)
+	}
+	for name, op := range map[string]string{"create_task": "create_task", "revise_task": "revise_task", "get_task": "list_task_cards", "list_tasks": "list_task_cards", "submit_task_result": "finish_task"} {
+		addTool(cards, specs[name], store, op)
+	}
+	mux.Handle("/mcp/work-items/task-cards", handler(cards, secret, "task-cards"))
 	for _, role := range []string{"ordinary", "assignee", "review"} {
 		server := sdk.NewServer(&sdk.Implementation{Name: "work_items", Version: "1.0.0"}, nil)
 		addTool(server, specs["artifact_publish"], store, "artifact_publish")

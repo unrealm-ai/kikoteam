@@ -369,19 +369,26 @@ $_$;
 
 CREATE FUNCTION public.manager_input_actor_allowed(input_id uuid) RETURNS boolean
     LANGUAGE sql STABLE
-    AS $$
- SELECT CASE WHEN i.video_generation_id IS NULL THEN manager_input_actor_before_video(i.id) ELSE EXISTS(
-   SELECT FROM platform_video_generations g JOIN manager_inputs src ON src.id=g.input_id
-   JOIN manager_sessions s ON s.id=g.session_id JOIN platform_agents a ON a.id=s.agent_id
-   WHERE g.id=i.video_generation_id AND g.status IN ('ready','failed') AND g.session_id=i.session_id AND g.workspace_id=i.workspace_id
-   AND src.session_id=i.session_id AND src.seq<i.seq AND src.admission_epoch=i.admission_epoch AND a.admission_epoch=i.admission_epoch AND a.enabled
-   AND s.lifecycle='active' AND s.stop_revision=g.stop_revision AND s.applied_stop_revision=g.stop_revision
-   AND src.submitted_by IS NOT DISTINCT FROM i.submitted_by AND src.channel_principal_id IS NOT DISTINCT FROM i.channel_principal_id
-   AND src.channel_generation IS NOT DISTINCT FROM i.channel_generation AND src.trigger_event_id IS NOT DISTINCT FROM i.trigger_event_id
-   AND src.web_group_member_epoch IS NOT DISTINCT FROM i.web_group_member_epoch
-   AND NOT EXISTS(SELECT FROM manager_human_requests h WHERE h.id=src.human_request_id AND h.state='revised')
-   AND manager_input_actor_allowed(src.id)) END FROM manager_inputs i WHERE i.id=input_id;
-$$;
+    AS $_$
+ SELECT CASE WHEN g.card_task_id IS NOT NULL AND g.session_id<>i.session_id THEN EXISTS (
+  SELECT FROM manager_tasks k JOIN manager_sessions dst ON dst.task_id=k.id
+  JOIN manager_sessions src ON src.id=k.source_chat_session_id JOIN manager_inputs original ON original.id=g.input_id
+  JOIN manager_inputs first_input ON first_input.id=dst.initial_input_id JOIN manager_conversations c ON c.id=k.conversation_id
+  JOIN manager_task_card_inputs b ON b.input_id=i.id AND b.task_id=k.id
+  JOIN manager_task_card_editions ed ON (ed.task_id,ed.edition)=(b.task_id,b.edition)
+  WHERE k.id=g.card_task_id AND k.card_edition=g.card_edition AND b.edition=g.card_edition AND ed.state<>'stopped'
+    AND src.id=g.session_id AND dst.id=i.session_id AND i.workspace_id=g.workspace_id AND dst.workspace_id=g.workspace_id
+    AND src.mode='chat' AND src.conversation_id=dst.conversation_id AND src.agent_id=dst.agent_id
+    AND src.lifecycle='active' AND dst.lifecycle='active' AND c.lifecycle='active'
+    AND src.stop_revision=g.stop_revision AND src.applied_stop_revision=g.stop_revision
+    AND dst.stop_revision=0 AND dst.applied_stop_revision=0 AND g.status IN ('ready','failed')
+    AND original.session_id=src.id AND first_input.session_id=dst.id AND c.web_user_id=i.submitted_by
+    AND original.submitted_by=i.submitted_by AND first_input.submitted_by=i.submitted_by
+    AND first_input.admission_epoch=i.admission_epoch AND original.admission_epoch=i.admission_epoch
+    AND manager_input_actor_before_task_cards(original.id) AND manager_input_actor_before_task_cards(first_input.id)
+ ) ELSE manager_input_actor_before_task_cards(i.id) END
+ FROM manager_inputs i LEFT JOIN platform_video_generations g ON g.id=i.video_generation_id WHERE i.id=$1;
+$_$;
 
 
 --
@@ -427,6 +434,27 @@ CREATE FUNCTION public.manager_input_actor_before_notifications(input_id uuid) R
     LANGUAGE sql STABLE
     AS $$
  SELECT CASE WHEN i.trigger_event_id IS NULL THEN manager_input_actor_before_triggers(i.id) ELSE manager_trigger_input_allowed(i.id) END FROM manager_inputs i WHERE i.id=input_id;
+$$;
+
+
+--
+-- Name: manager_input_actor_before_task_cards(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_input_actor_before_task_cards(input_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+ SELECT CASE WHEN i.video_generation_id IS NULL THEN manager_input_actor_before_video(i.id) ELSE EXISTS(
+   SELECT FROM platform_video_generations g JOIN manager_inputs src ON src.id=g.input_id
+   JOIN manager_sessions s ON s.id=g.session_id JOIN platform_agents a ON a.id=s.agent_id
+   WHERE g.id=i.video_generation_id AND g.status IN ('ready','failed') AND g.session_id=i.session_id AND g.workspace_id=i.workspace_id
+   AND src.session_id=i.session_id AND src.seq<i.seq AND src.admission_epoch=i.admission_epoch AND a.admission_epoch=i.admission_epoch AND a.enabled
+   AND s.lifecycle='active' AND s.stop_revision=g.stop_revision AND s.applied_stop_revision=g.stop_revision
+   AND src.submitted_by IS NOT DISTINCT FROM i.submitted_by AND src.channel_principal_id IS NOT DISTINCT FROM i.channel_principal_id
+   AND src.channel_generation IS NOT DISTINCT FROM i.channel_generation AND src.trigger_event_id IS NOT DISTINCT FROM i.trigger_event_id
+   AND src.web_group_member_epoch IS NOT DISTINCT FROM i.web_group_member_epoch
+   AND NOT EXISTS(SELECT FROM manager_human_requests h WHERE h.id=src.human_request_id AND h.state='revised')
+   AND manager_input_actor_allowed(src.id)) END FROM manager_inputs i WHERE i.id=input_id;
 $$;
 
 
@@ -2229,6 +2257,8 @@ CREATE TABLE public.manager_inputs (
     attachments jsonb DEFAULT '[]'::jsonb NOT NULL,
     delegated_from_input_id uuid,
     video_generation_id uuid,
+    focus_task_id uuid,
+    focus_artifact_id uuid,
     CONSTRAINT manager_human_resume_input CHECK (((human_request_id IS NULL) OR ((source_kind = 'human_confirmation'::text) AND trigger_agent_loop AND (delivery_mode = 'queue'::text) AND (confirmation_request_id IS NULL)))),
     CONSTRAINT manager_input_actor CHECK (((((((((submitted_by IS NOT NULL))::integer + ((channel_principal_id IS NOT NULL))::integer) + ((trigger_event_id IS NOT NULL))::integer) + ((notification_id IS NOT NULL))::integer) + ((work_assignment_id IS NOT NULL))::integer) = 1) AND ((channel_principal_id IS NULL) = (channel_generation IS NULL)))),
     CONSTRAINT manager_inputs_attachments_check CHECK ((jsonb_typeof(attachments) = 'array'::text)),
@@ -2300,6 +2330,46 @@ CREATE TABLE public.manager_task_artifacts (
     size_bytes bigint NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT manager_task_artifacts_size_bytes_check CHECK (((size_bytes >= 0) AND (size_bytes <= 33554432)))
+);
+
+
+--
+-- Name: manager_task_card_artifacts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.manager_task_card_artifacts (
+    artifact_id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    edition integer NOT NULL
+);
+
+
+--
+-- Name: manager_task_card_editions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.manager_task_card_editions (
+    task_id uuid NOT NULL,
+    edition integer NOT NULL,
+    requirements text NOT NULL,
+    required_files text[] DEFAULT '{}'::text[] NOT NULL,
+    needs_acceptance boolean DEFAULT false NOT NULL,
+    state text DEFAULT 'working'::text NOT NULL,
+    result text DEFAULT ''::text NOT NULL,
+    progress jsonb,
+    CONSTRAINT manager_task_card_editions_edition_check CHECK ((edition > 0)),
+    CONSTRAINT manager_task_card_editions_state_check CHECK ((state = ANY (ARRAY['working'::text, 'awaiting_files'::text, 'review'::text, 'delivered'::text, 'stopped'::text])))
+);
+
+
+--
+-- Name: manager_task_card_inputs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.manager_task_card_inputs (
+    input_id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    edition integer NOT NULL
 );
 
 
@@ -2493,9 +2563,18 @@ CREATE TABLE public.manager_tasks (
     planning_version bigint DEFAULT 1 NOT NULL,
     planned_instruction text,
     planned_attachments jsonb DEFAULT '[]'::jsonb NOT NULL,
+    card_title text,
+    card_goal text,
+    card_key text,
+    card_request_digest text,
+    related_task_id uuid,
+    card_edition integer DEFAULT 1 NOT NULL,
+    card_version bigint DEFAULT 1 NOT NULL,
     CONSTRAINT manager_task_space_owner CHECK (((conversation_id IS NULL) <> (task_space_id IS NULL))),
     CONSTRAINT manager_task_space_source CHECK (((task_space_id IS NULL) OR ((source_chat_session_id IS NULL) AND (source_chat_input_id IS NULL)))),
     CONSTRAINT manager_task_trigger CHECK ((((trigger_id IS NULL) = (trigger_version IS NULL)) AND ((trigger_id IS NULL) OR ((task_space_id IS NOT NULL) AND (trigger_version > 0))))),
+    CONSTRAINT manager_tasks_card_edition_check CHECK ((card_edition > 0)),
+    CONSTRAINT manager_tasks_card_version_check CHECK ((card_version > 0)),
     CONSTRAINT manager_tasks_planned_attachments_check CHECK ((jsonb_typeof(planned_attachments) = 'array'::text)),
     CONSTRAINT manager_tasks_planning_state_check CHECK ((planning_state = ANY (ARRAY['planned'::text, 'started'::text, 'canceled'::text]))),
     CONSTRAINT manager_tasks_planning_version_check CHECK ((planning_version > 0)),
@@ -4473,6 +4552,8 @@ CREATE TABLE public.platform_video_generations (
     asset_version text,
     error_code text,
     notified boolean DEFAULT false NOT NULL,
+    card_task_id uuid,
+    card_edition integer,
     CONSTRAINT platform_video_generations_billing_status_check CHECK ((billing_status = ANY (ARRAY['pending'::text, 'settled'::text, 'no_charge'::text]))),
     CONSTRAINT platform_video_generations_check CHECK (((status = 'ready'::text) = (asset_version IS NOT NULL))),
     CONSTRAINT platform_video_generations_check1 CHECK (((status = 'failed'::text) = (billing_status = 'no_charge'::text))),
@@ -5325,6 +5406,30 @@ ALTER TABLE ONLY public.manager_task_artifacts
 
 ALTER TABLE ONLY public.manager_task_artifacts
     ADD CONSTRAINT manager_task_artifacts_turn_id_path_version_key UNIQUE (turn_id, path, version);
+
+
+--
+-- Name: manager_task_card_artifacts manager_task_card_artifacts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_artifacts
+    ADD CONSTRAINT manager_task_card_artifacts_pkey PRIMARY KEY (task_id, edition, artifact_id);
+
+
+--
+-- Name: manager_task_card_editions manager_task_card_editions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_editions
+    ADD CONSTRAINT manager_task_card_editions_pkey PRIMARY KEY (task_id, edition);
+
+
+--
+-- Name: manager_task_card_inputs manager_task_card_inputs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_inputs
+    ADD CONSTRAINT manager_task_card_inputs_pkey PRIMARY KEY (input_id, task_id);
 
 
 --
@@ -6894,6 +6999,20 @@ CREATE INDEX manager_capability_calls_unfinished ON public.manager_capability_ca
 
 
 --
+-- Name: manager_card_artifact_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX manager_card_artifact_id ON public.manager_task_card_artifacts USING btree (artifact_id);
+
+
+--
+-- Name: manager_card_edition_inputs; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX manager_card_edition_inputs ON public.manager_task_card_inputs USING btree (task_id, edition, input_id);
+
+
+--
 -- Name: manager_channel_conversation_unique; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -7104,6 +7223,13 @@ CREATE INDEX manager_sessions_waiting ON public.manager_sessions USING btree (id
 
 
 --
+-- Name: manager_task_card_request; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX manager_task_card_request ON public.manager_tasks USING btree (source_chat_input_id, card_key) WHERE (card_key IS NOT NULL);
+
+
+--
 -- Name: manager_task_detail_delivery_context; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -7192,6 +7318,13 @@ CREATE INDEX manager_trigger_notifications_pending ON public.manager_trigger_not
 --
 
 CREATE INDEX manager_trigger_schedule_due ON public.manager_triggers USING btree (next_due, id) WHERE (enabled AND (kind = 'schedule'::text));
+
+
+--
+-- Name: manager_video_card_edition; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX manager_video_card_edition ON public.platform_video_generations USING btree (card_task_id, card_edition) WHERE (card_task_id IS NOT NULL);
 
 
 --
@@ -8595,6 +8728,22 @@ ALTER TABLE ONLY public.manager_inputs
 
 
 --
+-- Name: manager_inputs manager_inputs_focus_artifact_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_inputs
+    ADD CONSTRAINT manager_inputs_focus_artifact_id_fkey FOREIGN KEY (focus_artifact_id) REFERENCES public.manager_task_artifacts(id);
+
+
+--
+-- Name: manager_inputs manager_inputs_focus_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_inputs
+    ADD CONSTRAINT manager_inputs_focus_task_id_fkey FOREIGN KEY (focus_task_id) REFERENCES public.manager_tasks(id);
+
+
+--
 -- Name: manager_inputs manager_inputs_human_request_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -8776,6 +8925,46 @@ ALTER TABLE ONLY public.manager_sessions
 
 ALTER TABLE ONLY public.manager_task_artifacts
     ADD CONSTRAINT manager_task_artifacts_turn_id_fkey FOREIGN KEY (turn_id) REFERENCES public.manager_turns(id);
+
+
+--
+-- Name: manager_task_card_artifacts manager_task_card_artifacts_artifact_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_artifacts
+    ADD CONSTRAINT manager_task_card_artifacts_artifact_id_fkey FOREIGN KEY (artifact_id) REFERENCES public.manager_task_artifacts(id);
+
+
+--
+-- Name: manager_task_card_artifacts manager_task_card_artifacts_task_id_edition_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_artifacts
+    ADD CONSTRAINT manager_task_card_artifacts_task_id_edition_fkey FOREIGN KEY (task_id, edition) REFERENCES public.manager_task_card_editions(task_id, edition);
+
+
+--
+-- Name: manager_task_card_editions manager_task_card_editions_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_editions
+    ADD CONSTRAINT manager_task_card_editions_task_id_fkey FOREIGN KEY (task_id) REFERENCES public.manager_tasks(id);
+
+
+--
+-- Name: manager_task_card_inputs manager_task_card_inputs_input_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_inputs
+    ADD CONSTRAINT manager_task_card_inputs_input_id_fkey FOREIGN KEY (input_id) REFERENCES public.manager_inputs(id);
+
+
+--
+-- Name: manager_task_card_inputs manager_task_card_inputs_task_id_edition_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_inputs
+    ADD CONSTRAINT manager_task_card_inputs_task_id_edition_fkey FOREIGN KEY (task_id, edition) REFERENCES public.manager_task_card_editions(task_id, edition);
 
 
 --
@@ -9008,6 +9197,14 @@ ALTER TABLE ONLY public.manager_task_spaces
 
 ALTER TABLE ONLY public.manager_task_spaces
     ADD CONSTRAINT manager_task_spaces_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.platform_workspaces(id);
+
+
+--
+-- Name: manager_tasks manager_tasks_related_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_tasks
+    ADD CONSTRAINT manager_tasks_related_task_id_fkey FOREIGN KEY (related_task_id) REFERENCES public.manager_tasks(id);
 
 
 --
@@ -10784,6 +10981,14 @@ ALTER TABLE ONLY public.platform_video_generation_configs
 
 ALTER TABLE ONLY public.platform_video_generation_configs
     ADD CONSTRAINT platform_video_generation_configs_plugin_id_fkey FOREIGN KEY (plugin_id) REFERENCES public.platform_default_plugin_settings(plugin_id);
+
+
+--
+-- Name: platform_video_generations platform_video_generations_card_task_id_card_edition_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_video_generations
+    ADD CONSTRAINT platform_video_generations_card_task_id_card_edition_fkey FOREIGN KEY (card_task_id, card_edition) REFERENCES public.manager_task_card_editions(task_id, edition) MATCH FULL;
 
 
 --

@@ -24,7 +24,11 @@ func RegisterProgress(mux *http.ServeMux, store service.ProgressStore, secret st
 		}
 		current, err := store.UpdateTaskProgress(ctx, scope, update)
 		if err == nil {
-			return nil, map[string]any{"plan_version": current.PlanVersion, "event_seq": current.Seq, "updated_at": current.UpdatedAt}, nil
+			receipt := map[string]any{"plan_version": current.PlanVersion, "event_seq": current.Seq, "updated_at": current.UpdatedAt}
+			if update.TaskID != "" {
+				receipt["next_action"] = "若本版交付已完成核验，请调用当前任务的交付工具提交后再回复用户；尚有制作工作就继续当前步骤。"
+			}
+			return nil, receipt, nil
 		}
 		code, message := "dependency_unavailable", "进展暂时无法保存"
 		var failure *service.Error

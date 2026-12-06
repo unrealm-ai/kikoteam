@@ -80,6 +80,90 @@ test('concurrent chat creation conflict submits once to winner without inventing
 test('revoked subscription closes and clears history, does not blindly reconnect',async()=>{
  const m=await mount();try{assert.match(m.host.textContent,/最近消息/);const source=FakeSource.all[0];globalThis.fetch=async()=>Response.json({error:{code:'forbidden',message:'已撤权'}},{status:403});source.emit({type:'stream.error',message:'已撤权'},'');await pause();assert.equal(source.closed,true);assert.doesNotMatch(m.host.textContent,/最近消息/);assert.match(m.host.textContent,/已撤权/);assert.equal(FakeSource.all.length,1);}finally{await m.cleanup()}
 });
+test('the same tracked card shows worker approval and recovers its newer version through chat events', async () => {
+ const request = {type:'confirmation',request_id:'approve-frame',turn_id:'turn',title:'片头',message:'使用这个片头吗？'};
+ const id = 'business-task1';
+ const anchor = {type:'task.card_created',seq:'10',session_id:'chat',task_id:id,title:'制作短片'};
+ const record = {...taskDetail(id),card:{title:'制作短片',edition:1,version:'1',state:'working',files:[],required_files:[],requirements:'确定片头'}};
+ let answered = false;
+ const m = await mount({override:(url, init) => {
+   if (url.includes('/tasks?')) return Response.json({items:[{...record,
+     execution:{...record.execution,required_actions:answered ? [] : [request]},
+     card:{...record.card,version:answered ? '2' : '1',state:answered ? 'delivered' : 'working'}}],next_cursor:null});
+   if (url.includes('/chat/events?')) return Response.json({items:[anchor],next_cursor:null,resume_cursor:'H'});
+   if (url.endsWith('/task1/inputs')) {
+     assert.deepEqual(JSON.parse(init.body),{confirmation:{request_id:request.request_id,confirmed:true}});
+     answered = true;
+     return Response.json({id:'answer'});
+   }
+ }});
+ try {
+   button('查看任务 · 制作短片').click();
+   await pause();
+   const card = m.host.querySelector('[data-task-card]');
+   assert.equal(m.host.querySelector('.chat-column [data-task-card]'),null);
+   assert.match(card.textContent,/使用这个片头吗/);
+   [...card.querySelectorAll('button')].find(b => b.textContent === '是').click();
+   await pause();
+   assert.equal(answered,true);
+   FakeSource.all[0].emit({type:'task.card_updated',seq:'11',session_id:'chat',task_id:id,card_version:'2'});
+   for (let i = 0; i < 45 && !card.textContent.includes('已交付'); i++) await pause();
+   assert.match(card.textContent,/已交付/);
+   assert.equal(m.host.querySelectorAll('[data-task-card]').length,1);
+   assert.equal(m.calls.filter(c => c.url.endsWith('/chat/inputs')).length,0);
+ } finally {await m.cleanup()}
+});
+test('an accepted handoff shares live public activity and paginated history with its task inspector', async () => {
+ const id='business-task1', session='task1';
+ const handoff={type:'agent.tool_result',seq:'11',tool_use_id:'call',name:'start_sub_session',source:{kind:'mcp',name:'task_delegation'},status:'completed',session_id:'chat',turn_id:'turn',output_state:'available',output:{accepted:true,task_id:id,sub_session_id:session}};
+ const task={...taskDetail(id),execution:{...resource(session).execution,state:'running'},card:{title:'写小说',edition:1,version:'1',state:'working',files:[],required_files:[]}};
+ const m=await mount({override:url=>{
+   if(url.includes('/tasks?'))return Response.json({items:[task],next_cursor:null});
+   if(url.includes('/chat/events?'))return Response.json({items:[handoff,{...handoff,seq:'12',tool_use_id:'retry',output:{already_started:true,task_id:id,sub_session_id:session}},{...handoff,seq:'13',tool_use_id:'failure',status:'failed',output:{}}],next_cursor:null,resume_cursor:'parent'});
+   if(url.includes('/task1/events?'))return Response.json(url.includes('cursor=earlier')
+     ? {items:[event(1,session,'第一章草稿')],next_cursor:null,resume_cursor:'old'}
+     : {items:[event(8,session,'第二章草稿'),{...event(9,session,'private text'),type:'agent.thinking'}],next_cursor:'earlier',resume_cursor:'child'});
+ }});
+ try {
+   const panel=m.host.querySelector('.chat-column .activity-stream');
+   assert.equal(m.host.querySelectorAll('.handoff-receipt').length,1);
+   assert.match(panel.textContent,/第二章草稿/);
+   assert.doesNotMatch(panel.textContent,/private text/);
+   button('查看实况 ↗').click();await pause();
+   const live=m.host.querySelector('[aria-label="子会话执行实况"]');
+   assert.ok(live);
+   const streams=FakeSource.all.filter(s=>!s.closed && s.url.includes('/task1/'));
+   assert.equal(streams.length,1);
+   streams[0].emit({type:'task.progress_updated',session_id:session,seq:'10',summary:'第三章已保存'});
+   await pause();
+   assert.match(panel.textContent,/第三章已保存/);assert.match(live.textContent,/第三章已保存/);
+   const expand=panel.querySelector('[aria-expanded]');
+   expand.click();await pause();assert.equal(expand.getAttribute('aria-expanded'),'true');
+   [...panel.querySelectorAll('button')].find(b=>b.textContent==='加载更早活动').click();await pause();
+   assert.match(panel.textContent,/第一章草稿.*第二章草稿.*第三章已保存/s);
+   assert.equal(m.calls.filter(c=>c.url.includes('/task1/events?')&&!c.url.includes('cursor=earlier')).length,1);
+ }finally{await m.cleanup()}
+});
+test('a delivered legacy card shows only its edition’s execution records above its previews', async () => {
+ const id = 'business-task1';
+ const file = (edition, name) => ({edition, name, artifact_id:name, session_id:'task1', version:name, media_type:'image/png', size_bytes:400});
+ const card = {title:'两张海报', edition:2, version:'4', state:'delivered', required_files:[], requirements:'交付海报',
+   files:[file(1,'旧稿.png'), file(2,'海报甲.png'), file(2,'海报乙.png')]};
+ const m = await mount({override:url => {
+   if (url.includes('/tasks?')) return Response.json({items:[{...taskDetail(id), card, reported_progress:null}],next_cursor:null});
+   if (url.includes('/chat/events?')) return Response.json({items:[{type:'task.card_created',seq:'10',session_id:'chat',task_id:id,title:card.title}],next_cursor:null,resume_cursor:'H'});
+ }});
+ try {
+   button('查看任务 · 两张海报').click();
+   await pause();
+   const el = m.host.querySelector('[data-task-card]');
+   const progress = el.querySelector('.card-progress');
+   assert.match(progress.querySelector('summary').textContent,/执行记录.*已发布 2 份文件/);
+   assert.match(progress.querySelector('.record').textContent,/海报甲.png.*海报乙.png/);
+   assert.doesNotMatch(progress.textContent,/旧稿|已记录完成/);
+   assert.ok(progress.compareDocumentPosition(el.querySelector('img')) & Node.DOCUMENT_POSITION_FOLLOWING);
+ } finally { await m.cleanup(); }
+});
 test('native confirmation is restored from the session and submits an explicit negative answer', async () => {
  const request = {type:'confirmation',request_id:'question',turn_id:'turn',title:'报告范围',message:'包含海外订单吗？'};
  let actions=[request];
@@ -199,7 +283,7 @@ test('completed trigger card shows its own published image above the visible ste
   } finally { await m.cleanup(); }
 });
 
-test('video-only task updates its trigger card and displays the published MP4 in both cards', async () => {
+test('video-only task updates its original card and links the report back to the same MP4', async () => {
   const taskID = '00000000-0000-4000-8000-000000000002';
   const artifact = '00000000-0000-4000-8000-000000000003';
   const report = {task_id:taskID, turn_id:'turn-a', outcome:'completed', result:'短片已发布',
@@ -223,12 +307,11 @@ test('video-only task updates its trigger card and displays the published MP4 in
     await new Promise(resolve => setTimeout(resolve, 1050));
     document.dispatchEvent(new window.Event('visibilitychange'));
     await pause();
-    for (const selector of ['.task-action', '.report-card']) {
-      const container = m.host.querySelector(selector);
-      const expected = '/api/v1/workspaces/w/tasks/'+taskID+'/artifacts/'+artifact+'/content';
-      assert.equal(container.querySelector('video[controls]').getAttribute('src'), expected);
-      assert.equal(container.querySelector('a[download]').getAttribute('href'), expected+'?download=1');
-    }
+    const expected = '/api/v1/workspaces/w/tasks/'+taskID+'/artifacts/'+artifact+'/content';
+    assert.equal(card.querySelector('video[controls]').getAttribute('src'), expected);
+    assert.equal(card.querySelector('a[download]').getAttribute('href'), expected+'?download=1');
+    assert.equal(m.host.querySelectorAll('video[controls]').length, 1);
+    assert.match(m.host.querySelector('.card-link').textContent, /查看任务/);
   } finally { await m.cleanup(); }
 });
 
@@ -284,6 +367,23 @@ test('hidden tool data never renders or creates task navigation, and nested MCP 
 test('command results expose stderr, exit code and incomplete output without claiming success',async()=>{
  const m=await mount({override:url=>url.includes('/events?')?Response.json({items:[toolEvent({name:'bash_start',input:{command:'python analyze.py',cwd:'/project'},output:{structuredContent:{state:'exited',exit_code:2,chunks:[{stream:'stderr',text:'missing input'}],has_more:true}}})],next_cursor:null,resume_cursor:'H'}):null});
  try{assert.match(m.host.textContent,/执行命令/);assert.match(m.host.textContent,/执行失败/);assert.match(m.host.textContent,/退出码 2/);assert.match(m.host.textContent,/\[stderr\] missing input/);assert.match(m.host.textContent,/当前输出不完整/);m.host.querySelector('[role=tab]').click();await pause();assert.match(m.host.querySelector('[role=tabpanel]').textContent,/python analyze.py/);assert.match(m.host.querySelector('[role=tabpanel]').textContent,/工作目录/);}finally{await m.cleanup()}
+});
+test('docking a card preserves ordinary commands and errors from other turns', async () => {
+ const command = (seq, turn, text) => toolEvent({seq, turn_id:turn, tool_use_id:'cmd-'+seq, name:'bash_start',
+   input:{command:text}, output:{structuredContent:{state:'exited',exit_code:2,chunks:[{stream:'stderr',text}]}}});
+ const items = [
+   command('8','ordinary','ordinary missing file'),
+   {type:'task.card_created',seq:'10',turn_id:'card',session_id:'chat',task_id:'business-task1',title:'制作短片'},
+   command('11','card','card process output'),
+   command('12','later','later missing file'),
+ ];
+ const m = await mount({override:url=>url.includes('/chat/events?') ? Response.json({items,next_cursor:null,resume_cursor:'H'}) : null});
+ try {
+   assert.match(m.host.textContent,/ordinary missing file/);
+   assert.match(m.host.textContent,/later missing file/);
+   assert.doesNotMatch(m.host.textContent,/card process output/);
+   assert.ok(button('查看任务 · 制作短片'));
+ } finally {await m.cleanup()}
 });
 test('report folds only its own reply and keeps original result accessible after SSE snapshots',async()=>{
  const m=await mount({override:url=>url.includes('/chat/events?')?Response.json({items:[reportEvent()],next_cursor:null,resume_cursor:'H'}):null});

@@ -104,8 +104,8 @@ func TestReportChatOnlyUsesSelectionEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacy := ordinary.ChatMCP["task_delegation"]
-	if len(legacy.ToolExposure) != 0 || !slices.Equal(legacy.RequiredTools, []string{"task_delegation_create_session"}) {
-		t.Fatal("ordinary chat must retain delegation without a capability directory override", legacy.ToolExposure)
+	if legacy.ToolExposure["start_sub_session"] != "hidden" || !slices.Equal(legacy.RequiredTools, []string{"task_delegation_create_session"}) {
+		t.Fatal("legacy chat must retain delegation and hide sub-session tools", legacy.ToolExposure)
 	}
 	if out.Instruction != ordinary.Instruction || strings.Contains(out.Instruction, "<system-reminder>") {
 		t.Fatal("task report changed the stable system instruction")
@@ -298,6 +298,34 @@ func assertCatalogHeaders(t *testing.T, m pi.ChatMCPServer, token, input string)
 		}
 	} else if h["Authorization"] != "Bearer "+token || h["X-Kiko-Chat-Catalog"] != "" {
 		t.Fatal("existing authorization was not kept separate from catalog")
+	}
+}
+
+func TestNegotiatedTaskVocabulary(t *testing.T) {
+	w := Worker{Backend: &integration.Backend{URL: "http://manager.invalid"}}
+	for _, modern := range []bool{false, true} {
+		cfg := integration.HarnessConfig{Mode: "chat", CardToken: "card", DelegationToken: "delegate", SubSessions: modern}
+		out := pi.Config{ChatMCP: map[string]pi.ChatMCPServer{}}
+		w.configureChatDelegation(&out, "input", cfg)
+		w.configureCardTools(&out, cfg)
+		cards := out.ChatMCP["task_cards"]
+		if cards.Exposure != "hidden" || (cards.ToolExposure["revise_task"] == "direct") != modern ||
+			(cards.ToolExposure["begin_task"] == "direct") == modern {
+			t.Fatalf("wrong card vocabulary for modern=%v: %+v", modern, cards)
+		}
+		delegation := out.ChatMCP["task_delegation"]
+		if (delegation.ToolExposure["task_delegation_create_session"] == "hidden") != modern ||
+			slices.Contains(delegation.RequiredTools, "start_sub_session") != modern {
+			t.Fatalf("wrong delegation vocabulary for modern=%v: %+v", modern, delegation)
+		}
+		cfg.Mode = "task"
+		out.RelayServers = map[string]pi.RelayServer{}
+		out.RelayHeaders = map[string]map[string]string{}
+		w.configureCardTools(&out, cfg)
+		tools := out.RelayServers["task_cards"].ToolExposure
+		if len(tools) != 2 || (tools["submit_task_result"] == "direct") != modern || (tools["finish_task"] == "direct") == modern {
+			t.Fatalf("wrong worker vocabulary for modern=%v: %v", modern, tools)
+		}
 	}
 }
 

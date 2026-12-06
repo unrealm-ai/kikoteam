@@ -220,6 +220,15 @@ func (s *Store) HarnessConfig(ctx context.Context, engine, session, assignment s
 	if err == nil {
 		err = s.workHarness(ctx, &cfg)
 	}
+	if err == nil && !cfg.ReportOnly && !cfg.ConfirmationOnly {
+		cfg.CardEnabled = cfg.ChatExecution && cfg.ChatCatalogPrivate && !cfg.ChatCatalogChannel
+		if cfg.Mode == "task" && cfg.WorkRole == "ordinary" {
+			err = s.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM manager_tasks WHERE id=$1 AND card_title IS NOT NULL)", cfg.TaskID).Scan(&cfg.CardEnabled)
+		}
+		if err == nil && cfg.CardEnabled {
+			err = s.cardContext(ctx, &cfg)
+		}
+	}
 	if err == nil && cfg.EmployeeResourcesAllowed() && s.SnapshotCapabilities != nil {
 		err = s.turnCapabilities(cfg.ExecutionContext(ctx), &cfg, actor)
 	}

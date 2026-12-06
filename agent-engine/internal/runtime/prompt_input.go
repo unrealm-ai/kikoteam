@@ -25,6 +25,9 @@ func renderPromptInput(work repository.Work, cfg integration.HarnessConfig, text
 		}
 		return reminder + "\n\n" + text
 	}
+	if cfg.CardContext != "" {
+		return prompts.Fill("input/task-card-context", map[string]string{"card_json": cfg.CardContext, "user_input": text})
+	}
 	return text
 }
 

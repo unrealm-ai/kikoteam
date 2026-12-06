@@ -77,7 +77,7 @@ func verifyRuntimeReportReminder(t *testing.T, ctx context.Context, db *sql.DB, 
 		err := db.QueryRowContext(ctx, `SELECT count(*) FROM manager_chat_schedules WHERE source_session_id=$1 AND title='deferred fixture'`, session).Scan(&n)
 		return err == nil && n == 1
 	})
-	call("POST", path+"/inputs", map[string]string{"text": "delegate-create", "delivery_mode": "queue"}, "reminder-delegation")
+	call("POST", path+"/inputs", map[string]string{"text": "启动联调并报告结果", "delivery_mode": "queue"}, "reminder-delegation")
 	var reportID, persisted string
 	wait(func() bool {
 		return db.QueryRowContext(ctx, `SELECT i.id,i.text FROM manager_task_reports r JOIN manager_inputs i ON i.id=r.target_input_id
@@ -194,8 +194,8 @@ func (c *reportReminderCalls) assertProviderRequests(t *testing.T, persisted, qu
 			slices.Sorted(maps.Keys(definitions)), slices.Sorted(maps.Keys(reportToolCatalog(quoted))), slices.Sorted(maps.Keys(reportToolCatalog(report))))
 	}
 	for _, name := range []string{
-		"tool_search", "mcp__task_delegation__task_delegation_list_sessions",
-		"mcp__task_delegation__task_delegation_create_session", "mcp__human_confirmation__list_pending_human_confirmations",
+		"tool_search", "mcp__task_cards__list_tasks",
+		"mcp__task_delegation__start_sub_session", "mcp__human_confirmation__list_pending_human_confirmations",
 	} {
 		if definitions[name] == "" {
 			t.Fatalf("missing upfront chat tool %s", name)
@@ -203,6 +203,7 @@ func (c *reportReminderCalls) assertProviderRequests(t *testing.T, persisted, qu
 	}
 	for _, name := range []string{
 		scheduleFixtureTool, "mcp__task_delegation__task_delegation_create_todo",
+		"mcp__task_delegation__task_delegation_create_session",
 		"mcp__task_delegation__work_item_amend_requirements", "mcp__task_delegation__select_artifacts_for_delivery", "bash", "codemode",
 	} {
 		if definitions[name] != "" {
@@ -253,6 +254,18 @@ func (c *reportReminderCalls) deferredProbe(t *testing.T, w http.ResponseWriter,
 	}
 	last := req.Messages[len(req.Messages)-1]
 	text := reminderText(last.Content)
+	if reportToolCatalog(req)["mcp__task_delegation__start_sub_session"] != "" {
+		for i := len(req.Messages) - 1; i >= 0; i-- {
+			if req.Messages[i].Role != "user" {
+				continue
+			}
+			if reminderText(req.Messages[i].Content) == "启动联调并报告结果" {
+				fixtureHandoff(t, w, req, "处理联调任务", "task-delegated execute a command", nil)
+				return true
+			}
+			break
+		}
+	}
 	if last.Role == "user" && text == "check reconfigured employee" {
 		if !strings.Contains(runtimeSystemPrompt(req), "Fixture reconfigured employee") {
 			t.Error("the replacement process did not load the changed system prompt")

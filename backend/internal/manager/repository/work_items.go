@@ -95,13 +95,45 @@ func (s *Store) WorkTool(ctx context.Context, scope service.WorkScope, op string
 	if err != nil {
 		return nil, err
 	}
+	if op == "create_task" || op == "revise_task" {
+		if op == "create_task" && arg.TaskID != "" || op == "revise_task" && !service.ValidID(arg.TaskID) {
+			return nil, service.Fail("invalid_card", 400, "创建新任务时省略 task_id，修订时须指定原任务")
+		}
+		if err := arg.PrepareDeliverables(); err != nil {
+			return nil, err
+		}
+	}
+	switch op {
+	case "create_task", "revise_task", "read_task_artifact", "begin_task", "finish_task", "list_task_cards":
+		out, cardErr := s.cardOperation(ctx, tx, src, op, arg)
+		if cardErr != nil {
+			return nil, cardErr
+		}
+		return out, tx.Commit()
+	}
 	if src.role == "chat" && op != "artifact_publish" {
 		return nil, service.Fail("work_tool_forbidden", 403, "此操作需要任务角色")
 	}
 	if op == "artifact_publish" {
-		a, err := s.publishArtifact(ctx, tx, src, arg.Path)
+		card, err := boundCard(ctx, tx, src, arg.TaskID)
 		if err != nil {
 			return nil, err
+		}
+		a, err := s.publishArtifact(ctx, tx, src, arg.Path, card)
+		if err != nil {
+			return nil, err
+		}
+		if err = attachCardArtifact(ctx, tx, card, a.ID); err != nil {
+			return nil, err
+		}
+		if card.ID != "" {
+			var ready bool
+			if err = tx.QueryRowContext(ctx, `SELECT state='working' AND cardinality(required_files)>0 AND `+filesReady+` FROM manager_task_card_editions e WHERE task_id=$1 AND edition=$2`, card.ID, card.Edition).Scan(&ready); err != nil {
+				return nil, err
+			}
+			if ready {
+				a.NextAction = "本版登记的文件已齐。完成内容核验后调用当前任务的交付工具提交本版，再告知用户可验收。"
+			}
 		}
 		return a, tx.Commit()
 	}

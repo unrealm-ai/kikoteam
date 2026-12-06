@@ -108,6 +108,42 @@ artifact:
           application/octet-stream:
             schema: {type: string, format: binary}
       default: {$ref: './sessions.yaml#/responses/Error'}
+sessionArtifact:
+  parameters:
+    - $ref: './conversations.yaml#/parameters/workspace'
+    - $ref: './sessions.yaml#/parameters/session'
+    - {name: artifact_id, in: path, required: true, schema: {type: string, format: uuid}}
+  get:
+    operationId: getSessionArtifactContent
+    description: Read an immutable publication of this private conversation after checking the authenticated reader and source session. PNG, JPEG and MP4 support inline viewing, downloads and byte ranges.
+    parameters:
+      - {name: download, in: query, schema: {type: string, enum: ['1']}}
+    responses:
+      '200': {description: Artifact bytes}
+      '206': {description: Requested byte range}
+      default: {$ref: './sessions.yaml#/responses/Error'}
+decision:
+  parameters:
+    - $ref: './conversations.yaml#/parameters/workspace'
+    - $ref: '#/parameters/task'
+  post:
+    operationId: decideTaskCard
+    parameters:
+      - $ref: './conversations.yaml#/parameters/csrf'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [edition, state]
+            additionalProperties: false
+            properties:
+              edition: {type: integer, minimum: 1}
+              state: {enum: [delivered, stopped]}
+    responses:
+      '200': {description: The specified edition was accepted or canceled.}
+      default: {$ref: './sessions.yaml#/responses/Error'}
 parameters:
   task: {name: task_id, in: path, required: true, schema: {type: string, format: uuid}}
   cursor: {name: cursor, in: query, schema: {type: string}, description: Opaque signed cursor. Reusing it with other scope or filters returns invalid_cursor.}
@@ -185,6 +221,34 @@ schemas:
       - required: [task_space_id]
         not: {required: [conversation_id]}
     properties:
+      inline: {type: boolean, description: This task is being handled in the source chat.}
+      card:
+        type: object
+        required: [title, goal, edition, version, state, requirements, result, required_files, needs_acceptance, files]
+        properties:
+          title: {type: string}
+          related_task_id: {type: string, format: uuid}
+          goal: {type: string}
+          edition: {type: integer, minimum: 1}
+          version: {type: string, pattern: '^[1-9][0-9]*$'}
+          state: {enum: [working, awaiting_files, review, delivered, stopped]}
+          requirements: {type: string}
+          result: {type: string}
+          required_files: {type: array, items: {type: string}}
+          needs_acceptance: {type: boolean}
+          files:
+            type: array
+            items:
+              type: object
+              required: [artifact_id, session_id, version, edition, media_type, name, size_bytes]
+              properties:
+                artifact_id: {type: string, format: uuid}
+                session_id: {type: string, format: uuid}
+                edition: {type: integer}
+                version: {type: string}
+                media_type: {type: string}
+                name: {type: string}
+                size_bytes: {type: integer}
       video_generation_status:
         type: string
         enum: [submitting, queued, in_progress, saving, pending_review]
@@ -195,7 +259,7 @@ schemas:
       planning_version: {type: string, pattern: '^[1-9][0-9]*$'}
       work_item_id: {type: string, format: uuid, description: Latest visible related handoff item.}
       task_id: {type: string, format: uuid}
-      session_id: {type: string, format: uuid}
+      session_id: {oneOf: [{type: string, format: uuid}, {const: ''}], description: Empty until the task has a dedicated execution session.}
       conversation_id: {type: string, format: uuid}
       task_space_id: {type: string, format: uuid}
       title: {type: [string, 'null']}
@@ -210,7 +274,7 @@ schemas:
         type: object
         required: [kind, chat_session_id, chat_input_id]
         properties:
-          kind: {enum: [chat_delegation, unspecified]}
+          kind: {enum: [chat, chat_delegation, unspecified]}
           chat_session_id: {type: [string, 'null'], format: uuid}
           chat_input_id: {type: [string, 'null'], format: uuid}
       lifecycle: {enum: [active, archived]}

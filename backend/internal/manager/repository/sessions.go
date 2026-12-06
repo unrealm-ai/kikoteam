@@ -18,7 +18,8 @@ const sessionBeforeReason = `s.required_actions,COALESCE((SELECT planning_state 
 const sessionAfterReason = `,COALESCE(c.lifecycle,p.lifecycle),a.enabled,a.admission_epoch,s.last_input_seq,s.stop_input_seq,s.stop_revision,s.applied_stop_revision,(SELECT count(*) FROM manager_inputs i WHERE i.session_id=s.id AND i.status='queued'),s.channel_created_by,s.task_space_id,(s.trigger_id IS NULL AND (s.task_space_id IS NULL OR COALESCE((manager_task_space_actor_allowed(s.task_space_id,p.created_by::text,s.agent_id) AND s.task_space_agent_epoch=(SELECT g.admission_epoch FROM manager_task_space_agents g WHERE g.task_space_id=s.task_space_id AND g.agent_id=s.agent_id)),false)))`
 const sessionColumns = sessionBeforeReason + `s.block_reason` + sessionAfterReason
 const publicSessionColumns = sessionBeforeReason + publicBlockReason + sessionAfterReason
-const sessionFrom = ` FROM manager_sessions s LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces p ON p.id=s.task_space_id JOIN platform_agents a ON a.id=s.agent_id `
+const sessionFrom = " FROM manager_sessions s" + sessionJoins
+const sessionJoins = ` LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces p ON p.id=s.task_space_id JOIN platform_agents a ON a.id=s.agent_id `
 const memberRead = ` ((s.trigger_id IS NOT NULL AND manager_trigger_admin_allowed(s.trigger_id,$2::uuid::text)) OR (s.trigger_id IS NULL AND s.task_space_id IS NOT NULL AND ((p.debug_package_ids IS NOT NULL AND platform_can_manage_agent(s.workspace_id,s.agent_id,$2)) OR (p.debug_package_ids IS NULL AND p.created_by=$2)) AND EXISTS(SELECT 1 FROM platform_members m WHERE m.workspace_id=s.workspace_id AND m.user_id=$2 AND m.status='active')) OR (s.task_space_id IS NULL AND c.web_group_id IS NULL AND c.channel_binding_id IS NULL AND (c.web_user_id IS NULL OR c.web_user_id=$2) AND EXISTS(SELECT 1 FROM platform_members m WHERE m.workspace_id=s.workspace_id AND m.user_id=$2 AND m.status='active'))) `
 
 func scanSession(row scanner) (service.SessionState, error) {
@@ -380,6 +381,22 @@ func (t *sessionTx) CheckAssistantChatModel() error {
 }
 
 func (t *sessionTx) InsertTask(id string, source *string) error {
+	if t.target.AdoptTaskID != "" {
+		if source == nil || t.target.AdoptTaskID != id {
+			return cardConflict()
+		}
+		// The delegation receipt pins the effective user input, while business
+		// tools are bound to the authorized root input of the active turn.
+		var root string
+		if err := t.tx.QueryRowContext(t.ctx, `SELECT turn.input_id FROM manager_sessions s JOIN manager_turns turn ON turn.id=s.active_turn_id JOIN manager_inputs authority ON authority.id=$2 WHERE s.id=$1 AND authority.turn_id=turn.id AND (authority.focus_task_id IS NULL OR authority.focus_task_id=$3 OR EXISTS(SELECT FROM manager_tasks k WHERE k.id=$3 AND k.related_task_id=authority.focus_task_id))`, *source, t.target.SourceInputID, id).Scan(&root); err != nil {
+			return visibleError(err)
+		}
+		card, err := boundCard(t.ctx, t.tx, workSource{session: *source, input: root, role: "chat"}, id)
+		if err != nil {
+			return err
+		}
+		return cardVersion(t.ctx, t.tx, card)
+	}
 	if t.target.TaskSpaceID != "" {
 		_, err := t.tx.ExecContext(t.ctx, `INSERT INTO manager_tasks(id,workspace_id,task_space_id,agent_id)VALUES($1,$2,$3,$4)`, id, t.target.Workspace, t.target.TaskSpaceID, t.state.AgentID)
 		return err
@@ -495,6 +512,9 @@ func (t *sessionTx) InsertInput(v service.Input) (service.Input, error) {
 		err = t.stampWebGroupInput(v.ID)
 	}
 	if err == nil {
+		err = t.bindCardInput(v)
+	}
+	if err == nil {
 		if a, ok := service.ChannelActorFrom(t.ctx); ok && a.InboxID != "" {
 			err = acceptChannelInput(t.ctx, t.tx, a.InboxID, v, !a.ConfirmationOnly && v.SourceKind == "user" && *v.TriggerAgentLoop)
 			if err == nil && a.ConfirmationOnly {
@@ -583,6 +603,11 @@ func (t *sessionTx) UpdateTitle(title *string, revision int64) error {
 	return err
 }
 func (t *sessionTx) Stop(archive bool) error {
+	if task := t.state.Session.TaskID; task != nil && !t.target.StopExecutionOnly {
+		if _, err := t.tx.ExecContext(t.ctx, `WITH stopped AS (UPDATE manager_task_card_editions ed SET state='stopped' FROM manager_tasks k WHERE k.id=$1 AND (ed.task_id,ed.edition)=(k.id,k.card_edition) AND ed.state IN ('working','review','awaiting_files') RETURNING ed.task_id) UPDATE manager_tasks k SET card_version=card_version+1 FROM stopped WHERE k.id=stopped.task_id`, *task); err != nil {
+			return err
+		}
+	}
 	if _, err := t.tx.ExecContext(t.ctx, `UPDATE manager_work_items SET status='cancelled',version=version+1,updated_at=now() WHERE root_session_id=$1 AND status IN ('working','awaiting_acceptance','blocked')`, t.target.Session); err != nil {
 		return err
 	}

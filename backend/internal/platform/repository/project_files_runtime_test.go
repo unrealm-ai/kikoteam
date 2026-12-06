@@ -81,16 +81,12 @@ func projectModelReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) bo
 		if bytes.Contains(raw, []byte("data:image/")) || bytes.Contains(raw, []byte("region-proof-731")) {
 			t.Error("attachment contents reached main chat")
 		}
-		if b.Messages[len(b.Messages)-1].Role == "tool" {
-			humanTextStream(t, w, "已委派")
-			return true
-		}
 		for _, p := range projectTestPaths {
 			if !strings.Contains(lastUser, p) {
 				t.Errorf("chat prompt missing %s", p)
 			}
 		}
-		humanToolStream(t, w, []string{"mcp__task_delegation__task_delegation_create_session"}, []any{map[string]any{"user_requirements": "project-analysis", "attachment_paths": projectTestPaths}})
+		fixtureHandoff(t, w, b, "核对汇总表与趋势图", "project-analysis", map[string]any{"attachment_paths": projectTestPaths})
 		return true
 	}
 	return false

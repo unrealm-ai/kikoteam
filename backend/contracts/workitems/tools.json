@@ -1,8 +1,160 @@
 {
+  "create_task": {
+    "name": "create_task",
+    "description": "为新目标建一项可追踪任务，同时在 steps 中给出实际计划，如核对网站定位、分别制作两张海报、校验并发布。返回稳定 task_id 及当前计划版本。需要人工验收时设置 needs_acceptance。",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "goal",
+        "request_key"
+      ],
+      "properties": {
+        "steps": {"type":"array","minItems":1,"maxItems":12,"items":{"type":"string","minLength":1,"maxLength":80},"description":"按先后列出与本次目标直接相关的工作，每项一句。"},
+        "related_task_id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "另起可独立验收的新目标时引用本对话已有任务"
+        },
+        "request_key": {
+          "type": "string",
+          "description": "新目标必填，同一用户消息重试沿用原键"
+        },
+        "title": {
+          "type": "string",
+          "description": "新目标必填"
+        },
+        "goal": {
+          "type": "string",
+          "description": "本次目标或新增要求"
+        },
+        "needs_acceptance": {
+          "type": "boolean",
+          "description": "仅用户明确要求验收时设置"
+        },
+        "deliverables": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "media_type": {
+                "type": "string",
+                "description": "MIME 类型，如 video/mp4"
+              },
+              "filename": {
+                "type": "string",
+                "description": "精确交付文件名"
+              },
+              "criteria": {
+                "type": "string",
+                "description": "需核验的尺寸、时长等条件"
+              }
+            },
+            "description": "指定 media_type 或 filename 其中一项。"
+          }
+        }
+      }
+    }
+  },
+  "revise_task": {
+    "name": "revise_task",
+    "description": "在主聊按用户的新要求续办原任务，已提交的版本会开启新版。已有子会话时用 send_to_sub_session。",
+    "inputSchema": {
+      "type": "object", "additionalProperties": false, "required": ["task_id", "goal"],
+      "properties": {
+        "task_id": {"type": "string", "format": "uuid"},
+        "goal": {"type": "string", "description": "本轮新增或修改的交付要求"},
+        "steps": {"type":"array","minItems":1,"maxItems":12,"items":{"type":"string","minLength":1,"maxLength":80},"description":"开新版时的执行计划。办理中的版本通过 update_task_progress 调整步骤。"},
+        "new_edition": {"type": "boolean", "description": "未完成的旧版仍有异步产物、需要另起新版时使用"},
+        "needs_acceptance": {"type": "boolean"},
+        "deliverables": {
+          "type": "array", "maxItems": 32,
+          "items": {"type": "object", "additionalProperties": false, "properties": {
+            "media_type": {"type": "string"}, "filename": {"type": "string"}, "criteria": {"type": "string"}
+          }, "description": "指定精确 MIME 类型或文件名其中一项，以及核验条件。"}
+        }
+      }
+    }
+  },
+  "get_task": {
+    "name": "get_task",
+    "description": "读取指定任务当前的步骤、产物和交付状态。已转后台的任务同时返回 sub_session_id，可凭此观察执行实况。",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "task_id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "task_id"
+      ]
+    }
+  },
+  "list_tasks": {
+    "name": "list_tasks",
+    "description": "列出当前私聊的可追踪任务。可按标题筛选；多项匹配时先确认对象。",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "q": {
+          "type": "string",
+          "maxLength": 200
+        }
+      }
+    }
+  },
+  "submit_task_result": {
+    "name": "submit_task_result",
+    "description": "交付可核实的工作结果。登记的必需文件要已发布；正在生成的最终视频可等待回执，文件仍需后续剪辑时请勿提前结案。",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "task_id",
+        "result"
+      ],
+      "properties": {
+        "task_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "result": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        }
+      }
+    }
+  },
+  "begin_task": {
+    "name":"begin_task",
+    "description":"Web 私聊承接需要跟踪的独立目标时创建任务卡，返回 task_id、edition 和当前步骤。继续同一目标传已有 task_id；修改已交付版本时自动开始新版，有未完成的异步旧稿时可显式 new_edition。简单问答或顺手返回文件不需要建卡。",
+    "inputSchema":{"type":"object","additionalProperties":false,"required":["goal"],"properties":{"related_task_id":{"type":"string","format":"uuid","description":"另起可独立验收的新目标时引用本对话已有任务"},"task_id":{"type":"string","format":"uuid"},"request_key":{"type":"string","description":"新目标必填，同一用户消息重试沿用原键"},"title":{"type":"string","description":"新目标必填"},"goal":{"type":"string","description":"本次目标或新增要求"},"required_files":{"type":"array","items":{"type":"string"},"description":"完成时必要的输出文件名或 MIME 类型，如 poster.png 或 video/mp4。"},"needs_acceptance":{"type":"boolean","description":"仅用户明确要求验收时设置"},"new_edition":{"type":"boolean"}}}
+  },
+  "read_task_artifact": {
+    "name":"read_task_artifact",
+    "description":"将当前任务中已发布的指定版本取到项目中的固定路径；直接引用主聊文件时只传用户选中的 file_id，返回 path 供读取或加工。可以选择历史版本。",
+    "inputSchema":{"type":"object","additionalProperties":false,"required":["file_id"],"properties":{"task_id":{"type":"string","format":"uuid"},"file_id":{"type":"string","format":"uuid"}}}
+  },
+  "finish_task": {
+    "name":"finish_task","description":"交付可核实的工作结果。登记的必需文件要已发布；正在生成的最终视频可等待回执，文件仍需后续剪辑时请勿提前结案。",
+    "inputSchema":{"type":"object","additionalProperties":false,"required":["task_id","result"],"properties":{"task_id":{"type":"string","format":"uuid"},"result":{"type":"string","minLength":1,"maxLength":4000}}}
+  },
+  "list_task_cards": {
+    "name":"list_task_cards","description":"在当前私聊查找可接着办的任务及当前版本。提供 task_id 可查询指定工作；多个候选时确认后再续办。",
+    "inputSchema":{"type":"object","additionalProperties":false,"properties":{"task_id":{"type":"string","format":"uuid"},"q":{"type":"string","maxLength":200}}}
+  },
   "artifact_publish": {
     "name": "artifact_publish",
     "description": "需要把文件交付给用户时使用，将指定文件的当前版本发布为本轮产物并返回 artifact_id 与版本。保存文件不等于发布，发布也不代表渠道已送达。只向事项下一环节移交文件时，用事项交接或提交的文件参数。",
-    "inputSchema": {"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1,"maxLength":4096,"description":"当前会话的项目内要交付的文件的相对路径；不传附件 ID、产物 ID 或事项文件 ID。"}}}
+    "inputSchema": {"type":"object","additionalProperties":false,"required":["path"],"properties":{"task_id":{"type":"string","format":"uuid","description":"本轮办理多件任务时必须指定"},"path":{"type":"string","minLength":1,"maxLength":4096,"description":"当前会话的项目内要交付的文件的相对路径；不传附件 ID、产物 ID 或事项文件 ID。"}}}
   },
   "work_item_list_handoff_employees": {
     "name": "work_item_list_handoff_employees",

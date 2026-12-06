@@ -3,6 +3,9 @@ package service
 import "time"
 
 type Target struct {
+	StopExecutionOnly                                  bool
+	AdoptTaskID                                        string
+	Focus                                              *CardFocus
 	Control                                            bool
 	Workspace, Actor, Conversation, Session, DedupLock string
 	TaskSpaceID, AgentID                               string

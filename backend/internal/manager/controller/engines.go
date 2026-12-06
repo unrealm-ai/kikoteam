@@ -140,6 +140,7 @@ func (s *Server) harnessConfig(r *http.Request) (any, int, error) {
 	} else {
 		v.APIKey, err = s.ResolveModelKey(ctx, v.WorkspaceID, actor, v.Configuration)
 	}
+	v.ConfigureClientFeatures(q.Get("task_cards") == "1", q.Get("chat_prompt_sections") == "1", q.Get("sub_sessions") == "1")
 	if err == nil && v.EmployeeResourcesAllowed() && s.Runtime != nil {
 		v.Resources, err = s.Runtime.Resolve(ctx, v.WorkspaceID, actor, v.AgentID, v.Configuration.Capabilities, v.SessionID, true)
 		if err == nil {
@@ -178,7 +179,6 @@ func (s *Server) harnessConfig(r *http.Request) (any, int, error) {
 		}
 	}
 	if err == nil {
-		v.ChatPromptSections = q.Get("chat_prompt_sections") == "1"
 		service.ApplyHarnessPrompt(&v)
 	}
 	return v, 200, err
@@ -251,7 +251,10 @@ func (s *Server) signContextCredentials(v *service.HarnessConfig, id service.Del
 	if err == nil && v.Mode == "chat" {
 		v.WorkMCPToken, err = service.SignWorkTool(s.EngineToken, "mcp-chat-artifacts", v.InputID, id)
 	}
-	if err == nil && v.Mode == "task" {
+	if err == nil && v.CardEnabled {
+		v.CardToken, err = service.SignWorkTool(s.EngineToken, "mcp-task-cards", v.InputID, id)
+	}
+	if err == nil && (v.Mode == "task" || v.CardEnabled) {
 		v.TaskProgressToken, err = service.SignWorkTool(s.EngineToken, service.ProgressAudience, v.InputID, id)
 	}
 	if _, _, ok := videoPlugin.tool(*v); err == nil && ok {

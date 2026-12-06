@@ -121,6 +121,7 @@ func (s *Server) submitInput(r *http.Request, a string) (any, int, error) {
 	var req struct {
 		AttachmentPaths []string              `json:"attachment_paths"`
 		AttachmentIDs   []string              `json:"attachment_ids"`
+		Focus           *service.CardFocus    `json:"focus"`
 		Confirmation    *service.Confirmation `json:"confirmation"`
 		Text            *string               `json:"text"`
 		DeliveryMode    string                `json:"delivery_mode"`
@@ -133,14 +134,14 @@ func (s *Server) submitInput(r *http.Request, a string) (any, int, error) {
 	var err error
 	key := r.Header.Get("Idempotency-Key")
 	switch {
-	case req.Confirmation != nil && req.Text == nil && req.AttachmentPaths == nil && req.AttachmentIDs == nil && req.DeliveryMode == "":
+	case req.Confirmation != nil && req.Focus == nil && req.Text == nil && req.AttachmentPaths == nil && req.AttachmentIDs == nil && req.DeliveryMode == "":
 		v, replay, err = s.Service.AnswerConfirmation(r.Context(), workspace(r), a, sessionID(r), key, *req.Confirmation)
 	case req.Confirmation == nil && (req.Text != nil || len(req.AttachmentPaths) > 0 || len(req.AttachmentIDs) > 0):
 		var text string
 		if req.Text != nil {
 			text = *req.Text
 		}
-		v, replay, err = s.Service.SubmitInputModeWithAttachments(r.Context(), workspace(r), a, sessionID(r), key, text, req.DeliveryMode, req.AttachmentIDs, req.AttachmentPaths...)
+		v, replay, err = s.Service.SubmitCardInput(r.Context(), workspace(r), a, sessionID(r), key, text, req.DeliveryMode, req.Focus, req.AttachmentIDs, req.AttachmentPaths...)
 	default:
 		return nil, 400, service.Fail("invalid_argument", 400, "请选择消息或确认答复")
 	}

@@ -169,6 +169,9 @@ func (f *videoRuntimeFixture) setup(t *testing.T, db *sql.DB, rt *service.Runtim
 var videoOutputPath = regexp.MustCompile(`outputs/videos/[0-9a-f-]{36}\.mp4`)
 
 func videoGenerationReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) {
+	if cardVideoReply(t, w, body) {
+		return
+	}
 	const name = "mcp__video_generation__generate_video"
 	var path string
 	count := 0
@@ -328,5 +331,6 @@ func (f *videoRuntimeFixture) verify(t *testing.T, call func(string, string, any
 	t.Logf("task=%s sha256=%s wallet=20->12 one video_charge, one employee POST", task, digest)
 	if !f.live {
 		verifyChatGeneration(t, call, f.service.DB, w, agent.ID, "video", server, token, f.calls.Load, func() error { return f.service.Reconcile(t.Context()) })
+		verifyCardVideo(t, call, f, w, agent.ID)
 	}
 }

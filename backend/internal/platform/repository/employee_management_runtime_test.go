@@ -83,7 +83,7 @@ func employeeManagementFixtureReply(t *testing.T, out http.ResponseWriter, body 
 	var delegation, resources, get string
 	for _, tool := range r.Tools {
 		name := tool.Function.Name
-		if strings.HasSuffix(name, "task_delegation_create_session") {
+		if strings.HasSuffix(name, "__start_sub_session") {
 			delegation = name
 		}
 		if strings.HasSuffix(name, "get_employee") {
@@ -95,18 +95,14 @@ func employeeManagementFixtureReply(t *testing.T, out http.ResponseWriter, body 
 	}
 	last := fmt.Sprint(r.Messages[len(r.Messages)-1].Content)
 	switch {
+	case delegation != "":
+		fixtureHandoff(t, out, r, "安装 Skill 权限测试", installFixturePrompt, nil)
 	case resources != "" && strings.Contains(last, "employee_management_forbidden"):
 		humanTextStream(t, out, "你没有权限安装这个 Skill，请联系员工管理员。")
 	case get != "" && r.Messages[len(r.Messages)-1].Role == "tool":
 		humanToolStream(t, out, []string{get}, []any{map[string]string{"config_key": "capability_packages"}})
 	case resources != "":
 		humanToolStream(t, out, []string{resources}, []any{map[string]string{"resource_type": "skill", "name": "GitHub logistics"}})
-	case delegation != "" && r.Messages[len(r.Messages)-1].Role == "user":
-		if strings.Contains(last, "任务") && strings.Contains(last, "没有权限") {
-			humanTextStream(t, out, "没有权限安装这个 Skill，请联系员工管理员。")
-			return true
-		}
-		humanToolStream(t, out, []string{delegation}, []any{map[string]any{"title": "安装 Skill 权限测试", "instruction": installFixturePrompt}})
 	default:
 		humanTextStream(t, out, "我会先核对安装权限。")
 	}

@@ -17,6 +17,7 @@ import (
 )
 
 type Arguments struct {
+	TaskID  string `json:"task_id,omitempty"`
 	Prompt  string `json:"prompt"`
 	Ratio   string `json:"aspect_ratio,omitempty"`
 	Seconds int    `json:"seconds,omitempty"`
@@ -107,12 +108,48 @@ func (s *Service) admit(ctx context.Context, scope Scope, a Arguments) (id strin
 		if e != nil {
 			return e
 		}
+		card, edition, e := videoCard(ctx, tx, scope.Input, o.session, a.TaskID)
+		if e != nil {
+			return e
+		}
 		id = service.NewID()
-		_, e = tx.ExecContext(ctx, `INSERT INTO platform_video_generations(id,workspace_id,agent_id,payer_account_id,task_id,session_id,input_id,stop_revision,request_key,request_fingerprint,plugin_id,config_version,unit_price_units,seconds,aspect_ratio,status,next_check_at)VALUES($1,$2,$3,$4,NULLIF($5,'')::uuid,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'submitting',now()+interval '2 minutes')`, id, o.workspace, o.agent, payer, o.task, o.session, scope.Input, o.stop, a.Key, fingerprint[:], pluginID, c.config, price, a.Seconds, a.Ratio)
+		_, e = tx.ExecContext(ctx, `INSERT INTO platform_video_generations(id,workspace_id,agent_id,payer_account_id,task_id,session_id,input_id,stop_revision,request_key,request_fingerprint,plugin_id,config_version,unit_price_units,seconds,aspect_ratio,status,next_check_at,card_task_id,card_edition)VALUES($1,$2,$3,$4,NULLIF($5,'')::uuid,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'submitting',now()+interval '2 minutes',$16,$17)`, id, o.workspace, o.agent, payer, o.task, o.session, scope.Input, o.stop, a.Key, fingerprint[:], pluginID, c.config, price, a.Seconds, a.Ratio, card, edition)
 		fresh = e == nil
 		return e
 	})
 	return
+}
+
+// Bind the supplier request once at admission. Retries read its original fixed binding.
+func videoCard(ctx context.Context, tx *sql.Tx, input, session, selected string) (*string, *int, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT k.id,b.edition,COALESCE(ex.id,k.source_chat_session_id)=$2 AND k.card_edition=b.edition AND ed.state IN ('working','awaiting_files')
+ FROM manager_task_card_inputs b JOIN manager_tasks k ON k.id=b.task_id JOIN manager_task_card_editions ed ON (ed.task_id,ed.edition)=(b.task_id,b.edition) LEFT JOIN manager_sessions ex ON ex.task_id=k.id
+ WHERE b.input_id=$1 AND ($3='' OR k.id::text=$3) ORDER BY k.id LIMIT 2 FOR UPDATE OF k`, input, session, selected)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close() //nolint:errcheck // rows.Err is checked after iteration.
+	var id *string
+	var edition *int
+	for rows.Next() {
+		var allowed bool
+		if id != nil {
+			return nil, nil, service.Fail("card_required", 409, "本轮有多项任务，请指定 task_id")
+		}
+		if err = rows.Scan(&id, &edition, &allowed); err != nil {
+			return nil, nil, err
+		}
+		if !allowed {
+			return nil, nil, service.Fail("card_changed", 409, "任务已交接或修订")
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	if selected != "" && id == nil {
+		return nil, nil, service.Fail("card_changed", 409, "当前输入没有该任务的执行权")
+	}
+	return id, edition, nil
 }
 func (s *Service) Run(ctx context.Context, scope Scope, a Arguments) (Result, error) {
 	a.Prompt = strings.TrimSpace(a.Prompt)

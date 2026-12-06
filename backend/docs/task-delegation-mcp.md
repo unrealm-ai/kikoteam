@@ -100,9 +100,17 @@ Engine 从可信运行配置取得地址和专用凭据，按当前 Pi 的原生
 
 工具参数只表达业务意图。workspace_id、提交主体、source_chat_session_id、conversation_id、运行身份及回报地址均从可信上下文取得，不能由模型自报或改投。提供某个 task_id 只定位资源，不能授予访问权。
 
+## Web 私聊任务卡与文件交付
+
+私聊用 `create_task` 建立可追踪的业务任务。`task.card_created` 在聊天里留下入口，客户端按任务编号在右侧展示同一张卡。步骤、文件和状态变化由 `task.card_updated` 通知，重连后读取最新版本。普通文件仍可直接用 `artifact_publish` 发布。用户从卡片或文件选择续办时，下一条输入携带所选任务或产物引用。
+
+主聊可用 `list_tasks` 和 `get_task` 查询当前会话中的工作。`start_sub_session(task_id, instructions)` 在事务内将原任务交给子会话，返回其 `sub_session_id`。交接后由子会话继续写入这张卡。`inspect_sub_session(sub_session_id, after_cursor?)` 从执行事件读取近期活动与增量，游标绑定当前主体、主会话和子会话。右侧执行实况独立订阅该子会话的 SSE。新增要求用 `send_to_sub_session` 提交，停止执行用 `stop_sub_session`。历史文件可按版本预览或下载。
+
+`submit_task_result` 核对本版必需文件。用户要求验收时进入待验收，确认后进入已交付。旧客户端调用的 `begin_task`、`finish_task` 和委派接口继续兼容。
+
 ## 3. 对象关系、目标与授权
 
-主 chat Session 与被委派 task Session 的关系是业务委派来源，不是共用上下文或运行时父子进程关系。复用现有层级：同一员工的 Conversation 内有唯一主 chat、多个 Task，每个 Task 对应唯一 task Session。
+主 chat Session 与被委派 task Session 的关系是业务委派来源，不是共用上下文或运行时父子进程关系。同一员工的 Conversation 内有一个主 chat 和多个 Task。私聊中建卡的 Task 可以在主 chat 内执行。交给后台时，同一个 Task 取得唯一的 task Session。
 
 创建普通任务的工具始终带首条 user_requirements，Manager 在一次事务中建立 Task、task Session、配置快照、首条 Input 及可信来源关联；使用不同 task_id、session_id、input_id。不新增 Delegation / Run 资源、公开控制回执或独立委派状态机，不要求调用者先创建 Task 再创建 Session。
 

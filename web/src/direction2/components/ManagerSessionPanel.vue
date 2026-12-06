@@ -8,17 +8,25 @@ import type { PublicTaskDetailFlow } from '../composables/usePublicTaskDetail';
 import type { TaskArtifact } from '../api/public-task';
 import { useSessionEvents } from '../composables/useSessionEvents';
 import {downloadProjectFile,getChatAttachment,type ProjectAttachment,type SessionAttachment} from '../api/project-files';
+import TaskCard from './TaskCard.vue';
+import PublishedArtifacts from './PublishedArtifacts.vue';
+import type { CardFocus } from '../api/tasks';
 import SessionMarkdown from './SessionMarkdown.vue';
 import SessionToolCall from './SessionToolCall.vue';
+import SubSessionActivity from './SubSessionActivity.vue';
+import { subSessionHandoff } from '../utils/session-presentation';
 import TaskStepProgress from './TaskStepProgress.vue';
 import type { TaskRecord, ReportedProgress } from '../api/tasks';
 import SessionTaskReport from './SessionTaskReport.vue';
 import D2EmployeeAvatar from './D2EmployeeAvatar.vue';
-import { clockTime, eventText, presentationRows, sessionStatus as status, taskReport, toolTaskTarget, type TaskNavigationTarget } from '../utils/session-presentation';
+import { clockTime, eventText, presentationRows, sessionStatus as status, taskReport, toolFailed, toolTaskTarget, type TaskNavigationTarget } from '../utils/session-presentation';
 import { classifyArtifact, formatArtifactSize } from '../utils/artifact-preview';
-const props = withDefaults(defineProps<{ workspace: string; sessionId: string; attachmentPaths?:string[]; attachmentIds?:string[]; attachmentPending?:boolean; attachmentLookup?:boolean; uploadedAttachments?:Record<string, ProjectAttachment>; title: string; subtitle?: string | undefined; agentAvatar?: string | undefined; assistantAvatar?: boolean | undefined; assistantAvatarBusy?: boolean | undefined; agentId?: string | undefined; task?: boolean; taskCenter?: boolean; stopDisabled?: boolean; readOnly?: boolean; tasks?: TaskRecord[]; initialProgress?: ReportedProgress | null | undefined; turnId?: string | undefined; embedded?: boolean; publicDetail?: PublicTaskDetailFlow | undefined; artifacts?: TaskArtifact[] | undefined; initialInputText?: string | undefined; initialInputTime?: string | undefined; selectedArtifactId?: string | undefined }>(), { assistantAvatarBusy: undefined });
-const emit = defineEmits<{ assistantModelRequired: []; taskTargets: [targets: TaskNavigationTarget[]]; changed: []; sent: []; stopped: []; sending:[busy:boolean]; report:[]; close: []; openTask: [target: TaskNavigationTarget, turn?: string]; selectArtifact: [file: TaskArtifact]; downloadArtifact: [file: TaskArtifact] }>();
-const flow = useSessionEvents(toRef(props, 'workspace'), toRef(props, 'sessionId'), () => emit('changed'), toRef(props, 'turnId'));
+const props = withDefaults(defineProps<{ workspace: string; sessionId: string; dockedTasks?: boolean; attachmentPaths?:string[]; attachmentIds?:string[]; attachmentPending?:boolean; attachmentLookup?:boolean; uploadedAttachments?:Record<string, ProjectAttachment>; title: string; subtitle?: string | undefined; agentAvatar?: string | undefined; assistantAvatar?: boolean | undefined; assistantAvatarBusy?: boolean | undefined; agentId?: string | undefined; task?: boolean; taskCenter?: boolean; stopDisabled?: boolean; readOnly?: boolean; tasks?: TaskRecord[]; initialProgress?: ReportedProgress | null | undefined; turnId?: string | undefined; embedded?: boolean; publicDetail?: PublicTaskDetailFlow | undefined; artifacts?: TaskArtifact[] | undefined; initialInputText?: string | undefined; initialInputTime?: string | undefined; selectedArtifactId?: string | undefined }>(), { assistantAvatarBusy: undefined });
+const emit = defineEmits<{ openActivity: [task: string]; cardCreated: [id: string]; assistantModelRequired: []; taskTargets: [targets: TaskNavigationTarget[]]; changed: []; sent: []; stopped: []; sending:[busy:boolean]; report:[]; close: []; openTask: [target: TaskNavigationTarget, turn?: string]; selectArtifact: [file: TaskArtifact]; downloadArtifact: [file: TaskArtifact] }>();
+const flow = useSessionEvents(toRef(props, 'workspace'), toRef(props, 'sessionId'), event => {
+  if (props.dockedTasks && event.type === 'task.card_created' && event.task_id) emit('cardCreated', event.task_id);
+  emit('changed');
+}, toRef(props, 'turnId'));
 const { session } = flow;
 const loading = computed(() => props.publicDetail?.loading.value ?? flow.loading.value);
 const loadingOlder = computed(() => props.publicDetail?.loadingOlder.value ?? flow.loadingOlder.value);
@@ -132,15 +140,76 @@ async function downloadAttachment(file: SessionAttachment) {
   finally { if (!signal.aborted && file.id) readingAttachments.value.delete(file.id); }
 }
 watch(()=>rows.value.filter(e=>e.source_kind==='task_report').at(-1)?.seq,seq=>{if(seq)emit('report');});
-let pending: { paths:string[]; ids:string[]; text: string; key: string } | null = null;
+const focus = ref<{title: string; target: CardFocus} | null>(null);
+function selectFocus(title: string, target: CardFocus) {
+  focus.value = {title,target};
+  pending = null;
+  nextTick(() => composer.value?.focus());
+}
+function revise(task: TaskRecord, file?: string) {
+  selectFocus(task.title || '任务',{task_id:task.task_id,...(file ? {artifact_id:file} : {})});
+}
+defineExpose({revise});
+const composer = ref<InstanceType<typeof NInput> | null>(null);
+async function showOrigin(taskID: string) {
+  if (props.dockedTasks) { emit('openTask',{kind:'task',id:taskID}); return; }
+  const sessionID=props.sessionId;
+  const find=()=>scroll.value?.querySelector('[data-task-card="'+CSS.escape(taskID)+'"]');
+  let anchor=find();
+  while (!anchor && olderCursor.value && !loadingOlder.value && props.sessionId===sessionID) {
+    const cursor=olderCursor.value;
+    await older();
+    if (cursor===olderCursor.value) break;
+    anchor=find();
+  }
+  if (props.sessionId!==sessionID) return;
+  if (anchor) anchor.scrollIntoView({block:'center',behavior:'smooth'});
+  else emit('openTask',{kind:'task',id:taskID});
+}
+let pending: { paths:string[]; ids:string[]; text: string; key: string; focus?: CardFocus } | null = null;
 const sendLabel = computed(() => continuing.value ? '提交并重新开始' : actionError.value && pending ? '重试发送' : '发送');
-watch(() => props.sessionId, () => { text.value = ''; pending = null; actionError.value = ''; notice.value = ''; });
+watch(() => props.sessionId, () => { text.value = ''; focus.value=null; pending = null; actionError.value = ''; notice.value = ''; });
+const cardOperations = new Set(['revise_task', 'submit_task_result', 'start_sub_session', 'send_to_sub_session', 'stop_sub_session']);
+const cardQueries = new Set(['get_task', 'list_tasks', 'inspect_sub_session']);
+const handoffs = computed(() => {
+  const receipts = new Map<string, { session: string; task: string }>();
+  const seen = new Set<string>();
+  for (const row of rows.value) {
+    const receipt = subSessionHandoff(row);
+    if (receipt && !seen.has(receipt.session)) {
+      seen.add(receipt.session);
+      receipts.set(row.seq, receipt);
+    }
+  }
+  return receipts;
+});
 const messages = computed(() => {
   const pending = new Set(session.value?.execution.required_actions?.map(action => action.request_id));
-  return presentationRows(rows.value).filter(({ event }) => !event.action || !pending.has(event.action.request_id));
+  const trackedTurns = new Set<string>();
+  if (props.dockedTasks) {
+    for (const event of rows.value) {
+      if (!event.turn_id) continue;
+      const name = event.name?.split('__').at(-1) || '';
+      const input = event.input_state === 'available' ? event.input : null;
+      const publishesToCard = name === 'artifact_publish' && input && typeof input === 'object' && 'task_id' in input && input.task_id;
+      if (event.type === 'task.card_created' || (cardOperations.has(name) && !toolFailed(event)) || publishesToCard ||
+          (name === 'task_delegation_create_session' && linkedTask(event)?.card)) trackedTurns.add(event.turn_id);
+    }
+  }
+  return presentationRows(rows.value).filter(({event}) => {
+    if (event.action && pending.has(event.action.request_id)) return false;
+    if (!props.dockedTasks) return true;
+    if (handoffs.value.has(event.seq)) return true;
+    if (event.tool_use_id && cardQueries.has(event.name?.split('__').at(-1) || '') && !toolFailed(event)) return false;
+    if (!event.turn_id || !trackedTurns.has(event.turn_id)) return true;
+    if (event.type === 'agent.thinking') return false;
+    if (event.tool_use_id) return false;
+    return event.type !== 'turn.updated' || !!event.error || !!event.published_artifacts?.length;
+  }).map(row => ({ ...row, handoff: props.dockedTasks ? handoffs.value.get(row.event.seq) : undefined }));
 });
-watch(() => messages.value.flatMap(({event})=>{
-  const target = event.name==='task_delegation_create_session' && toolTaskTarget(event);
+watch(() => rows.value.flatMap(event=>{
+  const cardID = event.type==='task.card_created' ? event.task_id : handoffs.value.get(event.seq)?.task;
+  const target: TaskNavigationTarget | null = cardID ? {kind:'task',id:cardID} : toolTaskTarget(event) || taskReport(event)?.task || null;
   return target ? [target] : [];
 }), targets=>{if (!props.task && !props.publicDetail) emit('taskTargets', targets)}, {immediate:true});
 // A report refers to the turn that produced it. A later queued input must not
@@ -155,7 +224,9 @@ const reportedResults = computed(() => {
   }
   return results;
 });
+const legacyAnchors=computed(()=>new Set(rows.value.filter(e=>e.name==='task_delegation_create_session').map(e=>linkedTask(e)?.task_id).filter(Boolean)));
 function linkedTask(event: SessionEvent) {
+  if (event.task_id && (event.type==='task.card_created' || event.source_kind==='video_generation')) return props.tasks?.find(t=>t.task_id===event.task_id);
   const target = taskReport(event)?.task || toolTaskTarget(event);
   return target && props.tasks?.find(task => (target.kind === 'task' ? task.task_id : task.session_id) === target.id);
 }
@@ -165,9 +236,9 @@ async function send() {
   if (!canCompose.value || submitting.value || controlBusy.value || props.attachmentPending || (!text.value.trim() && !props.attachmentPaths?.length && !props.attachmentIds?.length)) return;
   if (props.publicDetail) { await sendShared(); return; }
   const w = props.workspace, id = props.sessionId;
-  if (!pending || pending.text !== text.value || JSON.stringify(pending.paths)!==JSON.stringify(props.attachmentPaths||[]) || JSON.stringify(pending.ids)!==JSON.stringify(props.attachmentIds||[])) pending = { paths:[...(props.attachmentPaths||[])],ids:[...(props.attachmentIds||[])],text: text.value, key: crypto.randomUUID() };
+  if (!pending || pending.text !== text.value || JSON.stringify(pending.focus)!==JSON.stringify(focus.value?.target) || JSON.stringify(pending.paths)!==JSON.stringify(props.attachmentPaths||[]) || JSON.stringify(pending.ids)!==JSON.stringify(props.attachmentIds||[])) pending = { ...(focus.value ? {focus:focus.value.target} : {}),paths:[...(props.attachmentPaths||[])],ids:[...(props.attachmentIds||[])],text: text.value, key: crypto.randomUUID() };
   const request = pending; submitting.value = true; emit('sending',true); actionError.value = ''; notice.value = '';
-  try { await managerApi.input(w, id, request.text, request.key, undefined, 'steer',request.paths,request.ids); if (id !== props.sessionId || w !== props.workspace) return; text.value = ''; pending = null; emit('sent');notice.value = '输入已受理'; await flow.refresh(); }
+  try { await managerApi.input(w, id, request.text, request.key, undefined, 'steer',request.paths,request.ids,request.focus); if (id !== props.sessionId || w !== props.workspace) return; text.value = ''; focus.value=null; pending = null; emit('sent');notice.value = '输入已受理'; await flow.refresh(); }
   catch (e) {
     if (id === props.sessionId && w === props.workspace) {
       if (e instanceof D2ApiError && e.code === 'assistant_model_required') emit('assistantModelRequired');
@@ -261,7 +332,10 @@ async function older() {
   }
 }
 
-watch(rows, async (nextRows, prevRows) => {
+// Only rendered message changes can move the chat viewport. A card/step SSE
+// refresh can replace the entire projection while leaving its content intact.
+const scrollSignature = computed(() => JSON.stringify(messages.value.map(({event,replies}) => [messageKey(event),event.seq,replies.at(-1)?.seq])));
+watch(scrollSignature, async () => {
   if (prepend) {
     // Vue's pre-update watcher sees the old DOM. Capture the reader's
     // current position even if they kept scrolling during the request.
@@ -270,7 +344,7 @@ watch(rows, async (nextRows, prevRows) => {
   }
   if (loadingOlder.value) return;
   const elBefore = scroll.value;
-  const firstLoad = initialBottomPending.value && nextRows.length > 0 && (!prevRows || prevRows.length === 0);
+  const firstLoad = initialBottomPending.value && messages.value.length > 0;
   const atBottomBefore = !elBefore || elBefore.scrollHeight === 0 || (elBefore.scrollHeight - elBefore.scrollTop - elBefore.clientHeight <= 80);
   const shouldFollow = firstLoad || (stickToBottom.value && atBottomBefore);
   await nextTick();
@@ -280,7 +354,7 @@ watch(rows, async (nextRows, prevRows) => {
     el.scrollTop = el.scrollHeight;
     lastScrollTop = el.scrollTop;
     stickToBottom.value = true;
-    if (nextRows.length > 0) initialBottomPending.value = false;
+    if (messages.value.length > 0) initialBottomPending.value = false;
   }
 }, { immediate: true });
 </script>
@@ -313,9 +387,24 @@ watch(rows, async (nextRows, prevRows) => {
         <p class="body">{{ initialInputText }}</p>
       </article>
       <p v-if="!loading && !rows.length && !initialInputText" class="empty muted">{{ taskCenter || task ? '暂无执行记录。' : '暂无消息，发送工作需求开始协作。' }}</p>
-      <article v-for="{ event: row, replies } in messages" :key="messageKey(row)" :data-history-key="messageKey(row)" :class="['event', { user: isUser(row), tool: !!row.tool_use_id, thinking: row.type === 'agent.thinking', report: row.source_kind === 'task_report', 'turn-event': row.type === 'turn.updated', 'error-event': row.type === 'session.error' }]">
+      <article v-for="{ event: row, replies, handoff } in messages" :key="messageKey(row)" :data-history-key="messageKey(row)" :class="['event', { user: isUser(row), tool: !!row.tool_use_id, thinking: row.type === 'agent.thinking', report: row.source_kind === 'task_report', 'turn-event': row.type === 'turn.updated', 'error-event': row.type === 'session.error' }]">
         <template v-if="row.action"><strong>{{ row.action.title }}</strong><p class="body">{{ row.action.message }}</p></template>
-        <SessionToolCall v-else-if="row.tool_use_id" :event="row" :task="linkedTask(row) || undefined" :reports="reportedResults" :workspace="publicDetail ? undefined : workspace" :task-title="linkedTask(row)?.title || undefined" :can-open-task="!publicDetail && !!toolTaskTarget(row)" @open-task="emit('openTask', $event)" />
+        <template v-else-if="handoff">
+          <div class="handoff-receipt">
+            <span aria-hidden="true">↳</span>
+            <div><strong>已启动子会话</strong><small>{{ tasks?.find(item => item.task_id === handoff.task)?.title }}</small></div>
+            <button type="button" class="card-link" @click="emit('openActivity',handoff.task)">查看实况 ↗</button>
+          </div>
+          <SubSessionActivity :key="workspace + handoff.session" :workspace="workspace" :session="handoff.session" compact />
+        </template>
+        <template v-else-if="row.type==='task.card_created' && row.task_id">
+          <button v-if="dockedTasks" class="card-link" @click="showOrigin(row.task_id)">查看任务 · {{ row.title || linkedTask(row)?.title }}</button>
+          <TaskCard v-else-if="linkedTask(row)?.card" :task="linkedTask(row)!" :workspace="workspace" :can-revise="canCompose" @revise="revise(linkedTask(row)!, $event)" @changed="emit('changed')" @details="emit('openTask',{kind:'task',id:$event || row.task_id!})" />
+          <button v-else class="card-link" @click="showOrigin(row.task_id)">{{ row.title || '查看任务' }}</button>
+        </template>
+        <button v-else-if="linkedTask(row)?.card && (row.source_kind==='task_report' || row.name==='task_delegation_create_session' || row.source_kind==='video_generation')" class="card-link" @click="showOrigin(linkedTask(row)!.task_id)">{{ row.source_kind==='task_report' ? '收到后台回报' : row.source_kind==='video_generation' ? '视频生成结果已更新' : '后台已接手' }} · 查看任务</button>
+        <button v-else-if="row.source_kind==='task_report' && legacyAnchors.has(linkedTask(row)?.task_id)" class="card-link" @click="showOrigin(linkedTask(row)!.task_id)">收到后台回报 · 查看任务</button>
+        <SessionToolCall v-else-if="row.tool_use_id" :data-task-card="row.name==='task_delegation_create_session' ? linkedTask(row)?.task_id : undefined" :event="row" :task="linkedTask(row) || undefined" :reports="reportedResults" :workspace="publicDetail ? undefined : workspace" :task-title="linkedTask(row)?.title || undefined" :can-open-task="!publicDetail && !!toolTaskTarget(row)" @open-task="emit('openTask', $event)" />
         <SessionTaskReport v-else-if="row.source_kind === 'task_report'" :workspace="publicDetail ? undefined : workspace" :event="row" :reply="replies" :title="linkedTask(row)?.title || undefined" :can-open-task="!publicDetail && !!taskReport(row)?.task" @open-task="emit('openTask', $event, taskReport(row)?.turnID)" />
         <template v-else-if="row.type === 'turn.updated'"><div class="turn-divider"><span class="muted">{{ status(row.status) }}</span></div><p v-if="row.error" class="error">{{ row.error.message }}</p></template>
         <template v-else>
@@ -327,6 +416,10 @@ watch(rows, async (nextRows, prevRows) => {
           </template>
           <small v-if="isUser(row) || row.status && row.status !== 'completed'" class="msg-state-tag">{{ row.status === 'queued' && row.delivery_mode === 'steer' ? '待引导' : status(row.status) }}</small>
         </template>
+        <template v-if="row.source_kind==='task_report' && (linkedTask(row)?.card || legacyAnchors.has(linkedTask(row)?.task_id))">
+          <SessionMarkdown v-for="reply in replies" :key="reply.seq" :text="eventText(reply)" />
+        </template>
+        <PublishedArtifacts v-if="!publicDetail && row.published_artifacts?.length" :workspace="workspace" :files="row.published_artifacts" :can-revise="canCompose" @revise="id=>selectFocus(row.published_artifacts?.find(f=>f.artifact_id===id)?.name || '文件',{artifact_id:id})" />
       </article>
       <section v-if="effectiveArtifacts.length" class="event inline-artifacts" aria-label="本任务产物">
         <div class="inline-artifacts-head"><span>任务产物 ({{ effectiveArtifacts.length }})</span><small>点击在右侧画布预览或下载</small></div>
@@ -355,7 +448,8 @@ watch(rows, async (nextRows, prevRows) => {
       <p v-if="session && !session.accepts_input" class="warning">{{ session.lifecycle === 'archived' ? '此会话已归档，历史仍可查看，不能继续发送。' : `暂不能输入：${session.input_block_reason || session.lifecycle}` }}</p>
       <p v-if="held" class="warning">当前任务在等待确认或交接。补充会先排队，暂不能停止。</p>
       <div class="composer-card" :class="{ disabled: !canCompose, 'is-active': isActiveExecution }">
-        <NInput v-model:value="text" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" :disabled="!canCompose || submitting || controlBusy" :placeholder="continuing ? '填写新一轮的要求' : task ? '给此任务补充要求，按顺序接续执行...' : '发送消息，任务执行期间仍可继续对话'" @keydown.enter.exact="onEnter" />
+        <div v-if="focus" class="card-focus">正在补充「{{ focus.title }}」{{ focus.target.artifact_id ? ' · 已选定文件版本' : '' }} <button type="button" aria-label="取消引用" @click="focus=null">×</button></div>
+        <NInput ref="composer" v-model:value="text" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" :disabled="!canCompose || submitting || controlBusy" :placeholder="continuing ? '填写新一轮的要求' : task ? '给此任务补充要求，按顺序接续执行...' : '发送消息，任务执行期间仍可继续对话'" @keydown.enter.exact="onEnter" />
         <div class="actions">
           <div v-if="$slots.attachments" class="composer-attachments"><slot name="attachments" /></div>
           <div class="composer-right-controls">
@@ -373,6 +467,13 @@ watch(rows, async (nextRows, prevRows) => {
   </section>
 </template>
 <style scoped>
+.handoff-receipt{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.handoff-receipt>span{background:var(--id-accent-primary-soft);color:var(--id-accent-primary);border-radius:6px;padding:3px 7px}
+.handoff-receipt small{display:block;color:var(--id-text-secondary);font-size:12px}
+.handoff-receipt button{margin-left:auto;white-space:nowrap}
+.card-link,.card-focus button {border:0;background:none;color:var(--id-accent-primary);cursor:pointer;font:inherit}
+.card-focus {color:var(--id-text-secondary);font-size:13px;margin:4px 0 8px}
+
 .attachment-link{border:1px solid var(--id-border-subtle);background:var(--id-bg-surface);color:inherit;padding:6px 10px;border-radius:var(--id-radius-md);cursor:pointer;margin:4px;font-size:12px;transition:border-color var(--id-transition-fast)}
 .attachment-link:hover{border-color:var(--id-border-strong)}
 .confirmation{padding:12px 0;border-bottom:1px solid var(--id-border-subtle);overflow-wrap:anywhere}

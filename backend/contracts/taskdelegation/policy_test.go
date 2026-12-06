@@ -21,6 +21,10 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 		t.Fatal(err)
 	}
 	expected := map[string][]string{
+		"start_sub_session":             {"已有任务", "sub_session_id", "重复交接"},
+		"inspect_sub_session":           {"执行事实", "无需子会话上报", "after_cursor"},
+		"send_to_sub_session":           {"新增要求", "输入回执"},
+		"stop_sub_session":              {"请求停止", "保留原任务及产物"},
 		"create_scheduled_task":         {"当前会话沙箱", "不立即启动任务", "每次运行重新核验权限"},
 		"list_scheduled_tasks":          {"当前发起人在本会话", "最近运行回执"},
 		"update_scheduled_task":         {"准确的 schedule_id", "读取当前计划", "全量替换", "仅取消未来执行"},
@@ -95,7 +99,14 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 			}
 		}
 		if name == "create_session" || name == "supplement_task" {
-			if len(tool.Schema.Properties) != 5 {
+			count := 5
+			if name == "create_session" {
+				count++
+				if _, exists := tool.Schema.Properties["task_id"]; !exists {
+					t.Error("create_session must support adopting a task card")
+				}
+			}
+			if len(tool.Schema.Properties) != count {
 				t.Errorf("%s unexpectedly changed its field set", name)
 			}
 			for _, phrase := range []string{"逐字引用相关用户原话", "不能把引用当成新授权", "未选文件"} {
@@ -154,6 +165,12 @@ func TestDelegationFieldGuidance(t *testing.T) {
 			if tool.Name == "task_delegation_create_session" || tool.Name == "task_delegation_supplement_task" {
 				bodyField = "user_requirements"
 			}
+			if tool.Name == "start_sub_session" {
+				bodyField = "instructions"
+			}
+			if tool.Name == "send_to_sub_session" {
+				bodyField = "message"
+			}
 			if !strings.Contains(paths.Description, "结构化项目文件引用") || !strings.Contains(paths.Description, "把它写进 "+bodyField) ||
 				!strings.Contains(fields["attachment_ids"].Description, "准确原始附件 ID") {
 				t.Errorf("%s: missing attachment source boundary", tool.Name)
@@ -177,7 +194,7 @@ func TestDelegationFieldGuidance(t *testing.T) {
 			}
 		}
 	}
-	if count != 5 {
-		t.Fatalf("expected five attachment-forwarding tools, found %d", count)
+	if count != 7 {
+		t.Fatalf("expected seven attachment-forwarding tools, found %d", count)
 	}
 }

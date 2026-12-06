@@ -2,7 +2,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 import { D2ApiError } from '../api/client';
 import { eventTypes, managerApi, mergeEvents, projectEvents, type ManagerSession, type SessionEvent } from '../api/manager';
 
-export function useSessionEvents(workspace: Ref<string>, sessionID: Ref<string>, changed?: () => void, turnID?: Ref<string | undefined>) {
+export function useSessionEvents(workspace: Ref<string>, sessionID: Ref<string>, changed?: (event: SessionEvent) => void, turnID?: Ref<string | undefined>, live?: Ref<boolean>) {
   const events = shallowRef<SessionEvent[]>([]);
   const session = shallowRef<ManagerSession | null>(null);
   const loading = ref(false), loadingOlder = ref(false), error = ref(''), connection = ref('');
@@ -54,8 +54,9 @@ export function useSessionEvents(workspace: Ref<string>, sessionID: Ref<string>,
         // The progress event is already a full snapshot. A counter update
         // does not invalidate the session or task detail resources.
         if (value.type === 'task.progress_updated') return;
+        if (value.type === 'task.card_updated') { changed?.(value); return; }
         if (value.type.endsWith('.updated') || value.type === 'session.requires_action') void refresh();
-        changed?.();
+        changed?.(value);
       } catch (e) { stream.close(); error.value = e instanceof Error ? e.message : '事件格式错误'; connection.value = '订阅已停止'; }
     });
     stream.addEventListener('stream.error', raw => {
@@ -66,8 +67,10 @@ export function useSessionEvents(workspace: Ref<string>, sessionID: Ref<string>,
       void reconnect(message);
     });
   }
-  async function load() {
-    close(); reconnectAttempts = 0; events.value = []; session.value = null; olderCursor.value = null; error.value = ''; connection.value = ''; loadingOlder.value = false;
+  async function load(keepHistory = false) {
+    close(); reconnectAttempts = 0;
+    if (!keepHistory) { events.value = []; session.value = null; olderCursor.value = null; }
+    error.value = ''; connection.value = ''; loadingOlder.value = false;
     const g = generation, w = workspace.value, id = sessionID.value;
     if (!w || !id) { loading.value = false; return; }
     controller = new AbortController(); loading.value = true;
@@ -76,10 +79,21 @@ export function useSessionEvents(workspace: Ref<string>, sessionID: Ref<string>,
       if (g !== generation) return;
       const resource = await managerApi.session(w, id, controller.signal);
       if (g !== generation) return;
-      session.value = resource; events.value = mergeEvents([], page.items, id); olderCursor.value = page.next_cursor;
+      session.value = resource;
+      // The first page after an idle interval may be disjoint from the old history.
+      const previousLast = events.value.at(-1)?.seq;
+      const overlaps = keepHistory && page.items.some(item => item.seq === previousLast);
+      events.value = mergeEvents(overlaps ? events.value : [], page.items, id);
+      if (!overlaps) olderCursor.value = page.next_cursor;
+      if (live?.value === false) return;
       if (!page.resume_cursor) throw new Error('历史响应缺少实时续读游标');
       open(page.resume_cursor, g, w, id);
-    } catch (e) { if (g === generation) error.value = e instanceof Error ? e.message : '会话加载失败'; }
+    } catch (e) {
+      if (g === generation) {
+        if (e instanceof D2ApiError && [401, 403, 404].includes(e.status)) { events.value = []; session.value = null; olderCursor.value = null; }
+        error.value = e instanceof Error ? e.message : '会话加载失败';
+      }
+    }
     finally { if (g === generation) loading.value = false; }
   }
   async function older() {
@@ -95,6 +109,7 @@ export function useSessionEvents(workspace: Ref<string>, sessionID: Ref<string>,
     finally { if (g === generation) loadingOlder.value = false; }
   }
   watch(turnID ? [workspace, sessionID, turnID] : [workspace, sessionID], () => { void load(); }, { immediate: true });
+  if (live) watch(live, () => { void load(true); });
   onScopeDispose(close);
-  return { events, rows: computed(() => projectEvents(events.value)), session, loading, loadingOlder, error, connection, olderCursor, older, reload: load, refresh };
+  return { events, rows: computed(() => projectEvents(events.value)), session, loading, loadingOlder, error, connection, olderCursor, older, reload: () => load(), refresh };
 }

@@ -6,7 +6,6 @@ import (
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/codexlab"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
@@ -22,6 +21,7 @@ type Worker struct {
 	Root, Pi, Launcher string
 	Idle               time.Duration
 	Log                *slog.Logger
+	CodexMCP           *codexlab.MCPBridge
 }
 
 func (w *Worker) Run(ctx context.Context, a repository.Assignment) {
@@ -257,21 +257,32 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 	}
 	var prepared pi.Config
 	var signature string
-	isCodex := cfg.Configuration.Protocol == "codex_local"
+	isCodex := cfg.Configuration.Harness == "codex"
 	var servers map[string]codexlab.MCPServer
 	var instruction string
-	if err == nil && os.Getenv("KIKO_CODEX_ENGINE_LAB") == "1" && !isCodex {
-		err = errors.New("Pi fallback disabled in Codex-only lab")
+	if err == nil {
+		switch cfg.Configuration.Harness {
+		case "codex":
+			if cfg.Configuration.Protocol != "codex_local" && cfg.Configuration.Protocol != "openai_responses" {
+				err = errors.New("model protocol incompatible with Codex")
+			}
+		case "", "pi": // The empty value is compatible with legacy Pi configuration.
+			if cfg.Configuration.Protocol == "codex_local" {
+				err = errors.New("local Codex model cannot execute in Pi")
+			}
+		default:
+			err = errors.New("unsupported harness")
+		}
 	}
 	if err == nil {
 		prepared, signature, err = w.prepareConfiguration(ctx, current, turn, cfg, endpoint)
 		prepared.HumanTools.ChatClock = chatScheduleClock(current, cfg, time.Now())
 	}
 	if err == nil && isCodex {
-		if os.Getenv("KIKO_CODEX_ENGINE_LAB") != "1" || turn.Input.CorrectionOnly || cfg.WorkRole == "assignee" || cfg.WorkRole == "review" {
-			err = errors.New("Codex lab does not support this execution scope")
+		if turn.Input.CorrectionOnly || cfg.WorkRole == "assignee" || cfg.WorkRole == "review" {
+			err = errors.New("Codex does not support this execution scope")
 		} else {
-			servers = labServers(prepared, endpoint)
+			servers = labServers(prepared, endpoint, w.Backend.URL)
 			instruction = prepared.Instruction
 			if prepared.HumanTools.ChatTurnInstruction != "" {
 				instruction += "\n" + prepared.HumanTools.ChatTurnInstruction
@@ -279,7 +290,7 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 			if prepared.HumanTools.ChatClock != "" {
 				instruction += "\n" + prepared.HumanTools.ChatClock
 			}
-			signature = labSignature(cfg.Configuration.ModelID, instruction, servers)
+			signature = labSignature(cfg.Configuration.Protocol+"\x00"+cfg.Configuration.BaseURL+"\x00"+cfg.Configuration.ModelID+"\x00"+cfg.APIKey, instruction, servers)
 		}
 	}
 	starting := err == nil && (client == nil || !client.Alive() || prior != signature)
@@ -298,10 +309,7 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 				nativeID = *current.NativeSessionID
 			}
 			if isCodex {
-				cwd := filepath.Join(filepath.Dir(w.nativeDirectory(current)), "codex-lab-work")
-				if err = ensurePrivateDir(cwd); err == nil {
-					client, err = codexlab.Start(ctx, cfg.Configuration.ModelID, cwd, instruction, nativeID, servers)
-				}
+				client, err = w.startCodex(ctx, current, cfg, instruction, nativeID, servers)
 			} else {
 				var nativeClient *pi.Client
 				nativeClient, err = pi.Start(ctx, prepared, nativeID)
@@ -335,6 +343,14 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 	}
 	if err == nil {
 		status, code, summary = w.prompt(ctx, current, turn, client, runner, renderPromptInput(current, cfg, turn.Input.Text), !isCodex && prepared.HumanTools.Token != "", !isCodex && prepared.HumanTools.WorkToken != "", current.Mode == "chat" && cfg.HumanMCPToken != "")
+	}
+	// The Docker bridge is bound to this turn's tool routes, not a lease
+	// that a later Turn or an idle native thread can reuse.
+	if isCodex && w.CodexMCP != nil && client != nil {
+		if e := client.Close(); e != nil {
+			w.Log.Warn("Codex connection close failed", "event", "codex.close_failed", "session_id", current.SessionID)
+		}
+		client = nil
 	}
 	if ctx.Err() != nil {
 		status = "interrupted"

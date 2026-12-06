@@ -277,19 +277,19 @@ func (t *sessionTx) modelConfiguration(mode string) (service.Configuration, erro
 	var model, official string
 	var assistant, follow bool
 	if err := t.tx.QueryRowContext(t.ctx, `SELECT a.config_version,a.instruction,coalesce(COALESCE(a.model_profile_id,d.model_profile_id)::text,''),
- coalesce(COALESCE(a.platform_model_id,d.platform_model_id)::text,''),w.assistant_agent_id IS NOT DISTINCT FROM a.id,a.follows_default_model
+ coalesce(COALESCE(a.platform_model_id,d.platform_model_id)::text,''),w.assistant_agent_id IS NOT DISTINCT FROM a.id,a.follows_default_model,a.harness
  FROM platform_agents a JOIN platform_workspaces w ON w.id=a.workspace_id
  LEFT JOIN LATERAL platform_assistant_default_model(a.workspace_id) d ON a.follows_default_model AND w.assistant_agent_id=a.id
- WHERE a.id=$1`, t.state.AgentID).Scan(&v.AgentVersion, &v.Instruction, &model, &official, &assistant, &follow); err != nil {
+ WHERE a.id=$1`, t.state.AgentID).Scan(&v.AgentVersion, &v.Instruction, &model, &official, &assistant, &follow, &v.Harness); err != nil {
 		return v, err
 	}
-	query := `SELECT id,version,protocol,base_url,model_id FROM platform_model_profiles WHERE workspace_id=$1 AND enabled AND validated AND (protocol<>'codex_local' OR $3) AND id=NULLIF($2,'')::uuid`
+	query := `SELECT id,version,protocol,base_url,model_id FROM platform_model_profiles WHERE workspace_id=$1 AND enabled AND validated AND protocol=ANY($3::text[]) AND harness=$4 AND id=NULLIF($2,'')::uuid`
 	if mode == "chat" {
 		v.Instruction = service.PlatformChatInstruction
 	}
 	var err error
 	if official == "" {
-		err = t.tx.QueryRowContext(t.ctx, query, t.target.Workspace, model, platform.LocalCodexEngineLabEnabled()).Scan(&v.ModelProfileID, &v.ModelVersion, &v.Protocol, &v.BaseURL, &v.ModelID)
+		err = t.tx.QueryRowContext(t.ctx, query, t.target.Workspace, model, platform.HarnessProtocols(v.Harness), v.Harness).Scan(&v.ModelProfileID, &v.ModelVersion, &v.Protocol, &v.BaseURL, &v.ModelID)
 	} else {
 		v, err = t.officialConfiguration(v, official, assistant && follow)
 	}
@@ -301,9 +301,6 @@ func (t *sessionTx) modelConfiguration(mode string) (service.Configuration, erro
 	}
 	if err != nil {
 		return v, err
-	}
-	if v.Protocol == platform.LocalCodexProtocol {
-		v.Harness = "codex"
 	}
 	return v, nil
 }
@@ -345,8 +342,8 @@ func (t *sessionTx) Configuration(mode string) (service.Configuration, error) {
 	return v, nil
 }
 func (t *sessionTx) officialConfiguration(v service.Configuration, id string, autoBind bool) (service.Configuration, error) {
-	q := `SELECT id,version,protocol,upstream_model_id FROM platform_proxy_models WHERE enabled AND validated AND (protocol<>'codex_local' OR $2) AND id=NULLIF($1,'')::uuid FOR SHARE`
-	if e := t.tx.QueryRowContext(t.ctx, q, id, platform.LocalCodexEngineLabEnabled() && !autoBind).Scan(&v.PlatformModelID, &v.ModelVersion, &v.Protocol, &v.ModelID); e != nil {
+	q := `SELECT id,version,protocol,upstream_model_id FROM platform_proxy_models WHERE enabled AND validated AND protocol=ANY($2::text[]) AND harness=$3 AND id=NULLIF($1,'')::uuid FOR SHARE`
+	if e := t.tx.QueryRowContext(t.ctx, q, id, platform.HarnessProtocols(v.Harness), v.Harness).Scan(&v.PlatformModelID, &v.ModelVersion, &v.Protocol, &v.ModelID); e != nil {
 		return v, e
 	}
 	if v.Protocol == platform.LocalCodexProtocol {

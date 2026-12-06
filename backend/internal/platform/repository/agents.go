@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"strings"
 
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 )
@@ -45,14 +44,14 @@ func (t *agentTx) Model(ctx context.Context, id string) (service.ModelProfile, e
 }
 
 func (t *agentTx) OfficialModel(ctx context.Context, id string) (m service.ModelProfile, e error) {
-	e = t.model.tx.QueryRowContext(ctx, `SELECT name,enabled,validated,protocol FROM platform_proxy_models WHERE id=$1 FOR SHARE`, id).Scan(&m.Name, &m.Enabled, &m.Validated, &m.Protocol)
+	e = t.model.tx.QueryRowContext(ctx, `SELECT name,enabled,validated,protocol,harness FROM platform_proxy_models WHERE id=$1 FOR SHARE`, id).Scan(&m.Name, &m.Enabled, &m.Validated, &m.Protocol, &m.Harness)
 	return m, workspaceDBError(e)
 }
 func (t *agentTx) EnsureModelKey(ctx context.Context, id string) error {
 	if t.ensureKey == nil {
 		return nil
 	}
-	if service.LocalCodexEngineLabEnabled() {
+	{
 		var local bool
 		if err := t.model.tx.QueryRowContext(ctx, `SELECT COALESCE(o.protocol,m.protocol,'')='codex_local'
  FROM platform_agents a LEFT JOIN platform_proxy_models o ON o.id=a.platform_model_id
@@ -72,23 +71,19 @@ const agentModelJoins = ` LEFT JOIN LATERAL platform_assistant_default_model(a.w
  LEFT JOIN platform_proxy_models o ON o.id=COALESCE(a.platform_model_id,d.platform_model_id) LEFT JOIN platform_agent_model_keys k ON k.agent_id=a.id
  LEFT JOIN platform_accounts p ON p.id=k.payer_account_id`
 
-func agentColumns() string { return agentColumnsFor(service.LocalCodexEngineLabEnabled()) }
-
-func agentColumnsFor(lab bool) string {
-	cols := `a.id,a.name,a.role,a.avatar,a.instruction,coalesce(a.model_profile_id::text,''),coalesce(a.platform_model_id::text,''),coalesce(m.name,o.name,''),coalesce(m.enabled AND m.validated AND m.protocol<>'codex_local',o.enabled AND o.validated AND o.protocol<>'codex_local',false),a.enabled,a.version,a.config_version,a.admission_epoch,a.created_at,a.updated_at,a.web_access,COALESCE(a.source_agent_template_version_id::text,''),a.template_parameters,COALESCE((SELECT template_id::text FROM platform_agent_template_versions WHERE id=a.source_agent_template_version_id),''),coalesce(p.id::text,''),coalesce(p.name,''),EXISTS(SELECT 1 FROM platform_workspaces w WHERE w.id=a.workspace_id AND w.assistant_agent_id=a.id),CASE WHEN COALESCE(m.protocol,o.protocol)='codex_local' THEN 'codex' ELSE 'pi' END`
-	if lab {
-		cols = strings.NewReplacer("m.protocol<>'codex_local'", "true", "o.protocol<>'codex_local'", "true").Replace(cols)
-	}
-	return cols
+func agentColumns() string {
+	return `a.id,a.name,a.role,a.avatar,a.instruction,coalesce(a.model_profile_id::text,''),coalesce(a.platform_model_id::text,''),coalesce(m.name,o.name,''),coalesce(m.enabled AND m.validated,o.enabled AND o.validated,false),a.enabled,a.version,a.config_version,a.admission_epoch,a.created_at,a.updated_at,a.web_access,COALESCE(a.source_agent_template_version_id::text,''),a.template_parameters,COALESCE((SELECT template_id::text FROM platform_agent_template_versions WHERE id=a.source_agent_template_version_id),''),coalesce(p.id::text,''),coalesce(p.name,''),EXISTS(SELECT 1 FROM platform_workspaces w WHERE w.id=a.workspace_id AND w.assistant_agent_id=a.id),a.harness,COALESCE(m.protocol,o.protocol,''),COALESCE(m.harness,o.harness,'')`
 }
 
 func scanAgent(row scanner, extra ...any) (service.Agent, error) {
 	var a service.Agent
 	var access, params []byte
-	var source, template string
+	var source, template, protocol, modelHarness string
 	var payer service.AgentPayer
-	columns := []any{&a.ID, &a.Name, &a.Role, &a.Avatar, &a.Instruction, &a.ModelProfileID, &a.PlatformModelID, &a.ModelName, &a.ModelAvailable, &a.Enabled, &a.Version, &a.ConfigVersion, &a.AdmissionEpoch, &a.CreatedAt, &a.UpdatedAt, &access, &source, &params, &template, &payer.ID, &payer.Name, &a.IsAssistant, &a.Harness}
+	columns := []any{&a.ID, &a.Name, &a.Role, &a.Avatar, &a.Instruction, &a.ModelProfileID, &a.PlatformModelID, &a.ModelName, &a.ModelAvailable, &a.Enabled, &a.Version, &a.ConfigVersion, &a.AdmissionEpoch, &a.CreatedAt, &a.UpdatedAt, &access, &source, &params, &template, &payer.ID, &payer.Name, &a.IsAssistant, &a.Harness, &protocol, &modelHarness}
 	e := row.Scan(append(columns, extra...)...)
+	a.ModelLocked = protocol == service.LocalCodexProtocol
+	a.ModelAvailable = a.ModelAvailable && a.Harness == modelHarness && service.HarnessSupportsModel(a.Harness, protocol)
 	if payer.ID != "" {
 		a.Payer = &payer
 	}
@@ -165,9 +160,9 @@ func (t *agentTx) Create(ctx context.Context, a service.Agent, creator string) e
 		return err
 	}
 	w := t.model.workspace
-	if _, err := t.model.tx.ExecContext(ctx, `INSERT INTO platform_agents(id,workspace_id,name,role,avatar,instruction,model_profile_id,enabled,version,config_version,admission_epoch,platform_model_id,usage_config,creator_account_id,follows_default_model)
- VALUES($1,$2,$3,$4,$5,$6,NULLIF($7,'')::uuid,$8,$9,$10,$11,NULLIF($12,'')::uuid,$13,$14,$15)`,
-		a.ID, w, a.Name, a.Role, a.Avatar, a.Instruction, a.ModelProfileID, a.Enabled, a.Version, a.ConfigVersion, a.AdmissionEpoch, a.PlatformModelID, usage, creator, followsDefaultModel(a)); err != nil {
+	if _, err := t.model.tx.ExecContext(ctx, `INSERT INTO platform_agents(id,workspace_id,name,role,avatar,instruction,model_profile_id,enabled,version,config_version,admission_epoch,platform_model_id,usage_config,creator_account_id,follows_default_model,harness)
+ VALUES($1,$2,$3,$4,$5,$6,NULLIF($7,'')::uuid,$8,$9,$10,$11,NULLIF($12,'')::uuid,$13,$14,$15,COALESCE(NULLIF($16,''),'pi'))`,
+		a.ID, w, a.Name, a.Role, a.Avatar, a.Instruction, a.ModelProfileID, a.Enabled, a.Version, a.ConfigVersion, a.AdmissionEpoch, a.PlatformModelID, usage, creator, followsDefaultModel(a), a.Harness); err != nil {
 		return err
 	}
 	if err := t.saveVersion(ctx, a); err != nil {

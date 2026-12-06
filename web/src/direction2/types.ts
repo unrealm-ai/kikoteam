@@ -288,6 +288,7 @@ export interface DigitalEmployee {
   cardResources?: { channels: PlatformType[]; packageCount: number; triggerCount: number };
   configVersion?: number;
   modelAvailable?: boolean;
+  modelLocked?: boolean | undefined;
   id: string;
   code: string;
   version: number;
@@ -905,6 +906,7 @@ export interface GoogleOAuthStartResponse {
 }
 
 export interface ModelItem {
+  harness?: ExecutionEngine;
   id: string;
   name: string;
   modelCode: string;

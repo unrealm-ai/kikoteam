@@ -2,15 +2,15 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { NAlert, NButton, NCheckbox, NDrawer, NDrawerContent, NEmpty, NForm, NFormItem, NInput, NPagination, NSelect, NTable } from 'naive-ui';
 import { platformRequest, post } from '../api/platform';
-import { modelProtocolLabel, modelProtocols, localCodexLab, type ModelPrices } from '../api/models';
+import { modelProtocolLabel, modelProtocols, modelHarness, selectedModelHarness, harnessLabel, harnessOptions, type EmployeeHarness, type ModelPrices } from '../api/models';
 import type { ModelProtocol } from '../types';
 
 interface OfficialModel {
-  id: string; name: string; protocol: ModelProtocol; base_url: string; upstream_model_id: string;
+  id: string; name: string; protocol: ModelProtocol; harness?: EmployeeHarness; base_url: string; upstream_model_id: string;
   has_key: boolean; prices: ModelPrices; enabled: boolean; validated: boolean; is_default: boolean; version: number;
 }
 interface OfficialModelPage {items: OfficialModel[]; total: number}
-const blank = () => ({name:'', protocol:'chat_completions' as ModelProtocol, base_url:'', upstream_model_id:'',
+const blank = () => ({name:'', protocol:'chat_completions' as ModelProtocol, harness:'pi' as EmployeeHarness, base_url:'', upstream_model_id:'',
   api_key:'', omitKey:false, enabled:true, is_default:false, input:'', output:'', cache_read:'', cache_write:''});
 const form = ref(blank()), items = ref<OfficialModel[]>([]), existing = ref<OfficialModel>();
 const page = ref(1), total = ref(0), loading = ref(false), busy = ref(false), editing = ref(false);
@@ -26,7 +26,7 @@ const allowedProtocols = computed(() => existing.value
   ? modelProtocols.filter(p => (p.value === 'codex_local') === (existing.value?.protocol === 'codex_local'))
   : modelProtocols);
 const fields = computed(() => ({
-  name: form.value.name, protocol: form.value.protocol, upstream_model_id: form.value.upstream_model_id,
+  name: form.value.name, protocol: form.value.protocol, harness: selectedModelHarness(form.value.protocol,form.value.harness), upstream_model_id: form.value.upstream_model_id,
   ...(!localCodex.value ? {
     base_url: form.value.base_url,
     ...(form.value.omitKey ? {api_key: ''} : form.value.api_key ? {api_key: form.value.api_key} : {}),
@@ -56,7 +56,7 @@ async function load() {
 function open(model?: OfficialModel) {
   editRequest?.abort();
   existing.value = model;
-  form.value = model ? {...blank(), name:model.name, protocol:model.protocol, base_url:model.base_url,
+  form.value = model ? {...blank(), name:model.name, protocol:model.protocol, harness:modelHarness(model), base_url:model.base_url,
     upstream_model_id:model.upstream_model_id, enabled:model.enabled, is_default:model.is_default,
     input:model.prices.input, output:model.prices.output,
     cache_read:model.prices.cache_read ?? '', cache_write:model.prices.cache_write ?? ''} : blank();
@@ -99,7 +99,7 @@ async function save() {
   try {
     const f = form.value;
     const tested = receipt.value;
-    const body = {...fields.value, enabled:f.enabled, is_default:!localCodex.value && f.enabled && f.is_default,
+    const body = {...fields.value, enabled:f.enabled, is_default:fields.value.harness === 'pi' && f.enabled && f.is_default,
       prices:{input:f.input, output:f.output, cache_read:f.cache_read || null, cache_write:f.cache_write || null},
       ...(tested?.stamp === stamp.value && Date.parse(tested.expires) > Date.now() ? {test_receipt:tested.token} : {})};
     await platformRequest(existing.value ? `/platform-models/${existing.value.id}` : '/platform-models',
@@ -180,7 +180,7 @@ onUnmounted(() => {listRequest?.abort(); editRequest?.abort(); clearInterval(clo
               <div class="model-status-cell">
                 <span class="status-pill" :class="m.enabled ? 'status-pill--success' : 'status-pill--muted'">
                   <span class="status-dot" :class="m.enabled ? 'dot--success' : 'dot--muted'"></span>
-                  <span>{{m.enabled ? (m.protocol === 'codex_local' ? (m.validated ? (localCodexLab ? '已验证 · 本机运行实验' : '已验证 · 待运行接入') : '待连接测试') : m.is_default ? '默认 · 已启用' : '已启用') : '已停用'}}</span>
+                  <span>{{m.enabled ? (m.protocol === 'codex_local' ? (m.validated ? '已验证 · 本机登录' : '待连接测试') : m.is_default ? '默认 · 已启用' : '已启用') : '已停用'}}</span>
                 </span>
                 <span v-if="m.protocol !== 'codex_local'" class="neutral-pill">{{ m.has_key ? '已配凭据' : '免认证' }}</span>
               </div>
@@ -210,13 +210,14 @@ onUnmounted(() => {listRequest?.abort(); editRequest?.abort(); clearInterval(clo
               <h3 class="drawer-section-title">连接与协议</h3>
               <NFormItem label="模型名称" label-for="official-model-name"><NInput :input-props="{ id: 'official-model-name' }" v-model:value="form.name" placeholder="例如：DeepSeek-V3 官方托管" /></NFormItem>
               <div class="prices">
+                <NFormItem label="执行引擎"><NSelect v-if="!existing && form.protocol==='openai_responses'" :value="fields.harness" @update:value="v=>form.harness=v" :options="harnessOptions"/><span v-else>{{harnessLabel(fields.harness)}}</span></NFormItem>
                 <NFormItem label="接入方式"><NSelect aria-label="接入方式" v-model:value="form.protocol" :options="allowedProtocols" :virtual-scroll="false" :disabled="existing?.protocol === 'codex_local'"/></NFormItem>
-                <NFormItem label="上游模型 ID" label-for="official-model-id"><NInput :input-props="{ id: 'official-model-id' }" v-model:value="form.upstream_model_id" :placeholder="localCodex ? '例如：gpt-6-sol' : '例如：deepseek-chat'" /></NFormItem>
+                <NFormItem label="上游模型 ID" label-for="official-model-id"><NInput :input-props="{ id: 'official-model-id' }" v-model:value="form.upstream_model_id" :disabled="existing?.protocol==='codex_local'" :placeholder="localCodex ? '例如：gpt-6-sol' : '例如：deepseek-chat'" /></NFormItem>
               </div>
               <NFormItem v-if="!localCodex" label="服务地址"><NInput v-model:value="form.base_url" placeholder="https://provider.example/v1"/></NFormItem>
             </div>
 
-            <NAlert v-if="localCodex" type="info">使用部署环境中已连接的 Codex，无需填写 API 地址和密钥。{{ localCodexLab ? '验证通过后可供本机实验员工使用，不扣平台模型积分。' : '验证通过后可保存；员工运行支持尚未接入。' }}</NAlert>
+            <NAlert v-if="localCodex" type="info">使用部署环境中已连接的 Codex，无需填写 API 地址和密钥。可供 Codex 员工使用，不扣平台模型积分。</NAlert>
             <div v-else class="drawer-section">
               <h3 class="drawer-section-title">认证凭据</h3>
               <NFormItem label="供应商 API Key">
@@ -243,7 +244,7 @@ onUnmounted(() => {listRequest?.abort(); editRequest?.abort(); clearInterval(clo
               <div class="setting-toggle-box">
                 <div class="setting-toggle-row">
                   <NCheckbox v-model:checked="form.enabled">启用</NCheckbox>
-                  <NCheckbox v-model:checked="form.is_default" :disabled="localCodex || !form.enabled">设为默认</NCheckbox>
+                  <NCheckbox v-model:checked="form.is_default" :disabled="fields.harness==='codex' || !form.enabled">设为默认</NCheckbox>
                 </div>
                 <p class="setting-toggle-help">{{localCodex ? '保存前先通过本地 Codex 连通性测试。积分单价单独配置。' : '保存前需先点击「测试连接」并取得有效的流式用量回执。'}}</p>
               </div>

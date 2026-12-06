@@ -1,20 +1,26 @@
 package runtime
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/url"
+	"os"
+	"path/filepath"
 	"sort"
 
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/codexlab"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
 )
 
 // This isolated lab reuses the existing KIKO authorization snapshots. It does
 // not wire native Pi-extension writes or unmanaged third-party endpoints.
-func labServers(c pi.Config, endpoint integration.Endpoint) map[string]codexlab.MCPServer {
+func labServers(c pi.Config, endpoint integration.Endpoint, backend string) map[string]codexlab.MCPServer {
 	out := map[string]codexlab.MCPServer{}
+	base, _ := url.Parse(backend)
 	permit := map[string]bool{}
 	for _, n := range []string{
 		"task_delegation_create_session", "task_delegation_list_sessions", "task_delegation_get_session", "task_delegation_supplement_task", "task_delegation_stop_session",
@@ -28,7 +34,7 @@ func labServers(c pi.Config, endpoint integration.Endpoint) map[string]codexlab.
 	}
 	add := func(name, endpoint string, headers map[string]string, tools []string) {
 		u, e := url.Parse(endpoint)
-		if e != nil || u.Scheme != "http" || (u.Hostname() != "localhost" && !net.ParseIP(u.Hostname()).IsLoopback()) {
+		if e != nil || u.Scheme != "http" || (u.Hostname() != "localhost" && !net.ParseIP(u.Hostname()).IsLoopback() && (base == nil || u.Host != base.Host || u.Scheme != base.Scheme)) || u.User != nil || u.Fragment != "" {
 			return
 		}
 		set := map[string]bool{}
@@ -82,4 +88,42 @@ func labServers(c pi.Config, endpoint integration.Endpoint) map[string]codexlab.
 func labSignature(model, instruction string, servers map[string]codexlab.MCPServer) string {
 	data, _ := json.Marshal(servers)
 	return digest([]byte("codex-local-lab\x00" + model + "\x00" + instruction + "\x00" + string(data)))
+}
+
+type bridgedCodex struct {
+	*codexlab.Client
+	cleanup func()
+}
+
+func (c *bridgedCodex) Close() error { c.cleanup(); return c.Client.Close() }
+
+func (w *Worker) startCodex(ctx context.Context, current repository.Work, cfg integration.HarnessConfig, instruction, nativeID string, servers map[string]codexlab.MCPServer) (harnessClient, error) {
+	protocol := cfg.Configuration.Protocol
+	target, _, err := codexlab.EndpointForProtocol(protocol)
+	if err != nil {
+		return nil, err
+	}
+	onHost := target.Hostname() == "host.docker.internal"
+	cwd := filepath.Join(filepath.Dir(w.nativeDirectory(current)), "codex-lab-work")
+	if onHost {
+		cwd = os.Getenv("KIKO_LOCAL_CODEX_WORK_ROOT")
+		if !filepath.IsAbs(cwd) || w.CodexMCP == nil {
+			return nil, errors.New("host Codex requires an isolated work directory and MCP bridge")
+		}
+	} else if err = ensurePrivateDir(cwd); err != nil {
+		return nil, err
+	}
+	cleanup := func() {}
+	if w.CodexMCP != nil {
+		servers, cleanup, err = w.CodexMCP.Register(servers, onHost)
+		if err != nil {
+			return nil, err
+		}
+	}
+	c, err := codexlab.Start(ctx, cfg.Configuration.ModelID, cwd, instruction, nativeID, servers, codexlab.Provider{Protocol: protocol, BaseURL: cfg.Configuration.BaseURL, APIKey: cfg.APIKey})
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	return &bridgedCodex{Client: c, cleanup: cleanup}, nil
 }

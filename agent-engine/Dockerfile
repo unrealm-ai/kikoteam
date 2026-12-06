@@ -29,6 +29,8 @@ COPY sandbox-runner/builtin-mcp/ ./
 RUN npm run build && npm prune --omit=dev --no-audit --no-fund
 
 FROM node:24.18.1-trixie-slim
+ARG KIKO_CODEX_CLI_VERSION=""
+RUN if [ -n "$KIKO_CODEX_CLI_VERSION" ]; then npm install --global --no-audit --no-fund "@openai/codex@$KIKO_CODEX_CLI_VERSION"; fi
 RUN apt-get update && apt-get install -y --no-install-recommends \
     bash ca-certificates fd-find ffmpeg procps python3 ripgrep \
     python3-openpyxl python3-pandas python3-lxml python3-pil python3-venv \
@@ -48,7 +50,7 @@ WORKDIR /opt/kikoteam
 COPY --from=go-build /out/agent-engine ./agent-engine/bin/agent-engine
 COPY --from=go-build /out/sandbox-runner ./sandbox-runner/bin/sandbox-runner
 COPY --from=node-build /src/agent-engine/node_modules ./agent-engine/node_modules
-COPY agent-engine/scripts/pi.sh ./agent-engine/scripts/pi.sh
+COPY agent-engine/scripts/pi.sh agent-engine/scripts/with-codex.sh ./agent-engine/scripts/
 COPY agent-engine/extensions/capability-policy.mjs agent-engine/extensions/human-tools.mjs agent-engine/extensions/chat-context.mjs agent-engine/extensions/chat-compaction.mjs ./agent-engine/extensions/
 COPY contracts/prompts/read.mjs ./contracts/prompts/
 COPY contracts/prompts/turn/chat-relay-unavailable.md contracts/prompts/turn/chat-assistant-unavailable.md contracts/prompts/turn/skill-usage.md ./contracts/prompts/turn/

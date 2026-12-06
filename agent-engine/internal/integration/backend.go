@@ -57,6 +57,7 @@ type HarnessConfig struct {
 	APIKey                  string       `json:"api_key"`
 	WebhookFile             *WebhookFile `json:"webhook_file,omitempty"`
 	Configuration           struct {
+		Harness     string `json:"harness"`
 		Vision      bool   `json:"supports_images"`
 		Protocol    string `json:"protocol"`
 		BaseURL     string `json:"base_url"`

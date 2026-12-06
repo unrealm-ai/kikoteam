@@ -1,18 +1,22 @@
 import { platformRequest, post } from './platform';
 import type { ModelProtocol } from '../types';
 
+export type EmployeeHarness = 'pi' | 'codex';
+export const harnessOptions = [{label:"Pi",value:"pi"},{label:"Codex",value:"codex"}];
+export const harnessLabel = (h?: EmployeeHarness) => h === "codex" ? "Codex" : "Pi";
+
 export interface ModelPrices {
   input: string; output: string; cache_read: string | null; cache_write: string | null;
 }
 export interface ModelProfile {
-  id: string; name: string; description: string; protocol: ModelProtocol;
+  id: string; name: string; description: string; protocol: ModelProtocol; harness?: EmployeeHarness;
   base_url: string; model_id: string; version: number; has_key: boolean;
   vision_status: 'passed' | 'unsupported' | 'unknown'; enabled: boolean;
   is_default: boolean; tested_at: string; validated?: boolean;
 }
 export type ModelChoice = (ModelProfile & {source?: 'workspace'; prices?: undefined}) | {
   id: string; name: string; protocol: ModelProtocol; source: 'platform';
-  enabled: boolean; validated: boolean; is_default: boolean; prices: ModelPrices;
+  enabled: boolean; validated: boolean; is_default: boolean; prices: ModelPrices; harness?: EmployeeHarness;
 };
 export const modelProtocols = [
   { label: 'Chat Completions', value: 'chat_completions' },
@@ -21,24 +25,28 @@ export const modelProtocols = [
   { label: '本地 Codex', value: 'codex_local' }
 ] satisfies {label:string;value:ModelProtocol}[];
 export const modelProtocolLabel = (protocol: ModelProtocol) => modelProtocols.find(p => p.value === protocol)?.label ?? protocol;
-export const localCodexLab = import.meta.env?.VITE_KIKO_CODEX_ENGINE_LAB === '1' &&
-  typeof window !== 'undefined' && ['localhost', '127.0.0.1'].includes(window.location.hostname);
-export const canRunModel = (m: ModelChoice) => (m.protocol !== 'codex_local' || localCodexLab) && m.enabled && !!m.validated;
+export const modelHarness = (m: {harness?: EmployeeHarness; protocol: ModelProtocol}): EmployeeHarness =>
+  m.harness ?? (m.protocol === 'codex_local' ? 'codex' : 'pi');
+export const selectedModelHarness = (protocol: ModelProtocol, harness?: EmployeeHarness): EmployeeHarness =>
+  protocol === 'codex_local' ? 'codex' : protocol === 'openai_responses' ? harness ?? 'pi' : 'pi';
+export const canRunModel = (m: ModelChoice, harness?: EmployeeHarness) =>
+  m.enabled && !!m.validated && (!harness || modelHarness(m) === harness);
 export const choiceValue = (m: ModelChoice) => `${m.source ?? 'workspace'}:${m.id}`;
 export function modelSelection(value: string) {
   const [source, id] = value.split(':');
   return source === 'platform' ? { platform_model_id: id! } : { model_profile_id: id! };
 }
-export function modelOptions(models: ModelChoice[]) {
+export function modelOptions(models: ModelChoice[], harness?: EmployeeHarness) {
   return (['platform', 'workspace'] as const).flatMap(source => {
-    const children = models.filter(m => (m.source ?? 'workspace') === source).map(m => ({
-      label: `${m.name}${m.protocol === 'codex_local' ? (localCodexLab ? '（本机运行实验）' : '（待接入运行）') : ''}${m.is_default ? '（默认）' : ''}${m.prices && m.protocol !== 'codex_local' ? ` · 输入 ${m.prices.input} / 输出 ${m.prices.output} 积分 / 百万 Token` : ''}`,
+    const children = models.filter(m => (m.source ?? 'workspace') === source && (!harness || modelHarness(m) === harness)).map(m => ({
+      label: `${m.name}${m.protocol === 'codex_local' ? '（本机登录）' : ''}${m.is_default ? '（默认）' : ''}${m.prices && m.protocol !== 'codex_local' ? ` · 输入 ${m.prices.input} / 输出 ${m.prices.output} 积分 / 百万 Token` : ''}`,
       value: choiceValue(m), disabled: !canRunModel(m)
     }));
     return children.length ? [{ type: 'group' as const, key: source, label: source === 'platform' ? '官方模型' : '自备模型', children }] : [];
   });
 }
 export interface ModelConfiguration {
+  harness?: EmployeeHarness;
   name: string; description: string; protocol: ModelProtocol;
   base_url?: string; model_id: string; api_key?: string;
 }

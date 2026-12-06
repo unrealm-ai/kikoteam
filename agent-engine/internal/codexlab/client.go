@@ -49,12 +49,44 @@ type MCPServer struct {
 	RequiredTool string
 }
 
-func Start(ctx context.Context, model, cwd, instructions, native string, servers map[string]MCPServer) (*Client, error) {
-	address, token := os.Getenv("KIKO_LOCAL_CODEX_WS_URL"), os.Getenv("KIKO_LOCAL_CODEX_WS_TOKEN")
-	u, err := url.Parse(address)
-	if os.Getenv("KIKO_CODEX_ENGINE_LAB") != "1" || model != "gpt-6.2-sol" || err != nil || u.Scheme != "ws" || !net.ParseIP(u.Hostname()).IsLoopback() || u.User != nil || u.RawQuery != "" || u.Fragment != "" || token == "" {
-		return nil, errors.New("Codex lab requires explicit opt-in, selected model, and authenticated loopback App Server")
+type Provider struct {
+	Protocol string
+	BaseURL  string
+	APIKey   string
+}
+
+// EndpointForProtocol never falls back between login and API deployments.
+func EndpointForProtocol(protocol string) (*url.URL, string, error) {
+	var prefix string
+	switch protocol {
+	case "codex_local":
+		prefix = "KIKO_LOCAL_CODEX"
+	case "openai_responses":
+		prefix = "KIKO_RESPONSES_CODEX"
+	default:
+		return nil, "", errors.New("unsupported Codex model protocol")
 	}
+	u, err := url.Parse(os.Getenv(prefix + "_WS_URL"))
+	token := os.Getenv(prefix + "_WS_TOKEN")
+	if err != nil || u.Host == "" || (u.Scheme != "ws" && u.Scheme != "wss") || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || token == "" || len(token) > 4096 || strings.ContainsAny(token, " \r\n\t\x00") {
+		return nil, "", errors.New("authenticated App Server is not configured for this Codex connection")
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "localhost" && !net.ParseIP(host).IsLoopback() && !(protocol == "codex_local" && host == "host.docker.internal") {
+		return nil, "", errors.New("App Server must be local to its selected deployment")
+	}
+	return u, token, nil
+}
+
+func Start(ctx context.Context, model, cwd, instructions, native string, servers map[string]MCPServer, provider Provider) (*Client, error) {
+	u, token, err := EndpointForProtocol(provider.Protocol)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(model) == "" {
+		return nil, errors.New("Codex model is required")
+	}
+	address := u.String()
 	mcp := map[string]any{}
 	for name, server := range servers {
 		r, e := url.Parse(server.URL)
@@ -89,13 +121,30 @@ func Start(ctx context.Context, model, cwd, instructions, native string, servers
 		return nil, e
 	}
 	var identity struct{ Account struct{ Type string } }
-	if e := c.call(ready, "account/read", map[string]bool{"refreshToken": false}, &identity); e != nil {
-		return nil, e
+	if provider.Protocol == "codex_local" {
+		if e := c.call(ready, "account/read", map[string]bool{"refreshToken": false}, &identity); e != nil {
+			return nil, e
+		}
+		if identity.Account.Type != "chatgpt" {
+			return nil, errors.New("Codex requires a locally signed-in ChatGPT account for this model")
+		}
 	}
-	if identity.Account.Type != "chatgpt" {
-		return nil, errors.New("Codex lab requires a locally signed-in ChatGPT account, not an API key")
+	opts := map[string]any{"model": model, "cwd": cwd, "approvalPolicy": "never", "sandbox": "read-only", "developerInstructions": instructions + "\nUse only your configured KIKO MCP tools. Do not use native shell or native file tools. Never invent a tool result.", "config": map[string]any{"mcp_servers": mcp, "web_search": "disabled", "features": map[string]bool{"shell_tool": false, "unified_exec": false, "apps": false, "plugins": false, "hooks": false}}}
+	if provider.Protocol == "openai_responses" {
+		base, err := url.Parse(provider.BaseURL)
+		if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Hostname() == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" || provider.APIKey == "" {
+			return nil, errors.New("Codex Responses provider is missing a verified endpoint or API credential")
+		}
+		// Explicit provider avoids falling back to the local ChatGPT subscription.
+		// Credentials come from the authorized harness config, not the model prompt.
+		opts["modelProvider"] = "kiko_responses"
+		opts["config"].(map[string]any)["model_providers"] = map[string]any{"kiko_responses": map[string]any{
+			"name": "KIKO Responses", "base_url": provider.BaseURL, "wire_api": "responses",
+			"requires_openai_auth": false, "http_headers": map[string]string{"Authorization": "Bearer " + provider.APIKey},
+		}}
+	} else if provider.Protocol != "codex_local" {
+		return nil, errors.New("unsupported Codex model protocol")
 	}
-	opts := map[string]any{"model": model, "cwd": cwd, "approvalPolicy": "never", "sandbox": "read-only", "developerInstructions": instructions + "\nThis is an isolated KIKO experiment. Use only your configured KIKO MCP tools. Do not use native shell or native file tools. Never invent a tool result.", "config": map[string]any{"mcp_servers": mcp, "web_search": "disabled", "features": map[string]bool{"shell_tool": false, "unified_exec": false, "apps": false, "plugins": false, "hooks": false}}}
 	method := "thread/start"
 	if native != "" {
 		method = "thread/resume"

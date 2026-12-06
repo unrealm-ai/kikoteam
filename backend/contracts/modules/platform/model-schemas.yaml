@@ -2,6 +2,7 @@ ModelProfile:
   type: object
   additionalProperties: false
   properties:
+    harness: &harness {type: string, enum: [pi, codex], description: Execution engine fixed by this model configuration.}
     source: {type: string, const: workspace}
     name: &id001
       type: string
@@ -92,6 +93,7 @@ OfficialChoice:
     id: {type: string, format: uuid}
     name: {type: string}
     source: {type: string, const: platform}
+    harness: *harness
     protocol: *id003
     enabled: {type: boolean, const: true}
     validated: {type: boolean, const: true}
@@ -103,6 +105,7 @@ ModelTestRequest:
   properties:
     name: *id001
     description: *id002
+    harness: *harness
     protocol: *id003
     base_url: *id004
     model_id: *id005
@@ -126,6 +129,7 @@ ModelSaveRequest:
   properties:
     name: *id001
     description: *id002
+    harness: *harness
     protocol: *id003
     base_url: *id004
     model_id: *id005

@@ -6,6 +6,7 @@ export interface AgentConfiguration {
 }
 export interface Agent extends AgentConfiguration {
   is_assistant?: boolean;
+  model_locked?: boolean;
   model_profile_id: string;
   can_manage?: boolean;
   can_chat?: boolean;

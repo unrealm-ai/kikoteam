@@ -17,7 +17,7 @@ import { PORTRAIT_AVATAR_PRESETS } from '../types';
 import { activeWorkspaceId } from '../api/client';
 import { platformRequest } from '../api/platform';
 import { agentsApi, type Agent, type AgentConfiguration } from '../api/agents';
-import { modelProfilesApi, modelOptions, modelSelection, choiceValue, canRunModel, type ModelChoice } from '../api/models';
+import { modelProfilesApi, modelOptions, modelSelection, choiceValue, canRunModel, harnessLabel, modelHarness, type ModelChoice } from '../api/models';
 
 const props = defineProps<{ selectedEmployeeId?: string | undefined }>();
 const emit = defineEmits<{ navigate: [target: string, param?: string, targetId?: string] }>();
@@ -91,7 +91,7 @@ const filteredItems = computed(() => {
   return items.value;
 });
 const dirty = computed(() => show.value && canManage.value && (JSON.stringify(form.value) !== baseline.value || setupDirty.value));
-const options = computed(() => modelOptions(models.value));
+const options = computed(() => modelOptions(models.value.filter(m=>!selected.value || m.protocol!=='codex_local'),selected.value?.harness));
 const initialChoice = (agent: Agent) => agent.platform_model_id ? `platform:${agent.platform_model_id}` : `workspace:${agent.model_profile_id}`;
 const officialApplies = computed(() => {
   const chosen = models.value.find(m => choiceValue(m) === form.value.model_profile_id);
@@ -100,7 +100,7 @@ const officialApplies = computed(() => {
 });
 const firstBinding = computed(() => !!selected.value && !selected.value.payer && officialApplies.value);
 const confirmBilling = ref(false);
-const validModel = computed(() => models.value.some(m => choiceValue(m) === form.value.model_profile_id && canRunModel(m)));
+const validModel = computed(() => models.value.some(m => choiceValue(m) === form.value.model_profile_id && canRunModel(m,selected.value?.harness)));
 const canSave = computed(() => canManage.value && !!form.value.name.trim() && (validModel.value || (!!selected.value && form.value.model_profile_id === initialChoice(selected.value))) && (!firstBinding.value || confirmBilling.value || form.value.model_profile_id === initialChoice(selected.value!)) && !saving.value && !detailLoading.value && !modelError.value && !detailFailed.value);
 function reset(agent?: Agent) {
   selected.value = agent;
@@ -301,7 +301,7 @@ onUnmounted(() => { ++generation; ++detailGeneration; controller?.abort(); guard
                   <div class="ec-title-row">
                     <h2 class="ec-name" :title="agent.name">{{ agent.name }}</h2>
                     <span class="ai-label">AI</span>
-                    <span class="engine-label">Pi</span>
+                    <span class="engine-label">{{ harnessLabel(agent.harness) }}</span>
                   </div>
                   <span class="ec-code tabular-num">v{{ agent.config_version }}</span>
                 </div>
@@ -377,7 +377,7 @@ onUnmounted(() => { ++generation; ++detailGeneration; controller?.abort(); guard
           <button class="back-link-btn" :disabled="saving || setupBusy" @click="close">← 返回员工列表</button>
           <div class="emp-profile-summary">
             <D2EmployeeAvatar :name="form.name || 'AI 员工'" :preset="form.avatar" :identity-key="selected?.id" size="lg" />
-            <div class="profile-titles"><div class="pt-row"><h2>{{ selected?.name || '新建 AI 员工' }}</h2><span class="engine-label">Pi</span><span v-if="selected" class="ec-code">v{{ selected.config_version }}</span><NTag v-if="dirty" size="small" type="warning">未保存</NTag></div><p>{{ selected?.role || '配置员工职责、模型与工作渠道' }}</p></div>
+            <div class="profile-titles"><div class="pt-row"><h2>{{ selected?.name || '新建 AI 员工' }}</h2><span class="engine-label">{{ harnessLabel(selected?.harness) }}</span><span v-if="selected" class="ec-code">v{{ selected.config_version }}</span><NTag v-if="dirty" size="small" type="warning">未保存</NTag></div><p>{{ selected?.role || '配置员工职责、模型与工作渠道' }}</p></div>
           </div>
         </div>
         <div v-if="selected" class="detail-hero-actions">
@@ -434,14 +434,15 @@ onUnmounted(() => { ++generation; ++detailGeneration; controller?.abort(); guard
               <h4 class="fb-title">2. 执行引擎与基座模型</h4>
               <NFormItem label="执行引擎">
                 <div class="engine-readonly-row">
-                  <span class="engine-label">Pi</span>
-                  <span class="field-note">生成参数由执行引擎管理</span>
+                  <span class="engine-label">{{ harnessLabel(selected?.harness ?? modelHarness(models.find(m => choiceValue(m) === form.model_profile_id) ?? {protocol:"chat_completions"})) }}</span>
+                  <span class="field-note">随模型绑定，员工创建后不可更换</span>
                 </div>
               </NFormItem>
               <NFormItem label="员工模型（必填）">
-                <NSelect v-model:value="form.model_profile_id" :options="options" placeholder="选择已通过测试且已启用的模型" />
+                <span v-if="selected?.model_locked">{{ selected.model_name || '本地 Codex' }}（创建后不可更换）</span>
+                <NSelect v-else v-model:value="form.model_profile_id" :options="options" placeholder="选择已通过测试且已启用的模型" />
               </NFormItem>
-              <NAlert v-if="!modelError && !models.some(m => canRunModel(m))" type="warning" style="margin-bottom: 8px;">
+              <NAlert v-if="!selected?.model_locked && !modelError && !models.some(m => canRunModel(m,selected?.harness) && (!selected || m.protocol!=='codex_local'))" type="warning" style="margin-bottom: 8px;">
                 尚无可用模型，请先在资源库添加并测试模型。
                 <NButton text type="primary" style="margin-left: 6px;" @click="emit('navigate', 'resources', 'models')">前往模型配置</NButton>
               </NAlert>

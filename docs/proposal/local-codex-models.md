@@ -57,3 +57,8 @@ Go Engine ── 私有 App Server RPC ── Codex（会话、模型、工具�
 3. **上线前：** 单测和实际部署验证内建 Shell、文件及网络不能绕过 Runner/网关；按群、账号、确认和跨员工场景验证权限；验收计费来源和去重后再开放相应员工。生产部署不默认复用 Mac Docker 的开发网络配置。
 
 外部参考：[OpenAI Codex App Server](https://learn.chatgpt.com/docs/app-server) · [Codex MCP 配置](https://learn.chatgpt.com/docs/extend/mcp) · [Sign in with ChatGPT 条款](https://openai.com/policies/sign-in-with-chatgpt-terms/)。
+
+
+## 按模型固定执行引擎（后续实现）
+
+平台和工作区创建模型时记录其执行引擎；普通协议默认 Pi，本地登录 Codex 固定 Codex；Responses 可配置为 Codex。员工创建由所选模型继承，创建后只能切换同引擎的 API 模型；本地登录 Codex 员工固定创建时的模型，两种 Codex 登录方式不可互换。默认模型和系统助手保持 Pi。历史普通模型和员工由启动迁移一次性回填 Pi，已明确使用本机 Codex 的记录保留 Codex；不修改原生会话。运行时不再使用全局实验开关，App Server 连接仅是一项基础设施配置。见 [运行说明和能力边界](../../agent-engine/docs/local-codex-engine-lab.md)。

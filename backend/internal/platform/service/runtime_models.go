@@ -1,11 +1,6 @@
 package service
 
-import (
-	"context"
-	"os"
-)
-
-func LocalCodexEngineLabEnabled() bool { return os.Getenv("KIKO_CODEX_ENGINE_LAB") == "1" }
+import "context"
 
 // AuthorizeOfficialRuntime repeats current model access checks before the
 // runtime adapter retrieves an employee credential.
@@ -27,7 +22,7 @@ func (s *ModelService) RuntimeModelKey(ctx context.Context, w, actor, id, protoc
 		if err != nil {
 			return err
 		}
-		if (v.Protocol == LocalCodexProtocol && !LocalCodexEngineLabEnabled()) || !v.Enabled || !v.Validated || v.Protocol != protocol || v.BaseURL != baseURL || v.ModelID != modelID {
+		if !v.Enabled || !v.Validated || v.Protocol != protocol || v.BaseURL != baseURL || v.ModelID != modelID {
 			return Fail("configuration_unusable", 422, "原会话模型目标已变更、停用或撤销")
 		}
 		if v.Protocol == LocalCodexProtocol {

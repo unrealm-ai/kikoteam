@@ -259,6 +259,7 @@ schemas:
       name: &modelName {type: string, minLength: 1, maxLength: 100}
       protocol: &protocol {type: string, enum: [chat_completions, openai_responses, anthropic_messages, codex_local]}
       base_url: &url {type: string, description: HTTPS endpoint for API protocols; blank for deployment-managed codex_local.}
+      harness: &harness {type: string, enum: [pi, codex]}
       upstream_model_id: &upstream {type: string, minLength: 1, maxLength: 255}
       api_key: {type: string, writeOnly: true, maxLength: 4096}
       prices: {$ref: '#/schemas/Price'}
@@ -274,6 +275,7 @@ schemas:
       name: *modelName
       protocol: *protocol
       base_url: *url
+      harness: *harness
       upstream_model_id: *upstream
       prices: {$ref: '#/schemas/Price'}
       enabled: *bool

@@ -6,7 +6,7 @@ import {
 } from 'naive-ui';
 import { activeWorkspaceId } from '../api/client';
 import { platformRequest } from '../api/platform';
-import { modelProfilesApi, modelProtocolLabel, modelProtocols, localCodexLab, type ModelProfile, type ModelConfiguration, type ModelTestResult, type ModelCaseResult } from '../api/models';
+import { modelProfilesApi, modelProtocolLabel, modelProtocols, modelHarness, selectedModelHarness, harnessLabel, harnessOptions, type ModelProfile, type ModelConfiguration, type ModelTestResult, type ModelCaseResult } from '../api/models';
 
 const message = useMessage();
 const profiles = ref<ModelProfile[]>([]);
@@ -58,14 +58,14 @@ watch(show, value => { if (!value) { invalidate(); key.value = ''; } });
 function open(profile?: ModelProfile) {
   invalidate();
   existing.value = profile;
-  form.value = profile ? { name: profile.name, description: profile.description || '', protocol: profile.protocol, base_url: profile.base_url, model_id: profile.model_id } : fresh();
+  form.value = profile ? { name: profile.name, description: profile.description || '', protocol: profile.protocol, harness: modelHarness(profile), base_url: profile.base_url, model_id: profile.model_id } : fresh();
   key.value = '';
   show.value = true;
 }
 function config(): ModelConfiguration {
   const f = form.value;
   return {
-    name: f.name.trim(), description: f.description.trim(), protocol: f.protocol, model_id: f.model_id.trim(),
+    name: f.name.trim(), description: f.description.trim(), protocol: f.protocol, harness: selectedModelHarness(f.protocol,f.harness), model_id: f.model_id.trim(),
     ...(!localCodex.value ? {base_url: f.base_url.trim(), ...(key.value.trim() ? {api_key: key.value.trim()} : {})} : {})
   };
 }
@@ -188,7 +188,7 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
             </div>
             <span class="status-pill" :class="m.validated === false ? 'status-pill--warning' : m.enabled ? 'status-pill--success' : 'status-pill--muted'">
               <span class="status-dot" :class="m.validated === false ? 'dot--warning' : m.enabled ? 'dot--success' : 'dot--muted'"></span>
-              <span>{{ m.validated === false ? '待重新测试' : m.enabled ? (m.protocol === 'codex_local' ? (localCodexLab ? '已验证 · 本机运行实验' : '已验证 · 待运行接入') : '已启用') : '已停用' }}</span>
+              <span>{{ m.validated === false ? '待重新测试' : m.enabled ? (m.protocol === 'codex_local' ? '已验证 · 本机登录' : '已启用') : '已停用' }}</span>
             </span>
           </div>
 
@@ -224,7 +224,7 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
                 {{ m.enabled ? '停用' : '启用' }}
               </NButton>
               <NButton
-                v-if="m.protocol !== 'codex_local' && !m.is_default && m.enabled && m.validated !== false"
+                v-if="modelHarness(m) === 'pi' && !m.is_default && m.enabled && m.validated !== false"
                 size="tiny"
                 type="primary"
                 quaternary
@@ -259,14 +259,15 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
         <NForm label-placement="top" :disabled="saving">
           <NFormItem label="配置名称" label-for="workspace-model-name"><NInput :input-props="{ id: 'workspace-model-name' }" v-model:value="form.name" :maxlength="100" placeholder="例如：研发模型" /></NFormItem>
           <NFormItem label="说明"><NInput v-model:value="form.description" :maxlength="2000" placeholder="用途说明（选填）" /></NFormItem>
+          <NFormItem label="执行引擎"><NSelect v-if="!existing && form.protocol==='openai_responses'" :value="selectedModelHarness(form.protocol,form.harness)" @update:value="v=>form.harness=v" :options="harnessOptions"/><span v-else>{{harnessLabel(selectedModelHarness(form.protocol,form.harness))}}</span></NFormItem>
           <NFormItem label="接入方式"><NSelect aria-label="接入方式" v-model:value="form.protocol" :options="allowedProtocols" :virtual-scroll="false" :disabled="existing?.protocol === 'codex_local'" /></NFormItem>
-          <NFormItem label="Model ID" label-for="workspace-model-id"><NInput :input-props="{ id: 'workspace-model-id' }" v-model:value="form.model_id" :maxlength="256" :placeholder="localCodex ? '例如：gpt-6-sol' : '模型标识'" /></NFormItem>
+          <NFormItem label="Model ID" label-for="workspace-model-id"><NInput :input-props="{ id: 'workspace-model-id' }" v-model:value="form.model_id" :disabled="existing?.protocol==='codex_local'" :maxlength="256" :placeholder="localCodex ? '例如：gpt-6-sol' : '模型标识'" /></NFormItem>
           <NFormItem v-if="!localCodex" label="API Base URL"><NInput v-model:value="form.base_url" :maxlength="2048" placeholder="https://api.example.com/v1" /></NFormItem>
           <NFormItem v-if="!localCodex" label="API Key 凭据">
             <NInput v-model:value="key" type="password" show-password-on="click" autocomplete="new-password" :maxlength="8192"
               :placeholder="existing?.has_key && !needsExplicitKey ? '留空沿用已保存的凭据' : '请输入 API Key'" />
           </NFormItem>
-          <NAlert v-if="localCodex" type="info">使用部署环境中已连接的 Codex，无需填写 API 地址和密钥。{{ localCodexLab ? '验证通过后可供本机实验员工使用，不扣平台模型积分。' : '验证通过后可保存；员工运行支持尚未接入。' }}</NAlert>
+          <NAlert v-if="localCodex" type="info">使用部署环境中已连接的 Codex，无需填写 API 地址和密钥。可供 Codex 员工使用，不扣平台模型积分。</NAlert>
           <NAlert v-if="needsExplicitKey" type="warning">API 地址已修改，请填写新凭据，避免将旧密钥发往其他服务。</NAlert>
           <div class="test-receipt-block">
             <div class="trb-header">

@@ -36,6 +36,7 @@ type Agent struct {
 	ModelName               string              `json:"model_name"`
 	ModelAvailable          bool                `json:"model_available"`
 	Harness                 string              `json:"harness"`
+	ModelLocked             bool                `json:"model_locked,omitempty"`
 	Enabled                 bool                `json:"enabled"`
 	Version                 int64               `json:"version"`
 	ConfigVersion           int64               `json:"config_version"`
@@ -241,6 +242,10 @@ func agentUUID(v string) bool {
 	return true
 }
 func ValidateAgentModel(ctx context.Context, t AgentTx, v *Agent) error {
+	return validateAgentModel(ctx, t, v, false)
+}
+
+func validateAgentModel(ctx context.Context, t AgentTx, v *Agent, changing bool) error {
 	if v.IsAssistant && v.ModelProfileID == "" && v.PlatformModelID == "" {
 		return nil
 	}
@@ -257,8 +262,17 @@ func ValidateAgentModel(ctx context.Context, t AgentTx, v *Agent) error {
 	if e != nil {
 		return e
 	}
-	if m.Protocol == LocalCodexProtocol && !LocalCodexEngineLabEnabled() {
-		return Fail("local_codex_runtime_pending", 409, "本地 Codex 已支持连接配置，员工执行尚未接入")
+	if changing && (v.ModelLocked || m.Protocol == LocalCodexProtocol) {
+		return Fail("agent_model_locked", 409, "本地登录 Codex 员工的模型在创建时固定；请新建员工")
+	}
+	if m.Harness == "" {
+		m.Harness = DefaultModelHarness(m.Protocol)
+	}
+	if v.Harness == "" {
+		v.Harness = m.Harness
+	}
+	if v.Harness != m.Harness || !HarnessSupportsModel(v.Harness, m.Protocol) {
+		return Fail("agent_harness_model_mismatch", 409, "所选模型与员工固定的执行引擎不兼容")
 	}
 	if !m.Enabled || !m.Validated {
 		return Fail("model_unavailable", 409, "模型未通过验证或已停用")
@@ -270,7 +284,7 @@ func (s *AgentService) Create(ctx context.Context, w, a string, r AgentCreate) (
 	if r.DefaultHumanRecipientID != "" && !ValidWorkspaceSubject(r.DefaultHumanRecipientID) {
 		return Agent{}, Fail("invalid_recipient", 400, "默认确认人标识无效")
 	}
-	v := Agent{DefaultHumanRecipientID: r.DefaultHumanRecipientID, ID: NewID(), Name: r.Name, Role: r.Role, Avatar: r.Avatar, Instruction: r.Instruction, ModelProfileID: r.ModelProfileID, PlatformModelID: r.PlatformModelID, Harness: "pi", Enabled: true, Version: 1, ConfigVersion: 1, AdmissionEpoch: 1}
+	v := Agent{DefaultHumanRecipientID: r.DefaultHumanRecipientID, ID: NewID(), Name: r.Name, Role: r.Role, Avatar: r.Avatar, Instruction: r.Instruction, ModelProfileID: r.ModelProfileID, PlatformModelID: r.PlatformModelID, Enabled: true, Version: 1, ConfigVersion: 1, AdmissionEpoch: 1}
 	if e := validateAgent(&v); e != nil {
 		return Agent{}, e
 	}
@@ -337,9 +351,10 @@ func (s *AgentService) Update(ctx context.Context, w, a, id string, r AgentPatch
 				return e
 			}
 		}
-		changed := v.Name != old.Name || v.Role != old.Role || v.Avatar != old.Avatar || v.Instruction != old.Instruction || v.ModelProfileID != old.ModelProfileID || v.PlatformModelID != old.PlatformModelID
-		if v.ModelProfileID != old.ModelProfileID || v.PlatformModelID != old.PlatformModelID || r.Enabled != nil && *r.Enabled {
-			if e := ValidateAgentModel(ctx, t, &v); e != nil {
+		modelChanged := v.ModelProfileID != old.ModelProfileID || v.PlatformModelID != old.PlatformModelID
+		changed := v.Name != old.Name || v.Role != old.Role || v.Avatar != old.Avatar || v.Instruction != old.Instruction || modelChanged
+		if modelChanged || r.Enabled != nil && *r.Enabled {
+			if e := validateAgentModel(ctx, t, &v, modelChanged); e != nil {
 				return e
 			}
 		}

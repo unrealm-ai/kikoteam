@@ -18,6 +18,7 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/codexlab"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/runtime"
@@ -84,11 +85,9 @@ func Load() (Config, error) {
 func Run(ctx context.Context, c Config, log *slog.Logger) error {
 	ctx, cancelWorkers := context.WithCancel(ctx)
 	defer cancelWorkers()
-	if os.Getenv("KIKO_CODEX_ENGINE_LAB") != "1" {
-		for _, name := range []string{"agent-engine/node_modules/.bin/pi", "agent-engine/scripts/pi.sh"} {
-			if _, err := os.Stat(filepath.Join(c.RepoRoot, name)); err != nil {
-				return fmt.Errorf("runtime dependency missing: %s", name)
-			}
+	for _, name := range []string{"agent-engine/node_modules/.bin/pi", "agent-engine/scripts/pi.sh"} {
+		if _, err := os.Stat(filepath.Join(c.RepoRoot, name)); err != nil {
+			log.Warn("Pi runtime dependency missing; Pi sessions cannot start", "dependency", name)
 		}
 	}
 	db, err := sql.Open("pgx", c.DSN)
@@ -136,7 +135,25 @@ func Run(ctx context.Context, c Config, log *slog.Logger) error {
 	}
 	backend := &integration.Backend{URL: c.BackendURL, Token: c.Token, EngineID: id, HTTP: &http.Client{Timeout: 15 * time.Second}}
 	sandboxes := &runtime.Sandboxes{Backend: backend, Lifetime: lifetime, Root: c.Root, Binary: filepath.Join(c.RepoRoot, "sandbox-runner/bin/sandbox-runner"), Builtin: filepath.Join(c.RepoRoot, "sandbox-runner/builtin-mcp/dist/http-main.js"), Log: log}
-	worker := &runtime.Worker{Store: &repository.Store{DB: db, EngineID: id}, Backend: backend, Sandboxes: sandboxes, Root: c.Root, Pi: filepath.Join(c.RepoRoot, "agent-engine/node_modules/.bin/pi"), Launcher: filepath.Join(c.RepoRoot, "agent-engine/scripts/pi.sh"), Idle: c.Idle, Log: log}
+	var codexMCP *codexlab.MCPBridge
+	if addr := os.Getenv("KIKO_CODEX_MCP_BRIDGE_LISTEN"); addr != "" {
+		codexMCP, err = codexlab.NewMCPBridge(os.Getenv("KIKO_CODEX_MCP_BRIDGE_INNER_ORIGIN"), os.Getenv("KIKO_CODEX_MCP_BRIDGE_HOST_ORIGIN"), c.BackendURL)
+		if err != nil {
+			return err
+		}
+		ln, e := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+		if e != nil {
+			return e
+		}
+		bridge := &http.Server{Handler: codexMCP, ReadHeaderTimeout: 5 * time.Second}
+		defer bridge.Close() //nolint:errcheck // Process teardown also closes the private listener.
+		go func() {
+			if e := bridge.Serve(ln); e != nil && !errors.Is(e, http.ErrServerClosed) {
+				log.Error("Codex MCP bridge stopped", "event", "codex.mcp_bridge_failed")
+			}
+		}()
+	}
+	worker := &runtime.Worker{Store: &repository.Store{DB: db, EngineID: id}, Backend: backend, Sandboxes: sandboxes, Root: c.Root, Pi: filepath.Join(c.RepoRoot, "agent-engine/node_modules/.bin/pi"), Launcher: filepath.Join(c.RepoRoot, "agent-engine/scripts/pi.sh"), Idle: c.Idle, Log: log, CodexMCP: codexMCP}
 	endpoint := "http://" + listener.Addr().String()
 	registered := false
 	seq := int64(0)

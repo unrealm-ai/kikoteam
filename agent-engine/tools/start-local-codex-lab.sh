@@ -10,7 +10,6 @@ unset OPENAI_API_KEY OPENAI_ACCESS_TOKEN CODEX_API_KEY KIKO_MODEL_KEY
 cd "$repo"
 mkdir -p "$d"/{storage,codex-home,work,home,ctx,temp} sandbox-runner/bin
 ln -sf "$d/runner" sandbox-runner/bin/sandbox-runner
-export KIKO_CODEX_ENGINE_LAB=1
 export KIKO_AUTH_SECRET="$(openssl rand -hex 32)" KIKO_HUB_TOKEN="$(openssl rand -hex 32)" KIKO_ENGINE_TOKEN="$(openssl rand -hex 32)"
 array=($(python3 - <<'PY'
 import socket

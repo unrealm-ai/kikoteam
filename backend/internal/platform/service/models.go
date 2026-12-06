@@ -84,6 +84,11 @@ func (s *ModelService) normalize(c ModelConfig) (ModelConfig, error) {
 	c.Name = strings.TrimSpace(c.Name)
 	c.Description = strings.TrimSpace(c.Description)
 	c.ModelID = strings.TrimSpace(c.ModelID)
+	var harnessErr error
+	c.Harness, harnessErr = NormalizeModelHarness(c.Harness, c.Protocol)
+	if harnessErr != nil {
+		return c, harnessErr
+	}
 	if c.Name == "" || utf8.RuneCountInString(c.Name) > 100 || utf8.RuneCountInString(c.Description) > 2000 || c.ModelID == "" || utf8.RuneCountInString(c.ModelID) > 256 || strings.ContainsAny(c.ModelID, "\r\n\x00") {
 		return c, Fail("invalid_model", 400, "模型名称、说明或标识无效")
 	}
@@ -163,10 +168,10 @@ func (s *ModelService) decrypt(workspace string, p ModelProfile) (string, error)
 }
 func (s *ModelService) fingerprint(workspace, actor, id string, version int64, c ModelConfig, key string) string {
 	b, err := json.Marshal(struct {
-		Workspace, Actor, ID                         string
-		Version                                      int64
-		Name, Description, Protocol, URL, Model, Key string
-	}{workspace, actor, id, version, c.Name, c.Description, c.Protocol, c.BaseURL, c.ModelID, key})
+		Workspace, Actor, ID                                  string
+		Version                                               int64
+		Name, Description, Protocol, URL, Model, Key, Harness string
+	}{workspace, actor, id, version, c.Name, c.Description, c.Protocol, c.BaseURL, c.ModelID, key, c.Harness})
 	if err != nil {
 		panic("model fingerprint serialization failed")
 	} // Only strings and integers are encoded.
@@ -175,6 +180,12 @@ func (s *ModelService) fingerprint(workspace, actor, id string, version int64, c
 	return hex.EncodeToString(h.Sum(nil))
 }
 func (s *ModelService) effectiveKey(workspace string, c ModelConfig, p ModelProfile) (string, error) {
+	if p.ID != "" && p.Protocol == LocalCodexProtocol && p.ModelID != c.ModelID {
+		return "", Fail("model_target_immutable", 409, "本地 Codex 的 Model ID 不可修改，请新建模型")
+	}
+	if p.ID != "" && p.Harness != "" && p.Harness != c.Harness {
+		return "", Fail("model_harness_immutable", 409, "模型的执行引擎不可变更，请新建模型")
+	}
 	if p.ID != "" && (p.Protocol == LocalCodexProtocol) != (c.Protocol == LocalCodexProtocol) {
 		return "", Fail("model_target_immutable", 409, "本地 Codex 和 API 模型不能互相转换，请新建模型")
 	}
@@ -350,6 +361,7 @@ func (s *ModelService) Save(ctx context.Context, workspace, actor, id string, re
 		p.Name = c.Name
 		p.Description = c.Description
 		p.Protocol = c.Protocol
+		p.Harness = c.Harness
 		p.BaseURL = c.BaseURL
 		p.ModelID = c.ModelID
 		p.Version++
@@ -393,8 +405,8 @@ func (s *ModelService) Change(ctx context.Context, workspace, actor, id, action 
 				p.IsDefault = false
 			}
 		case "set-default":
-			if p.Protocol == LocalCodexProtocol {
-				return Fail("local_codex_runtime_pending", 409, "本地 Codex 暂未接入员工执行，不能设为默认")
+			if p.Harness == "codex" {
+				return Fail("model_default_requires_pi", 409, "Codex 模型不能设为工作区默认，请手动指定员工模型")
 			}
 			if !p.Enabled {
 				return Fail("model_disabled", 409, "已停用模型不能设为默认")

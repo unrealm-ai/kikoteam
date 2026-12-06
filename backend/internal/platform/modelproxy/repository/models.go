@@ -11,14 +11,14 @@ import (
 )
 
 const columns = `id,name,protocol,base_url,upstream_model_id,input_price_units,output_price_units,
- cache_read_price_units,cache_write_price_units,enabled,is_default,validated,version,tested_at,credential_ciphertext`
+ cache_read_price_units,cache_write_price_units,enabled,is_default,validated,version,tested_at,credential_ciphertext,harness`
 
 type scanner interface{ Scan(...any) error }
 
 func scanModel(row scanner) (m proxy.Model, e error) {
 	var in, out int64
 	var read, write *int64
-	e = row.Scan(&m.ID, &m.Name, &m.Protocol, &m.BaseURL, &m.UpstreamID, &in, &out, &read, &write, &m.Enabled, &m.Default, &m.Validated, &m.Version, &m.TestedAt, &m.Credential)
+	e = row.Scan(&m.ID, &m.Name, &m.Protocol, &m.BaseURL, &m.UpstreamID, &in, &out, &read, &write, &m.Enabled, &m.Default, &m.Validated, &m.Version, &m.TestedAt, &m.Credential, &m.Harness)
 	m.HasKey = len(m.Credential) > 0
 	m.Prices.Input, m.Prices.Output = proxy.Amount(in), proxy.Amount(out)
 	if read != nil {
@@ -110,12 +110,12 @@ func (s Store) SaveModel(ctx context.Context, actor string, m proxy.Model, creat
 				return e
 			}
 		}
-		args := []any{m.ID, m.Name, m.Protocol, m.BaseURL, m.UpstreamID, m.Credential, prices[0], prices[1], prices[2], prices[3], m.Enabled, m.Default, m.Validated, m.TestedAt, actor}
-		q := `INSERT INTO platform_proxy_models(id,name,protocol,base_url,upstream_model_id,credential_ciphertext,input_price_units,output_price_units,cache_read_price_units,cache_write_price_units,enabled,is_default,validated,tested_at,updated_by)
-   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`
+		args := []any{m.ID, m.Name, m.Protocol, m.BaseURL, m.UpstreamID, m.Credential, prices[0], prices[1], prices[2], prices[3], m.Enabled, m.Default, m.Validated, m.TestedAt, actor, m.Harness}
+		q := `INSERT INTO platform_proxy_models(id,name,protocol,base_url,upstream_model_id,credential_ciphertext,input_price_units,output_price_units,cache_read_price_units,cache_write_price_units,enabled,is_default,validated,tested_at,updated_by,harness)
+   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`
 		if !create {
 			q = `UPDATE platform_proxy_models SET name=$2,protocol=$3,base_url=$4,upstream_model_id=$5,credential_ciphertext=$6,input_price_units=$7,output_price_units=$8,
-    cache_read_price_units=$9,cache_write_price_units=$10,enabled=$11,is_default=$12,validated=$13,tested_at=$14,updated_by=$15,version=version+1,updated_at=now() WHERE id=$1`
+    cache_read_price_units=$9,cache_write_price_units=$10,enabled=$11,is_default=$12,validated=$13,tested_at=$14,updated_by=$15,harness=$16,version=version+1,updated_at=now() WHERE id=$1`
 		}
 		var e error
 		m, e = scanModel(tx.QueryRowContext(ctx, q+` RETURNING `+columns, args...))

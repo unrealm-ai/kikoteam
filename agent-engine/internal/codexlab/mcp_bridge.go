@@ -1,0 +1,168 @@
+package codexlab
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+)
+
+// MCPBridge publishes only per-session routes created by Engine. It does not
+// accept a destination or credentials from the caller.
+type MCPBridge struct {
+	mu          sync.RWMutex
+	routes      map[string]http.Handler
+	inner, host string
+	backend     *url.URL
+}
+
+func NewMCPBridge(inner, host, backend string) (*MCPBridge, error) {
+	for _, origin := range []string{inner, host} {
+		if origin == "" {
+			continue
+		}
+		u, e := url.Parse(origin)
+		if e != nil || u.Scheme != "http" || (u.Hostname() != "localhost" && !net.ParseIP(u.Hostname()).IsLoopback()) || u.Port() == "" || u.Path != "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return nil, errors.New("invalid Codex MCP bridge origin")
+		}
+	}
+	if inner == "" {
+		return nil, errors.New("Codex MCP bridge requires an internal origin")
+	}
+	peer, err := url.Parse(backend)
+	if err != nil {
+		return nil, err
+	}
+	return &MCPBridge{routes: map[string]http.Handler{}, inner: inner, host: host, backend: peer}, nil
+}
+
+func (b *MCPBridge) Register(servers map[string]MCPServer, onHost bool) (map[string]MCPServer, func(), error) {
+	origin := b.inner
+	if onHost {
+		origin = b.host
+	}
+	if origin == "" {
+		return nil, nil, errors.New("host Codex MCP bridge is not configured")
+	}
+	var paths []string
+	cleanup := func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		for _, path := range paths {
+			delete(b.routes, path)
+		}
+	}
+	result := make(map[string]MCPServer, len(servers))
+	for name, server := range servers {
+		target, err := url.Parse(server.URL)
+		if err != nil || target.Scheme != "http" || target.User != nil || target.Fragment != "" || target.Path == "" || (target.Hostname() != "localhost" && !net.ParseIP(target.Hostname()).IsLoopback() && (target.Host != b.backend.Host || target.Scheme != b.backend.Scheme)) {
+			cleanup()
+			return nil, nil, errors.New("untrusted Codex MCP destination")
+		}
+		var entropy [32]byte
+		if _, err = rand.Read(entropy[:]); err != nil {
+			cleanup()
+			return nil, nil, err
+		}
+		path := "/kiko-codex-mcp/" + hex.EncodeToString(entropy[:])
+		headers := server.Headers
+		proxy := &httputil.ReverseProxy{
+			Rewrite: func(r *httputil.ProxyRequest) {
+				r.Out.URL.Scheme, r.Out.URL.Host = target.Scheme, target.Host
+				r.Out.URL.Path, r.Out.URL.RawPath, r.Out.URL.RawQuery = target.Path, target.RawPath, target.RawQuery
+				r.Out.Host = target.Host
+				for _, key := range []string{"Authorization", "Cookie", "Origin", "X-Api-Key", "Proxy-Authorization"} {
+					r.Out.Header.Del(key)
+				}
+				for key, value := range headers {
+					r.Out.Header.Set(key, value)
+				}
+			},
+			Transport: mcpTransport,
+			ErrorLog:  log.New(io.Discard, "", 0),
+			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+				http.Error(w, "MCP unavailable", http.StatusBadGateway)
+			},
+			FlushInterval: -1,
+		}
+		b.mu.Lock()
+		b.routes[path] = limitMCPTools(proxy, server.Tools)
+		b.mu.Unlock()
+		paths = append(paths, path)
+		server.URL, server.Headers = origin+path, nil
+		result[name] = server
+	}
+	return result, cleanup, nil
+}
+
+var mcpTransport = &http.Transport{DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext, ResponseHeaderTimeout: 45 * time.Second, IdleConnTimeout: 30 * time.Second}
+
+func (b *MCPBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.RawQuery != "" || r.URL.RawPath != "" || !strings.HasPrefix(r.URL.Path, "/kiko-codex-mcp/") {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodPost && r.Method != http.MethodGet && r.Method != http.MethodDelete {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	b.mu.RLock()
+	route := b.routes[r.URL.Path]
+	b.mu.RUnlock()
+	if route == nil {
+		http.NotFound(w, r)
+		return
+	}
+	route.ServeHTTP(w, r)
+}
+
+// Preserve the narrowed catalogue even if a client sends tools/call directly.
+func limitMCPTools(next http.Handler, allowed []string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<20))
+			if err != nil {
+				http.Error(w, "invalid MCP body", http.StatusBadRequest)
+				return
+			}
+			var call struct {
+				Method string
+				Params struct{ Name string }
+			}
+			if json.Unmarshal(raw, &call) != nil || call.Method == "" {
+				http.Error(w, "invalid MCP request", http.StatusBadRequest)
+				return
+			}
+			switch call.Method {
+			case "initialize", "notifications/initialized", "notifications/cancelled", "ping", "tools/list":
+			case "tools/call":
+				permitted := false
+				for _, name := range allowed {
+					if call.Params.Name == name {
+						permitted = true
+						break
+					}
+				}
+				if !permitted {
+					http.Error(w, "tool not available", http.StatusForbidden)
+					return
+				}
+			default:
+				http.Error(w, "MCP method not available", http.StatusForbidden)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+		}
+		next.ServeHTTP(w, r)
+	})
+}

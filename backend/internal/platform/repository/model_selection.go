@@ -9,18 +9,18 @@ import (
 
 const candidates = `
  SELECT id,created_at,is_default AND enabled AND validated AS preferred,0 AS rank,
- jsonb_build_object('id',id,'name',name,'description',description,'protocol',protocol,'base_url',base_url,'model_id',model_id,
+ jsonb_build_object('id',id,'name',name,'description',description,'protocol',protocol,'harness',harness,'base_url',base_url,'model_id',model_id,
  'version',version,'validated',validated,'has_key',has_key,'vision_status',vision_status,'enabled',enabled,'tested_at',tested_at,'source','workspace') AS item
- FROM platform_model_profiles WHERE workspace_id=$1 AND (protocol<>'codex_local' OR ($4 AND enabled AND validated))
+ FROM platform_model_profiles WHERE workspace_id=$1 AND (protocol<>'codex_local' OR (enabled AND validated))
  UNION ALL
  SELECT id,created_at,is_default,1,
- jsonb_build_object('id',id,'name',name,'description','','protocol',protocol,'base_url','','model_id',id,'version',version,
+ jsonb_build_object('id',id,'name',name,'description','','protocol',protocol,'harness',harness,'base_url','','model_id',id,'version',version,
  'validated',validated,'has_key',false,'vision_status','unknown','enabled',enabled,'tested_at',tested_at,'source','platform',
  'prices',jsonb_build_object('input',(input_price_units::numeric/1000000)::numeric(25,6)::text,
  'output',(output_price_units::numeric/1000000)::numeric(25,6)::text,
  'cache_read',(cache_read_price_units::numeric/1000000)::numeric(25,6)::text,
  'cache_write',(cache_write_price_units::numeric/1000000)::numeric(25,6)::text))
- FROM platform_proxy_models WHERE enabled AND validated AND (protocol<>'codex_local' OR $4)`
+ FROM platform_proxy_models WHERE enabled AND validated`
 
 func (t *modelTx) Selection(ctx context.Context, p, n int) ([]service.ModelProfile, int, error) {
 	items := []service.ModelProfile{}
@@ -35,7 +35,7 @@ func (t *modelTx) Selection(ctx context.Context, p, n int) ([]service.ModelProfi
  ORDER BY c.created_at DESC,c.id DESC,c.rank LIMIT $2 OFFSET $3
  )
  SELECT (SELECT count(*) FROM candidates),coalesce(jsonb_agg(value ORDER BY created_at DESC,id DESC,rank),'[]'::jsonb) FROM page`,
-		t.workspace, n, (p-1)*n, service.LocalCodexEngineLabEnabled()).Scan(&total, &raw)
+		t.workspace, n, (p-1)*n).Scan(&total, &raw)
 	if e != nil {
 		return items, 0, e
 	}

@@ -19,7 +19,7 @@ import { PORTRAIT_AVATAR_PRESETS, type DigitalEmployee, type ExecutionEngine, ty
 
 const props = defineProps<{
   canManage: boolean;
-  modelsCatalog: Pick<ModelItem, 'id' | 'name' | 'enabled' | 'isDefault' | 'protocol'>[];
+  modelsCatalog: Pick<ModelItem, 'id' | 'name' | 'enabled' | 'isDefault' | 'protocol' | 'harness'>[];
   showCreateModal: boolean;
 }>();
 
@@ -71,7 +71,7 @@ const createForm = ref({
 });
 
 const compatibleModelsForCreate = computed(() =>
-  filterModelsByEngine(props.modelsCatalog, createForm.value.executionEngine)
+  realPlatform ? props.modelsCatalog.filter(m => m.enabled) : filterModelsByEngine(props.modelsCatalog, createForm.value.executionEngine)
 );
 
 const createModelSelectOptions = computed(() =>
@@ -82,7 +82,7 @@ const createModelSelectOptions = computed(() =>
 );
 
 const createEngineMeta = computed(() =>
-  getExecutionEngineMeta(createForm.value.executionEngine)
+  getExecutionEngineMeta(realPlatform ? props.modelsCatalog.find(m => m.id === createForm.value.modelId)?.harness : createForm.value.executionEngine)
 );
 
 function handleCreateEngineChange(engine: ExecutionEngine) {
@@ -189,7 +189,7 @@ async function handleCreateEmployee() {
       name: createForm.value.name.trim(),
       role: createForm.value.role.trim() || '通用业务协作者',
       avatar: createForm.value.avatar,
-      executionEngine: createForm.value.executionEngine,
+      executionEngine: realPlatform ? foundModel.harness ?? 'pi' : createForm.value.executionEngine,
       modelId: foundModel.id,
       modelName: foundModel.name,
       ...(realPlatform ? {} : {thinkingLevel: createForm.value.thinkingLevel})
@@ -255,9 +255,11 @@ function close() {
       </NFormItem>
       <NFormItem label="底层执行引擎" path="executionEngine">
         <div class="create-engine-field">
+          <span v-if="realPlatform">{{ createEngineMeta.shortLabel }} · 随模型绑定，创建后不可更换</span>
           <NSelect
+            v-else
             :value="createForm.executionEngine"
-            :options="realPlatform ? EXECUTION_ENGINE_OPTIONS.filter(option => option.value === 'pi') : EXECUTION_ENGINE_OPTIONS"
+            :options="EXECUTION_ENGINE_OPTIONS"
             @update:value="v => handleCreateEngineChange((v as ExecutionEngine) || 'pi')"
           />
           <span class="create-engine-hint">{{ createEngineMeta.protocolHint }}</span>
@@ -273,7 +275,7 @@ function close() {
             @update:value="v => createForm.modelId = v || ''"
           />
           <span v-if="realPlatform" class="create-engine-hint">所选模型用于该员工的对话和任务执行。</span>
-          <NAlert v-if="realPlatform && createForm.modelId.startsWith('platform:')" type="warning" :bordered="false" style="margin-top:6px">选择官方模型创建员工后，官方模型费用将由工作区所有者的积分账户支付。</NAlert>
+          <NAlert v-if="realPlatform && createForm.modelId.startsWith('platform:') && modelsCatalog.find(m=>m.id===createForm.modelId)?.protocol!=='codex_local'" type="warning" :bordered="false" style="margin-top:6px">选择官方模型创建员工后，官方模型费用将由工作区所有者的积分账户支付。</NAlert>
           <NAlert
             v-if="enabledModels.length && !compatibleModelsForCreate.length"
             type="warning"

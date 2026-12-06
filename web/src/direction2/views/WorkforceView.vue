@@ -135,7 +135,7 @@ const feishuRegexTemplates = ref<FeishuRegexTemplateItem[]>([]);
 const workspaceCapabilityPackagesCatalog = ref<CapabilityPackageBinding[]>([]);
 const workspaceSkillsCatalog = ref<WorkspaceSkill[]>([]);
 const workspaceMcpCatalog = ref<McpServerEndpoint[]>([]);
-const modelsCatalog = ref<Pick<ModelItem,'id'|'name'|'enabled'|'isDefault'|'protocol'>[]>([]);
+const modelsCatalog = ref<Pick<ModelItem,'id'|'name'|'enabled'|'isDefault'|'protocol'|'harness'>[]>([]);
 
 const selectedFilter = ref('all');
 const confirmPlatformBilling = ref(false);
@@ -409,7 +409,9 @@ const personaEngineMeta = computed(() =>
 );
 
 const personaCompatibleModels = computed(() =>
-  filterModelsByEngine(modelsCatalog.value, personaExecutionEngine.value)
+  realPlatform
+    ? modelsCatalog.value.filter(m => m.enabled && (m.harness ?? 'pi') === personaExecutionEngine.value && m.protocol !== 'codex_local')
+    : filterModelsByEngine(modelsCatalog.value, personaExecutionEngine.value)
 );
 
 const personaModelSelectOptions = computed(() =>
@@ -456,12 +458,19 @@ function handlePersonaEngineChange(nextEngineRaw: ExecutionEngine) {
 function validatePersonaEngineAndModel(draft: DigitalEmployee): { ok: true; engine: ExecutionEngine; modelName: string } | { ok: false } {
   const engine = normalizeExecutionEngine(draft.executionEngine);
   const engineMeta = getExecutionEngineMeta(engine);
+  if (realPlatform && draft.modelLocked) {
+    if (draft.modelId === parsedSnapshot.value?.modelId && engine === normalizeExecutionEngine(parsedSnapshot.value?.executionEngine)) {
+      return { ok: true, engine, modelName: draft.modelName };
+    }
+    message.warning('本地登录 Codex 员工的模型固定，请新建员工');
+    return { ok: false };
+  }
   const selectedModel = modelsCatalog.value.find(m => m.id === draft.modelId && m.enabled);
   if (!draft.modelId || !selectedModel) {
     message.warning(`当前「${engineMeta.shortLabel}」引擎下尚未选择有效的已启用基座模型，请先选择兼容模型`);
     return { ok: false };
   }
-  if (!isModelCompatibleWithEngine(selectedModel.protocol, engine)) {
+  if (realPlatform ? (selectedModel.harness ?? 'pi') !== engine || selectedModel.protocol === 'codex_local' : !isModelCompatibleWithEngine(selectedModel.protocol, engine)) {
     message.warning(
       `所选模型「${selectedModel.name}」与「${engineMeta.shortLabel}」引擎不兼容，请选择 ${engineMeta.requiredProtocolLabel} 协议模型`
     );
@@ -1419,16 +1428,20 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
               <div class="fb-grid fb-grid-3">
                 <div class="fb-item">
                   <label>底层执行引擎</label>
+                  <span v-if="realPlatform">{{ personaEngineMeta.shortLabel }}（创建后不可更换）</span>
                   <NSelect
+                    v-else
                     :value="personaExecutionEngine"
                     :disabled="!canManage"
-                    :options="realPlatform ? EXECUTION_ENGINE_OPTIONS.filter(option => option.value === 'pi') : EXECUTION_ENGINE_OPTIONS"
+                    :options="EXECUTION_ENGINE_OPTIONS"
                     @update:value="v => handlePersonaEngineChange((v as ExecutionEngine) || 'pi')"
                   />
                 </div>
                 <div class="fb-item">
                   <label>绑定基座大模型</label>
+                  <span v-if="realPlatform && currentEditingEmp.modelLocked">{{ currentEditingEmp.modelName }}（本地登录，创建后不可更换）</span>
                   <NSelect
+                    v-else
                     :value="currentEditingEmp.modelId || null"
                     :disabled="!canManage || !personaModelSelectOptions.length"
                     :options="personaModelSelectOptions"

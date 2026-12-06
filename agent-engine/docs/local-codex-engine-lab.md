@@ -1,40 +1,29 @@
 # 本机 Codex Engine 实验（不得用于部署）
 
-目标：没有模型 API Key 的开发者，能用自己已登录的 Mac Codex 启动并验证 KIKO。实验以 `feat/local-codex-models` 的模型配置和连通性测试为基础。Pi 默认线上路径未改；仅本地实验栈显式设置 `KIKO_CODEX_ENGINE_LAB=1`，Engine 才可走 ChatGPT 登录态的 Codex，否则按原配置执行。实验开关打开后，不允许回退到 Pi 或 API 模型。只验证 `gpt-6.2-sol`，不承诺同一订阅支持任意模型。平台型 Codex 模型不生成代理 Key、不进入平台积分扣费，不能设为默认来给整个实例自动分配；本实验不是企业共享订阅方案。
+Pi 仍是默认执行引擎。同一个 Engine 可以同时运行 Pi 和 Codex 员工，不再有全局实验开关。普通模型（含 Responses）默认 Pi；本地登录 Codex 固定 Codex；新建兼容的 Responses 配置时可以选 Codex。员工创建时从模型继承且锁定引擎。API 模型只能换同引擎的 API 模型。本机登录 Codex 员工不能换任何模型，模型设置也不能改既有本机登录配置的 Model ID；需要其他模型时新建配置和员工。已有会话继续使用原快照，不迁移原生历史，不自动回退。
+
+| 执行引擎 | 可选协议或连接方式 | 状态 |
+| --- | --- | --- |
+| Pi | Chat Completions、Responses、Anthropic Messages | 默认 |
+| Codex | Responses API、本地 Codex 登录（无需模型 API Key） | 需连接经过隔离的本机 App Server |
+| Claude Code | Anthropic Messages | 预留，不开放 |
+
+兼容矩阵由 Backend 的 `harness_config.go` 维护。Event Hub 启动迁移 133 给现有模型和员工补上字段：普通数据默认 Pi，明确标记过本机 Codex 的记录保留 Codex。迁移只执行一次，重启不覆盖。系统默认模型仍只从 Pi 选择。工作区 Responses 使用已授权 API 凭据，平台 Responses 经现有平台模型代理计费；本机登录不走积分代理。Responses 配置页的测试验证模型 API，不能替代 Codex 完整业务端到端测试。
 
 ## 本机复现
 
-使用单独 worktree、临时数据库及存储，无需 Docker，不对其他服务暴露端口。要求 Go、Node、PostgreSQL 的 `initdb/pg_ctl`、已登录的本机 Codex 0.174.0、Chrome/Playwright。先按 Runner README 构建 builtin MCP；前端通过 `VITE_KIKO_CODEX_ENGINE_LAB=1 npm run build` 出实验版（只在 localhost 暴露实验选项，Backend 仍是权限最终判定）。初次启动不能用带现有数据的库，不能把此脚本用于线上。
+沿用本目录的隔离脚本与测试。独立临时库、限定 loopback App Server，构建 Backend、Event Hub、Engine、Runner 和 Web，按 Runner README 构建 builtin MCP。启动后用 `agent-engine/tools/local-codex-engine-lab.cjs` 跑本机登录验收。开发机需安装并登录 Codex；同机 Pi 员工仍需要可用 Pi 及其模型凭据。结束后停止实验栈，不在正式工作区复制个人登录态。环境变量仅保留 App Server 地址、认证等部署连接配置。
 
-```bash
-repo="$PWD"
-d=$(mktemp -d /tmp/kiko-engine-codex-lab.XXXXXX)
-(cd backend && go build -o "$d/backend" ./cmd/backend)
-(cd event-hub && go build -o "$d/hub" ./cmd/event-hub)
-(cd agent-engine && go build -o "$d/engine" ./cmd/agent-engine)
-(cd sandbox-runner && go build -o "$d/runner" ./cmd/sandbox-runner)
-# 如 PostgreSQL 不在 PATH，先设置 KIKO_LAB_PG_BIN。
-bash agent-engine/tools/start-local-codex-lab.sh "$d" "$repo"
-```
+针对 Responses，可用独立、无登录的 Codex App Server（配置 `KIKO_RESPONSES_CODEX_WS_URL/TOKEN`）运行 `go test ./internal/codexlab -run TestAppServerResponsesProvider -v`，它只请求本机模拟服务器，不调用真实提供商。MCP 仍限定当前已授权的本机目录；人工确认发起、跨员工经办/验收等未适配能力不开放。测试脚本此处只用于本地验证，不可用来部署。
 
-另一终端可运行：
+## 本地 Docker 拓扑
 
-```bash
-KIKO_LAB_DIR="$d" KIKO_LAB_BASE="$(cat "$d/base")" \
- KIKO_LAB_PLATFORM=1 KIKO_LAB_SCHEDULE=1 \
- KIKO_PLAYWRIGHT=/path/to/playwright \
- node agent-engine/tools/local-codex-engine-lab.cjs
-touch "$d/stop" # 或在启动终端按 Ctrl-C；退出会清理临时凭据与测试 App Server
-```
+默认 Compose 不启动 Codex。要启用两条线路，使用 `docker compose -f compose.yaml -f deploy/local/compose.codex.yaml`，并沿用本地启动器的 Compose 环境变量和数据目录。只做本地开发，不用于公开部署。
 
-脚本只为一次实验在 0700 临时目录复制本机文件型 Codex 登录态，App Server 启动时不继承模型 API Key 或个人配置，Engine 核验账号类型为 ChatGPT。所有受测业务数据为合成资料。临时 PG 仅监听 loopback；认证只限该一次性临时数据库，不能把该 PG 启动方式用于实际工作区。运行后不会把临时 DB、日志、凭据写入 Git。
-
-## 边界和判定
-
-- 本地实验的 Web 主对话／普通后台任务走同一 App Server 驱动，不启动 Pi。逻辑会话持久关联 Codex thread；不导入旧 Pi JSONL。任务与对话仍用 KIKO 的 Runner 和业务事件。
-- KIKO 每轮组装已授权目录；实验仅转发选定的 loopback MCP，文件工具使用 KIKO Runner。实际 Codex 审批默认可阻止已经获准的工具，实验在明确的本机目录上显式选择批准模式；目录外工具仍不注册，不继承个人 MCP、命令执行或插件。不能以该审批配置替代生产服务端验权。
-- 未直接移植 Pi JS 的终止型工具、回退/复核及异步压缩；不能说这些是 Codex 的永久限制。回报/确认目录、渠道、触发器及人工流程应逐场景对照实际事件。一次普通 Stop 通过不能证明冷启动／断线时也严格等价。
-- Engine 使用 Pi 形状的现有 KIKO 事件投影，总量和 App Server 请求的真实用量未接入积分结算。当前用户可见历史以 KIKO 平面事件为准；不向界面透传原始模型日志。
+- **本机登录**：宿主机用独立的 `CODEX_HOME` 登录，启动带 capability-token 的 App Server（示例端口 4186），容器的 Backend 和 Engine 使用同一组 `KIKO_LOCAL_CODEX_WS_URL=ws://host.docker.internal:4186/` 和 `KIKO_LOCAL_CODEX_WS_TOKEN`。设置 `KIKO_LOCAL_CODEX_WORK_ROOT` 为宿主机上预先创建的空、私有目录。不要将宿主机登录文件挂进容器。
+- **Responses API**：overlay 在 Engine 容器的 loopback 启动独立 App Server（4187），使用容器自己的持久化目录 `KIKO_CODEX_API_STATE_DIR` 和独立随机 `KIKO_RESPONSES_CODEX_WS_TOKEN`。API 密钥通过现有模型配置按调用传递，不写入 Codex 登录文件。该 App Server 端口不对宿主机发布。没有配置该连接时，API 员工明确失败，不从宿主机订阅兜底。
+- **MCP**：overlay 把独立工具桥仅发布给宿主机 loopback（默认 4188）；对容器内使用 4188。桥只接收 Engine 已登记的不可猜测轮次地址，固定目标和原有授权，不开放通用转发；轮次结束注销地址。业务服务的原有权限复核保留。Docker Desktop 的宿主机连接依赖 `host.docker.internal`；不支持该路径的部署不能直接套用。
+- **历史**：已有会话使用原模型快照和对应 App Server。API 员工换模型后新会话使用新配置；不移动已有 thread，不在失败时切换线路。
 
 ## 逐轮权限：保留需求，建议简化实现（未在实验中改业务授权）
 
@@ -43,7 +32,7 @@ touch "$d/stop" # 或在启动终端按 Ctrl-C；退出会清理临时凭据与�
 - 复用连接不等于复用权。Engine 将 actor、渠道、Session、Input、Turn、assignment generation 绑定给调用，迟到调用不能借当前轮效力。纯转发代理若只能读取“当前轮”且看不到来自哪轮，不能承担这项绑定。
 - 不用“Pi 的同批工具结构”定义产品。真正的约束是：审批范围内不能提前写，终态/交接后旧执行不能写，结果未知不能重试副作用；用业务事务、幂等键与封窗落实。确实要求同批原子判定的功能必须验证整批证据，未做到就不开放。
 
-## 实测结果
+## 前一版本实验实测结果
 
 实测用一份新 PostgreSQL 库，Backend、Hub、Engine、Runner 和 Codex App Server 均为同机本地进程，App Server 只监听 loopback，关闭个人配置与插件。Engine 实验没有可执行的 Pi 依赖，也没有设置模型 API Key。前端实验构建通过。
 

@@ -460,7 +460,7 @@ paths:
                       supports_images: {type: boolean}
                       model_id: {type: string}
                       instruction: {type: string}
-                      harness: {enum: [pi, codex], description: Codex is available only on the opt-in local Engine lab.}
+                      harness: {enum: [pi, codex], description: Immutable employee harness, captured in the session configuration.}
                       skills: {type: array, items: {type: string, format: uuid}}
                       plugins: {type: array, items: {type: string, format: uuid}}
                       capabilities: {type: object, description: Server-owned immutable package provenance, fixed resources/tool ranges and account identities/versions. No credential.}

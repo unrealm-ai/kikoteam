@@ -713,7 +713,7 @@ function renderHeader(config, locale, activeSection, switchHref, showDocsMenu, s
       <nav class="k-nav" aria-label="Primary">
         <a href="${escapeHtml(l.docsPath)}"${docsActive}>${escapeHtml(ui.navDocs)}</a>
         <a href="${escapeHtml(l.blogPath)}"${blogActive}>${escapeHtml(ui.navBlog)}</a>
-        <a class="k-nav-ext" href="${escapeHtml(config.githubUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(ui.navGithub)} ↗</a>
+        <a class="k-nav-ext" href="${escapeHtml(config.githubUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(ui.navGithub)}</a>
       </nav>
     </div>
     <div class="k-header-right">
@@ -826,7 +826,6 @@ function renderFooter(config, locale, localeDocs, localePosts) {
     </div>
     <div class="k-footer-bottom">
       <span>© 2026 KIKO (kikoteam.com) · ${escapeHtml(ui.footerCopyright)}</span>
-      <span>${escapeHtml(locale === 'zh' ? '公开页面均提供 .md 纯文本镜像' : 'Plain-text .md mirrors available for every public page')}</span>
     </div>
   </div>
 </footer>`;

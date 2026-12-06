@@ -35,6 +35,7 @@ import (
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/videogen"
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/xiaohongshu"
+	workspacemcp "github.com/unrealm-ai/kikoteam/backend/internal/webgw/mcp"
 	"io"
 	"log/slog"
 	"net"
@@ -162,7 +163,8 @@ func Run(stderr io.Writer, version string) int {
 		return 1
 	}
 	defer closeXiaohongshu(xhsRuntime)
-	api := (&controller.Server{Xiaohongshu: xhs, Videos: videos, Images: images, Timezone: &service.TimezoneSettingsService{Store: &repository.TimezoneSettingsStore{DB: db}}, Assistants: assistantStore, AssistantToolDescriptions: assistantToolDescriptions, TaskLinks: taskLinks, LandingPage: landingPages, Referrals: &repository.ReferralStore{DB: db}, Catalog: &repository.ResourceCatalog{DB: db, Assets: assets, Plugins: plugins}, SharingPolicies: &service.GroupSharingService{Store: &repository.GroupSharingStore{DB: db}}, PeopleSelectors: &service.PeopleSelectorService{Secret: []byte(secret), Channels: channels, Wecom: wecomContacts, Store: repository.NewPeopleSelectorStore(db, []byte(secret))}, GroupSelectors: &service.GroupSelectorService{Store: repository.NewGroupSelectorStore(db), Secret: []byte(secret)}, WecomGroups: &service.WecomGroupRefresh{Channels: channels, Store: wecomGroupStore}, ChannelGroups: &service.ChannelGroupDiscovery{Channels: channels, Store: &repository.ChannelGroupCache{DB: db}, Provider: &feishugroups.Client{}, Secret: []byte(secret)}, AgentUsage: &service.AgentUsageService{Store: &repository.AgentUsageStore{DB: db}}, WebGroups: &service.WebGroupService{Store: &repository.WebGroupStore{DB: db}}, WecomContacts: wecomContacts, Official: official, Templates: templates, Admin: admins, Channels: channels, FeishuSetup: feishuSetup, DingTalkSetup: dingtalkSetup, Skills: skills, Plugins: plugins, Packages: packages, Agents: agents, Models: models, Auth: auth, Workspaces: ws, Origin: origin, SecureCookies: u.Scheme == "https", Logger: log, TrustedProxies: proxies, MailSettings: mailSettings, OAuthApps: oauthApps, ChannelDownloads: &service.ChannelDownloadSettingsService{Store: &repository.ChannelDownloadSettingsStore{DB: db}}}).Handler()
+	links := &service.WorkspaceMCP{Store: &repository.WorkspaceMCPStore{DB: db}, Secret: []byte(secret), Origin: origin}
+	api := (&controller.Server{WorkspaceMCP: links, Xiaohongshu: xhs, Videos: videos, Images: images, Timezone: &service.TimezoneSettingsService{Store: &repository.TimezoneSettingsStore{DB: db}}, Assistants: assistantStore, AssistantToolDescriptions: assistantToolDescriptions, TaskLinks: taskLinks, LandingPage: landingPages, Referrals: &repository.ReferralStore{DB: db}, Catalog: &repository.ResourceCatalog{DB: db, Assets: assets, Plugins: plugins}, SharingPolicies: &service.GroupSharingService{Store: &repository.GroupSharingStore{DB: db}}, PeopleSelectors: &service.PeopleSelectorService{Secret: []byte(secret), Channels: channels, Wecom: wecomContacts, Store: repository.NewPeopleSelectorStore(db, []byte(secret))}, GroupSelectors: &service.GroupSelectorService{Store: repository.NewGroupSelectorStore(db), Secret: []byte(secret)}, WecomGroups: &service.WecomGroupRefresh{Channels: channels, Store: wecomGroupStore}, ChannelGroups: &service.ChannelGroupDiscovery{Channels: channels, Store: &repository.ChannelGroupCache{DB: db}, Provider: &feishugroups.Client{}, Secret: []byte(secret)}, AgentUsage: &service.AgentUsageService{Store: &repository.AgentUsageStore{DB: db}}, WebGroups: &service.WebGroupService{Store: &repository.WebGroupStore{DB: db}}, WecomContacts: wecomContacts, Official: official, Templates: templates, Admin: admins, Channels: channels, FeishuSetup: feishuSetup, DingTalkSetup: dingtalkSetup, Skills: skills, Plugins: plugins, Packages: packages, Agents: agents, Models: models, Auth: auth, Workspaces: ws, Origin: origin, SecureCookies: u.Scheme == "https", Logger: log, TrustedProxies: proxies, MailSettings: mailSettings, OAuthApps: oauthApps, ChannelDownloads: &service.ChannelDownloadSettingsService{Store: &repository.ChannelDownloadSettingsStore{DB: db}}}).Handler()
 	mux := http.NewServeMux()
 	controller.ChannelInternalRoutes(mux, channels, hubToken)
 	controller.WecomGroupRefreshInternalRoutes(mux, wecomGroupStore, hubToken)
@@ -213,6 +215,12 @@ func Run(stderr io.Writer, version string) int {
 		return 1
 	}
 	mux.Handle("/api/", api)
+	publicMCP, err := (workspacemcp.Gateway{Plugins: plugins, Links: links, Business: mux, Manager: managerService, Logger: log}).Handler()
+	if err != nil {
+		log.Error("Workspace MCP catalog invalid", "event", "startup.invalid_contract")
+		return 1
+	}
+	mux.Handle("/mcp/workspace/{token}", publicMCP)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
 	static := cfg.Server.WebDir

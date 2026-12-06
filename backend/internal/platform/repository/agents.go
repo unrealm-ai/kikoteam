@@ -151,14 +151,21 @@ func (t *agentTx) Create(ctx context.Context, a service.Agent, creator string) e
 	if err := t.saveVersion(ctx, a); err != nil {
 		return err
 	}
-	if err := t.createDefaultHumanRecipient(ctx, a.ID, creator); err != nil {
+	if err := t.createDefaultHumanRecipient(ctx, a.ID, creator, a.DefaultHumanRecipientID); err != nil {
 		return err
 	}
 	return (&packageTx{model: t.model}).Save(ctx, service.NewDefaultEmployeePackage(a.ID), true)
 }
 
-func (t *agentTx) createDefaultHumanRecipient(ctx context.Context, agent, creator string) error {
+func (t *agentTx) createDefaultHumanRecipient(ctx context.Context, agent, creator, recipient string) error {
 	w := t.model.workspace
+	if recipient != "" {
+		creator = recipient
+	} else if a, ok := service.WorkspaceMCPFrom(ctx); ok && a.ID == creator {
+		if err := t.model.tx.QueryRowContext(ctx, "SELECT user_id FROM platform_members WHERE workspace_id=$1 AND role='owner' AND status='active' ORDER BY user_id LIMIT 1", w).Scan(&creator); err != nil {
+			return err
+		}
+	}
 	ref, err := json.Marshal(service.SelectionRef{Kind: "user", Provider: "web", WorkspaceID: w, AgentID: agent, ExternalID: creator})
 	if err != nil {
 		return err
@@ -172,7 +179,7 @@ func (t *agentTx) createDefaultHumanRecipient(ctx context.Context, agent, creato
 	}
 	n, err := result.RowsAffected()
 	if err == nil && n != 1 {
-		return service.Fail("human_recipient_forbidden", 403, "员工创建人当前无权使用员工，无法设为默认确认人")
+		return service.Fail("human_recipient_forbidden", 403, "所选成员当前无权使用员工，无法设为默认确认人")
 	}
 	return err
 }

@@ -25,7 +25,7 @@ func (s *Store) ClaimSteering(ctx context.Context, w Work, t Turn) (*Input, erro
 			return err
 		}
 		v := Input{}
-		err = tx.QueryRowContext(ctx, `SELECT i.id,i.seq,i.text,COALESCE(i.submitted_by::text,''),i.channel_principal_id,CASE WHEN i.trigger_event_id IS NOT NULL THEN 'trigger' WHEN i.channel_principal_id IS NULL THEN 'web' ELSE 'channel' END,i.context_state IS NOT NULL,i.created_at
+		err = tx.QueryRowContext(ctx, `SELECT i.id,i.seq,i.text,COALESCE(i.submitted_by::text,''),i.channel_principal_id,CASE WHEN i.trigger_event_id IS NOT NULL THEN 'trigger' WHEN platform_is_workspace_mcp(i.submitted_by) THEN 'workspace_mcp' WHEN i.channel_principal_id IS NULL THEN 'web' ELSE 'channel' END,i.context_state IS NOT NULL,i.created_at
  FROM manager_inputs i JOIN manager_inputs root ON root.id=$2 JOIN platform_agents a ON a.id=$3
  WHERE i.session_id=$1 AND i.status='queued' AND i.delivery_mode='steer' AND i.trigger_agent_loop AND i.source_kind<>'task_report'
  AND NOT EXISTS (SELECT 1 FROM manager_inputs held WHERE held.session_id=i.session_id AND held.status='queued' AND held.trigger_agent_loop AND held.seq<i.seq)

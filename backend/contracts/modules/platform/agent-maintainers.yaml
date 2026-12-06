@@ -1,0 +1,33 @@
+item:
+  parameters:
+    - {name: workspace_id, in: path, required: true, schema: {type: string, format: uuid}}
+    - {name: agent_id, in: path, required: true, schema: {type: string, format: uuid}}
+  get:
+    operationId: getAgentMaintainers
+    security: [{sessionCookie: []}]
+    responses: {'200': {$ref: '#/response'}, default: {$ref: './workspace-mcp.yaml#/error'}}
+  put:
+    operationId: setAgentMaintainers
+    security: [{sessionCookie: []}]
+    parameters: [{$ref: './workspace-mcp.yaml#/parameters/csrf'}]
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [version, people]
+            properties:
+              version: {type: integer, minimum: 1}
+              people: {type: array, maxItems: 100, items: {$ref: './people-selectors.yaml#/schemas/SelectionRef'}}
+    responses: {'200': {$ref: '#/response'}, default: {$ref: './workspace-mcp.yaml#/error'}}
+response:
+  description: Current employee maintainer configuration
+  content:
+    application/json:
+      schema:
+        type: object
+        required: [people, version]
+        properties:
+          version: {type: integer}
+          people: {type: array, items: {type: object}}

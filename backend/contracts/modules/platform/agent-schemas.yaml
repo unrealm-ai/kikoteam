@@ -82,6 +82,7 @@ AgentCreate:
   type: object
   additionalProperties: false
   properties:
+    default_human_recipient_id: {type: string, format: uuid, description: Eligible workspace member for human confirmations. Workspace MCP defaults to the owner.}
     name:
       type: string
       maxLength: 100

@@ -5,6 +5,7 @@ collection:
     operationId: listConversations
     description: Active workspace members list conversations in descending last completed assistant reply time (created_at when absent), then id DESC. Cursor binds workspace, actor and filters; restart from the first page if a cursor was issued under the old sort.
     parameters:
+      - {name: source, in: query, schema: {type: string, enum: [workspace_mcp]}}
       - {name: agent_id, in: query, schema: {type: string, format: uuid}}
       - {name: lifecycle, in: query, schema: {type: string, enum: [active, archived]}}
       - {name: cursor, in: query, schema: {type: string}}
@@ -104,7 +105,8 @@ schemas:
       workspace_id: {type: string, format: uuid}
       agent_id: {type: string, format: uuid}
       created_by: {type: string, format: uuid}
-      web_user_id: {type: [string, 'null'], format: uuid, description: Private Web owner. Only this active member may read or control this conversation and its Sessions. Null retains generic conversation rules.}
+      workspace_mcp: {type: boolean, default: false, description: Shared with eligible active workspace members.}
+      web_user_id: {type: [string, 'null'], format: uuid, description: Web owner or the workspace service identity on a shared MCP conversation.}
       title: {type: [string, 'null']}
       lifecycle: {type: string, enum: [active, archived]}
       chat_session_id: {type: [string, 'null'], format: uuid}

@@ -40,6 +40,8 @@ const taskBFollowup = "task-read shared file and check background"
 
 // This exercises real HTTP, PostgreSQL, a separate Engine executable and the
 // unmodified upstream Pi RPC process. Only the model provider is deterministic.
+func TestManagerRuntimeWorkspaceMCP(t *testing.T) { testManagerRuntime(t, "workspace-mcp") }
+
 func TestManagerRuntimeCapabilitiesEndToEnd(t *testing.T) { testManagerRuntime(t, "capabilities") }
 
 func TestManagerRuntimeEmployeeDebugEndToEnd(t *testing.T) { testManagerRuntime(t, "debug") }
@@ -117,6 +119,10 @@ func testManagerRuntime(t *testing.T, mode string) {
 				return
 			}
 			imageRuntimeReply(t, w, body)
+			return
+		}
+		if mode == "workspace-mcp" {
+			workspaceMCPReply(t, w, body)
 			return
 		}
 		if mode == "video" {
@@ -369,7 +375,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 	if mode == "events" {
 		eventCommitTool = installEventTestPlugin(t, ctx, db, capabilities, workspace, actor, agent.ID, eventRepo)
 	}
-	if workMode || mode == "files" || mode == "video" {
+	if workMode || mode == "files" || mode == "video" || mode == "workspace-mcp" {
 		assets, e := skillasset.NewStore(ctx, skillasset.Config{LocalRoot: store.RuntimeRoot})
 		if e != nil {
 			t.Fatal(e)
@@ -387,6 +393,9 @@ func testManagerRuntime(t *testing.T, mode string) {
 	backend := httptest.NewUnstartedServer(mux)
 	defer backend.Close()
 	origin := "http://" + backend.Listener.Addr().String()
+	if mode == "workspace-mcp" {
+		mountWorkspaceMCPFixture(t, mux, db, auth, agents, models, capabilities, svc, origin, root)
+	}
 	videoFixture := videoRuntimeFixture{}
 	if videoGenMode {
 		videoFixture.setup(t, db, capabilities, store, mux, auth, actor, origin)
@@ -493,7 +502,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 		debugTask = out["task_id"].(string)
 		session = out["session_id"].(string)
 	}
-	if mode != "debug" && mode != "events" && mode != "video" && !imageMode && !videoGenMode {
+	if mode != "workspace-mcp" && mode != "debug" && mode != "events" && mode != "video" && !imageMode && !videoGenMode {
 		conversationPath := base + "/conversations"
 		if mode == "report" {
 			conversationPath += "/web-direct"
@@ -605,7 +614,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 	wait := func(test func() bool) {
 		t.Helper()
 		timeout := 25 * time.Second
-		if workMode || liveEventModel || mode == "video" {
+		if workMode || liveEventModel || mode == "video" || mode == "workspace-mcp" {
 			timeout = 100 * time.Second
 		}
 		until := time.Now().Add(timeout)
@@ -641,6 +650,10 @@ func testManagerRuntime(t *testing.T, mode string) {
 	}
 	if imageMode {
 		imageFixture.verify(t, call, backend.URL, token, workspace, actor, imageEmployee, agent)
+		return
+	}
+	if mode == "workspace-mcp" {
+		verifyWorkspaceMCP(t, ctx, db, backend.URL, token, workspace, model.ID, wait)
 		return
 	}
 	if mode == "video" {

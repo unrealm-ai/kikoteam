@@ -59,7 +59,7 @@ func (s *Service) CreateConversation(ctx context.Context, workspace, actor strin
 	return c, nil
 }
 
-func (s *Service) ListConversations(ctx context.Context, workspace, actor, agent, lifecycle, rawCursor string, limit int) (Page[Conversation], error) {
+func (s *Service) ListConversations(ctx context.Context, workspace, actor, agent, lifecycle, rawCursor string, limit int, source ...string) (Page[Conversation], error) {
 	page := Page[Conversation]{Items: []Conversation{}}
 	if limit == 0 {
 		limit = 50
@@ -69,6 +69,13 @@ func (s *Service) ListConversations(ctx context.Context, workspace, actor, agent
 	}
 	f := ConversationFilter{AgentID: agent, Lifecycle: lifecycle, Limit: limit + 1}
 	scope := "conversations:recent:" + workspace + ":" + actor + ":" + agent + ":" + lifecycle
+	if len(source) > 0 && source[0] != "" {
+		if source[0] != "workspace_mcp" {
+			return page, Fail("invalid_argument", 400, "对话来源无效")
+		}
+		f.WorkspaceMCP = true
+		scope += ":workspace_mcp"
+	}
 	if rawCursor != "" {
 		v, err := s.decodeCursor(rawCursor, scope)
 		if err != nil {

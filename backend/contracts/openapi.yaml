@@ -7,6 +7,16 @@ info:
     atomically creates an account, a personal workspace and a session; invitation acceptance is a separate authenticated step.
     Unexpected database errors fail only the current request.'
 paths:
+  /api/v1/workspaces/{workspace_id}/agents/{agent_id}/maintainers:
+    $ref: ./modules/platform/agent-maintainers.yaml#/item
+  /mcp/workspace/{token}:
+    $ref: ./modules/platform/workspace-mcp.yaml#/transport
+  /api/v1/workspaces/{workspace_id}/mcp-link:
+    $ref: ./modules/platform/workspace-mcp.yaml#/link
+  /api/v1/workspaces/{workspace_id}/mcp-link/reveal:
+    $ref: ./modules/platform/workspace-mcp.yaml#/reveal
+  /api/v1/workspaces/{workspace_id}/mcp-link/rotate:
+    $ref: ./modules/platform/workspace-mcp.yaml#/rotate
   /api/v1/workspaces/{workspace_id}/search:
     $ref: ./modules/manager/workspace-search.yaml#/search
   /api/v1/public/task-detail:

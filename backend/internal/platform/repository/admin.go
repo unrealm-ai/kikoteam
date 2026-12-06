@@ -46,7 +46,7 @@ func (s *AdminStore) List(ctx context.Context, actor, q, filter string, p, n int
 		return out, service.Fail("platform_admin_required", 403, "需要平台管理员权限")
 	}
 	pattern := "%" + escapeLike(q) + "%"
-	where := ` WHERE (name ILIKE $1 ESCAPE '\' OR email ILIKE $1 ESCAPE '\') AND ($2='' OR is_platform_admin::text=$2)`
+	where := ` WHERE mcp_workspace_id IS NULL AND (name ILIKE $1 ESCAPE '\' OR email ILIKE $1 ESCAPE '\') AND ($2='' OR is_platform_admin::text=$2)`
 	if e := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM platform_accounts`+where, pattern, filter).Scan(&out.Total); e != nil {
 		return out, e
 	}
@@ -76,7 +76,7 @@ func (s *AdminStore) Set(ctx context.Context, actor, id string, r service.AdminP
 	if _, e = tx.ExecContext(ctx, `SELECT singleton FROM platform_admin_state WHERE singleton FOR UPDATE`); e != nil {
 		return out, e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT id,is_platform_admin,platform_admin_version FROM platform_accounts WHERE id IN ($1,$2) ORDER BY id FOR UPDATE`, actor, id)
+	rows, e := tx.QueryContext(ctx, `SELECT id,is_platform_admin,platform_admin_version FROM platform_accounts WHERE mcp_workspace_id IS NULL AND id IN ($1,$2) ORDER BY id FOR UPDATE`, actor, id)
 	if e != nil {
 		return out, e
 	}

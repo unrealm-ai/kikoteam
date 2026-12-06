@@ -228,6 +228,7 @@ schemas:
         properties:
           title: {type: string}
           related_task_id: {type: string, format: uuid}
+          progress: {$ref: '#/schemas/ReportedProgress'}
           goal: {type: string}
           edition: {type: integer, minimum: 1}
           version: {type: string, pattern: '^[1-9][0-9]*$'}

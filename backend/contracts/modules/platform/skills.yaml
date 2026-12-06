@@ -134,7 +134,7 @@
       "content": {
         "application/json": {
           "schema": {
-            "$ref": "./skill-schemas.yaml#/SkillPublish"
+            "allOf": [{"$ref": "./skill-schemas.yaml#/SkillPublish"}, {"required": ["name"]}]
           }
         }
       }

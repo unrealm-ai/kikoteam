@@ -137,7 +137,7 @@ func loadReportPresentation(ctx context.Context, tx *sql.Tx, src *reportSource, 
 	var private bool
 	err := tx.QueryRowContext(ctx, `SELECT c.web_group_id IS NULL AND CASE WHEN $2 THEN
  COALESCE(c.channel_chat_type='direct' AND c.channel_thread_id='' AND c.channel_created_by::text=$3,false)
- ELSE COALESCE(c.web_user_id::text=$3,false) END
+ ELSE COALESCE(manager_web_chat_allowed(c,NULLIF($3,'')::uuid),false) END
  FROM manager_sessions s JOIN manager_conversations c ON c.id=s.conversation_id WHERE s.id=$1`,
 		src.target, src.channel != nil, src.actor).Scan(&private)
 	if err != nil {

@@ -27,7 +27,7 @@ func (s *Store) ReserveWebAttachment(ctx context.Context, t service.Target, a se
 	var active, permitted bool
 	err = tx.QueryRowContext(ctx, `SELECT c.lifecycle='active',platform_agent_web_allowed(c.workspace_id,c.agent_id,$3)
 	 FROM manager_conversations c JOIN platform_members m ON m.workspace_id=c.workspace_id AND m.user_id=$3 AND m.status='active'
-	 WHERE c.workspace_id=$1 AND c.id=$2 AND c.web_user_id=$3 AND c.channel_binding_id IS NULL AND c.web_group_id IS NULL FOR UPDATE OF c`, t.Workspace, t.Conversation, t.Actor).Scan(&active, &permitted)
+	 WHERE c.workspace_id=$1 AND c.id=$2 AND manager_web_chat_allowed(c,$3) AND c.channel_binding_id IS NULL AND c.web_group_id IS NULL FOR UPDATE OF c`, t.Workspace, t.Conversation, t.Actor).Scan(&active, &permitted)
 	if err != nil {
 		return service.Attachment{}, false, visibleError(err)
 	}

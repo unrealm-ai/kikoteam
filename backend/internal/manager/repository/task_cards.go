@@ -19,7 +19,7 @@ type cardBinding struct {
 
 func (s *Store) SessionArtifact(ctx context.Context, w, actor, session, id string) (service.Artifact, []byte, error) {
 	var a service.Artifact
-	query := `SELECT f.id,f.version,f.name,f.media_type,f.size_bytes` + sessionFrom + ` JOIN manager_turns ft ON ft.session_id=s.id JOIN manager_task_artifacts f ON f.turn_id=ft.id WHERE s.workspace_id=$1 AND ` + sessionRead(ctx, actor) + ` AND s.id=$3 AND f.id=$4 AND c.web_user_id=$2 AND (s.mode='chat' OR EXISTS(SELECT FROM manager_task_card_artifacts ca WHERE ca.artifact_id=f.id AND ca.task_id=s.task_id))`
+	query := `SELECT f.id,f.version,f.name,f.media_type,f.size_bytes` + sessionFrom + ` JOIN manager_turns ft ON ft.session_id=s.id JOIN manager_task_artifacts f ON f.turn_id=ft.id WHERE s.workspace_id=$1 AND ` + sessionRead(ctx, actor) + ` AND s.id=$3 AND f.id=$4 AND manager_web_chat_allowed(c,$2) AND (s.mode='chat' OR EXISTS(SELECT FROM manager_task_card_artifacts ca WHERE ca.artifact_id=f.id AND ca.task_id=s.task_id))`
 	read := func() error {
 		return visibleError(s.DB.QueryRowContext(ctx, query, w, actor, session, id).Scan(&a.ID, &a.Version, &a.Name, &a.MediaType, &a.Size))
 	}
@@ -45,7 +45,7 @@ func (s *Store) DecideCard(ctx context.Context, w, actor, id string, edition int
 	var state string
 	var inline bool
 	var currentEdition int
-	if err = tx.QueryRowContext(ctx, `SELECT e.state,s.mode='chat',e.edition`+taskOwner+` JOIN manager_task_card_editions e ON (e.task_id,e.edition)=(k.id,k.card_edition) WHERE s.workspace_id=$1 AND `+sessionRead(ctx, actor)+` AND c.web_user_id=$2 AND s.lifecycle='active' AND c.lifecycle='active' AND platform_agent_web_allowed(s.workspace_id,s.agent_id,$2) AND k.id=$3 FOR UPDATE OF k,e`, w, actor, id).Scan(&state, &inline, &currentEdition); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT e.state,s.mode='chat',e.edition`+taskOwner+` JOIN manager_task_card_editions e ON (e.task_id,e.edition)=(k.id,k.card_edition) WHERE s.workspace_id=$1 AND `+sessionRead(ctx, actor)+` AND manager_web_chat_allowed(c,$2) AND s.lifecycle='active' AND c.lifecycle='active' AND platform_agent_web_allowed(s.workspace_id,s.agent_id,$2) AND k.id=$3 FOR UPDATE OF k,e`, w, actor, id).Scan(&state, &inline, &currentEdition); err != nil {
 		return visibleError(err)
 	}
 	if currentEdition != edition {
@@ -129,8 +129,8 @@ func boundCard(ctx context.Context, tx *sql.Tx, src workSource, selected string)
 func (t *sessionTx) bindCardInput(v service.Input) error {
 	if f := t.target.Focus; f != nil {
 		var valid bool
-		if err := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT FROM manager_tasks k JOIN manager_sessions s ON s.id=k.source_chat_session_id JOIN manager_conversations c ON c.id=s.conversation_id WHERE k.id=NULLIF($1,'')::uuid AND s.id=$2 AND c.web_user_id=$3 AND k.card_title IS NOT NULL AND (NULLIF($4,'') IS NULL OR EXISTS(SELECT FROM manager_task_card_artifacts ca WHERE ca.task_id=k.id AND ca.artifact_id=NULLIF($4,'')::uuid)))
- OR ($1='' AND EXISTS(SELECT FROM manager_sessions s JOIN manager_conversations c ON c.id=s.conversation_id JOIN manager_turns ft ON ft.session_id=s.id JOIN manager_task_artifacts f ON f.turn_id=ft.id WHERE s.id=$2 AND s.mode='chat' AND c.web_user_id=$3 AND f.id=NULLIF($4,'')::uuid AND NOT EXISTS(SELECT FROM manager_task_card_artifacts ca WHERE ca.artifact_id=f.id)))`, f.TaskID, v.SessionID, v.SubmittedBy, f.ArtifactID).Scan(&valid); err != nil {
+		if err := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT FROM manager_tasks k JOIN manager_sessions s ON s.id=k.source_chat_session_id JOIN manager_conversations c ON c.id=s.conversation_id WHERE k.id=NULLIF($1,'')::uuid AND s.id=$2 AND manager_web_chat_allowed(c,$3) AND k.card_title IS NOT NULL AND (NULLIF($4,'') IS NULL OR EXISTS(SELECT FROM manager_task_card_artifacts ca WHERE ca.task_id=k.id AND ca.artifact_id=NULLIF($4,'')::uuid)))
+ OR ($1='' AND EXISTS(SELECT FROM manager_sessions s JOIN manager_conversations c ON c.id=s.conversation_id JOIN manager_turns ft ON ft.session_id=s.id JOIN manager_task_artifacts f ON f.turn_id=ft.id WHERE s.id=$2 AND s.mode='chat' AND manager_web_chat_allowed(c,$3) AND f.id=NULLIF($4,'')::uuid AND NOT EXISTS(SELECT FROM manager_task_card_artifacts ca WHERE ca.artifact_id=f.id)))`, f.TaskID, v.SessionID, v.SubmittedBy, f.ArtifactID).Scan(&valid); err != nil {
 			return err
 		}
 		if !valid {
@@ -204,7 +204,7 @@ func (s *Store) cardOperation(ctx context.Context, tx *sql.Tx, src workSource, o
 	}
 	var conversation string
 	err := tx.QueryRowContext(ctx, `SELECT c.id FROM manager_conversations c JOIN manager_sessions s ON s.conversation_id=c.id
- JOIN manager_inputs i ON i.session_id=s.id WHERE s.id=$1 AND s.mode='chat' AND c.web_user_id=i.submitted_by AND i.id=$2 AND i.source_kind='user'`, src.session, src.input).Scan(&conversation)
+ JOIN manager_inputs i ON i.session_id=s.id WHERE s.id=$1 AND s.mode='chat' AND manager_web_chat_allowed(c,i.submitted_by) AND i.id=$2 AND i.source_kind='user'`, src.session, src.input).Scan(&conversation)
 	if err != nil {
 		return nil, visibleError(err)
 	}

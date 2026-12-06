@@ -227,6 +227,17 @@ func uniqueKeys(d *json.Decoder, depth int) error {
 	_, err = d.Token()
 	return err
 }
+func (s *Server) requestActor(r *http.Request) (string, error) {
+	if a, ok := platform.WorkspaceMCPFrom(r.Context()); ok && a.Workspace == workspace(r) {
+		return a.ID, nil
+	}
+	cookie, err := r.Cookie("kiko_session")
+	if err != nil {
+		return "", service.Fail("unauthenticated", 401, "请先登录")
+	}
+	return s.Authenticate(r.Context(), cookie.Value)
+}
+
 func (s *Server) authorize(r *http.Request) (string, error) {
 	if r.Header.Get("Authorization") != "" {
 		return "", service.Fail("unsupported_credentials", 401, "此入口使用登录会话")
@@ -234,11 +245,7 @@ func (s *Server) authorize(r *http.Request) (string, error) {
 	if r.Method != "GET" && (r.Header.Get("X-CSRF-Protection") != "1" || r.Header.Get("Origin") != "" && r.Header.Get("Origin") != s.Origin) {
 		return "", service.Fail("csrf_rejected", 403, "请求来源验证失败")
 	}
-	cookie, err := r.Cookie("kiko_session")
-	if err != nil {
-		return "", service.Fail("unauthenticated", 401, "请先登录")
-	}
-	actor, err := s.Authenticate(r.Context(), cookie.Value)
+	actor, err := s.requestActor(r)
 	if err != nil {
 		return "", err
 	}
@@ -279,6 +286,6 @@ func (s *Server) listConversations(r *http.Request, actor string) (any, int, err
 			return nil, 400, service.Fail("invalid_argument", 400, "分页大小无效")
 		}
 	}
-	v, err := s.Service.ListConversations(r.Context(), r.PathValue("workspace_id"), actor, q.Get("agent_id"), q.Get("lifecycle"), q.Get("cursor"), limit)
+	v, err := s.Service.ListConversations(r.Context(), r.PathValue("workspace_id"), actor, q.Get("agent_id"), q.Get("lifecycle"), q.Get("cursor"), limit, q.Get("source"))
 	return v, 200, err
 }

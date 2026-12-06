@@ -17,30 +17,31 @@ type AgentCardResources struct {
 	TriggerCount int      `json:"trigger_count"`
 }
 type Agent struct {
-	IsAssistant        bool                `json:"is_assistant,omitempty"`
-	CanChat            bool                `json:"can_chat"`
-	CanManage          bool                `json:"can_manage"`
-	CardResources      *AgentCardResources `json:"card_resources,omitempty"`
-	WebAccess          WebAccess           `json:"web_access"`
-	Payer              *AgentPayer         `json:"payer,omitempty"`
-	TemplateOrigin     *TemplateOrigin     `json:"template_origin,omitempty"`
-	ID                 string              `json:"id"`
-	Name               string              `json:"name"`
-	Role               string              `json:"role"`
-	Avatar             string              `json:"avatar"`
-	Instruction        string              `json:"instruction"`
-	ModelProfileID     string              `json:"model_profile_id"`
-	PlatformModelID    string              `json:"platform_model_id,omitempty"`
-	ManagementModelRef string              `json:"-"`
-	ModelName          string              `json:"model_name"`
-	ModelAvailable     bool                `json:"model_available"`
-	Harness            string              `json:"harness"`
-	Enabled            bool                `json:"enabled"`
-	Version            int64               `json:"version"`
-	ConfigVersion      int64               `json:"config_version"`
-	AdmissionEpoch     int64               `json:"admission_epoch"`
-	CreatedAt          time.Time           `json:"created_at"`
-	UpdatedAt          time.Time           `json:"updated_at"`
+	DefaultHumanRecipientID string              `json:"-"`
+	IsAssistant             bool                `json:"is_assistant,omitempty"`
+	CanChat                 bool                `json:"can_chat"`
+	CanManage               bool                `json:"can_manage"`
+	CardResources           *AgentCardResources `json:"card_resources,omitempty"`
+	WebAccess               WebAccess           `json:"web_access"`
+	Payer                   *AgentPayer         `json:"payer,omitempty"`
+	TemplateOrigin          *TemplateOrigin     `json:"template_origin,omitempty"`
+	ID                      string              `json:"id"`
+	Name                    string              `json:"name"`
+	Role                    string              `json:"role"`
+	Avatar                  string              `json:"avatar"`
+	Instruction             string              `json:"instruction"`
+	ModelProfileID          string              `json:"model_profile_id"`
+	PlatformModelID         string              `json:"platform_model_id,omitempty"`
+	ManagementModelRef      string              `json:"-"`
+	ModelName               string              `json:"model_name"`
+	ModelAvailable          bool                `json:"model_available"`
+	Harness                 string              `json:"harness"`
+	Enabled                 bool                `json:"enabled"`
+	Version                 int64               `json:"version"`
+	ConfigVersion           int64               `json:"config_version"`
+	AdmissionEpoch          int64               `json:"admission_epoch"`
+	CreatedAt               time.Time           `json:"created_at"`
+	UpdatedAt               time.Time           `json:"updated_at"`
 
 	ManagementDefaults []defaultplugins.Summary `json:"-"`
 }
@@ -49,12 +50,13 @@ type AgentPayer struct {
 	Name string `json:"name"`
 }
 type AgentCreate struct {
-	Name            string `json:"name"`
-	Role            string `json:"role"`
-	Avatar          string `json:"avatar"`
-	Instruction     string `json:"instruction"`
-	ModelProfileID  string `json:"model_profile_id"`
-	PlatformModelID string `json:"platform_model_id,omitempty"`
+	DefaultHumanRecipientID string `json:"default_human_recipient_id,omitempty"`
+	Name                    string `json:"name"`
+	Role                    string `json:"role"`
+	Avatar                  string `json:"avatar"`
+	Instruction             string `json:"instruction"`
+	ModelProfileID          string `json:"model_profile_id"`
+	PlatformModelID         string `json:"platform_model_id,omitempty"`
 }
 type AgentPatch struct {
 	ConfirmPlatformBilling bool       `json:"confirm_platform_billing,omitempty"`
@@ -262,7 +264,10 @@ func ValidateAgentModel(ctx context.Context, t AgentTx, v *Agent) error {
 	return nil
 }
 func (s *AgentService) Create(ctx context.Context, w, a string, r AgentCreate) (Agent, error) {
-	v := Agent{ID: NewID(), Name: r.Name, Role: r.Role, Avatar: r.Avatar, Instruction: r.Instruction, ModelProfileID: r.ModelProfileID, PlatformModelID: r.PlatformModelID, Harness: "pi", Enabled: true, Version: 1, ConfigVersion: 1, AdmissionEpoch: 1}
+	if r.DefaultHumanRecipientID != "" && !ValidWorkspaceSubject(r.DefaultHumanRecipientID) {
+		return Agent{}, Fail("invalid_recipient", 400, "默认确认人标识无效")
+	}
+	v := Agent{DefaultHumanRecipientID: r.DefaultHumanRecipientID, ID: NewID(), Name: r.Name, Role: r.Role, Avatar: r.Avatar, Instruction: r.Instruction, ModelProfileID: r.ModelProfileID, PlatformModelID: r.PlatformModelID, Harness: "pi", Enabled: true, Version: 1, ConfigVersion: 1, AdmissionEpoch: 1}
 	if e := validateAgent(&v); e != nil {
 		return Agent{}, e
 	}

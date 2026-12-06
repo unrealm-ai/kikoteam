@@ -51,7 +51,7 @@ func fileError(err error) error {
 	}
 }
 func projectOwner(c Conversation, actor string) error {
-	if c.WebUserID == nil || *c.WebUserID != actor || !ValidID(c.ID) || !ValidID(c.WorkspaceID) || !ValidID(c.AgentID) {
+	if c.WebUserID == nil || (*c.WebUserID != actor && !c.WorkspaceMCP) || !ValidID(c.ID) || !ValidID(c.WorkspaceID) || !ValidID(c.AgentID) {
 		return Fail("resource_not_found", 404, "私聊项目不存在")
 	}
 	return nil

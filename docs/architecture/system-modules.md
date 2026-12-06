@@ -42,7 +42,7 @@ event-hub              agent-engine（多实例）
 | --- | --- | --- |
 | `platform` | 管理账号、工作区、AI 员工、渠道、模型、资源、权限及规则配置；提供管理端查询与操作入口 | 不运行 Agent Loop，不持有机器人长连接 |
 | `webgw/webhook` | 接收渠道 HTTP 回调和通用 Webhook，按协议验签、解密、校验、转换及返回回执；将事件交给 `manager` 统一受理 | 不另建一套消息权限、业务任务或交接规则 |
-| `webgw/mcp` | 接收后续个人 Agent / 外部集成的业务 MCP 请求，按各自身份处理协议并交 `manager` 受理 | 不运行 Agent Loop，不另建授权或任务状态机，不作为 Sandbox builtin MCP；工具设计不代表已实现 |
+| `webgw/mcp` | 接收外部 Agent 的工作区业务 MCP 请求，按各自身份处理协议并交 `manager` 受理 | 不运行 Agent Loop，不另建授权或任务状态机，不作为 Sandbox builtin MCP；工具随工作区业务契约发布 |
 | `manager` | AI 员工消息受理与鉴权、业务会话映射、任务、人工确认、事项交接、消息投递与业务状态；对接 Engine，提交输入和控制意图、处理执行事件，并提供受控业务工具入口 | 不运行模型循环，不维护 Harness 内部上下文，不替代 Engine/Runner 执行模型和工具 |
 
 `manager` 是 AI 员工业务服务，不是任意公共代码的集合。日志、数据库连接、配置装配等基础设施不因通用性而放入 `manager`。它内部可以按职责继续拆分业务包和 Engine 客户端适配包。
@@ -67,7 +67,7 @@ Event Hub 内部先按 `channel`、`scheduler` 和生命周期职责组织；生
 | Web | 配置编辑、任务与会话展示、人工操作、连接及运行状态展示 | 调 Backend 的公开业务接口，真实回执决定保存和执行状态；不直接访问数据库、Engine 或 Runner | 不做最终权限裁决，不把 mock 成功作为真实成功，不执行后台业务推进 |
 | Backend / platform | 管理配置、身份、资源、权限策略及管理端查询；通过子模块提供官方模型代理和积分 | 为 manager 提供所需配置能力；涉及业务状态变更的管理动作走 manager 用例 | 不直接越过 manager 改任务/确认终态，不运行 Agent Loop 或持有机器人渠道长连接 |
 | Backend / webgw/webhook | 外部 HTTP 渠道回调、通用 Webhook 入口及协议响应 | 转换统一入站事件并交 manager；来源认证与业务授权分别处理 | 不运行 LLM，不另起一套任务状态或业务去重逻辑 |
-| Backend / webgw/mcp | 后续个人 Agent / 外部集成的业务 MCP 协议适配 | 核验对应主体、工作区及会话范围，复用 manager 的业务用例和授权；传输连接与业务任务分离 | 不直接调用 Engine 绕过业务规则，不持有渠道长连接，不承担 Sandbox 工具执行 |
+| Backend / webgw/mcp | 工作区链接的业务 MCP 协议适配 | 核验对应主体、工作区及会话范围，复用 manager 的业务用例和授权；传输连接与业务任务分离 | 不直接调用 Engine 绕过业务规则，不持有渠道长连接，不承担 Sandbox 工具执行 |
 | Backend / manager | 消息鉴权、业务会话、任务、确认、交接、出站记录、业务重试；Engine 客户端适配与执行事件处理 | 对接 Engine 的输入和控制接口；向 Hub 提交需要连接发送的请求并收回回执；Agent 业务工具调用在此校验并持久化 | 不维护 Harness 内部上下文，不把模型推测或一次 HTTP 受理等同于执行/送达成功 |
 | Event Hub | 长连接的建连、重连、协议收发和状态；定时点触发；维持已实现的选举与迁移基础设施 | 长连接消息及定时事件交 Backend/manager；沿所持连接发送并回报可证实回执 | 不判断 AI 员工业务意图，不选择确认人，不承载人工确认或事项状态机；Engine 注册与 Session 分配由 Backend 承接 |
 | Agent Engine | 托管交互/执行 Agent；Agent Loop、运行时 Session、上下文、轮次执行、停止、事件及 Pi 原生会话加载；按现有设计准备运行环境 | 接收 Backend 提交的工作及控制意图；输出运行事实；Agent 经 MCP 调 Runner 或获准的业务工具 | 不持有渠道业务规则，不自行决定平台授权、确认人或事项流转，不替 Backend 判定投递成功 |
@@ -82,12 +82,12 @@ Backend 中的三个模块先使用进程内接口，不为解耦强制添加网
 | 入口 | 归属与状态 | 身份边界 |
 | --- | --- | --- |
 | 内部 task_delegation | `manager/mcp/taskdelegation` 已实现六个工具，保持 `/mcp/task-delegation` | 主 chat 的专用委派 Bearer，绑定 Session、Engine、assignment/generation；拒绝 Cookie/Origin，不允许匿名或外部个人 Agent 复用 |
-| 对外业务 MCP | `webgw/mcp` 仅预留，无外部端点或登录流程 | 后续核验外部主体、工作区与能力范围，复用 Manager 最终业务授权，不共享内部委派身份 |
+| 对外业务 MCP | `webgw/mcp` 提供 `/mcp/workspace/{token}` | 逐请求验证链接并绑定工作区服务身份，复用 Platform 与 Manager 的业务服务 |
 | 渠道 HTTP / Webhook | `webgw/webhook` 仅预留 | 后续按渠道验签、解密、转换和协议回执；持久受理、去重与业务授权归 Manager |
 
 ```text
 内部：主 chat / Pi → manager/mcp/taskdelegation → manager 用例 → Engine
-外部（待实现）：渠道回调 / 个人 Agent → webgw/webhook 或 webgw/mcp → manager 用例
+外部 Agent → webgw/mcp → Platform / Manager 用例
 ```
 
 内部委派采用官方 Go MCP SDK 的 stateless Streamable HTTP；契约、六个工具、专用凭据、跨员工扩展及结果回报边界见[专项设计](../../backend/docs/task-delegation-mcp.md)。传输会话不等于业务 Conversation / Session，协议成功不等于任务完成，自动回报/唤醒仍未实现。
@@ -116,7 +116,7 @@ Backend 中的三个模块先使用进程内接口，不为解耦强制添加网
 
 ### 2026-11-17 重构验收与已知限制
 
-内部 task_delegation 只移动 package/import，HTTP 路径、工具契约与授权行为保持不变；外部 webgw 仍只预留边界。合并能力执行提交后，在 Mac 上使用隔离 PostgreSQL、真实 Engine/Pi/builtin 与测试 TLS MCP 执行验收，不调用收费模型或修改业务数据库。
+内部 task_delegation 只移动 package/import，HTTP 路径、工具契约与授权行为保持不变；外部 MCP 已按工作区链接接入。合并能力执行提交后，在 Mac 上使用隔离 PostgreSQL、真实 Engine/Pi/builtin 与测试 TLS MCP 执行验收，不调用收费模型或修改业务数据库。
 
 验收期间曾观察到一次归档请求 `40P01` 死锁；原锁环尚未定位，后续重复通过不能视为根因修复。Manager 增加仅 `40P01` 的完整事务有限重试，规则见 Backend README。确定性测试分别覆盖真实锁等待、注入 PostgreSQL 死锁错误后的回滚/单次写入、重试上限及重新鉴权；注入测试不是重现原锁环。
 

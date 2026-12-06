@@ -90,7 +90,7 @@ func (s *PeopleSelectorStore) SearchWebPeople(ctx context.Context, w, actor, a s
 	if e = peopleAuthorize(ctx, tx, w, actor, a); e != nil {
 		return out, e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT m.user_id,ac.name,m.status FROM platform_members m JOIN platform_accounts ac ON ac.id=m.user_id WHERE m.workspace_id=$1 AND m.status='active' AND ($2='' OR strpos(lower(ac.name),lower($2))>0 OR strpos(lower(ac.email),lower($2))>0) AND ($3='' OR m.user_id::text>$3) ORDER BY m.user_id LIMIT $4`, w, q.Q, after, q.Limit+1)
+	rows, e := tx.QueryContext(ctx, `SELECT m.user_id,ac.name,m.status FROM platform_members m JOIN platform_accounts ac ON ac.id=m.user_id AND ac.mcp_workspace_id IS NULL WHERE m.workspace_id=$1 AND m.status='active' AND ($2='' OR strpos(lower(ac.name),lower($2))>0 OR strpos(lower(ac.email),lower($2))>0) AND ($3='' OR m.user_id::text>$3) ORDER BY m.user_id LIMIT $4`, w, q.Q, after, q.Limit+1)
 	if e != nil {
 		return out, e
 	}
@@ -132,7 +132,7 @@ func (s *PeopleSelectorStore) ResolvePerson(ctx context.Context, w, actor, a str
 		if r.Kind != "user" || r.BindingID != "" || r.IdentityEpoch != 0 || r.Generation != 0 || r.TenantID != "" {
 			return out, service.Fail("invalid_people_refs", 400, "Web身份引用无效")
 		}
-		e = tx.QueryRowContext(ctx, `SELECT ac.name,m.status FROM platform_members m JOIN platform_accounts ac ON ac.id=m.user_id WHERE m.workspace_id=$1 AND m.user_id::text=$2`, w, r.ExternalID).Scan(&out.DisplayName, &out.Status)
+		e = tx.QueryRowContext(ctx, `SELECT ac.name,m.status FROM platform_members m JOIN platform_accounts ac ON ac.id=m.user_id AND ac.mcp_workspace_id IS NULL WHERE m.workspace_id=$1 AND m.user_id::text=$2`, w, r.ExternalID).Scan(&out.DisplayName, &out.Status)
 	} else {
 		e = s.resolveChannelPerson(ctx, tx, w, a, r, &out)
 	}

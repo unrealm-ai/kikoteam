@@ -180,7 +180,7 @@ func (s *Store) HarnessConfig(ctx context.Context, engine, session, assignment s
 	err := s.DB.QueryRowContext(ctx, `SELECT s.id,s.workspace_id,s.agent_id,COALESCE(s.conversation_id::text,''),COALESCE(s.task_space_id::text,''),COALESCE(s.task_id::text,''),s.mode,s.configuration,COALESCE(i.submitted_by::text,i.channel_principal_id::text,''),COALESCE(s.trigger_id::text,''),COALESCE(s.trigger_version,0),COALESCE(i.trigger_event_id::text,''),i.channel_principal_id,COALESCE(i.channel_generation,0),c.web_group_id IS NOT NULL,i.source_kind='task_report',
  COALESCE((s.mode='task' OR manager_ordinary_chat_input(i.id)) AND i.source_kind='user' AND i.trigger_agent_loop AND i.trigger_event_id IS NULL
  AND i.work_assignment_id IS NULL AND i.confirmation_request_id IS NULL AND s.trigger_id IS NULL
- AND (c.web_user_id=i.submitted_by OR (c.channel_chat_type='direct' AND i.channel_principal_id IS NOT NULL))
+ AND (manager_web_chat_allowed(c,i.submitted_by) OR (c.channel_chat_type='direct' AND i.channel_principal_id IS NOT NULL))
  AND NOT EXISTS(SELECT FROM manager_tasks k JOIN manager_inputs orig ON orig.id=k.source_chat_input_id
    WHERE k.id=s.task_id AND orig.source_kind<>'user' AND i.seq=1),false),
  EXISTS(SELECT FROM platform_workspaces w WHERE w.id=s.workspace_id AND w.assistant_agent_id=s.agent_id),

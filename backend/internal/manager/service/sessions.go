@@ -71,7 +71,7 @@ func (s *Service) createSessionWithSchedule(ctx context.Context, w, actor, key s
 		return Session{}, false, legacyErr
 	}
 	r.DeliveryMode = mode
-	target := Target{Workspace: w, Actor: actor, Conversation: r.ConversationID, TaskSpaceID: r.TaskSpaceID, AgentID: r.AgentID, ChatSchedule: scheduled}
+	target := Target{WorkspaceMCPAgent: r.WorkspaceMCPAgent, Workspace: w, Actor: actor, Conversation: r.ConversationID, TaskSpaceID: r.TaskSpaceID, AgentID: r.AgentID, ChatSchedule: scheduled}
 	if source != nil {
 		target.Source = &source.Identity
 		target.SourceInputID = source.InputID
@@ -283,7 +283,11 @@ func InputFields(i Input) map[string]any {
 	if i.RejectionReason != nil {
 		rejection = map[string]string{"code": *i.RejectionReason, "message": "输入未执行"}
 	}
-	return map[string]any{"attachments": i.Attachments, "confirmation_request_id": i.ConfirmationRequestID, "confirmed": i.Confirmed, "trigger_agent_loop": i.TriggerAgentLoop, "delivery_mode": i.DeliveryMode, "source_kind": i.SourceKind, "report_id": i.ReportID, "message_id": i.ID, "input_seq": decimal(i.Seq), "submitted_by": nullableWebActor(i), "channel_principal_id": i.ChannelPrincipalID, "principal_type": inputPrincipalType(i), "content": []any{map[string]string{"type": "text", "text": i.Text}}, "status": i.Status, "cancel_reason": i.CancelReason, "rejection": rejection, "received_at": i.CreatedAt, "started_at": i.StartedAt, "finished_at": i.FinishedAt}
+	fields := map[string]any{"attachments": i.Attachments, "confirmation_request_id": i.ConfirmationRequestID, "confirmed": i.Confirmed, "trigger_agent_loop": i.TriggerAgentLoop, "delivery_mode": i.DeliveryMode, "source_kind": i.SourceKind, "report_id": i.ReportID, "message_id": i.ID, "input_seq": decimal(i.Seq), "submitted_by": nullableWebActor(i), "channel_principal_id": i.ChannelPrincipalID, "principal_type": inputPrincipalType(i), "content": []any{map[string]string{"type": "text", "text": i.Text}}, "status": i.Status, "cancel_reason": i.CancelReason, "rejection": rejection, "received_at": i.CreatedAt, "started_at": i.StartedAt, "finished_at": i.FinishedAt}
+	if i.WorkspaceMCPVersion != nil {
+		fields["workspace_mcp_version"] = *i.WorkspaceMCPVersion
+	}
+	return fields
 }
 
 func (s *Service) SubmitInput(ctx context.Context, w, actor, id, key, text string) (Input, bool, error) {
@@ -449,6 +453,11 @@ func (s *Service) ControlTaskFromWeb(ctx context.Context, w, actor, id string, a
 	return s.controlSessionMode(ctx, w, actor, id, archive, nil, true)
 }
 
+// StopCardExecution fences a stop against revisions that start a new delivery.
+func (s *Service) StopCardExecution(ctx context.Context, w, actor, id, task string, edition int) (Session, error) {
+	return s.controlTarget(ctx, Target{Workspace: w, Actor: actor, Session: id, Control: true, CardID: task, CardEdition: edition}, false, true)
+}
+
 func (s *Service) controlSession(ctx context.Context, w, actor, id string, archive bool, source *DelegationIdentity) (Session, error) {
 	return s.controlSessionMode(ctx, w, actor, id, archive, source, false)
 }
@@ -564,7 +573,7 @@ func nullableWebActor(i Input) any {
 	return i.SubmittedBy
 }
 func inputPrincipalType(i Input) string {
-	if i.PrincipalType == "work_item" {
+	if i.PrincipalType == "work_item" || i.PrincipalType == "workspace_mcp" {
 		return i.PrincipalType
 	}
 	if i.ChannelPrincipalID != nil {

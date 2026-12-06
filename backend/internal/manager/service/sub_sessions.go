@@ -78,17 +78,26 @@ type observedActivity struct {
 }
 
 func (d *Delegation) inspectSubSession(ctx context.Context, scope DelegationScope, v Session, after string) (any, error) {
+	return d.Manager.observeActivity(ctx, scope.WorkspaceID, scope.ActorID, "sub-session-observation:"+scope.WorkspaceID+":"+scope.ActorID+":"+scope.Identity.SessionID+":"+v.ID, v, after)
+}
+func (s *Service) ObserveWorkspaceSession(ctx context.Context, w, actor, id, after string) (any, error) {
+	v, err := s.Store.Session(ctx, w, actor, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.observeActivity(ctx, w, actor, "workspace-mcp:"+w+":"+actor+":"+id, v, after)
+}
+func (s *Service) observeActivity(ctx context.Context, w, actor, key string, v Session, after string) (any, error) {
 	const size = 16
 	filter := EventFilter{High: -1, Limit: size, Backward: after == "", Type: "agent.message,agent.tool_use,agent.tool_result,turn.updated,input.updated,session.requires_action,session.error"}
-	key := "sub-session-observation:" + scope.WorkspaceID + ":" + scope.ActorID + ":" + scope.Identity.SessionID + ":" + v.ID
 	if after != "" {
-		c, err := d.Manager.decodeCursor(after, key)
+		c, err := s.decodeCursor(after, key)
 		if err != nil || c.Kind != "activity" || c.Seq < 0 {
 			return nil, Fail("invalid_cursor", 400, "观察游标无效")
 		}
 		filter.After = c.Seq
 	}
-	rows, high, err := d.Manager.Store.Events(ctx, scope.WorkspaceID, scope.ActorID, v.ID, filter)
+	rows, high, err := s.Store.Events(ctx, w, actor, v.ID, filter)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +132,7 @@ func (d *Delegation) inspectSubSession(ctx context.Context, scope DelegationScop
 			return nil, err
 		}
 	}
-	next, err := d.Manager.encodeCursor(cursor{Scope: key, Kind: "activity", Seq: high})
+	next, err := s.encodeCursor(cursor{Scope: key, Kind: "activity", Seq: high})
 	if err != nil {
 		return nil, err
 	}

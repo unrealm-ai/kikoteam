@@ -9,6 +9,7 @@ import (
 )
 
 type Conversation struct {
+	WorkspaceMCP     bool       `json:"workspace_mcp,omitempty"`
 	ChannelCreatedBy *string    `json:"channel_created_by,omitempty"`
 	ChannelBindingID *string    `json:"channel_binding_id,omitempty"`
 	WebUserID        *string    `json:"web_user_id"`
@@ -100,6 +101,7 @@ type InputReceipt struct {
 	Duplicate     bool    `json:"duplicate"`
 }
 type Input struct {
+	WorkspaceMCPVersion   *int64        `json:"workspace_mcp_version,omitempty"`
 	Attachments           []Attachment  `json:"attachments,omitempty"`
 	ConfirmationRequestID *string       `json:"confirmation_request_id,omitempty"`
 	Confirmed             *bool         `json:"confirmed,omitempty"`
@@ -146,15 +148,16 @@ type CreateConversation struct {
 	Title   *string `json:"title"`
 }
 type CreateSession struct {
-	AttachmentIDs   []string `json:"attachment_ids,omitempty"`
-	AttachmentPaths []string `json:"attachment_paths,omitempty"`
-	TaskSpaceID     string   `json:"task_space_id,omitempty"`
-	AgentID         string   `json:"agent_id,omitempty"`
-	DeliveryMode    string   `json:"delivery_mode,omitempty"`
-	ConversationID  string   `json:"conversation_id,omitempty"`
-	Mode            string   `json:"mode"`
-	Title           *string  `json:"title"`
-	Input           *struct {
+	WorkspaceMCPAgent string   `json:"-"`
+	AttachmentIDs     []string `json:"attachment_ids,omitempty"`
+	AttachmentPaths   []string `json:"attachment_paths,omitempty"`
+	TaskSpaceID       string   `json:"task_space_id,omitempty"`
+	AgentID           string   `json:"agent_id,omitempty"`
+	DeliveryMode      string   `json:"delivery_mode,omitempty"`
+	ConversationID    string   `json:"conversation_id,omitempty"`
+	Mode              string   `json:"mode"`
+	Title             *string  `json:"title"`
+	Input             *struct {
 		Text string `json:"text"`
 	} `json:"input"`
 }
@@ -191,6 +194,7 @@ type Store interface {
 }
 
 type ConversationFilter struct {
+	WorkspaceMCP                 bool
 	AgentID, Lifecycle, BeforeID string
 	BeforeTime                   time.Time
 	Limit                        int

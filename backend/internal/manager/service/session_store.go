@@ -3,6 +3,9 @@ package service
 import "time"
 
 type Target struct {
+	CardID                                             string
+	CardEdition                                        int
+	WorkspaceMCPAgent                                  string
 	StopExecutionOnly                                  bool
 	AdoptTaskID                                        string
 	Focus                                              *CardFocus

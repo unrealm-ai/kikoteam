@@ -16,6 +16,7 @@ import MyCreditsView from './views/MyCreditsView.vue';
 import { humanRequestsApi } from './api/human-requests';
 import TasksAndCollaborationView from './views/TasksAndCollaborationView.vue';
 import ResourcesView from './views/ResourcesView.vue';
+import WorkspaceMcpDrawer from './components/WorkspaceMcpDrawer.vue';
 import SettingsView from './views/SettingsView.vue';
 import AuthView from './views/AuthView.vue';
 import InvitationView from './views/InvitationView.vue';
@@ -156,6 +157,8 @@ watch([activeWorkspaceId, shellStatus, () => currentUser.value?.id, currentView]
   }
   void refresh();
 }, {immediate:true});
+const showWorkspaceMcp = ref(false);
+watch(activeWorkspaceId, () => { showWorkspaceMcp.value = false; });
 const workspaces = ref<WorkspaceInfo[]>([]);
 const currentWorkspace = computed(() => workspaces.value.find(w => w.id === activeWorkspaceId.value) ?? workspaces.value[0] ?? null);
 const isLoggingOut = ref(false);
@@ -765,6 +768,7 @@ function openApproval(id: string) {
               <span class="brand-kiko-text">KIKO</span>
               <span class="platform-tag">{{ productDescriptor }}</span>
             </div>
+            <button v-if="realPlatform && currentWorkspace" class="workspace-mcp-entry" type="button" @click="showWorkspaceMcp = true" :title="currentWorkspace.name + ' · 工作区 MCP 接入'"><span>{{ currentWorkspace.name }}</span>接入 MCP</button>
           </div>
 
           <div class="topbar-center">
@@ -1086,7 +1090,7 @@ function openApproval(id: string) {
                 @navigate="navigate"
                 @open-approval="openApproval"
               />
-              <PlatformConversationsView v-else-if="realPlatform && currentView === 'chat'" :key="'manager-chat-' + currentUser?.id + '-' + activeWorkspaceId" :account-id="currentUser?.id" :selected-employee-id="targetEmployeeId" :selected-conversation-id="subParam" :assistant-entry="assistantEntry" :can-configure-models="['owner', 'admin'].includes(currentWorkspace.role)" :can-trace="canTrace" @configure-models="navigate('resources', 'models')" :assistant-open-request="assistantOpenRequest" :assistant-demo="assistantDemo" @select-employee="syncChatEmployee" @demo-consumed="key => { if (assistantDemo?.key === key) assistantDemo = undefined }" />
+              <PlatformConversationsView v-else-if="realPlatform && currentView === 'chat'" :key="'manager-chat-' + currentUser?.id + '-' + activeWorkspaceId" :account-id="currentUser?.id" :selected-employee-id="targetEmployeeId" :selected-conversation-id="subParam" :assistant-entry="assistantEntry" :can-configure-models="['owner', 'admin'].includes(currentWorkspace.role)" :can-trace="canTrace" @configure-models="navigate('resources', 'models')" :assistant-open-request="assistantOpenRequest" :assistant-demo="assistantDemo" @select-conversation="c => navigate('chat', c.id, c.agent_id)" @select-employee="syncChatEmployee" @demo-consumed="key => { if (assistantDemo?.key === key) assistantDemo = undefined }" />
               <ConversationsView
                 v-else-if="currentView === 'chat'"
                 :key="'chat-' + activeWorkspaceId"
@@ -1123,6 +1127,7 @@ function openApproval(id: string) {
                 :initial-tab="subParam"
                 :workspace-id="activeWorkspaceId"
                 :user="currentUser"
+                @open-workspace-mcp="showWorkspaceMcp = true"
                 @tab-changed="tab => { subParam = tab === 'workspace' ? undefined : tab; syncUrlHash() }"
                 @renamed="ws => { workspaces = workspaces.map(w => w.id === ws.id ? workspaceFromWire(ws) : w) }"
               />
@@ -1130,6 +1135,7 @@ function openApproval(id: string) {
           </main>
         </div>
 
+        <WorkspaceMcpDrawer v-if="showWorkspaceMcp && currentWorkspace" :key="currentWorkspace.id" :workspace-id="currentWorkspace.id" :workspace-name="currentWorkspace.name" :can-manage="['owner','admin'].includes(currentWorkspace.role)" @close="showWorkspaceMcp = false" />
         <NModal v-model:show="showCreateWorkspace" preset="card" title="创建工作区" style="width: min(460px, 94vw)">
           <NInput v-model:value="newWorkspaceName" maxlength="100" placeholder="工作区名称" />
           <NAlert v-if="workspaceCreateError" type="error">{{ workspaceCreateError }}</NAlert>
@@ -1269,6 +1275,9 @@ function openApproval(id: string) {
   margin-left: 2px;
 }
 
+.workspace-mcp-entry { display:inline-flex; align-items:center; gap:7px; border:1px solid #c1d8ef; border-radius:7px; padding:5px 9px; background:#eef6ff; color:#225889; font:inherit; font-size:12px; font-weight:600; white-space:nowrap; cursor:pointer }
+.workspace-mcp-entry span { max-width:100px; text-overflow:ellipsis; overflow:hidden; font-weight:500 }
+@media(max-width:900px){.workspace-mcp-entry span{display:none}}
 .topbar-center {
   flex: 1;
   min-width: 0;

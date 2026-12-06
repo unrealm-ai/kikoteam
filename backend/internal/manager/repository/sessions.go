@@ -20,7 +20,7 @@ const sessionColumns = sessionBeforeReason + `s.block_reason` + sessionAfterReas
 const publicSessionColumns = sessionBeforeReason + publicBlockReason + sessionAfterReason
 const sessionFrom = " FROM manager_sessions s" + sessionJoins
 const sessionJoins = ` LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces p ON p.id=s.task_space_id JOIN platform_agents a ON a.id=s.agent_id `
-const memberRead = ` ((s.trigger_id IS NOT NULL AND manager_trigger_admin_allowed(s.trigger_id,$2::uuid::text)) OR (s.trigger_id IS NULL AND s.task_space_id IS NOT NULL AND ((p.debug_package_ids IS NOT NULL AND platform_can_manage_agent(s.workspace_id,s.agent_id,$2)) OR (p.debug_package_ids IS NULL AND p.created_by=$2)) AND EXISTS(SELECT 1 FROM platform_members m WHERE m.workspace_id=s.workspace_id AND m.user_id=$2 AND m.status='active')) OR (s.task_space_id IS NULL AND c.web_group_id IS NULL AND c.channel_binding_id IS NULL AND (c.web_user_id IS NULL OR c.web_user_id=$2) AND EXISTS(SELECT 1 FROM platform_members m WHERE m.workspace_id=s.workspace_id AND m.user_id=$2 AND m.status='active'))) `
+const memberRead = ` ((s.trigger_id IS NOT NULL AND manager_trigger_admin_allowed(s.trigger_id,$2::uuid::text)) OR (s.trigger_id IS NULL AND s.task_space_id IS NOT NULL AND ((p.debug_package_ids IS NOT NULL AND platform_can_manage_agent(s.workspace_id,s.agent_id,$2)) OR (p.debug_package_ids IS NULL AND p.created_by=$2)) AND EXISTS(SELECT 1 FROM platform_members m WHERE m.workspace_id=s.workspace_id AND m.user_id=$2 AND m.status='active')) OR (s.task_space_id IS NULL AND c.web_group_id IS NULL AND c.channel_binding_id IS NULL AND (c.web_user_id IS NULL OR manager_web_chat_allowed(c,$2)) AND EXISTS(SELECT 1 FROM platform_members m WHERE m.workspace_id=s.workspace_id AND m.user_id=$2 AND m.status='active'))) `
 
 func scanSession(row scanner) (service.SessionState, error) {
 	var st service.SessionState
@@ -142,6 +142,11 @@ func (s *Store) withSessionAttempt(ctx context.Context, target service.Target, f
 			return err
 		}
 	}
+	if target.WorkspaceMCPAgent != "" {
+		if err := ensureMCPConversation(ctx, tx, target); err != nil {
+			return err
+		}
+	}
 	if target.Session != "" {
 		if target.Source != nil {
 			if err = s.checkDelegationTx(ctx, tx, target); err != nil {
@@ -153,7 +158,7 @@ func (s *Store) withSessionAttempt(ctx context.Context, target service.Target, f
 		}
 	}
 	var agent string
-	if err = tx.QueryRowContext(ctx, `SELECT agent_id FROM manager_conversations WHERE workspace_id=$1 AND id=$2 AND ((web_group_id IS NULL AND channel_binding_id IS NULL AND (web_user_id IS NULL OR web_user_id=$3)) OR $4 OR $5 OR ($6 AND id=$7::uuid AND manager_web_group_actor_allowed(id,$3)))`, target.Workspace, target.Conversation, target.Actor, dispatch, isChannel, hasGroupSource, nullID(groupSource.ConversationID)).Scan(&agent); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT agent_id FROM manager_conversations c WHERE workspace_id=$1 AND id=$2 AND ((web_group_id IS NULL AND channel_binding_id IS NULL AND (web_user_id IS NULL OR manager_web_chat_allowed(c,$3))) OR $4 OR $5 OR ($6 AND id=$7::uuid AND manager_web_group_actor_allowed(id,$3)))`, target.Workspace, target.Conversation, target.Actor, dispatch, isChannel, hasGroupSource, nullID(groupSource.ConversationID)).Scan(&agent); err != nil {
 		return visibleError(err)
 	}
 	t := &sessionTx{ctx: ctx, tx: tx, target: target, store: s}
@@ -220,6 +225,15 @@ func (s *Store) lockSessionSource(ctx context.Context, tx *sql.Tx, target servic
 func (t *sessionTx) commitSessionOperation(fn func(service.SessionTx) error, dispatch bool) error {
 	if err := t.checkPlannedCreator(dispatch); err != nil {
 		return err
+	}
+	if t.target.CardEdition > 0 {
+		var current int
+		if err := t.tx.QueryRowContext(t.ctx, "SELECT k.card_edition FROM manager_tasks k JOIN manager_sessions s ON s.task_id=k.id WHERE s.id=$1 AND k.id=$2 FOR UPDATE OF k", t.target.Session, t.target.CardID).Scan(&current); err != nil {
+			return visibleError(err)
+		}
+		if current != t.target.CardEdition {
+			return cardConflict()
+		}
 	}
 	if t.target.DelegatedFiles != nil {
 		return t.commitDelegatedInput(fn)
@@ -481,6 +495,10 @@ func (t *sessionTx) InsertInput(v service.Input) (service.Input, error) {
 		v.SourceKind = "user"
 	}
 	v.PrincipalType = "web"
+	if caller, ok := platform.WorkspaceMCPFrom(t.ctx); ok && v.SubmittedBy == caller.ID {
+		v.PrincipalType = "workspace_mcp"
+		v.WorkspaceMCPVersion = &caller.Version
+	}
 	if a, ok := service.ChannelActorFrom(t.ctx); ok {
 		webActor = nil
 		channelActor = a.ID
@@ -507,7 +525,7 @@ func (t *sessionTx) InsertInput(v service.Input) (service.Input, error) {
 	if t.delegationInput != nil || t.target.ChatSchedule != nil {
 		delegatedFrom = t.target.SourceInputID
 	}
-	_, err = t.tx.ExecContext(t.ctx, `INSERT INTO manager_inputs(id,workspace_id,session_id,submitted_by,admission_epoch,seq,text,created_at,channel_principal_id,channel_generation,context_state,channel_history_count,delivery_mode,source_kind,report_id,trigger_agent_loop,confirmation_request_id,confirmed,attachments,delegated_from_input_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`, v.ID, t.target.Workspace, v.SessionID, webActor, t.state.AdmissionEpoch, v.Seq, v.Text, v.CreatedAt, channelActor, generation, receipt, historyCount, v.DeliveryMode, v.SourceKind, v.ReportID, *v.TriggerAgentLoop, v.ConfirmationRequestID, v.Confirmed, attachments, delegatedFrom)
+	_, err = t.tx.ExecContext(t.ctx, `INSERT INTO manager_inputs(id,workspace_id,session_id,submitted_by,admission_epoch,seq,text,created_at,channel_principal_id,channel_generation,context_state,channel_history_count,delivery_mode,source_kind,report_id,trigger_agent_loop,confirmation_request_id,confirmed,attachments,delegated_from_input_id,workspace_mcp_version) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`, v.ID, t.target.Workspace, v.SessionID, webActor, t.state.AdmissionEpoch, v.Seq, v.Text, v.CreatedAt, channelActor, generation, receipt, historyCount, v.DeliveryMode, v.SourceKind, v.ReportID, *v.TriggerAgentLoop, v.ConfirmationRequestID, v.Confirmed, attachments, delegatedFrom, v.WorkspaceMCPVersion)
 	if err == nil {
 		err = t.stampWebGroupInput(v.ID)
 	}
@@ -537,12 +555,13 @@ func (t *sessionTx) RecordDedup(v service.Dedup) error {
 	return err
 }
 
-const inputColumns = `id,session_id,COALESCE(submitted_by::text,'') AS submitted_by,seq,text,status,turn_id,cancel_reason,rejection_reason,created_at,started_at,finished_at,channel_principal_id,delivery_mode,source_kind,report_id,trigger_agent_loop,trigger_event_id,notification_id,confirmation_request_id,confirmed,attachments`
+const inputColumns = `id,session_id,COALESCE(submitted_by::text,'') AS submitted_by,seq,text,status,turn_id,cancel_reason,rejection_reason,created_at,started_at,finished_at,channel_principal_id,delivery_mode,source_kind,report_id,trigger_agent_loop,trigger_event_id,notification_id,confirmation_request_id,confirmed,attachments,workspace_mcp_version,platform_is_workspace_mcp(NULLIF(submitted_by::text,'')::uuid) AS workspace_mcp_actor`
 
 func scanInput(row scanner) (service.Input, error) {
 	var v service.Input
 	var attachments []byte
-	err := row.Scan(&v.ID, &v.SessionID, &v.SubmittedBy, &v.Seq, &v.Text, &v.Status, &v.TurnID, &v.CancelReason, &v.RejectionReason, &v.CreatedAt, &v.StartedAt, &v.FinishedAt, &v.ChannelPrincipalID, &v.DeliveryMode, &v.SourceKind, &v.ReportID, &v.TriggerAgentLoop, &v.TriggerEventID, &v.NotificationID, &v.ConfirmationRequestID, &v.Confirmed, &attachments)
+	var workspaceMCP bool
+	err := row.Scan(&v.ID, &v.SessionID, &v.SubmittedBy, &v.Seq, &v.Text, &v.Status, &v.TurnID, &v.CancelReason, &v.RejectionReason, &v.CreatedAt, &v.StartedAt, &v.FinishedAt, &v.ChannelPrincipalID, &v.DeliveryMode, &v.SourceKind, &v.ReportID, &v.TriggerAgentLoop, &v.TriggerEventID, &v.NotificationID, &v.ConfirmationRequestID, &v.Confirmed, &attachments, &v.WorkspaceMCPVersion, &workspaceMCP)
 	if err == nil {
 		err = json.Unmarshal(attachments, &v.Attachments)
 	}
@@ -554,7 +573,8 @@ func scanInput(row scanner) (service.Input, error) {
 		v.PrincipalType = "trigger"
 	} else if v.ChannelPrincipalID != nil {
 		v.PrincipalType = "channel"
-
+	} else if workspaceMCP {
+		v.PrincipalType = "workspace_mcp"
 	} else {
 		v.PrincipalType = "web"
 	}

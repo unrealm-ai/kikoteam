@@ -34,13 +34,14 @@ type Workspace struct {
 	Version     int64  `json:"version"`
 }
 type Member struct {
-	JoinedAt time.Time `json:"joined_at"`
-	ID       string    `json:"id"`
-	Name     string    `json:"name"`
-	Email    string    `json:"email"`
-	Role     string    `json:"role"`
-	Status   string    `json:"status"`
-	Version  int64     `json:"version"`
+	WorkspaceMCP bool      `json:"-"`
+	JoinedAt     time.Time `json:"joined_at"`
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	Email        string    `json:"email"`
+	Role         string    `json:"role"`
+	Status       string    `json:"status"`
+	Version      int64     `json:"version"`
 }
 type Invitation struct {
 	Shared         bool      `json:"shared,omitempty"`
@@ -292,7 +293,7 @@ func validateMemberChange(actor, target Member, p MemberPatch) error {
 	if target.Version != p.Version {
 		return workspaceFailure("version_conflict", 409, "成员已更新，请刷新后重试")
 	}
-	if actor.ID == target.ID || target.Role == "owner" {
+	if actor.ID == target.ID || target.Role == "owner" || target.WorkspaceMCP {
 		return workspaceFailure("member_protected", 403, "不能修改自己或工作区所有者")
 	}
 	if actor.Role != "owner" && target.Role == "admin" {

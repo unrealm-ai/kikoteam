@@ -102,7 +102,7 @@ type workspaceTx struct {
 func (t *workspaceTx) Workspace() service.Workspace { return t.workspace }
 func (t *workspaceTx) Member(ctx context.Context, user string) (service.Member, error) {
 	var m service.Member
-	err := t.tx.QueryRowContext(ctx, `SELECT m.user_id,a.name,a.email,m.role,m.status,m.version,m.created_at FROM platform_members m JOIN platform_accounts a ON a.id=m.user_id WHERE m.workspace_id=$1 AND m.user_id=$2`, t.workspace.ID, user).Scan(&m.ID, &m.Name, &m.Email, &m.Role, &m.Status, &m.Version, &m.JoinedAt)
+	err := t.tx.QueryRowContext(ctx, `SELECT m.user_id,a.name,a.email,m.role,m.status,m.version,m.created_at,a.mcp_workspace_id IS NOT NULL FROM platform_members m JOIN platform_accounts a ON a.id=m.user_id WHERE m.workspace_id=$1 AND m.user_id=$2`, t.workspace.ID, user).Scan(&m.ID, &m.Name, &m.Email, &m.Role, &m.Status, &m.Version, &m.JoinedAt, &m.WorkspaceMCP)
 	return m, workspaceDBError(err)
 }
 func (t *workspaceTx) SaveWorkspace(ctx context.Context, w service.Workspace) error {
@@ -120,11 +120,11 @@ func (t *workspaceTx) DeleteMember(ctx context.Context, id string) error {
 func (t *workspaceTx) Members(ctx context.Context, page, size int) ([]service.Member, int, error) {
 	items := []service.Member{}
 	var total int
-	err := t.tx.QueryRowContext(ctx, `SELECT count(*) FROM platform_members WHERE workspace_id=$1`, t.workspace.ID).Scan(&total)
+	err := t.tx.QueryRowContext(ctx, `SELECT count(*) FROM platform_members m JOIN platform_accounts a ON a.id=m.user_id WHERE m.workspace_id=$1 AND a.mcp_workspace_id IS NULL`, t.workspace.ID).Scan(&total)
 	if err != nil {
 		return items, 0, err
 	}
-	rows, err := t.tx.QueryContext(ctx, `SELECT m.user_id,a.name,a.email,m.role,m.status,m.version,m.created_at FROM platform_members m JOIN platform_accounts a ON a.id=m.user_id WHERE m.workspace_id=$1 ORDER BY m.created_at DESC,m.user_id DESC LIMIT $2 OFFSET $3`, t.workspace.ID, size, (page-1)*size)
+	rows, err := t.tx.QueryContext(ctx, `SELECT m.user_id,a.name,a.email,m.role,m.status,m.version,m.created_at FROM platform_members m JOIN platform_accounts a ON a.id=m.user_id WHERE m.workspace_id=$1 AND a.mcp_workspace_id IS NULL ORDER BY m.created_at DESC,m.user_id DESC LIMIT $2 OFFSET $3`, t.workspace.ID, size, (page-1)*size)
 	if err != nil {
 		return items, 0, err
 	}

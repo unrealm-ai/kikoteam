@@ -18,7 +18,7 @@ backend 职责见[组件说明](../README.md)，通用 HTTP、认证、幂等及
 | `/mcp/task-space-history` | Manager 内部 TaskSpace 任务查询 | 仅 TaskSpace 执行任务可挂载，按活动 Input 和来源权限读任务。见 [TaskSpace 执行历史](task-spaces.md#执行-agent-读取同空间任务) |
 | `/mcp/work-items/{ordinary,assignee,review}` | Manager 内部事项工具 | 按当前任务角色提供候选查询、事项读取或验收。见[事项交接](work-items.md)。 |
 | `/mcp/human-confirmations/{chat,task}` | Manager 内部人工确认工具 | 按角色暴露工具，使用当前 Input 的专用凭据，拒绝 Cookie/Origin。见[人工确认](human-requests.md#内部-mcp-接口) |
-| 对外 MCP（路径待定） | webgw/mcp 的外部业务工具入口 | 仅预留包边界，无端点；后续另定外部登录、授权与契约 |
+| `/mcp/workspace/{token}` | webgw/mcp 的工作区业务工具 | URL 凭据绑定唯一工作区与服务身份，每次请求校验当前链接 |
 | `/healthz`、`/readyz` | backend 探针 | 按部署策略控制访问，不随 API 版本变化 |
 | `/assets/...`、页面路径 | backend 同容器的 Web 静态资源 | 前端阶段交付，保留路由分区 |
 
@@ -34,7 +34,7 @@ backend 职责见[组件说明](../README.md)，通用 HTTP、认证、幂等及
 | 显式匿名操作 | 仅身份流程或明确允许公开的数据，逐方法声明 |
 | 内部协作接口 | 指定组件身份及能力，代表用户时保留经核验的真实主体 |
 | 身份及插件授权回调 | 校验授权流程关联和凭证，不能因无需已有登录态而跳过验证 |
-| 后续 Webhook / MCP | 按协议及来源验证，运行时仍受会话、轮次和当前主体权限约束 |
+| 渠道 Webhook / 工作区 MCP | 按协议及来源验证，运行时仍受会话、轮次和当前主体权限约束 |
 
 浏览器登录态优先同域安全 Cookie，SDK 和外部集成使用请求头凭据；细节由身份契约确定。Cookie 防护、多凭据冲突及匿名声明遵循[身份与业务写入](../../docs/rules/backend.md#身份与业务写入)。API Key 需解析到明确主体，不是新的业务身份。
 
@@ -139,7 +139,15 @@ backend 拥有配置、输入受理、生命周期、控制意图和执行归属
 
 登录及外部账号授权回调沿用 `/api/v1/auth/callbacks/{provider}` 的入口约定，与业务 Webhook 区分。PluginAuth 的 OAuth / CLI 授权需要绑定真实主体、工作区和目标授权记录；具体授权请求及回调契约由认证适配设计完成。
 
-Pi 的原生配置分别登记 Sandbox builtin MCP、Runner 为 stdio 插件暴露的 HTTP MCP 端点以及远程 HTTP MCP，Engine 不提供 Gateway。stdio 子进程留在 Sandbox，由 Runner 负责传输适配；这些内部端点不挂到 backend 公网路由。Backend 的 `internal/manager/mcp/taskdelegation` 提供内部主 chat 的 Streamable HTTP 适配，复用 Manager 用例。入口 `/mcp/task-delegation` 已实现八个 task_delegation_ 工具，以专用委派 Bearer 确定来源 Conversation/chat 及当前执行归属，原子创建 Task/task Session/首条 Input，并查询、追加或停止任务；拒绝浏览器 Cookie 和 Origin。对外业务 MCP 与渠道 Webhook 分别归 `internal/webgw/mcp` 和 `internal/webgw/webhook`，目前仅预留，没有新增外部端点或通用登录授权。公开 Session 仍保留 14 个操作，不因此允许客户端提交 parent_session_id 或自行选择来源主体。跨员工委派及自动回报唤醒的接入条件见专项文档；个人 Agent 的登录与授权仍另行细化。通用边界见[远程 MCP 接入](../../docs/architecture/system-modules.md#远程-mcp-接入边界)，Sandbox builtin MCP 的 11 个工具见[专项设计](../../sandbox-runner/docs/builtin-mcp.md)；两者职责不同，MCP 契约不转成平台资源 API。
+Pi 的原生配置分别登记 Sandbox builtin MCP、Runner 为 stdio 插件暴露的 HTTP MCP 端点以及远程 HTTP MCP，Engine 不提供 Gateway。stdio 子进程留在 Sandbox，由 Runner 负责传输适配；这些内部端点不挂到 backend 公网路由。Backend 的 `internal/manager/mcp/taskdelegation` 提供内部主 chat 的 Streamable HTTP 适配，复用 Manager 用例。入口 `/mcp/task-delegation` 已实现八个 task_delegation_ 工具，以专用委派 Bearer 确定来源 Conversation/chat 及当前执行归属，原子创建 Task/task Session/首条 Input，并查询、追加或停止任务；拒绝浏览器 Cookie 和 Origin。外部 Agent 使用工作区 MCP，渠道 Webhook 由 `internal/webgw/webhook` 适配。公开 Session 仍保留 14 个操作，不因此允许客户端提交 parent_session_id 或自行选择来源主体。跨员工委派及自动回报唤醒的接入条件见专项文档。通用边界见[远程 MCP 接入](../../docs/architecture/system-modules.md#远程-mcp-接入边界)，Sandbox builtin MCP 的 11 个工具见[专项设计](../../sandbox-runner/docs/builtin-mcp.md)；两者职责不同，MCP 契约不转成平台资源 API。
+
+### 外部工作区 MCP
+
+所有者或管理员在当前工作区点击「接入 MCP」，将复制的完整 URL 填入客户端的远程 Streamable HTTP 配置。每个工作区仅有一条有效链接。服务端使用 `KIKO_PUBLIC_ORIGIN` 生成 URL，每次请求根据路径凭据识别工作区。管理接口沿用浏览器 Cookie、同源检查和 CSRF，链接状态查询只返回末六位。生成、复制、重建和删除均校验当前版本。数据库保存认证摘要和可恢复复制用的密文，部署侧需持久保护 `KIKO_AUTH_SECRET`，避免代理、访问日志和追踪系统记录完整地址。
+
+`tools/list` 发布工作区业务操作及对应的 JSON Schema。[首版目录](../internal/webgw/mcp/generate_catalog.py) 显式选择 Platform、Manager 操作并生成输入契约。运行 `python internal/webgw/mcp/generate_catalog.py --check` 可从 backend 目录检查一致性，Python 环境使用 Event Hub 的开发依赖。员工、Skill、插件和能力包沿用网页端的校验与版本冲突语义。创建员工时可用 `default_human_recipient_id` 指定有使用权限的成员，省略时由工作区所有者担任默认确认人。固定版本的插件可用 `get_plugin_version` 查看，`test_plugin_connection` 使用已有连接探测工具。网页中的人工确认和 OAuth 授权由真实成员完成。
+
+`ask_employee` 接受员工、文本和稳定的 `idempotency_key`。首问原子提交对话、Session 和 Input，续问传回原 `conversation_id`。相同键重试会返回原回执，内容冲突返回业务错误。`get_question_result(input_id)` 只读取该输入关联的 Turn、任务及文件。`get_task` 返回稳定的任务 ID、交付轮次和卡片版本。内联任务的进度、补充、停止和验收均以任务 ID 定位。产物按不可变 ID 读取，超过 1 MiB 时可用 `offset_bytes` 分段获取。复制到客户端的 URL 与浏览器登录会话分别验证，网页成员按员工访问范围进入共享 MCP 对话。
 
 ## 版本与契约组织
 

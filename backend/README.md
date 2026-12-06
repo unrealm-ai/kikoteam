@@ -79,7 +79,7 @@ Web 私聊的项目目录与[文件接口](docs/conversation-files.md)使用会�
 
 新增或修改接口先读对应设计章节，再按[后端开发规则](../docs/rules/backend.md#http-接口与客户端)核对通用规范。实现阶段同时验收[项目接口场景](docs/http-api.md#交付范围与验收)和所属业务需求，不因新增内部 HTTP 入口而改变组件写入归属。
 
-内部 `manager/mcp/taskdelegation` 与未来对外 `webgw/mcp` 使用不同信任边界：前者只接受绑定来源 chat/Engine/assignment/generation 的委派 Bearer，拒绝 Cookie 和 Origin；后者需另行定义外部主体登录与授权，不复用委派凭据。当前共用同一 Backend 进程和 HTTP listener。公网代理应排除 `/api/internal/v1/` 与[内部 MCP 路由](docs/http-api.md#入口分区与路由)，内部 Engine 保持可达。
+外部 Agent 通过工作区专属链接使用 [Streamable HTTP MCP](docs/http-api.md#外部工作区-mcp)。公网代理仅开放 `/mcp/workspace/{token}` 这一 MCP 路径，访问日志、APM 和错误页需隐藏该路径的 token 段。内部 Engine 使用原有专用路由和运行时凭据。
 
 ## 部署与退出
 
@@ -148,6 +148,8 @@ make build VERSION=<版本或提交>   # 生成 bin/backend，不启动服务
 ```
 
 当前使用 pgx PostgreSQL 驱动及 bcrypt，依赖由 go.mod/go.sum 锁定。CI 见 [Backend workflow](../.github/workflows/backend.yml)，与本地复用 `make check`。身份与工作区测试包含真实 PostgreSQL，需设置 BACKEND_TEST_DATABASE_URL；未设置时数据库测试明确 skip，不能称为完整业务通过。
+
+工作区 MCP 端到端用例为 `TestManagerRuntimeWorkspaceMCP`。在配置了 `BACKEND_TEST_DATABASE_URL`、Pi 和 Runner 的运行时验收环境中，从 `backend` 目录运行 `KIKO_RUNTIME_E2E=1 go test -race -count=1 -run '^TestManagerRuntimeWorkspaceMCP$' ./internal/platform/repository`。同时验证浏览器时，先构建 Web，再将 `KIKO_WORKSPACE_MCP_BROWSER` 设为仓库内 `web/test/browser-workspace-mcp.mjs` 的绝对路径。该脚本默认使用 Playwright 和 Chrome，可通过 `KIKO_PLAYWRIGHT_MODULE` 指定已安装模块的路径。用例会验证上传、员工提问、交付文件，以及链接在两个客户端中的失效行为。
 
 运行文生视频的端到端测试 `TestManagerRuntimeVideoGeneration` 时，`PATH` 需包含支持 `libx264` 的 `ffmpeg` 和 `ffprobe`。Backend CI 从 Ubuntu 安装 `ffmpeg` 软件包，提供这两个命令。
 

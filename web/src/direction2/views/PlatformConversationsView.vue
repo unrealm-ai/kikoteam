@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { NAlert, NButton, NInput, NModal, NSkeleton } from 'naive-ui';
+import WorkspaceMcpChats from '../components/WorkspaceMcpChats.vue';
 import TraceEntryActions from '../components/TraceEntryActions.vue';
 import ProjectFileTree from '../components/ProjectFileTree.vue';
 import ProjectDraftFiles from '../components/ProjectDraftFiles.vue';
@@ -19,7 +20,7 @@ import { taskApi, type TaskRecord } from '../api/tasks';
 import { taskCardState, sessionStatus, workItemProgress, type TaskNavigationTarget } from '../utils/session-presentation';
 const props = defineProps<{ accountId?: string | undefined; canConfigureModels?: boolean; canTrace?: boolean; selectedEmployeeId?: string | undefined; selectedConversationId?: string | undefined; assistantEntry?: AssistantEntry | undefined; assistantOpenRequest?: number | undefined;
  assistantDemo?: {card: AssistantCard; workspace: string; agent: string; key: string} | undefined }>();
-const emit = defineEmits<{configureModels: []; demoConsumed: [key: string]; selectEmployee: [id: string, direct?: boolean]}>();
+const emit = defineEmits<{configureModels: []; demoConsumed: [key: string]; selectConversation: [conversation: Conversation]; selectEmployee: [id: string, direct?: boolean]}>();
 const modelRequired = ref(false);
 function requireModel() { modelRequired.value = true; error.value = ''; }
 function showSendError(e: unknown, fallback: string) {
@@ -397,6 +398,7 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
       <p v-if="listError" class="error">{{ listError }} <NButton size="tiny" @click="loadAgents">重试</NButton></p>
       <NSkeleton v-if="loading" text :repeat="4" />
       <div class="sidebar-items">
+        <WorkspaceMcpChats :workspace="activeWorkspaceId" :selected="selectedConversationId" @select="c => emit('selectConversation',c)" />
         <button v-for="agent in filtered" :key="agent.id" class="employee" :class="{ selected: selected === agent.id }" @click="selectDirectEmployee(agent.id)">
           <D2EmployeeAvatar :name="agent.name" :preset="agent.avatar" :identity-key="agent.id" :assistant="agent.is_assistant" size="md" />
           <span class="emp-meta">

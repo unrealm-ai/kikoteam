@@ -310,7 +310,7 @@ CREATE FUNCTION public.manager_human_recipient_name(workspace uuid, agent uuid, 
  WHEN NOT COALESCE(recipient @> jsonb_build_object('kind','user','workspace_id',workspace::text,'agent_id',agent::text),false) THEN NULL
  WHEN recipient->>'provider'='web' THEN (
   SELECT ac.name FROM platform_accounts ac
-  WHERE ac.id=CASE WHEN pg_input_is_valid(recipient->>'external_id','uuid') THEN (recipient->>'external_id')::uuid END
+  WHERE ac.mcp_workspace_id IS NULL AND ac.id=CASE WHEN pg_input_is_valid(recipient->>'external_id','uuid') THEN (recipient->>'external_id')::uuid END
   AND EXISTS(SELECT 1 FROM platform_agents a JOIN platform_members m
     ON m.workspace_id=a.workspace_id AND m.user_id=ac.id
     WHERE a.workspace_id=workspace AND a.id=agent AND a.enabled AND m.status='active')
@@ -382,7 +382,7 @@ CREATE FUNCTION public.manager_input_actor_allowed(input_id uuid) RETURNS boolea
     AND src.lifecycle='active' AND dst.lifecycle='active' AND c.lifecycle='active'
     AND src.stop_revision=g.stop_revision AND src.applied_stop_revision=g.stop_revision
     AND dst.stop_revision=0 AND dst.applied_stop_revision=0 AND g.status IN ('ready','failed')
-    AND original.session_id=src.id AND first_input.session_id=dst.id AND c.web_user_id=i.submitted_by
+    AND original.session_id=src.id AND first_input.session_id=dst.id AND manager_web_chat_allowed(c,i.submitted_by)
     AND original.submitted_by=i.submitted_by AND first_input.submitted_by=i.submitted_by
     AND first_input.admission_epoch=i.admission_epoch AND original.admission_epoch=i.admission_epoch
     AND manager_input_actor_before_task_cards(original.id) AND manager_input_actor_before_task_cards(first_input.id)
@@ -868,6 +868,64 @@ $$;
 
 
 --
+-- Name: manager_conversations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.manager_conversations (
+    id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    created_by uuid,
+    title text,
+    lifecycle text DEFAULT 'active'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    archived_at timestamp with time zone,
+    web_user_id uuid,
+    channel_created_by uuid,
+    channel_binding_id uuid,
+    external_chat_id text,
+    channel_identity_epoch bigint DEFAULT 1 NOT NULL,
+    channel_tenant_id text DEFAULT ''::text NOT NULL,
+    channel_chat_type text,
+    channel_thread_id text DEFAULT ''::text NOT NULL,
+    web_group_id uuid,
+    web_group_epoch bigint,
+    web_group_agent_epoch bigint,
+    web_group_boundary bigint DEFAULT 0 NOT NULL,
+    system_owned boolean DEFAULT false NOT NULL,
+    last_message_at timestamp with time zone,
+    workspace_mcp boolean DEFAULT false NOT NULL,
+    mcp_actor_id uuid GENERATED ALWAYS AS (
+CASE
+    WHEN workspace_mcp THEN web_user_id
+    ELSE NULL::uuid
+END) STORED,
+    CONSTRAINT manager_channel_thread_check CHECK (((channel_binding_id IS NOT NULL) OR (channel_thread_id = ''::text))),
+    CONSTRAINT manager_conversation_channel CHECK ((((channel_created_by IS NULL) OR (channel_binding_id IS NOT NULL)) AND ((channel_binding_id IS NULL) OR (((channel_created_by IS NOT NULL) OR system_owned) AND (web_user_id IS NULL) AND (external_chat_id IS NOT NULL) AND (channel_chat_type IS NOT NULL))))),
+    CONSTRAINT manager_conversation_creator CHECK ((((((created_by IS NOT NULL))::integer + ((channel_created_by IS NOT NULL))::integer) + (system_owned)::integer) = 1)),
+    CONSTRAINT manager_conversation_system_group CHECK (((NOT system_owned) OR ((web_group_id IS NOT NULL) OR ((channel_binding_id IS NOT NULL) AND (channel_chat_type = 'group'::text))))),
+    CONSTRAINT manager_conversations_channel_chat_type_check CHECK ((channel_chat_type = ANY (ARRAY['direct'::text, 'group'::text]))),
+    CONSTRAINT manager_conversations_check CHECK (((lifecycle = 'archived'::text) = (archived_at IS NOT NULL))),
+    CONSTRAINT manager_conversations_lifecycle_check CHECK ((lifecycle = ANY (ARRAY['active'::text, 'archived'::text]))),
+    CONSTRAINT manager_conversations_title_check CHECK (((length(title) >= 1) AND (length(title) <= 200))),
+    CONSTRAINT manager_mcp_creator CHECK (((NOT workspace_mcp) OR ((web_user_id IS NOT NULL) AND (created_by = web_user_id) AND (web_group_id IS NULL) AND (channel_binding_id IS NULL)))),
+    CONSTRAINT manager_web_direct_owner CHECK (((web_user_id IS NULL) OR (web_user_id = created_by))),
+    CONSTRAINT manager_web_group_origin CHECK (((web_group_id IS NULL) OR ((channel_binding_id IS NULL) AND (web_user_id IS NULL) AND (web_group_epoch > 0) AND (web_group_agent_epoch > 0))))
+);
+
+
+--
+-- Name: manager_web_chat_allowed(public.manager_conversations, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_web_chat_allowed(c public.manager_conversations, actor uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+  SELECT c.web_user_id=actor OR (c.workspace_mcp AND platform_agent_web_allowed(c.workspace_id,c.agent_id,actor))
+$$;
+
+
+--
 -- Name: manager_web_group_actor_allowed(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1086,8 +1144,8 @@ CREATE FUNCTION public.platform_agent_web_allowed(workspace uuid, agent uuid, ac
     AS $_$
  SELECT EXISTS(SELECT 1 FROM platform_agents a JOIN platform_members m ON m.workspace_id=a.workspace_id AND m.user_id=$3 AND m.status='active'
  CROSS JOIN LATERAL (SELECT platform_agent_usage_projection(a.usage_config,'web',NULL,0)->'access' AS access) p
- WHERE a.workspace_id=$1 AND a.id=$2 AND a.enabled AND NOT (p.access->'deny_ids' ? $3::text)
- AND (p.access->>'mode'='all' OR p.access->'allow_ids' ? $3::text));
+ WHERE a.workspace_id=$1 AND a.id=$2 AND a.enabled AND (EXISTS(SELECT FROM platform_accounts ac WHERE ac.id=$3 AND ac.mcp_workspace_id=$1)
+ OR (NOT (p.access->'deny_ids' ? $3::text) AND (p.access->>'mode'='all' OR p.access->'allow_ids' ? $3::text))));
 $_$;
 
 
@@ -1264,6 +1322,49 @@ BEGIN
   RETURN NEW;
  END IF;
  RAISE EXCEPTION 'skill scope mismatch' USING ERRCODE='23514';
+END $$;
+
+
+--
+-- Name: platform_is_workspace_mcp(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.platform_is_workspace_mcp(actor uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+ SELECT EXISTS(SELECT FROM platform_accounts WHERE id=actor AND mcp_workspace_id IS NOT NULL)
+$$;
+
+
+--
+-- Name: platform_mcp_check_membership(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.platform_mcp_check_membership() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE owner_workspace uuid;
+BEGIN
+  SELECT mcp_workspace_id INTO owner_workspace FROM platform_accounts WHERE id=NEW.user_id;
+  IF owner_workspace IS NOT NULL AND (owner_workspace<>NEW.workspace_id OR NEW.role<>'admin' OR NEW.status<>'active') THEN
+    RAISE EXCEPTION 'invalid workspace service identity membership';
+  END IF;
+  RETURN NEW;
+END $$;
+
+
+--
+-- Name: platform_mcp_check_session(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.platform_mcp_check_session() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF EXISTS(SELECT FROM platform_accounts WHERE id=NEW.account_id AND mcp_workspace_id IS NOT NULL) THEN
+    RAISE EXCEPTION 'workspace service identities cannot hold browser sessions';
+  END IF;
+  RETURN NEW;
 END $$;
 
 
@@ -1823,46 +1924,6 @@ CREATE TABLE public.manager_conversation_sandboxes (
 
 
 --
--- Name: manager_conversations; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.manager_conversations (
-    id uuid NOT NULL,
-    workspace_id uuid NOT NULL,
-    agent_id uuid NOT NULL,
-    created_by uuid,
-    title text,
-    lifecycle text DEFAULT 'active'::text NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    archived_at timestamp with time zone,
-    web_user_id uuid,
-    channel_created_by uuid,
-    channel_binding_id uuid,
-    external_chat_id text,
-    channel_identity_epoch bigint DEFAULT 1 NOT NULL,
-    channel_tenant_id text DEFAULT ''::text NOT NULL,
-    channel_chat_type text,
-    channel_thread_id text DEFAULT ''::text NOT NULL,
-    web_group_id uuid,
-    web_group_epoch bigint,
-    web_group_agent_epoch bigint,
-    web_group_boundary bigint DEFAULT 0 NOT NULL,
-    system_owned boolean DEFAULT false NOT NULL,
-    last_message_at timestamp with time zone,
-    CONSTRAINT manager_channel_thread_check CHECK (((channel_binding_id IS NOT NULL) OR (channel_thread_id = ''::text))),
-    CONSTRAINT manager_conversation_channel CHECK ((((channel_created_by IS NULL) OR (channel_binding_id IS NOT NULL)) AND ((channel_binding_id IS NULL) OR (((channel_created_by IS NOT NULL) OR system_owned) AND (web_user_id IS NULL) AND (external_chat_id IS NOT NULL) AND (channel_chat_type IS NOT NULL))))),
-    CONSTRAINT manager_conversation_creator CHECK ((((((created_by IS NOT NULL))::integer + ((channel_created_by IS NOT NULL))::integer) + (system_owned)::integer) = 1)),
-    CONSTRAINT manager_conversation_system_group CHECK (((NOT system_owned) OR ((web_group_id IS NOT NULL) OR ((channel_binding_id IS NOT NULL) AND (channel_chat_type = 'group'::text))))),
-    CONSTRAINT manager_conversations_channel_chat_type_check CHECK ((channel_chat_type = ANY (ARRAY['direct'::text, 'group'::text]))),
-    CONSTRAINT manager_conversations_check CHECK (((lifecycle = 'archived'::text) = (archived_at IS NOT NULL))),
-    CONSTRAINT manager_conversations_lifecycle_check CHECK ((lifecycle = ANY (ARRAY['active'::text, 'archived'::text]))),
-    CONSTRAINT manager_conversations_title_check CHECK (((length(title) >= 1) AND (length(title) <= 200))),
-    CONSTRAINT manager_web_direct_owner CHECK (((web_user_id IS NULL) OR (web_user_id = created_by))),
-    CONSTRAINT manager_web_group_origin CHECK (((web_group_id IS NULL) OR ((channel_binding_id IS NULL) AND (web_user_id IS NULL) AND (web_group_epoch > 0) AND (web_group_agent_epoch > 0))))
-);
-
-
---
 -- Name: manager_delegation_attachment_retries; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2259,6 +2320,7 @@ CREATE TABLE public.manager_inputs (
     video_generation_id uuid,
     focus_task_id uuid,
     focus_artifact_id uuid,
+    workspace_mcp_version bigint,
     CONSTRAINT manager_human_resume_input CHECK (((human_request_id IS NULL) OR ((source_kind = 'human_confirmation'::text) AND trigger_agent_loop AND (delivery_mode = 'queue'::text) AND (confirmation_request_id IS NULL)))),
     CONSTRAINT manager_input_actor CHECK (((((((((submitted_by IS NOT NULL))::integer + ((channel_principal_id IS NOT NULL))::integer) + ((trigger_event_id IS NOT NULL))::integer) + ((notification_id IS NOT NULL))::integer) + ((work_assignment_id IS NOT NULL))::integer) = 1) AND ((channel_principal_id IS NULL) = (channel_generation IS NULL)))),
     CONSTRAINT manager_inputs_attachments_check CHECK ((jsonb_typeof(attachments) = 'array'::text)),
@@ -2272,6 +2334,7 @@ CREATE TABLE public.manager_inputs (
     CONSTRAINT manager_inputs_source_kind_check CHECK ((source_kind = ANY (ARRAY['user'::text, 'task_report'::text, 'task_result'::text, 'system'::text, 'human_confirmation'::text, 'work_item_assignment'::text, 'work_item_result'::text, 'work_item_amendment'::text]))),
     CONSTRAINT manager_inputs_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'started'::text, 'processed'::text, 'canceled'::text, 'rejected'::text]))),
     CONSTRAINT manager_inputs_text_check CHECK (((length(text) <= 65536) AND ((length(text) >= 1) OR (jsonb_array_length(attachments) > 0)))),
+    CONSTRAINT manager_inputs_workspace_mcp_actor CHECK (((workspace_mcp_version IS NULL) OR ((workspace_mcp_version > 0) AND (submitted_by IS NOT NULL)))),
     CONSTRAINT manager_notification_context_only CHECK (((notification_id IS NULL) OR ((NOT trigger_agent_loop) AND (report_id IS NULL) AND (delivery_mode = 'queue'::text)))),
     CONSTRAINT manager_report_source CHECK (((source_kind = 'task_report'::text) = (report_id IS NOT NULL))),
     CONSTRAINT manager_task_result_server_source CHECK (((source_kind <> 'task_result'::text) OR ((notification_id IS NOT NULL) AND (NOT trigger_agent_loop)))),
@@ -3066,8 +3129,10 @@ CREATE TABLE public.platform_accounts (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     is_platform_admin boolean DEFAULT false NOT NULL,
     platform_admin_version bigint DEFAULT 1 NOT NULL,
+    mcp_workspace_id uuid,
     CONSTRAINT platform_accounts_email_check CHECK ((email = lower(email))),
-    CONSTRAINT platform_accounts_platform_admin_version_check CHECK ((platform_admin_version > 0))
+    CONSTRAINT platform_accounts_platform_admin_version_check CHECK ((platform_admin_version > 0)),
+    CONSTRAINT platform_mcp_identity CHECK (((mcp_workspace_id IS NULL) OR ((email = ('mcp:'::text || (id)::text)) AND (password_hash IS NULL) AND (NOT email_verified) AND (NOT is_platform_admin))))
 );
 
 
@@ -4724,6 +4789,52 @@ CREATE TABLE public.platform_work_receivers (
 
 
 --
+-- Name: platform_workspace_mcp_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_workspace_mcp_events (
+    id bigint NOT NULL,
+    workspace_id uuid NOT NULL,
+    actor_id uuid NOT NULL,
+    version bigint NOT NULL,
+    action text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: platform_workspace_mcp_events_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.platform_workspace_mcp_events ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.platform_workspace_mcp_events_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: platform_workspace_mcp_links; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_workspace_mcp_links (
+    workspace_id uuid NOT NULL,
+    actor_id uuid NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    token_hash bytea,
+    token_cipher bytea,
+    token_hint text,
+    issued_at timestamp with time zone,
+    last_used_at timestamp with time zone,
+    CONSTRAINT platform_workspace_mcp_links_check CHECK ((((token_hash IS NULL) = (token_cipher IS NULL)) AND ((token_hash IS NULL) = (token_hint IS NULL)) AND ((token_hash IS NULL) = (issued_at IS NULL)))),
+    CONSTRAINT platform_workspace_mcp_links_version_check CHECK ((version >= 0))
+);
+
+
+--
 -- Name: platform_workspaces; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -5945,6 +6056,22 @@ ALTER TABLE ONLY public.platform_accounts
 
 
 --
+-- Name: platform_accounts platform_accounts_mcp_workspace_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_accounts
+    ADD CONSTRAINT platform_accounts_mcp_workspace_id_id_key UNIQUE (mcp_workspace_id, id);
+
+
+--
+-- Name: platform_accounts platform_accounts_mcp_workspace_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_accounts
+    ADD CONSTRAINT platform_accounts_mcp_workspace_id_key UNIQUE (mcp_workspace_id);
+
+
+--
 -- Name: platform_accounts platform_accounts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -6929,6 +7056,38 @@ ALTER TABLE ONLY public.platform_work_receivers
 
 
 --
+-- Name: platform_workspace_mcp_events platform_workspace_mcp_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_workspace_mcp_events
+    ADD CONSTRAINT platform_workspace_mcp_events_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: platform_workspace_mcp_links platform_workspace_mcp_links_actor_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_workspace_mcp_links
+    ADD CONSTRAINT platform_workspace_mcp_links_actor_id_key UNIQUE (actor_id);
+
+
+--
+-- Name: platform_workspace_mcp_links platform_workspace_mcp_links_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_workspace_mcp_links
+    ADD CONSTRAINT platform_workspace_mcp_links_pkey PRIMARY KEY (workspace_id);
+
+
+--
+-- Name: platform_workspace_mcp_links platform_workspace_mcp_links_token_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_workspace_mcp_links
+    ADD CONSTRAINT platform_workspace_mcp_links_token_hash_key UNIQUE (token_hash);
+
+
+--
 -- Name: platform_workspaces platform_workspaces_personal_owner_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -7345,7 +7504,7 @@ CREATE INDEX manager_web_attachment_pending_idx ON public.manager_web_attachment
 -- Name: manager_web_direct_unique; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX manager_web_direct_unique ON public.manager_conversations USING btree (workspace_id, agent_id, web_user_id) WHERE (web_user_id IS NOT NULL);
+CREATE UNIQUE INDEX manager_web_direct_unique ON public.manager_conversations USING btree (workspace_id, agent_id, web_user_id) WHERE ((web_user_id IS NOT NULL) AND (NOT workspace_mcp));
 
 
 --
@@ -7832,6 +7991,13 @@ CREATE INDEX platform_wecom_verifications_scope ON public.platform_wecom_verific
 
 
 --
+-- Name: platform_workspace_mcp_events_workspace; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_workspace_mcp_events_workspace ON public.platform_workspace_mcp_events USING btree (workspace_id, id DESC);
+
+
+--
 -- Name: platform_workspaces_pending_starter; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -7983,6 +8149,20 @@ CREATE TRIGGER manager_work_cancel_event AFTER UPDATE OF status ON public.manage
 --
 
 CREATE TRIGGER manager_work_started AFTER INSERT ON public.manager_turns FOR EACH ROW EXECUTE FUNCTION public.manager_work_started();
+
+
+--
+-- Name: platform_members platform_mcp_membership; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER platform_mcp_membership BEFORE INSERT OR UPDATE ON public.platform_members FOR EACH ROW EXECUTE FUNCTION public.platform_mcp_check_membership();
+
+
+--
+-- Name: platform_sessions platform_mcp_session; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER platform_mcp_session BEFORE INSERT OR UPDATE OF account_id ON public.platform_sessions FOR EACH ROW EXECUTE FUNCTION public.platform_mcp_check_session();
 
 
 --
@@ -8325,6 +8505,14 @@ ALTER TABLE ONLY public.manager_conversations
 
 ALTER TABLE ONLY public.manager_conversations
     ADD CONSTRAINT manager_conversations_workspace_id_agent_id_fkey FOREIGN KEY (workspace_id, agent_id) REFERENCES public.platform_agents(workspace_id, id);
+
+
+--
+-- Name: manager_conversations manager_conversations_workspace_id_mcp_actor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_conversations
+    ADD CONSTRAINT manager_conversations_workspace_id_mcp_actor_id_fkey FOREIGN KEY (workspace_id, mcp_actor_id) REFERENCES public.platform_accounts(mcp_workspace_id, id);
 
 
 --
@@ -9808,6 +9996,14 @@ ALTER TABLE ONLY public.manager_xiaohongshu_dispatches
 
 
 --
+-- Name: platform_accounts platform_accounts_mcp_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_accounts
+    ADD CONSTRAINT platform_accounts_mcp_workspace_id_fkey FOREIGN KEY (mcp_workspace_id) REFERENCES public.platform_workspaces(id);
+
+
+--
 -- Name: platform_admin_state platform_admin_state_initialized_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -11173,6 +11369,46 @@ ALTER TABLE ONLY public.platform_wecom_verifications
 
 ALTER TABLE ONLY public.platform_work_receivers
     ADD CONSTRAINT platform_work_receivers_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.platform_agents(id);
+
+
+--
+-- Name: platform_workspace_mcp_events platform_workspace_mcp_events_actor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_workspace_mcp_events
+    ADD CONSTRAINT platform_workspace_mcp_events_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES public.platform_accounts(id);
+
+
+--
+-- Name: platform_workspace_mcp_events platform_workspace_mcp_events_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_workspace_mcp_events
+    ADD CONSTRAINT platform_workspace_mcp_events_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.platform_workspace_mcp_links(workspace_id);
+
+
+--
+-- Name: platform_workspace_mcp_links platform_workspace_mcp_links_workspace_id_actor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_workspace_mcp_links
+    ADD CONSTRAINT platform_workspace_mcp_links_workspace_id_actor_id_fkey FOREIGN KEY (workspace_id, actor_id) REFERENCES public.platform_accounts(mcp_workspace_id, id);
+
+
+--
+-- Name: platform_workspace_mcp_links platform_workspace_mcp_links_workspace_id_actor_id_fkey1; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_workspace_mcp_links
+    ADD CONSTRAINT platform_workspace_mcp_links_workspace_id_actor_id_fkey1 FOREIGN KEY (workspace_id, actor_id) REFERENCES public.platform_members(workspace_id, user_id);
+
+
+--
+-- Name: platform_workspace_mcp_links platform_workspace_mcp_links_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_workspace_mcp_links
+    ADD CONSTRAINT platform_workspace_mcp_links_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.platform_workspaces(id);
 
 
 --

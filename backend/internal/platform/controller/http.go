@@ -54,6 +54,7 @@ type Server struct {
 	Packages                  *service.PackageService
 	Models                    *service.ModelService
 	Agents                    *service.AgentService
+	WorkspaceMCP              *service.WorkspaceMCP
 	Auth                      *service.AuthService
 	Workspaces                *service.WorkspaceService
 	Origin                    string
@@ -66,6 +67,7 @@ type operation func(http.ResponseWriter, *http.Request) (any, int, error)
 
 func (s *Server) Handler() http.Handler {
 	m := http.NewServeMux()
+	s.workspaceMCPRoutes(m)
 	s.peopleSelectorRoutes(m)
 	s.groupSelectorRoutes(m)
 	s.groupSharingRoutes(m)
@@ -313,6 +315,9 @@ func (s *Server) cookie(w http.ResponseWriter, t string) {
 	http.SetCookie(w, &http.Cookie{Name: "kiko_session", Value: t, Path: "/", MaxAge: age, HttpOnly: true, Secure: s.SecureCookies, SameSite: http.SameSiteStrictMode})
 }
 func (s *Server) actor(r *http.Request) (service.Account, error) {
+	if a, ok := service.WorkspaceMCPFrom(r.Context()); ok && (r.PathValue("workspace_id") == "" || r.PathValue("workspace_id") == a.Workspace) {
+		return service.Account{ID: a.ID, Name: "工作区 MCP"}, nil
+	}
 	return s.Auth.Me(r.Context(), token(r))
 }
 func (s *Server) identity(r *http.Request, a service.Account) (any, error) {

@@ -1,0 +1,86 @@
+parameters:
+  workspace: {name: workspace_id, in: path, required: true, schema: {type: string, format: uuid}}
+  csrf: {name: X-CSRF-Protection, in: header, required: true, schema: {type: string, const: '1'}}
+version:
+  required: true
+  content:
+    application/json:
+      schema:
+        type: object
+        required: [version]
+        additionalProperties: false
+        properties: {version: {type: integer, minimum: 0}}
+status:
+  type: object
+  required: [enabled, version]
+  properties:
+    enabled: {type: boolean}
+    version: {type: integer}
+    hint: {type: string, description: Last six characters of the active token}
+    issued_at: {type: string, format: date-time}
+    last_used_at: {type: string, format: date-time}
+response:
+  description: Current workspace link status. Responses are never cached.
+  content:
+    application/json:
+      schema: {$ref: '#/status'}
+secret:
+  description: Current URL. Treat the complete value as a permanent workspace credential.
+  content:
+    application/json:
+      schema:
+        allOf:
+          - {$ref: '#/status'}
+          - {type: object, required: [url], properties: {url: {type: string, format: uri}}}
+error:
+  description: Sign in as an active owner or administrator. Conflicting versions or link states return 409.
+  content:
+    application/json: {schema: {$ref: '../../openapi.yaml#/components/schemas/Error'}}
+link:
+  parameters: [{$ref: '#/parameters/workspace'}]
+  get:
+    operationId: getWorkspaceMCPLink
+    security: [{sessionCookie: []}]
+    responses: {'200': {$ref: '#/response'}, default: {$ref: '#/error'}}
+  put:
+    operationId: createWorkspaceMCPLink
+    security: [{sessionCookie: []}]
+    parameters: [{$ref: '#/parameters/csrf'}]
+    requestBody: {$ref: '#/version'}
+    responses: {'200': {$ref: '#/secret'}, default: {$ref: '#/error'}}
+  delete:
+    operationId: deleteWorkspaceMCPLink
+    security: [{sessionCookie: []}]
+    parameters: [{$ref: '#/parameters/csrf'}]
+    requestBody: {$ref: '#/version'}
+    responses: {'200': {$ref: '#/response'}, default: {$ref: '#/error'}}
+reveal:
+  parameters: [{$ref: '#/parameters/workspace'}]
+  post:
+    operationId: revealWorkspaceMCPLink
+    security: [{sessionCookie: []}]
+    parameters: [{$ref: '#/parameters/csrf'}]
+    requestBody: {$ref: '#/version'}
+    responses: {'200': {$ref: '#/secret'}, default: {$ref: '#/error'}}
+rotate:
+  parameters: [{$ref: '#/parameters/workspace'}]
+  post:
+    operationId: rotateWorkspaceMCPLink
+    security: [{sessionCookie: []}]
+    parameters: [{$ref: '#/parameters/csrf'}]
+    requestBody: {$ref: '#/version'}
+    responses: {'200': {$ref: '#/secret'}, default: {$ref: '#/error'}}
+transport:
+  parameters: [{name: token, in: path, required: true, schema: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}}]
+  post:
+    operationId: workspaceMCP
+    description: Stateless Streamable HTTP MCP for the workspace identified by this URL credential. Replacing or deleting the link revokes future requests.
+    security: []
+    requestBody:
+      required: true
+      content: {application/json: {schema: {type: object}}}
+    responses:
+      '200': {description: MCP JSON-RPC result, content: {application/json: {schema: {type: object}}}}
+      '202': {description: Notification accepted}
+      '401': {description: Invalid or revoked link}
+      '403': {description: Rejected Origin}

@@ -74,7 +74,7 @@ func resolveNewMaintainer(ctx context.Context, tx *sql.Tx, w, employee string, r
 		}
 		v.Ref = service.SelectionRef{Kind: "user", Provider: "web", WorkspaceID: w, AgentID: employee, ExternalID: r.ExternalID}
 		err := tx.QueryRowContext(ctx, `SELECT ac.name FROM platform_members m JOIN platform_accounts ac ON ac.id=m.user_id
- WHERE m.workspace_id=$1 AND m.user_id=$2 AND m.status='active' FOR SHARE OF m`, w, r.ExternalID).Scan(&v.DisplayName)
+ WHERE m.workspace_id=$1 AND m.user_id=$2 AND m.status='active' AND ac.mcp_workspace_id IS NULL FOR SHARE OF m`, w, r.ExternalID).Scan(&v.DisplayName)
 		if errors.Is(err, sql.ErrNoRows) {
 			return v, bad
 		}

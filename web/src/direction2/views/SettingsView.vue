@@ -23,6 +23,7 @@ const props = defineProps<{
 
 type SettingsTab = 'workspace' | 'members' | 'platform-admin';
 const emit = defineEmits<{
+  (e: 'open-workspace-mcp'): void;
   (e: 'renamed', ws: WorkspaceWire): void;
   (e: 'tab-changed', tab: SettingsTab): void;
 }>();
@@ -386,6 +387,10 @@ async function confirmMemberAction() {
                 <NInput v-model:value="wsDesc" :type="realPlatform ? 'textarea' : 'text'" :autosize="{minRows:2,maxRows:8}" :disabled="!canManage || isSavingSettings" placeholder="简述工作区用途" />
               </div>
             </div>
+          </section>
+
+          <section v-if="realPlatform" class="settings-card">
+            <div class="card-head"><div><h3 class="card-title">工作区 MCP 接入</h3><p>将本工作区连接到 Harness 或 Agent。</p></div><NButton secondary @click="emit('open-workspace-mcp')">接入 MCP</NButton></div>
           </section>
 
           <NAlert v-if="realPlatform && canManage && !validFields" type="warning">名称须为 1–100 字，描述最多 2000 字。</NAlert>

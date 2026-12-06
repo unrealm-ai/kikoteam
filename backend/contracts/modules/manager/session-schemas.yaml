@@ -88,7 +88,12 @@ Input:
     source_kind: {enum: [user, task_report, task_result, system, human_confirmation, work_item_assignment, work_item_amendment, work_item_result], description: Server-controlled provenance. task_result is a delivered group execution-result context record and is distinct from internal task_report.}
     trigger_agent_loop: {type: boolean, default: true}
     report_id: {type: [string, 'null'], format: uuid}
-    submitted_by: {type: string, format: uuid}
+    submitted_by: {type: string, description: Account UUID for web and workspace MCP inputs.}
+    principal_type: {$ref: '#/InputPrincipalType'}
+    workspace_mcp_version: {type: integer, minimum: 1, description: Link version used to admit this workspace MCP input.}
+    channel_principal_id: {type: string, format: uuid}
+    trigger_event_id: {type: string, format: uuid}
+    notification_id: {type: string, format: uuid}
     seq: {type: string, pattern: '^[1-9][0-9]*$'}
     text: {type: string, maxLength: 65536}
     status: {enum: [queued, started, processed, canceled, rejected]}
@@ -170,13 +175,18 @@ Event:
       then: {properties: {status: {enum: [pending, running]}}}
     - if: {properties: {type: {const: agent.tool_result}}}
       then: {properties: {status: {enum: [completed, failed, canceled, unknown]}}}
+InputPrincipalType:
+  type: string
+  enum: [web, workspace_mcp, channel, trigger, notification, work_item]
 InputEventFields:
   type: object
   required: [message_id, input_seq, submitted_by, content, status, cancel_reason, rejection, received_at, started_at, finished_at]
   properties:
     message_id: {type: string, format: uuid}
     input_seq: {type: string, pattern: '^[1-9][0-9]*$'}
-    submitted_by: {type: string, format: uuid}
+    submitted_by: {type: [string, 'null'], description: Account UUID for web and workspace MCP inputs.}
+    principal_type: {$ref: '#/InputPrincipalType'}
+    workspace_mcp_version: {type: integer, minimum: 1}
     attachments: {$ref: '#/AttachmentList'}
     content: {type: array, minItems: 1, items: {$ref: '#/TextBlock'}}
     status: {enum: [queued, started, processed, canceled, rejected]}

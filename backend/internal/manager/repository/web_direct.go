@@ -26,7 +26,7 @@ func (s *Store) ResolveWebConversation(ctx context.Context, v service.Conversati
 		return v, err
 	}
 	// Existing history remains readable when an employee is disabled.
-	existing, e := scanConversation(tx.QueryRowContext(ctx, `SELECT `+conversationColumns+` FROM manager_conversations c WHERE c.workspace_id=$1 AND c.agent_id=$2 AND c.web_user_id=$3`, v.WorkspaceID, v.AgentID, v.CreatedBy))
+	existing, e := scanConversation(tx.QueryRowContext(ctx, `SELECT `+conversationColumns+` FROM manager_conversations c WHERE c.workspace_id=$1 AND c.agent_id=$2 AND c.web_user_id=$3 AND NOT c.workspace_mcp`, v.WorkspaceID, v.AgentID, v.CreatedBy))
 	if e == nil {
 		return existing, tx.Commit()
 	}

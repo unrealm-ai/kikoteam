@@ -51,6 +51,8 @@ flowchart LR
 
 任务详情链接启用前须检查所有入口。初次访问的 `/tasks/<token>` 路径自身含有效 bearer；不在 CDN、WAF、Ingress、反向代理、APM、访问/错误日志、追踪或分析系统记录原路径、查询串或 Authorization。下例关闭该路径的 Nginx 访问日志并丢弃该 location 的错误日志；其他层仍需独立关闭、清洗或只记录固定路由名，并用合成令牌核对各层日志。应用的 `no-store` 和 `no-referrer` 响应头不能替代代理日志配置。
 
+工作区的「接入 MCP」使用同一公网域名的 `/mcp/workspace/<token>`。完整路径是长期凭据，各层日志和追踪仅保留路由名。MCP 请求体可能包含 Skill ZIP，管理 API 的生成、复制和重建响应也含完整链接，应关闭这些请求与响应的正文采集。
+
 任务详情的独立地址可以配置为 HTTP/HTTPS 的域名或 IP 加端口。公网使用 HTTPS；只有可信内网单机才使用纯 HTTP，HTTP 不保护链接或请求凭证。是否能打开由点击设备的实际网络和 IM 客户端决定，保存设置不探测可达性。此地址不会替换 `KIKO_PUBLIC_ORIGIN`。
 
 ```nginx
@@ -63,6 +65,20 @@ server {
     # 严禁从公网访问内部协作 API 与内部 MCP 端点
     location ~ ^/(api/internal/v1|mcp/(task-delegation|task-space-history|task-progress|human-confirmations|work-items|platform-plugins))(/|$) {
         return 403;
+    }
+
+    # 允许工作区 Agent 连接；链接凭据位于路径中。
+    location ^~ /mcp/workspace/ {
+        access_log off;
+        error_log /dev/null crit;
+        proxy_pass http://kiko_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_cache off;
+        client_max_body_size 44m;
     }
 
     # 任务详情入口 URI 包含 bearer；不要记录原始 URI 或这些请求的错误详情。

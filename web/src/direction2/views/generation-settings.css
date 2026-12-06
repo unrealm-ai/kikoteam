@@ -225,6 +225,9 @@ aside {
   color: var(--id-text-secondary);
   font-size: 13px;
 }
+.actions > span.save-blocked {
+  color: var(--id-status-warning);
+}
 .error {
   padding: 10px;
   margin: 0 0 12px;

@@ -114,7 +114,7 @@
       },
       {
         "name": "edit_image",
-        "description": "使用一个已授权的 PNG 参考图编辑一张方形 PNG，按输出张数计费。传当前输入的附件 ID、当前任务已发布的产物 ID 或当前事项 files 中的文件 ID。重试沿用 request_key。发布结果并在转派成果的 file_paths 中附上返回路径。",
+        "description": "使用一个已授权的 PNG 参考图编辑一张方形 PNG。传当前输入的附件 ID、当前任务已发布的产物 ID 或当前事项 files 中的文件 ID。重试沿用 request_key。发布结果并在转派成果的 file_paths 中附上返回路径。",
         "input_schema": {
           "type": "object",
           "additionalProperties": false,

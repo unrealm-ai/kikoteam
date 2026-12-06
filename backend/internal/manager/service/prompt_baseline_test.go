@@ -6,27 +6,29 @@ import (
 	"testing"
 )
 
-// These fingerprints were captured before moving the copy out of Go (241686e).
-// Review fixture changes explicitly when future edits intentionally change the text.
+// Fingerprints lock the rendered prompt templates against accidental drift.
+// Originally captured before moving the copy out of Go (241686e); updated after
+// removing over-conservative confirmation/approval clauses and adding explicit
+// non-blocking billing guidance in chat-base, chat-delegation, and task-base.
 func TestHarnessPromptMigrationBaseline(t *testing.T) {
 	cases := []struct {
 		name string
 		set  func(*HarnessConfig)
 		want string
 	}{
-		{"chat private", func(c *HarnessConfig) { c.ChatCatalogPrivate = true }, "3935c878eceb68b0baf99e7b68ab26de67186c44758956b5b3c232f7c431c331"},
-		{"chat channel group", func(c *HarnessConfig) { c.ChatCatalogGroup = true }, "7f34c630c4a8df4e7804af2f8831be61b75ce0e3a544476d36b14e52f8f02cf3"},
-		{"chat web group", func(c *HarnessConfig) { c.WebGroup = true }, "8441b818e515e34ed04963f232aa0c6ac28c4f89406b7786a1349a6c08806d40"},
-		{"chat report web", func(c *HarnessConfig) { c.ReportOnly = true }, "a460fd9718a986ea13144bda7332da585bbb111ef50c24396829550d6eb30f91"},
+		{"chat private", func(c *HarnessConfig) { c.ChatCatalogPrivate = true }, "b5a6b3417d1eeb44e5cd56804737a65cfb56865846ccdbda70ad8827a37da24d"},
+		{"chat channel group", func(c *HarnessConfig) { c.ChatCatalogGroup = true }, "3144ca6c3e506d9879996e3585f49dd05b9366b46611a360b2b65a70aa75cccb"},
+		{"chat web group", func(c *HarnessConfig) { c.WebGroup = true }, "6201696843286d45bf78ad108de3a894995f4865fed79e19bac5c8631723f4af"},
+		{"chat report web", func(c *HarnessConfig) { c.ReportOnly = true }, "425a841252acba4f242c97c5686c8d7b1a7272576a03da1369c08533efc3187b"},
 		{"chat report channel", func(c *HarnessConfig) {
 			c.ReportOnly = true
 			c.ChatCatalogChannel = true
 			c.TaskDetailCardEnabled = true
-		}, "9f4aaf59d5aae5568f628d94975aa475a15eb47cd342b3424e02c661fb1483cd"},
-		{"chat confirmation only", func(c *HarnessConfig) { c.ConfirmationOnly = true }, "2d79d99b2b0b9c72ce1aa4cf945b519a58f2e20a80f808791578fc71dacf4ee2"},
-		{"chat legacy", func(c *HarnessConfig) { c.ChatPromptSections = false }, "e392ee1a8dd9a56a839695652bb7883b83dd75951058888a941d646c87a2b18d"},
-		{"task", func(c *HarnessConfig) { c.Mode = "task" }, "126c498c0ea2fe0bde562002e5a1ee2edbdeb8b6d3d5182673ad032d04e83878"},
-		{"task todo", func(c *HarnessConfig) { c.Mode = "task"; c.TodoStarted = true }, "c5eb0c1453ae1780e92d1ad133e2ef2300da780e28cef9beb92dcafe68015224"},
+		}, "9d31ddbab11581a1fa6e4d2375255c8fe0cc277c609a2b51e3f08d375ed04b07"},
+		{"chat confirmation only", func(c *HarnessConfig) { c.ConfirmationOnly = true }, "0da13218b26e269bba034148c3798d77d7e10a4c0e445f5bebe0923b98e2ac6b"},
+		{"chat legacy", func(c *HarnessConfig) { c.ChatPromptSections = false }, "98e2fcb382c9161af4d94aae898e14732e6164190dcaf7bedc3d6676d32742b0"},
+		{"task", func(c *HarnessConfig) { c.Mode = "task" }, "9a8ae0ef26069c7597dc7eccf5646071489ec821a57caf0d3237820b9233dce0"},
+		{"task todo", func(c *HarnessConfig) { c.Mode = "task"; c.TodoStarted = true }, "b035d89974874a1aa32d7be884c311bff537d00f84b38d0f16b0fefa06959ebc"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

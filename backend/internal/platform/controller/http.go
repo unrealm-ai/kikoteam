@@ -43,6 +43,7 @@ type Server struct {
 	OAuthApps                 *service.OAuthAppService
 	ChannelDownloads          *service.ChannelDownloadSettingsService
 	Timezone                  *service.TimezoneSettingsService
+	MarketOnboarding          *service.MarketOnboardingSettingsService
 	Assistants                hostedAssistantSettings
 	AssistantToolDescriptions func(string) []service.AssistantToolDescription
 	WechatDrafts              wechatDraftSettings
@@ -81,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	s.oauthAppRoutes(m)
 	s.channelDownloadSettingsRoutes(m)
 	s.timezoneSettingsRoutes(m)
+	s.marketOnboardingRoutes(m)
 	s.taskLinkSettingsRoutes(m)
 	s.wechatDraftSettingsRoutes(m)
 	s.landingPageSettingsRoutes(m)

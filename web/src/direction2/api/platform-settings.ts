@@ -46,6 +46,9 @@ const timezonePath = '/platform/timezone-settings';
 export interface WechatDraftSettings { version: number; egress_ip: string }
 const wechatDraftPath = '/platform/wechat-draft-settings';
 
+export interface MarketOnboardingSettings { reset_version: number; reset_at: string | null }
+const marketOnboardingPath = '/platform/market-onboarding-settings';
+
 export interface TaskLinkSettings { version: number; origin: string; enabled: boolean }
 type TaskLinkSettingsWrite = Omit<TaskLinkSettings, 'version'> & { expected_version: number };
 const taskLinkPath = '/platform/task-link-settings';
@@ -78,6 +81,10 @@ export const platformSettings = {
   timezone: (signal: AbortSignal) => platformRequest<TimezoneSettings>(timezonePath, {signal: bounded(signal)}),
   saveTimezone: (data: {expected_version: number; timezone: string}, signal: AbortSignal) =>
     update<TimezoneSettings>(timezonePath, data, signal),
+  marketOnboarding: (signal: AbortSignal) =>
+    platformRequest<MarketOnboardingSettings>(marketOnboardingPath, { signal: bounded(signal) }),
+  resetMarketOnboarding: (data: { expected_version: number }, signal: AbortSignal) =>
+    platformRequest<MarketOnboardingSettings>(marketOnboardingPath + '/reset', { ...post(data), signal: bounded(signal) }),
   mail: (signal: AbortSignal) => platformRequest<MailSettings>(mailPath, { signal: bounded(signal) }),
   saveMail: (data: MailSettingsWrite & { test_receipt?: string }, signal: AbortSignal) => update<MailSettings>(mailPath, data, signal),
   testMail: (data: MailSettingsWrite, signal: AbortSignal) =>

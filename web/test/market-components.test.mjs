@@ -16,9 +16,12 @@ const fixture={id:'template-one',scope:'official',version:2,sequence:1,template_
 const button=(text,root=document)=>[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===text);
 const drawerButton=text=>button(text,document.querySelector('.n-drawer')??document.createElement('div'));
 async function mount(role='owner',create,template=fixture,extraProps={},scenario={}){
- const calls=[],guards=[],navigations=[],demos=[];let assistantOpens=0,workspaceTemplate;
+ const calls=[],guards=[],navigations=[],demos=[],collapsedEvents=[];let assistantOpens=0,workspaceTemplate;
  const list=items=>Response.json({items,total:items.length,page:1,page_size:20});globalThis.fetch=async(url,init={})=>{
  calls.push({url,init,body:init.body?JSON.parse(init.body):null});
+ if(url==='/api/v1/me/market-onboarding/collapse' && init.method==='POST'){
+  return scenario.collapse ? scenario.collapse() : Response.json({collapsed:true,reset_version:extraProps.onboardingResetVersion??0});
+ }
  if(url.endsWith('/agents') && init.method==='POST')return Response.json({id:'quick-created',name:JSON.parse(init.body).name,role:JSON.parse(init.body).role,avatar:JSON.parse(init.body).avatar,enabled:true,model_profile_id:'model-one',harness:'pi'});
  if(url.endsWith('/agents/from-template'))return create?create():Response.json({id:'created-agent',name:'周报员'});
  if(url.includes('/capability-package-templates?'))return Response.json({items:[],total:0,page:1,page_size:20});
@@ -56,10 +59,12 @@ async function mount(role='owner',create,template=fixture,extraProps={},scenario
  };
  activeWorkspaceId.value='workspace-one';const host=document.createElement('div');document.body.append(host);
  const setup=ref(scenario.fromEmployee===true),initialTab=ref(extraProps.initialTab);
+ const onboardingCollapsed=ref(extraProps.onboardingCollapsed);
+ const onboardingResetVersion=ref(extraProps.onboardingResetVersion);
  const app=createApp({render:()=>h(NMessageProvider,null,{default:()=>setup.value
   ? h(Setup,{agent:{id:'employee-one',name:'另存的员工',version:3,config_version:7},canManage:true,canManageTemplates:true,onNavigate:(...a)=>{navigations.push(a);initialTab.value=a[1];setup.value=false;}})
-  : h(AgentMarketView,{platformAdmin:false,...extraProps,initialTab:initialTab.value,onNavigate:(...a)=>navigations.push(a),onAssistantDemo:c=>demos.push(c),onOpenAssistant:()=>{assistantOpens+=1}})})});app.provide('d2DraftGuard',{register:g=>guards.push(g),unregister:()=>{}});app.mount(host);await pause();
- return {calls,guards,navigations,demos,get assistantOpens(){return assistantOpens},async cleanup(){app.unmount();host.remove();await pause()}};
+  : h(AgentMarketView,{platformAdmin:false,...extraProps,initialTab:initialTab.value,onboardingCollapsed:onboardingCollapsed.value,onboardingResetVersion:onboardingResetVersion.value,onNavigate:(...a)=>navigations.push(a),onAssistantDemo:c=>demos.push(c),onOpenAssistant:()=>{assistantOpens+=1},onOnboardingCollapsed:res=>{collapsedEvents.push(res);onboardingCollapsed.value=res.collapsed;onboardingResetVersion.value=res.reset_version;}})})});app.provide('d2DraftGuard',{register:g=>guards.push(g),unregister:()=>{}});app.mount(host);await pause();
+ return {calls,guards,navigations,demos,collapsedEvents,setOnboardingState(collapsed,resetVersion){onboardingCollapsed.value=collapsed;onboardingResetVersion.value=resetVersion;},get assistantOpens(){return assistantOpens},async cleanup(){app.unmount();host.remove();await pause()}};
 }
 test('market card and detail display the portrait saved in the template', async () => {
  const template = {...fixture, content: {...fixture.content, avatar: 'cn-v2-06'}};
@@ -342,4 +347,95 @@ test('new template editor defaults to no examples and allows saving and publishi
   await pause();
   assert.doesNotMatch(document.querySelector('.n-drawer').textContent, /试着交给它/);
  } finally { await m.cleanup(); }
+});
+
+test('market onboarding renders flat without a nested card box, persists collapse, keeps manual expand transient, and reopens on global reset', async () => {
+ const source = await fs.readFile('./src/direction2/views/AgentMarketView.vue', 'utf8');
+ const onboardingBlock = source.match(/\.market-onboarding\s*\{[^}]*\}/)?.[0] ?? '';
+ assert.match(onboardingBlock, /background:\s*transparent/);
+ assert.match(onboardingBlock, /box-shadow:\s*none/);
+ assert.match(onboardingBlock, /border-radius:\s*0/);
+ assert.doesNotMatch(onboardingBlock, /linear-gradient/);
+
+ const cards = [
+  {key:'complaints',title:'客诉太多，处理不过来？',description:'',input:'demo-input'},
+  {key:'meeting',title:'会开完了，谁来跟进？',description:'',input:'meeting-input'},
+ ];
+ const m = await mount('member', undefined, fixture, {
+  assistantAgentId: 'assistant-1',
+  assistantCards: cards,
+  onboardingCollapsed: false,
+  onboardingResetVersion: 0,
+ });
+ try {
+  const section = document.querySelector('.market-onboarding');
+  assert.equal(section.classList.contains('is-collapsed'), false);
+  const collapseBtn = button('收起', section);
+  assert.ok(collapseBtn);
+  assert.equal(collapseBtn.getAttribute('aria-expanded'), 'true');
+  assert.equal(section.querySelectorAll('.demo-card').length, 2);
+
+  // Clicking collapse persists via CSRF-protected POST and hides demo cards.
+  collapseBtn.click();
+  await pause();
+  const collapsePosts = () => m.calls.filter(c => c.url === '/api/v1/me/market-onboarding/collapse' && c.init.method === 'POST');
+  assert.equal(collapsePosts().length, 1);
+  assert.equal(collapsePosts()[0].init.headers.get('X-CSRF-Protection'), '1');
+  assert.deepEqual(m.collapsedEvents, [{collapsed: true, reset_version: 0}]);
+  assert.equal(section.classList.contains('is-collapsed'), true);
+  assert.equal(section.querySelector('.demo-card'), null);
+  assert.equal(section.querySelector('.onboarding-pill'), null);
+  const expandBtn = button('展开', section);
+  assert.ok(expandBtn);
+  assert.equal(expandBtn.getAttribute('aria-expanded'), 'false');
+
+  // Manual expand opens locally without clearing server collapse state; re-collapsing needs no duplicate POST.
+  expandBtn.click();
+  await pause();
+  assert.equal(section.querySelectorAll('.demo-card').length, 2);
+  assert.equal(collapsePosts().length, 1);
+  button('收起', section).click();
+  await pause();
+  assert.equal(section.querySelector('.demo-card'), null);
+  assert.equal(collapsePosts().length, 1);
+
+  // Platform global reset bumps onboardingResetVersion and automatically re-opens onboarding.
+  m.setOnboardingState(false, 1);
+  await pause();
+  assert.equal(section.classList.contains('is-collapsed'), false);
+  assert.equal(section.querySelectorAll('.demo-card').length, 2);
+  assert.ok(button('收起', section));
+ } finally { await m.cleanup(); }
+
+ // Re-entering with persisted collapsed state never auto-opens.
+ const mCollapsed = await mount('member', undefined, fixture, {
+  assistantAgentId: 'assistant-1',
+  assistantCards: cards,
+  onboardingCollapsed: true,
+  onboardingResetVersion: 1,
+ });
+ try {
+  const section = document.querySelector('.market-onboarding');
+  assert.equal(section.classList.contains('is-collapsed'), true);
+  assert.equal(section.querySelector('.demo-card'), null);
+  assert.ok(button('展开', section));
+ } finally { await mCollapsed.cleanup(); }
+
+ // Failed collapse request keeps onboarding expanded and surfaces an error alert.
+ const mFail = await mount('member', undefined, fixture, {
+  assistantAgentId: 'assistant-1',
+  assistantCards: cards,
+  onboardingCollapsed: false,
+  onboardingResetVersion: 1,
+ }, {
+  collapse: () => Response.json({error: {code: 'internal_error', message: '服务暂不可用'}}, {status: 503}),
+ });
+ try {
+  const section = document.querySelector('.market-onboarding');
+  button('收起', section).click();
+  await pause();
+  assert.equal(section.classList.contains('is-collapsed'), false);
+  assert.equal(section.querySelectorAll('.demo-card').length, 2);
+  assert.match(section.textContent, /服务暂不可用/);
+ } finally { await mFail.cleanup(); }
 });

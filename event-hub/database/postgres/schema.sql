@@ -3130,7 +3130,9 @@ CREATE TABLE public.platform_accounts (
     is_platform_admin boolean DEFAULT false NOT NULL,
     platform_admin_version bigint DEFAULT 1 NOT NULL,
     mcp_workspace_id uuid,
+    market_onboarding_collapsed_version bigint,
     CONSTRAINT platform_accounts_email_check CHECK ((email = lower(email))),
+    CONSTRAINT platform_accounts_market_onboarding_collapsed_version_check CHECK (((market_onboarding_collapsed_version IS NULL) OR (market_onboarding_collapsed_version >= 0))),
     CONSTRAINT platform_accounts_platform_admin_version_check CHECK ((platform_admin_version > 0)),
     CONSTRAINT platform_mcp_identity CHECK (((mcp_workspace_id IS NULL) OR ((email = ('mcp:'::text || (id)::text)) AND (password_hash IS NULL) AND (NOT email_verified) AND (NOT is_platform_admin))))
 );
@@ -4060,6 +4062,21 @@ CREATE SEQUENCE public.platform_management_model_number_seq
     NO MINVALUE
     NO MAXVALUE
     CACHE 1;
+
+
+--
+-- Name: platform_market_onboarding_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_market_onboarding_settings (
+    singleton boolean DEFAULT true NOT NULL,
+    reset_version bigint DEFAULT 0 NOT NULL,
+    reset_at timestamp with time zone,
+    updated_by uuid,
+    CONSTRAINT platform_market_onboarding_settings_check CHECK (((reset_version = 0) = (reset_at IS NULL))),
+    CONSTRAINT platform_market_onboarding_settings_reset_version_check CHECK ((reset_version >= 0)),
+    CONSTRAINT platform_market_onboarding_settings_singleton_check CHECK (singleton)
+);
 
 
 --
@@ -6651,6 +6668,14 @@ ALTER TABLE ONLY public.platform_landing_page_settings
 
 ALTER TABLE ONLY public.platform_mail_settings
     ADD CONSTRAINT platform_mail_settings_pkey PRIMARY KEY (singleton);
+
+
+--
+-- Name: platform_market_onboarding_settings platform_market_onboarding_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_market_onboarding_settings
+    ADD CONSTRAINT platform_market_onboarding_settings_pkey PRIMARY KEY (singleton);
 
 
 --
@@ -10910,6 +10935,14 @@ ALTER TABLE ONLY public.platform_landing_page_settings
 
 ALTER TABLE ONLY public.platform_mail_settings
     ADD CONSTRAINT platform_mail_settings_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.platform_accounts(id);
+
+
+--
+-- Name: platform_market_onboarding_settings platform_market_onboarding_settings_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_market_onboarding_settings
+    ADD CONSTRAINT platform_market_onboarding_settings_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.platform_accounts(id) ON DELETE SET NULL;
 
 
 --

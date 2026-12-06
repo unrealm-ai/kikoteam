@@ -16,9 +16,11 @@ func NewAssistantDemoPackage(agent string) CapabilityPackage {
 }
 
 type AssistantEntry struct {
-	AgentID string          `json:"agent_id,omitempty"`
-	Cards   []AssistantCard `json:"cards"`
-	Pending bool            `json:"pending,omitempty"`
+	AgentID                string          `json:"agent_id,omitempty"`
+	Cards                  []AssistantCard `json:"cards"`
+	Pending                bool            `json:"pending,omitempty"`
+	OnboardingCollapsed    bool            `json:"onboarding_collapsed"`
+	OnboardingResetVersion int64           `json:"onboarding_reset_version"`
 }
 
 type AssistantCard struct {

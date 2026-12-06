@@ -8,10 +8,10 @@ import {allPages,packagesApi,skillsApi,pluginsApi,type Skill,type Plugin,type Ca
 import {modelProfilesApi,choiceValue,modelOptions,modelSelection,type ModelChoice} from '../api/models';
 import type {Agent} from '../api/agents';
 import AssistantDemoCards from '../components/AssistantDemoCards.vue';
-import type { AssistantCard } from '../api/assistant';
+import { assistantApi, type AssistantCard, type MarketOnboardingCollapseResult } from '../api/assistant';
 import TemplateIdentity from '../components/TemplateIdentity.vue';
-const props=defineProps<{platformAdmin:boolean;initialTab?:string | undefined;assistantAgentId?:string | undefined;assistantCards?:AssistantCard[] | undefined}>();
-const emit=defineEmits<{navigate:[target:string,param?:string,targetId?:string]; assistantDemo:[card:AssistantCard]; openAssistant:[]}>();
+const props=defineProps<{platformAdmin:boolean;initialTab?:string | undefined;assistantAgentId?:string | undefined;assistantCards?:AssistantCard[] | undefined;onboardingCollapsed?:boolean | undefined;onboardingResetVersion?:number | undefined}>();
+const emit=defineEmits<{navigate:[target:string,param?:string,targetId?:string]; assistantDemo:[card:AssistantCard]; openAssistant:[]; onboardingCollapsed:[result:MarketOnboardingCollapseResult]}>();
 const message=useMessage();
 type TemplateStatus = 'published' | 'draft' | 'unlisted';
 const startsInDrafts=props.initialTab==='workspace-drafts';
@@ -22,6 +22,44 @@ const models=ref<ModelChoice[]>([]),packages=ref<CapabilityPackage[]>([]),packag
 const skills=ref<Skill[]>([]), plugins=ref<Plugin[]>([]);
 const name=ref(''),model=ref(''),params=ref<Record<string,unknown>>({}),override=ref(''),editedInstruction=ref(false),baseline=ref(''),formError=ref('');
 let epoch=0;let abort:AbortController|undefined;
+const persistedCollapsed=ref(props.onboardingCollapsed===true);
+const collapsedAtVersion=ref<number|undefined>(props.onboardingCollapsed===true?(props.onboardingResetVersion??0):undefined);
+const expandedManually=ref(false);
+const collapseBusy=ref(false);
+const collapseError=ref('');
+let collapseEpoch=0;let collapseAbort:AbortController|undefined;
+const isOnboardingCollapsed=computed(()=>persistedCollapsed.value && !expandedManually.value);
+async function toggleOnboarding(){
+ if(collapseBusy.value)return;
+ collapseError.value='';
+ if(isOnboardingCollapsed.value){
+  expandedManually.value=true;
+  return;
+ }
+ const currentResetVersion=props.onboardingResetVersion??0;
+ if(persistedCollapsed.value && collapsedAtVersion.value===currentResetVersion){
+  expandedManually.value=false;
+  return;
+ }
+ const current=++collapseEpoch;
+ collapseAbort?.abort();
+ const controller=collapseAbort=new AbortController();
+ collapseBusy.value=true;
+ try{
+  const result=await assistantApi.collapseOnboarding(controller.signal);
+  if(current!==collapseEpoch || controller.signal.aborted)return;
+  persistedCollapsed.value=result.collapsed===true;
+  collapsedAtVersion.value=result.reset_version;
+  expandedManually.value=false;
+  emit('onboardingCollapsed',result);
+ }catch(e){
+  if(current===collapseEpoch && !controller.signal.aborted){
+   collapseError.value=e instanceof Error?e.message:'收起状态保存失败，请稍后重试';
+  }
+ }finally{
+  if(current===collapseEpoch)collapseBusy.value=false;
+ }
+}
 const canManage=computed(()=>official.value?props.platformAdmin:['owner','admin'].includes(role.value));
 const canCreate=computed(()=>['owner','admin','member'].includes(role.value));
 const canManageWorkspaceTemplates=computed(()=>['owner','admin'].includes(role.value));
@@ -208,26 +246,59 @@ async function create(requiredPackagesOnly=false){
 }
 watch([official,status,search,category,industry,selectedTags,sort],()=>{page.value=1},{flush:'sync'});
 watch([activeWorkspaceId,official,status,search,category,industry,selectedTags,sort,page],()=>void load(),{immediate:true});
-watch(activeWorkspaceId,()=>{++epoch;panel.value='';formError.value='';status.value='published';q.value='';search.value='';category.value='';industry.value='';selectedTags.value=[];availableTags.value=[];role.value='';busy.value=false;page.value=1;},{flush:'sync'});
+watch(activeWorkspaceId,()=>{++epoch;++collapseEpoch;collapseAbort?.abort();collapseBusy.value=false;collapseError.value='';panel.value='';formError.value='';status.value='published';q.value='';search.value='';category.value='';industry.value='';selectedTags.value=[];availableTags.value=[];role.value='';busy.value=false;page.value=1;},{flush:'sync'});
+watch(()=>[props.onboardingCollapsed,props.onboardingResetVersion] as const,([collapsed,resetVersion],prev)=>{
+ const prevVersion=prev?.[1];
+ const nextVersion=resetVersion??0;
+ if(prevVersion!==undefined && nextVersion!==prevVersion){
+  ++collapseEpoch;
+  collapseAbort?.abort();
+  collapseBusy.value=false;
+  collapseError.value='';
+  persistedCollapsed.value=collapsed===true;
+  collapsedAtVersion.value=collapsed===true?nextVersion:undefined;
+  expandedManually.value=false;
+  return;
+ }
+ if(collapsed===true){
+  persistedCollapsed.value=true;
+  collapsedAtVersion.value=nextVersion;
+ }else if(collapsed===false && (collapsedAtVersion.value===undefined || collapsedAtVersion.value<nextVersion)){
+  persistedCollapsed.value=false;
+  collapsedAtVersion.value=undefined;
+  expandedManually.value=false;
+ }
+});
 watch(canManage,allowed=>{if(!allowed&&status.value!=='published')status.value='published';});
-onUnmounted(()=>{++epoch;abort?.abort();guard?.unregister(draft)});
+onUnmounted(()=>{++epoch;++collapseEpoch;abort?.abort();collapseAbort?.abort();guard?.unregister(draft)});
 </script>
 <template>
 <section class="market">
 <h1 class="market-page-label">首页</h1>
-<section v-if="assistantCards?.length" class="market-onboarding" aria-label="体验 AI 员工">
+<section v-if="assistantCards?.length" class="market-onboarding" :class="{ 'is-collapsed': isOnboardingCollapsed }" aria-label="体验 AI 员工">
   <div class="onboarding-header">
     <div class="onboarding-heading">
       <div class="onboarding-title-row">
         <h2>体验 AI 员工</h2>
-        <span class="onboarding-pill">体验场景使用样例数据</span>
+        <span v-if="!isOnboardingCollapsed" class="onboarding-pill">体验场景使用样例数据</span>
       </div>
     </div>
-    <div v-if="assistantAgentId && canCreate" class="onboarding-actions">
-      <NButton size="small" type="primary" secondary @click="emit('openAssistant')">让 KIKO 帮我创建员工</NButton>
+    <div class="onboarding-actions">
+      <NButton v-if="assistantAgentId && canCreate" size="small" type="primary" secondary @click="emit('openAssistant')">让 KIKO 帮我创建员工</NButton>
+      <NButton size="small" quaternary class="onboarding-toggle-btn" :loading="collapseBusy" :aria-expanded="!isOnboardingCollapsed" aria-controls="market-onboarding-cards" @click="toggleOnboarding">
+        <template #icon>
+          <svg class="onboarding-chevron" :class="{ 'is-collapsed': isOnboardingCollapsed }" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m18 15-6-6-6 6" />
+          </svg>
+        </template>
+        {{ isOnboardingCollapsed ? '展开' : '收起' }}
+      </NButton>
     </div>
   </div>
-  <AssistantDemoCards :cards="assistantCards" hide-note illustrated @choose="card => emit('assistantDemo', card)" />
+  <NAlert v-if="collapseError" type="error" class="onboarding-error" role="alert">{{ collapseError }}</NAlert>
+  <div v-if="!isOnboardingCollapsed" id="market-onboarding-cards">
+    <AssistantDemoCards :cards="assistantCards" hide-note illustrated @choose="card => emit('assistantDemo', card)" />
+  </div>
 </section>
 <h2 class="market-section-title">AI 员工市场</h2>
 <section v-if="!assistantCards?.length && assistantAgentId && canCreate" class="market-onboarding is-compact" aria-label="用 KIKO 创建 AI 员工">
@@ -340,25 +411,29 @@ onUnmounted(()=>{++epoch;abort?.abort();guard?.unregister(draft)});
   line-height: 1.4;
   color: var(--id-text-primary);
 }
-.market-onboarding + .market-section-title { margin-top: 20px; }
+.market-onboarding + .market-section-title { margin-top: 22px; }
+.market-onboarding.is-collapsed + .market-section-title { margin-top: 16px; }
 .template-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 12px 0; flex-wrap: wrap; }
 .template-toolbar > nav { display: flex; gap: 8px; }
 .template-toolbar > .n-button { margin-inline-start: auto; }
 .market-onboarding {
-  margin-top: 0;
-  padding: 18px 20px;
-  border: 1px solid var(--id-border-subtle, #dfe5ec);
-  border-radius: 14px;
-  background: linear-gradient(135deg, #f8faff 0%, #ffffff 55%, #f6fbf9 100%);
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+  margin: 0;
+  padding: 0 0 22px;
+  border: 0;
+  border-bottom: 1px solid var(--id-border-hairline, #edf0f4);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
-.market-onboarding.is-compact { margin-top: 12px; padding: 14px 18px; }
-.onboarding-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
-.market-onboarding.is-compact .onboarding-header { align-items: center; }
-.market-onboarding:not(.is-compact) .onboarding-header { margin-bottom: 14px; }
-.onboarding-heading { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 320px; }
+.market-onboarding.is-collapsed { padding: 0 0 12px; }
+.market-onboarding.is-compact { margin-top: 10px; padding: 8px 0 12px; }
+.onboarding-header { display: flex; align-items: center; justify-content: space-between; gap: 12px 14px; flex-wrap: wrap; }
+.market-onboarding:not(.is-compact):not(.is-collapsed) .onboarding-header { margin-bottom: 14px; }
+.onboarding-heading { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 260px; }
 .onboarding-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .onboarding-title-row h2 { margin: 0; font-size: 16px; font-weight: 600; color: var(--id-text-primary, #0f172a); }
+.market-onboarding.is-collapsed .onboarding-title-row h2 { font-size: 14px; font-weight: 500; color: var(--id-text-secondary, #526071); }
+.market-onboarding.is-compact .onboarding-title-row h2 { font-size: 14px; font-weight: 500; color: var(--id-text-secondary, #526071); }
 .onboarding-pill {
   font-size: 11px;
   font-weight: 500;
@@ -370,6 +445,13 @@ onUnmounted(()=>{++epoch;abort?.abort();guard?.unregister(draft)});
   border: 1px solid rgba(37, 99, 235, 0.18);
 }
 .onboarding-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex-shrink: 0; }
+.onboarding-toggle-btn { color: var(--id-text-secondary, #526071); }
+.onboarding-chevron { transition: transform 0.16s ease; }
+.onboarding-chevron.is-collapsed { transform: rotate(180deg); }
+.onboarding-error { margin-top: 10px; margin-bottom: 10px; }
+@media (prefers-reduced-motion: reduce) {
+  .onboarding-chevron { transition: none; }
+}
 p { color: #526071; line-height: 1.65; }
 .filters, footer { display: flex; gap: 12px; margin: 20px 0; }
 .filters { flex-wrap: wrap; align-items: center; }
@@ -429,7 +511,8 @@ footer { flex-wrap: wrap; position: sticky; bottom: 0; background: white; paddin
 .n-drawer-content article .n-input, .n-drawer-content article .n-select { margin-bottom: 10px; }
 @media (max-width: 700px) {
   .market { padding: 16px; }
-  .market-onboarding { padding: 14px; }
+  .market-onboarding { padding: 0 0 16px; }
+  .market-onboarding.is-collapsed { padding: 0 0 10px; }
   .market > .filters { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
   .market > .filters .n-select { min-width: 0; max-width: none; }
   .market > .filters .n-select:last-child { min-width: 104px; }

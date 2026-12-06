@@ -218,7 +218,8 @@ external 表示对外契约，包含逐操作声明的匿名例外。契约源�
 ### KIKO 助手发放与入口
 
 - 应用 Event Hub 迁移 112 后，注册自动建区和手动建区都通过工作区插入事务留下发放记录。不检查模型或平台开关，不补发存量工作区。员工、默认确认人、内置能力包、助手关联和发放成功一起提交。
-- GET /api/v1/workspaces/{workspace_id}/assistant 仅为有权使用该 Web 私聊的成员返回 agent_id，满足体验包 Web 私聊权限才返回体验卡。入口不检查模型。发放中返回 pending，不暴露后台错误详情。
+- GET /api/v1/workspaces/{workspace_id}/assistant 仅为有权使用该 Web 私聊的成员返回 agent_id，满足体验包 Web 私聊权限才返回体验卡，并同时返回当前账号的 `onboarding_collapsed` 与平台 `onboarding_reset_version`。入口不检查模型。发放中返回 pending，不暴露后台错误详情。
+- 首页「体验 AI 员工」收起状态按账号持久化，通过 `POST /api/v1/me/market-onboarding/collapse` 记录当前平台重置版本；平台管理员可通过 `GET /api/v1/platform/market-onboarding-settings` 与 `POST /api/v1/platform/market-onboarding-settings/reset`（携带 `expected_version`）执行全局重置，使已收起引导的用户下次访问时重新默认展开。
 - 发起主对话或追加输入时，未绑定模型的系统助手使用工作区可用默认模型，缺失时回退到平台可用默认模型。若都没有，返回 422 assistant_model_required，不创建会话或追加输入。使用平台模型时仍按工作区所有者绑定与扣费。已有聊天切换模型时，等待运行或排队中的输入处理完毕再重试。
 - 平台管理工具按员工类型、私聊场景和权限使用；体验包继承员工私聊范围，默认关闭群聊与触发器。运行时按本轮身份和权限校验，体验工具只用样例。
 

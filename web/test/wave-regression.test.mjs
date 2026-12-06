@@ -111,7 +111,7 @@ test('Wave 1: cross-view navigation, deep-links, and same-view prop watchers are
   assert.match(resources, /watch\(\s*\(\) => \[props\.initialTab, props\.targetId\]/);
 
   const settings = readRel('src/direction2/views/SettingsView.vue');
-  assert.match(settings, /watch\(\s*\[\s*\(\) => props\.initialTab,\s*canManagePlatform\s*\]/);
+  assert.match(settings, /watch\(\s*\(\) => props\.initialTab/);
 });
 
 import {

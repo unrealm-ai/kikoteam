@@ -18,6 +18,7 @@ import TasksAndCollaborationView from './views/TasksAndCollaborationView.vue';
 import ResourcesView from './views/ResourcesView.vue';
 import WorkspaceMcpDrawer from './components/WorkspaceMcpDrawer.vue';
 import SettingsView from './views/SettingsView.vue';
+import PlatformAdminView from './views/PlatformAdminView.vue';
 import AuthView from './views/AuthView.vue';
 import InvitationView from './views/InvitationView.vue';
 import ReferralInvite from './views/ReferralInvite.vue';
@@ -78,6 +79,14 @@ const railNavItems: RailNavItem[] = [
     paths: [
       'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z'
     ]
+  },
+  {
+    view: 'platform-admin',
+    label: '平台管理',
+    paths: [
+      'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z',
+      'm9 12 2 2 4-4'
+    ]
   }
 ];
 
@@ -133,12 +142,24 @@ const isRailCollapsed = computed(() => !isMobileViewport.value);
 const shellStatus = ref<'loading' | 'unauthenticated' | 'ready' | 'error'>('loading');
 const shellError = ref('');
 const currentUser = ref<UserProfile | null>(null);
-const canOpenPlatformAdminTab = computed(() => realPlatform && currentUser.value?.isPlatformAdmin === true);
+const canOpenPlatformAdmin = computed(() => realPlatform && currentUser.value?.isPlatformAdmin === true);
 const assistantEntry = ref<AssistantEntry>();
 const assistantOpenRequest = ref(0);
 const assistantDemo = ref<{card: AssistantCard; workspace: string; agent: string; key: string}>();
 const assistantNavActive = computed(() => !!assistantEntry.value?.agent_id && currentView.value === 'chat' && !subParam.value && targetEmployeeId.value === assistantEntry.value.agent_id);
-const visibleRailNavItems = computed(() => railNavItems.filter(item => item.view !== 'market' || realPlatform));
+const visibleRailNavItems = computed(() =>
+  railNavItems.filter(item => {
+    if (item.view === 'market') return realPlatform;
+    if (item.view === 'platform-admin') return canOpenPlatformAdmin.value;
+    return true;
+  })
+);
+watch(canOpenPlatformAdmin, allowed => {
+  if (!allowed && shellStatus.value === 'ready' && currentView.value === 'platform-admin') {
+    applyNavigation('settings', undefined, undefined, undefined, false);
+    syncUrlHash(true);
+  }
+});
 watch([activeWorkspaceId, shellStatus, () => currentUser.value?.id, currentView], ([workspace, status], _old, onCleanup) => {
   const controller = new AbortController();
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -402,7 +423,8 @@ const d2ViewTitleMap: Record<string, string> = {
   tasks: '任务',
   resources: '资源库',
   credits: '我的积分',
-  settings: '设置'
+  settings: '设置',
+  'platform-admin': '平台管理'
 };
 
 watch(
@@ -621,9 +643,28 @@ function syncUrlHash(replace = false) {
   }
 }
 
+const platformAdminSections = new Set(['registration', 'models', 'sharing', 'integrations', 'images', 'scheduling', 'landing', 'onboarding']);
+
+function resolveNavigationTarget(view: string, param?: string): { view: string; param?: string | undefined } {
+  if (view === 'settings' && param === 'platform-admin') {
+    return canOpenPlatformAdmin.value
+      ? { view: 'platform-admin', param: undefined }
+      : { view: 'settings', param: undefined };
+  }
+  if (view === 'platform-admin') {
+    if (!canOpenPlatformAdmin.value) return { view: 'settings', param: undefined };
+    return {
+      view: 'platform-admin',
+      param: param && platformAdminSections.has(param) ? param : undefined
+    };
+  }
+  return { view, param };
+}
+
 function handleHashChange() {
   if (shellStatus.value !== 'ready') return;
   const routeState = readStateFromHash();
+  const resolved = resolveNavigationTarget(routeState.view, routeState.sub);
   const applyFromHash = () => {
     isApplyingHash = true;
     try {
@@ -634,9 +675,16 @@ function handleHashChange() {
     } finally {
       isApplyingHash = false;
     }
-    if (routeState.view === 'platform-admin' || (routeState.view === 'settings' && routeState.sub === 'platform-admin' && !subParam.value)) syncUrlHash(true);
+    const normalizedAdminRoute =
+      (routeState.view === 'platform-admin' || (routeState.view === 'settings' && routeState.sub === 'platform-admin')) &&
+      (routeState.view !== currentView.value || routeState.sub !== subParam.value);
+    if (normalizedAdminRoute) syncUrlHash(true);
   };
-  if (activeDraftGuard.value?.hasUnsaved()) {
+  const stayingInPlatformAdmin =
+    currentView.value === 'platform-admin' &&
+    resolved.view === 'platform-admin' &&
+    (!routeState.ws || routeState.ws === activeWorkspaceId.value);
+  if (!stayingInPlatformAdmin && activeDraftGuard.value?.hasUnsaved()) {
     syncUrlHash(true);
     runWithUnsavedGuard(applyFromHash);
   } else {
@@ -645,11 +693,7 @@ function handleHashChange() {
 }
 
 function applyNavigation(view: string, param?: string, targetId?: string, extraType?: string, updateUrl = true) {
-  if (view === 'platform-admin') {
-    view = 'settings';
-    param = 'platform-admin';
-  }
-  if (view === 'settings' && param === 'platform-admin' && !canOpenPlatformAdminTab.value) param = undefined;
+  ({ view, param } = resolveNavigationTarget(view, param));
   closeSearchPopover(false);
   isMobileSidebarOpen.value = false;
   showAccountPopover.value = false;
@@ -658,6 +702,7 @@ function applyNavigation(view: string, param?: string, targetId?: string, extraT
   else if (view === 'tasks') currentView.value = 'tasks';
   else if (view === 'resources') currentView.value = 'resources';
   else if (view === 'settings') currentView.value = 'settings';
+  else if (view === 'platform-admin') currentView.value = 'platform-admin';
   else if (view === 'market') currentView.value = 'market';
   else if (view === 'credits') currentView.value = 'credits';
   else if (view === 'home') currentView.value = 'home';
@@ -718,16 +763,17 @@ function openAssistant(card?: AssistantCard) {
 }
 
 function navigate(view: string, param?: string, targetId?: string, extraType?: string) {
+  const resolved = resolveNavigationTarget(view, param);
   const isSameEmpDetailSwitch =
     currentView.value === 'employees' &&
-    view === 'employees' &&
+    resolved.view === 'employees' &&
     Boolean(targetId) &&
     targetEmployeeId.value !== targetId;
-  const isLeavingCurrentView = view !== currentView.value || isSameEmpDetailSwitch;
+  const isLeavingCurrentView = resolved.view !== currentView.value || isSameEmpDetailSwitch;
   if (isLeavingCurrentView) {
-    runWithUnsavedGuard(() => applyNavigation(view, param, targetId, extraType));
+    runWithUnsavedGuard(() => applyNavigation(resolved.view, resolved.param, targetId, extraType));
   } else {
-    applyNavigation(view, param, targetId, extraType);
+    applyNavigation(resolved.view, resolved.param, targetId, extraType);
   }
 }
 
@@ -1025,6 +1071,7 @@ function openApproval(id: string) {
 
                     <div class="popover-nav-list" role="group" aria-label="账号与工作区操作">
                       <button type="button" class="pop-nav-item pop-nav-item--btn" @click="navigate('settings')">工作区设置</button>
+                      <button v-if="canOpenPlatformAdmin" type="button" class="pop-nav-item pop-nav-item--btn" @click="navigate('platform-admin')">平台管理</button>
                       <button v-if="realPlatform" type="button" class="pop-nav-item pop-nav-item--btn" @click="navigate('credits')">我的积分</button>
                       <a href="/docs/" class="pop-nav-item pop-nav-item--link" target="_blank" rel="noopener noreferrer" @click="showAccountPopover = false">文档中心 ↗</a>
                       <a href="/blog/" class="pop-nav-item pop-nav-item--link" target="_blank" rel="noopener noreferrer" @click="showAccountPopover = false">博客 ↗</a>
@@ -1142,6 +1189,12 @@ function openApproval(id: string) {
                 @open-workspace-mcp="showWorkspaceMcp = true"
                 @tab-changed="tab => { subParam = tab === 'workspace' ? undefined : tab; syncUrlHash() }"
                 @renamed="ws => { workspaces = workspaces.map(w => w.id === ws.id ? workspaceFromWire(ws) : w) }"
+              />
+              <PlatformAdminView
+                v-else-if="canOpenPlatformAdmin && currentView === 'platform-admin'"
+                :key="'platform-admin-' + currentUser?.id"
+                :initial-section="subParam"
+                @section-changed="section => { subParam = section === 'users' ? undefined : section; syncUrlHash() }"
               />
             </template>
           </main>

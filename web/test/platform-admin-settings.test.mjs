@@ -758,7 +758,9 @@ test('Grouped settings use independent APIs and no longer show the assistant pro
   });
   try {
     const labels = [...m.host.querySelectorAll('.admin-subnav button')].map(n=>n.textContent.trim());
-    assert.deepEqual(labels,['账户与注册','官方模型','任务分享与附件','插件集成','默认插件','定时设置','落地页','体验引导']);
+    assert.deepEqual(labels,['用户管理','注册与邀请','官方模型','任务分享与附件','插件集成','默认插件','定时设置','落地页','体验引导']);
+    assert.equal(m.host.querySelector('.d2-page-header h1')?.textContent,'平台管理');
+    assert.ok(!m.requests.some(r=>r.url.endsWith('/credit-settings')));
     m.button('官方模型').click(); await wait();
     assert.match(m.host.textContent,/新模型/);
     assert.equal(m.host.querySelector('.assistant-settings'),null);

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	urlpath "path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -54,12 +55,8 @@ func webFilesWithLanding(dir string, resolver landingPageResolver, isAuthenticat
 		if r.URL.Path == "/" && tryServeRootLandingPage(w, r, dir, resolver, isAuthenticated, log) {
 			return
 		}
-		if dir != "" {
-			path := filepath.Join(dir, filepath.Clean("/"+r.URL.Path))
-			if st, e := os.Stat(path); e == nil && !st.IsDir() {
-				files.ServeHTTP(w, r)
-				return
-			}
+		if dir != "" && tryServeStaticFileOrIndex(w, r, dir, files) {
+			return
 		}
 		if tryServeLandingPage(w, r, resolver, log) {
 			return
@@ -70,6 +67,71 @@ func webFilesWithLanding(dir string, resolver landingPageResolver, isAuthenticat
 		}
 		serveSPAEntry(w, r, dir)
 	})
+}
+
+func tryServeStaticFileOrIndex(w http.ResponseWriter, r *http.Request, dir string, files http.Handler) bool {
+	cleanURL := urlpath.Clean("/" + r.URL.Path)
+	if cleanURL == "/" {
+		return false
+	}
+	diskPath := filepath.Join(dir, filepath.FromSlash(cleanURL))
+	st, err := os.Stat(diskPath)
+	if err != nil {
+		return false
+	}
+	if !st.IsDir() {
+		if strings.HasSuffix(cleanURL, "/index.html") {
+			redirectPermanentWithQuery(w, r, strings.TrimSuffix(cleanURL, "index.html"))
+			return true
+		}
+		if ct, explicit := staticContentType(cleanURL); explicit {
+			w.Header().Set("Content-Type", ct)
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			http.ServeFile(w, r, diskPath)
+			return true
+		}
+		files.ServeHTTP(w, r)
+		return true
+	}
+	indexPath := filepath.Join(diskPath, "index.html")
+	ist, err := os.Stat(indexPath)
+	if err != nil || ist.IsDir() {
+		return false
+	}
+	canonical := cleanURL + "/"
+	if r.URL.Path != canonical {
+		redirectPermanentWithQuery(w, r, canonical)
+		return true
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeFile(w, r, indexPath)
+	return true
+}
+
+func staticContentType(cleanURL string) (string, bool) {
+	switch {
+	case strings.HasSuffix(cleanURL, ".md"):
+		return "text/markdown; charset=utf-8", true
+	case strings.HasSuffix(cleanURL, "/rss.xml") || cleanURL == "/rss.xml":
+		return "application/rss+xml; charset=utf-8", true
+	case cleanURL == "/sitemap.xml":
+		return "application/xml; charset=utf-8", true
+	case strings.HasSuffix(cleanURL, ".html") && cleanURL != "/index.html":
+		return "text/html; charset=utf-8", true
+	default:
+		return "", false
+	}
+}
+
+func redirectPermanentWithQuery(w http.ResponseWriter, r *http.Request, target string) {
+	if r.URL.RawQuery != "" {
+		target += "?" + r.URL.RawQuery
+	}
+	w.Header().Set("Cache-Control", "no-cache")
+	http.Redirect(w, r, target, http.StatusMovedPermanently)
 }
 
 func isSPAEntryPath(reqPath string) bool {

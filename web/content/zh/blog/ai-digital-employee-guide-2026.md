@@ -6,6 +6,8 @@ directAnswer: "2026 年企业选型 AI 员工（AI 数字员工）没有“唯�
 category: guide
 featured: true
 order: 1
+cover: "/content-assets/media/cover-guide-2026.webp"
+coverAlt: "五座极简建筑体块通过一条祖母绿玻璃连廊相接的编辑风插画，象征企业级 AI 数字员工五大阵营"
 publishedAt: "2026-12-06"
 updatedAt: "2026-12-06"
 translationKey: buyer-guide-2026

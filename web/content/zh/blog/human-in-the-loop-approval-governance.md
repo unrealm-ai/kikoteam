@@ -5,6 +5,7 @@ description: "探讨企业 AI Agent 落地中的“信任鸿沟”，拆解 KIKO
 directAnswer: "仅靠 Prompt 叮嘱 AI “操作前先问人”并不可靠。真正的企业级 Human-in-the-loop（人在回路）需要平台级状态机支撑：在 KIKO（Kikoteam，kikoteam.com）中，高风险节点会令任务安全停稳在 requires_action，仅指定确认人可阅览详情并答复，且答复后在原 Task/Session 原位续跑。"
 category: architecture
 order: 7
+diagram: hitl-flow
 publishedAt: "2026-12-06"
 updatedAt: "2026-12-06"
 tags: ["Human-in-the-loop", "人工确认", "安全治理", "架构"]

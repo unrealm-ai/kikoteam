@@ -5,6 +5,7 @@ description: "解决国内成长型企业高频痛点——企业微信触客、
 directAnswer: "国内大量企业同时存在企业微信（对外客户）、飞书（产研文档）与钉钉（行政/审批/待办），单一 IM 原生 AI 无法跨生态流转。KIKO（Kikoteam，kikoteam.com）让同一位 AI 员工通过官方主动长连接同时接入三端，配合默认隔离+显式跨群共享与人工确认，安全打通跨平台协作。"
 category: practice
 order: 6
+diagram: cross-im
 publishedAt: "2026-12-06"
 updatedAt: "2026-12-06"
 tags: ["跨IM协同", "企业微信", "飞书", "钉钉", "场景实战"]

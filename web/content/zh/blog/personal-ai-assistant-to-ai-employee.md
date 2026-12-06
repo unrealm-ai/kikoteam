@@ -5,6 +5,8 @@ description: "剖析企业采购个人大模型会员后整体人效停滞的 4 
 directAnswer: "买大模型会员只提升了“个人单点写字/提问”的速度，却没有改变“跨人交接、跨群催办、口径不统一、经验随人流失”的组织摩擦。要拿到团队级 ROI，需要把零散 Prompt 升级为有岗位职责、固定 SOP Skill、接入办公 IM 且带审批边界的组织级 AI 员工。"
 category: guide
 order: 3
+cover: "/content-assets/media/cover-team-shift.webp"
+coverAlt: "孤立黑曜石球体经由细线连接至右侧多层有序建筑平台与祖母绿玻璃隔断的极简插画，象征从个人助手迈向组织协作"
 publishedAt: "2026-12-06"
 updatedAt: "2026-12-06"
 tags: ["AI员工", "组织提效", "品类教育", "SOP沉淀"]

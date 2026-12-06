@@ -5,6 +5,7 @@ description: "拒绝空洞概念，逐一拆解 KIKO（Kikoteam，kikoteam.com�
 directAnswer: "最适合企业首批落地的 AI 员工场景，往往具备“高频、非结构化输入、交付物可验收”三大特征。本文拆解客诉并行处理、会后待办主动跟进与零售电商 Excel 回款对账 3 个真实闭环——前两者可在 kikoteam.com 首页沙盒直接交互体验，后者已内置官方模板。"
 category: practice
 order: 8
+diagram: parallel-lanes
 publishedAt: "2026-12-06"
 updatedAt: "2026-12-06"
 tags: ["场景案例", "客诉处理", "会议跟进", "Excel对账", "AI员工"]

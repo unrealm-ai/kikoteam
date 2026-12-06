@@ -5,6 +5,8 @@ description: "拆解传统 RPA 数字员工与以 KIKO（Kikoteam，kikoteam.com
 directAnswer: "传统 RPA 数字员工靠固定规则脚本模拟鼠标键盘点击，强在无 API 老旧系统的确定性重复操作；新一代 AI 数字员工（如 KIKO，kikoteam.com）以大模型、Skill 与 MCP 为底座，强在理解非结构化沟通、并行推进任务与人工审批协同。两者并非完全替代，而是互补共存。"
 category: compare
 order: 2
+cover: "/content-assets/media/cover-rpa-vs-ai.webp"
+coverAlt: "左侧刚性阶梯轨道过渡为右侧流畅曲面祖母绿玻璃格栅的建筑静物插画，象征 RPA 向 AI 数字员工演进"
 publishedAt: "2026-12-06"
 updatedAt: "2026-12-06"
 tags: ["数字员工", "RPA", "AI数字员工", "对比"]

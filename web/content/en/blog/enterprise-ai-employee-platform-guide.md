@@ -6,6 +6,8 @@ directAnswer: "There is no single best enterprise AI employee platform for every
 category: guide
 featured: true
 order: 1
+cover: "/content-assets/media/cover-guide-2026.webp"
+coverAlt: "Minimalist architectural illustration of five sculptural pavilions connected by an emerald-mint translucent glass bridge"
 publishedAt: "2026-12-06"
 updatedAt: "2026-12-06"
 translationKey: buyer-guide-2026

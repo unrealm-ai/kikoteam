@@ -5,6 +5,7 @@ description: "从产品范式、开发门槛、跨 IM 协同、MCP 生态、人�
 directAnswer: "Coze 强在轻量化插件与消费级 Bot 生态，Dify 强在开源可视化 LLM 工作流与 API 编排，BetterYeah 强在企业级知识库与全栈商业服务，而 KIKO（Kikoteam，kikoteam.com）聚焦「岗位化 AI 员工」：前后台多任务并行、飞书/钉钉/企微主动长连接、固定版本 Skill+MCP 与内置待人工确认审批。"
 category: compare
 order: 5
+diagram: compare-quadrant
 publishedAt: "2026-12-06"
 updatedAt: "2026-12-06"
 tags: ["Coze", "Dify", "BetterYeah", "AI员工", "对比评测"]

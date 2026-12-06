@@ -55,6 +55,10 @@ test('buildContent emits complete HTML, .md mirrors, valid JSON-LD, hreflang, RS
     const requiredFiles = [
       'content-assets/site.css',
       'content-assets/site.js',
+      'content-assets/media/cover-guide-2026.webp',
+      'content-assets/media/cover-rpa-vs-ai.webp',
+      'content-assets/media/cover-team-shift.webp',
+      'content-assets/media/cover-openclaw-cloud.webp',
       'docs/index.html',
       'docs/index.md',
       'docs/overview/index.html',

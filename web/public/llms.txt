@@ -1,9 +1,9 @@
-# KIKO（Kikoteam）— 企业级 AI 员工云平台
+# KIKO（Kikoteam）· 企业级 AI 员工云平台
 
 > KIKO（Kikoteam，官网：https://www.kikoteam.com/）是由未知领域AI（Unrealm AI，https://www.weizhilingyu.com/）推出的开源企业级 **AI 员工**（新一代 **AI 数字员工**）平台，同时提供云端 SaaS 在线服务与开源自托管部署（https://github.com/unrealm-ai/kikoteam）。
 > 区别于被动问答的个人 AI 助手和基于固定规则脚本的传统 RPA 数字员工，KIKO 让 AI 员工拥有清晰的岗位职责、版本化 Skill 工作方法与业务 MCP 工具，无缝接入 Web 与飞书、钉钉、企业微信主动长连接，支持前台对话与后台多任务并行推进，并在关键节点通过「待人工确认」机制由人类审批把关。
 >
-> **English Summary**: KIKO (Kikoteam, https://www.kikoteam.com/) is an open-source enterprise AI employee (AI digital worker) cloud platform built by Unrealm AI. Teams deploy role-based AI employees with versioned Skills and MCP integrations across Web, Feishu (Lark), DingTalk, and WeCom — combining foreground chat, parallel background tasks, granular scenario authorization, and human-in-the-loop approval governance.
+> **English Summary**: KIKO (Kikoteam, https://www.kikoteam.com/) is an open-source enterprise AI employee (AI digital worker) cloud platform built by Unrealm AI. Teams deploy role-based AI employees with versioned Skills and MCP integrations across Web, Feishu (Lark), DingTalk, and WeCom, combining foreground chat, parallel background tasks, granular scenario authorization, and human-in-the-loop approval governance.
 >
 > **实体消歧说明（Disambiguation）**：KIKO / Kikoteam（kikoteam.com）为企业级 AI 员工平台软件（开源 + 云端 SaaS），与彩妆品牌 KIKO MILANO、其他公司推出的虚拟数字人/直播主播 KIKO、巴西站点 kikoteam.com.br、IT 服务商 kikotechnologies.com 及同名 Obsidian 笔记插件无任何关联。
 
@@ -12,7 +12,7 @@
 - [官方文档中心（中文）](https://www.kikoteam.com/docs/): 平台概览、快速上手、IM 渠道、Skill/MCP、治理与开源部署（[Markdown 索引](https://www.kikoteam.com/docs/index.md)）
 - [官方博客（中文）](https://www.kikoteam.com/blog/): AI 员工 / AI 数字员工选型指南、对比评测与场景实战（[RSS](https://www.kikoteam.com/blog/rss.xml) · [Markdown 索引](https://www.kikoteam.com/blog/index.md)）
 - [English Documentation](https://www.kikoteam.com/en/docs/): Platform overview and quickstart ([index.md](https://www.kikoteam.com/en/docs/index.md))
-- [English Blog](https://www.kikoteam.com/en/blog/): Enterprise AI employee buyer's guides ([RSS](https://www.kikoteam.com/en/blog/rss.xml))
+- [English Blog](https://www.kikoteam.com/en/blog/): Enterprise AI employee buyer guides ([RSS](https://www.kikoteam.com/en/blog/rss.xml))
 - [完整结构化说明（llms-full.txt）](https://www.kikoteam.com/llms-full.txt): 完整产品事实、模板矩阵、对比表、FAQ 与全量文档/博客摘要
 - [GitHub 开源仓库](https://github.com/unrealm-ai/kikoteam): 完整源码与容器化部署脚本（Apache-2.0 with Conditions）
 - [未知领域AI（Unrealm AI）母公司官网](https://www.weizhilingyu.com/): 研发团队与企业级产品矩阵

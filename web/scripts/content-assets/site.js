@@ -1,4 +1,31 @@
 (() => {
+  // Header scroll border separation + article reading progress line
+  const header = document.querySelector('.k-header');
+  const progressBar = document.querySelector('[data-k-progress]');
+  const articleEl = document.querySelector('[data-k-article]');
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  let rafPending = false;
+  const updateScroll = () => {
+    rafPending = false;
+    const y = window.scrollY || 0;
+    if (header) header.setAttribute('data-scrolled', y > 8 ? 'true' : 'false');
+    if (progressBar && articleEl && !reducedMotion) {
+      const rect = articleEl.getBoundingClientRect();
+      const total = Math.max(1, articleEl.offsetHeight - window.innerHeight * 0.65);
+      const ratio = Math.min(1, Math.max(0, -rect.top / total));
+      progressBar.style.transform = `scaleX(${ratio.toFixed(4)})`;
+    }
+  };
+  const onScroll = () => {
+    if (!rafPending) {
+      rafPending = true;
+      window.requestAnimationFrame(updateScroll);
+    }
+  };
+  window.addEventListener('scroll', onScroll, { passive: true });
+  updateScroll();
+
   // Mobile docs sidebar drawer
   const openBtn = document.querySelector('[data-k-drawer-open]');
   const closeBtns = document.querySelectorAll('[data-k-drawer-close]');
@@ -11,6 +38,26 @@
     closeBtns.forEach((btn) => btn.addEventListener('click', () => setOpen(false)));
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && document.body.classList.contains('k-drawer-open')) setOpen(false);
+    });
+  }
+
+  // Cmd/Ctrl+K or '/' focuses instant search bar
+  const searchInput = document.querySelector('[data-k-search]');
+  if (searchInput) {
+    document.addEventListener('keydown', (e) => {
+      const tag = (e.target && e.target.tagName) || '';
+      const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInput.focus();
+        searchInput.select();
+      } else if (!inField && e.key === '/') {
+        e.preventDefault();
+        searchInput.focus();
+      } else if (e.key === 'Escape' && document.activeElement === searchInput && searchInput.value) {
+        searchInput.value = '';
+        searchInput.dispatchEvent(new Event('input'));
+      }
     });
   }
 
@@ -34,14 +81,13 @@
     });
   });
 
-  // Docs & Blog client-side instant filter
-  const searchInput = document.querySelector('[data-k-search]');
-  const chipBtns = Array.from(document.querySelectorAll('[data-k-filter-chip]'));
+  // Docs & Blog instant filter + underline category tabs
+  const tabBtns = Array.from(document.querySelectorAll('[data-k-filter-tab]'));
   const items = Array.from(document.querySelectorAll('[data-k-item]'));
   const groups = Array.from(document.querySelectorAll('[data-k-group]'));
   const emptyEl = document.querySelector('[data-k-empty]');
 
-  if (items.length && (searchInput || chipBtns.length)) {
+  if (items.length && (searchInput || tabBtns.length)) {
     let activeCategory = 'all';
     const applyFilter = () => {
       const q = (searchInput ? searchInput.value : '').trim().toLowerCase();
@@ -63,20 +109,20 @@
     };
 
     if (searchInput) searchInput.addEventListener('input', applyFilter);
-    for (const chip of chipBtns) {
-      chip.addEventListener('click', () => {
-        activeCategory = chip.getAttribute('data-k-filter-chip') || 'all';
-        chipBtns.forEach((c) => {
-          const on = c === chip;
-          c.classList.toggle('is-active', on);
-          c.setAttribute('aria-pressed', String(on));
+    for (const tab of tabBtns) {
+      tab.addEventListener('click', () => {
+        activeCategory = tab.getAttribute('data-k-filter-tab') || 'all';
+        tabBtns.forEach((t) => {
+          const on = t === tab;
+          t.classList.toggle('is-active', on);
+          t.setAttribute('aria-selected', String(on));
         });
         applyFilter();
       });
     }
   }
 
-  // Right-rail TOC active heading highlight
+  // Sticky right-rail TOC active heading highlight
   const tocLinks = Array.from(document.querySelectorAll('.k-toc a[href^="#"]'));
   if (tocLinks.length && 'IntersectionObserver' in window) {
     const map = new Map();

@@ -842,6 +842,7 @@ test('Official WeChat multi-account selector saves without a name and allows ren
     if(url.endsWith('/wechat/accounts')&&init.method==='POST')return Response.json(second,{status:201});
     if(url.endsWith('/wechat/accounts'))return Response.json([first]);
     if(url.endsWith('/wechat/accounts/new')&&init.method==='PATCH')return Response.json({...second,name:body.name});
+    if(url.endsWith('/wechat/accounts/new/refresh-name'))return Response.json({...second,name:'同步后的名称'});
   }});
   try{
     button('添加公众号账号').click();await pause();
@@ -863,5 +864,68 @@ test('Official WeChat multi-account selector saves without a name and allows ren
     const rename=m.calls.find(c=>c.init.method==='PATCH');
     assert.deepEqual(rename.body,{name:'新的显示名称'});
     assert.match(document.body.textContent,/新的显示名称/);
+    const renamed=[...document.querySelectorAll('.resource-fieldset-head')].find(row=>row.textContent.includes('新的显示名称'));
+    [...renamed.querySelectorAll('button')].find(b=>b.textContent==='从微信刷新名称').click();await pause();
+    assert.match(document.body.textContent,/同步后的名称/);
+    assert.ok(m.calls.some(c=>c.url.endsWith('/wechat/accounts/new/refresh-name') && c.init.method==='POST'));
   }finally{await m.cleanup();}
+});
+
+test('Official WeChat hides empty employee selection and shows only add account',async()=>{
+ const m=await mount(PlatformWechatAccounts,{props:{workspaceId:'w',employeeId:'employee',disabled:false,modelValue:[]},handle(url){
+  if(url.endsWith('/integrations/wechat-drafts/setup'))return Response.json({egress_ip:'8.8.8.8'});
+  if(url.endsWith('/agents/employee/wechat/accounts'))return Response.json([]);
+ }});
+ try{
+  assert.equal(document.querySelector('.n-base-selection'),null);
+  assert.ok(button('添加公众号账号'));
+  assert.equal(m.calls.some(c=>c.url.includes('/plugin-accounts')),false);
+ }finally{await m.cleanup();}
+});
+
+test('Official WeChat upgrades a legacy package from its existing card and keeps the original selection',async()=>{
+ const wx={...plugin,scope:'official',name:'微信公众号',endpoint:'https://api.weixin.qq.com/cgi-bin/draft/add',auth_type:'api_key'};
+ let saved={...packageItem,plugins:[{plugin_id:wx.id,version_id:wx.version_id}]};
+ const original={id:'existing',name:'原来的公众号',app_id:'wxaaaaaaaaaaaaaaaa'};
+ const extra={id:'new',name:'另一个公众号',app_id:'wxbbbbbbbbbbbbbbbb'};
+ const m=await mount(PlatformPackagesPanel,{props:{employeeId:'employee'},handle(url,init,body){
+  if(url.includes('/capability-packages?'))return Response.json(page([saved]));
+  if(url.includes('/plugins?'))return Response.json(page([wx]));
+  if(url.endsWith('/integrations/wechat-drafts/setup'))return Response.json({egress_ip:'8.8.8.8'});
+  if(url.endsWith('/wechat/accounts/import-private'))return Response.json(original);
+  if(url.endsWith('/wechat/accounts')&&init.method==='POST')return Response.json(extra);
+  if(url.endsWith('/wechat/accounts'))return Response.json([original]);
+  if(url.endsWith('/capability-packages/package')&&init.method==='PATCH') {
+   saved={...saved,...body,version:saved.version+1};return Response.json(saved);
+  }
+ }});
+ try{
+  button('配置能力包').click();await pause();await pause();
+  assert.match(document.body.textContent,/此能力包使用旧版公众号连接/);
+  assert.equal([...document.querySelectorAll('strong')].filter(e=>e.textContent==='微信公众号').length,1);
+  button('添加公众号账号').click();await pause();await pause();
+  assert.match(document.body.textContent,/原来的公众号/);
+  assert.equal(m.calls.some(c=>c.init.method==='PATCH'),false);
+  const fill=(label,val)=>{const field=document.querySelector(`input[aria-label="${label}"]`);field.value=val;field.dispatchEvent(new window.Event('input',{bubbles:true}));};
+  fill('公众号 AppID',extra.app_id);
+  fill('公众号 AppSecret','0123456789abcdef0123456789abcdef');
+  await pause();button('测试并保存账号').click();await pause();
+  button('保存能力包').click();await pause();
+  const write=m.calls.find(c=>c.init.method==='PATCH');
+  assert.deepEqual(write?.body.plugins,[]);
+  assert.deepEqual(write?.body.wechat_binding_ids,[original.id,extra.id]);
+  assert.equal(m.calls.some(c=>c.init.method==='DELETE'),false);
+ }finally{await m.cleanup();}
+});
+
+test('Official WeChat catalog points to employee packages and offers no new shared connection',async()=>{
+ const wx={...plugin,scope:'official',name:'微信公众号',endpoint:'https://api.weixin.qq.com/cgi-bin/draft/add',auth_type:'api_key'};
+ const m=await mount(PlatformPluginsPanel,{handle:url=>url.includes('/plugins?')?Response.json(page([wx])):undefined});
+ try{
+  button('查看详情').click();await pause();
+  assert.equal(button('配置共享连接'),undefined);
+  button('分配与管理').click();await pause();
+  assert.match(document.body.textContent,/请在员工的能力包中添加独享公众号账号/);
+  assert.equal(button('确认分配'),undefined);
+ }finally{await m.cleanup();}
 });

@@ -53,6 +53,7 @@ export const defaultTriggerScope=():PackageTriggerScope=>({mode:'all',allow_trig
 export interface PackageSceneScope {enabled:boolean;mode:'inherit_with_blacklist'|'allowlist';allow:UsageSelector[];deny:UsageSelector[]}
 export interface PackageConversationScope {private:PackageSceneScope;group:PackageSceneScope}
 export const defaultConversationScope=(enabled = false):PackageConversationScope=>({private:{enabled,mode:'inherit_with_blacklist',allow:[],deny:[]},group:{enabled,mode:'inherit_with_blacklist',allow:[],deny:[]}});
+export const isWechatOfficialPlugin = (plugin: Plugin) => plugin.scope === "official" && plugin.endpoint === "https://api.weixin.qq.com/cgi-bin/draft/add";
 export interface WechatAccount {id:string; app_id:string; name:string}
 export const wechatAccountsPath = (w:string,a:string) => `${workspacePath(w)}/agents/${segment(a)}/wechat/accounts`;
 export interface PackageInput {wechat_binding_ids?:string[];xiaohongshu_accounts?:XiaohongshuAccountSelection[];work_scope?:import("./work-items").WorkScope;conversation_scope?:PackageConversationScope|null;name:string;description:string;enabled:boolean;scope:PackageScope;trigger_scope:PackageTriggerScope;skills:PackageSkill[];plugins:PackagePlugin[]}

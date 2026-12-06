@@ -5,7 +5,7 @@ import {
   NEmpty, NSelect, NPagination, NSkeleton, useMessage
 } from 'naive-ui';
 import { activeWorkspaceId } from '../api/client';
-import { pluginsApi, type Plugin, type PluginConfig } from '../api/capabilities';
+import { isWechatOfficialPlugin, pluginsApi, type Plugin, type PluginConfig } from '../api/capabilities';
 import { useResourcePanel, useDraftClose } from '../composables/useResourcePanel';
 
 import PluginSharedConnections from './PluginSharedConnections.vue';
@@ -100,8 +100,8 @@ onUnmounted(() => { ++epoch; ++historyEpoch; });
     <ResourceOverview v-if="overview" :item="overview" :language="language" @close="overview=undefined">
         <NButton v-if="canManage || platformAdmin" type="primary" size="small" @click="catalogItem=overview; overview=undefined">分配与管理</NButton>
         <template #connection>
-          <section><h3>账号连接</h3><p>{{ pluginConnectionLabel(overview) }}</p>
-            <NButton v-if="canManage && overview.auth_type !== 'none'" size="small" @click="sharedPlugin=overview; overview=undefined; sharedOpen=true">配置共享连接</NButton>
+          <section><h3>账号连接</h3><p>{{ isWechatOfficialPlugin(overview) ? "在员工能力包中添加独享账号" : pluginConnectionLabel(overview) }}</p>
+            <NButton v-if="canManage && overview.auth_type !== 'none' && !isWechatOfficialPlugin(overview)" size="small" @click="sharedPlugin=overview; overview=undefined; sharedOpen=true">配置共享连接</NButton>
           </section>
         </template>
         <NButton size="small" @click="history(overview.id); overview=undefined">定义版本</NButton>

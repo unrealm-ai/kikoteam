@@ -399,6 +399,10 @@ paths:
     $ref: ./modules/platform/wechat-accounts.yaml
   /api/v1/workspaces/{workspace_id}/agents/{agent_id}/wechat/accounts/{account_id}:
     $ref: ./modules/platform/wechat-account-name.yaml
+  /api/v1/workspaces/{workspace_id}/agents/{agent_id}/wechat/accounts/import-private:
+    $ref: ./modules/platform/wechat-account-actions.yaml#/importPrivate
+  /api/v1/workspaces/{workspace_id}/agents/{agent_id}/wechat/accounts/{account_id}/refresh-name:
+    $ref: ./modules/platform/wechat-account-actions.yaml#/refreshName
   /api/v1/workspaces/{workspace_id}/agents/{agent_id}/plugins/xiaohongshu/bindings:
     $ref: ./modules/platform/xiaohongshu-binding.yaml
   /api/v1/workspaces/{workspace_id}/agents/{agent_id}/plugins/xiaohongshu/scan:

@@ -8,7 +8,7 @@ import { activeWorkspaceId, D2ApiError } from '../api/client';
 import { platformRequest } from '../api/platform';
 import {
   packagesApi, defaultTriggerScope, defaultConversationScope, skillsApi, pluginsApi, allPages, workspacePath,
-  type CapabilityPackage, type PackageInput, type Skill, type Plugin, type PluginAccount, type Page, xiaohongshuPath, type XiaohongshuBinding, type XiaohongshuAccountSelection
+  isWechatOfficialPlugin as isWechat, wechatAccountsPath, type WechatAccount, type CapabilityPackage, type PackageInput, type Skill, type Plugin, type PluginAccount, type Page, xiaohongshuPath, type XiaohongshuBinding, type XiaohongshuAccountSelection
 } from '../api/capabilities';
 import { useResourcePanel, useDraftClose } from '../composables/useResourcePanel';
 import { triggersApi, triggerLabel, type Trigger } from '../api/triggers';
@@ -43,7 +43,7 @@ const fresh = (): PackageInput => ({
 const form = ref(fresh());
 const baseline = ref('');
 const dirty = computed(() => JSON.stringify(form.value) !== baseline.value || xhsChanged() || wechatChanged() || Object.values(dirtyAccounts.value).some(Boolean));
-const busy = computed(() => saving.value || Object.values(busyAccounts.value).some(Boolean));
+const busy = computed(() => saving.value || wechatImporting.value || Object.values(busyAccounts.value).some(Boolean));
 const selectorDenied = ref(false);
 function scopeList(side: 'allow' | 'deny'): UsageSelector[] {
   return [...(form.value.scope[side] || []), ...form.value.scope[`${side}_member_ids`].map(id => ({ channel: 'web' as const, kind: 'user' as const, id }))];
@@ -59,12 +59,36 @@ const triggerOptions = computed(() => {
 const skills = ref<Skill[]>([]), plugins = ref<Plugin[]>([]), members = ref<{ id: string; name: string; email: string; status: string }[]>([]), templates = ref<CapabilityPackage[]>([]);
 const templateID = ref<string | null>(null);
 const xhsPluginID = 'official-xiaohongshu';
-const isWechat = (p:Plugin) => p.scope === 'official' && p.endpoint === 'https://api.weixin.qq.com/cgi-bin/draft/add';
 const wechatAdded = ref(false);
 const wechatSelection = ref<string[]>([]);
 const wechatBefore = ref<string[]>([]);
 const wechatChanged = () => JSON.stringify(wechatSelection.value) !== JSON.stringify(wechatBefore.value);
-const hasLegacyWechat = computed(() => form.value.plugins.some(pin => plugins.value.some(p => p.id === pin.plugin_id && isWechat(p))));
+const wechatLegacyPin = computed(() => props.employeeId ? form.value.plugins.find(pin => plugins.value.some(p => p.id === pin.plugin_id && isWechat(p))) : undefined);
+const otherPlugins = computed(() => form.value.plugins.filter(pin => pin !== wechatLegacyPin.value));
+const wechatRebind = ref(false), wechatImporting = ref(false), wechatError = ref('');
+async function addToLegacyWechat() {
+  const pin = wechatLegacyPin.value;
+  if (!pin || wechatImporting.value || !props.employeeId) return;
+  const current = epoch, w = activeWorkspaceId.value, agent = props.employeeId;
+  wechatImporting.value = true; wechatError.value = '';
+  try {
+    const account = await platformRequest<WechatAccount>(wechatAccountsPath(w,agent) + '/import-private',
+      { method:'POST', body:JSON.stringify({plugin_version_id:pin.version_id}) });
+    if (current !== epoch || w !== activeWorkspaceId.value || agent !== props.employeeId) return;
+    wechatSelection.value = [account.id]; wechatRebind.value = true;
+  } catch (e) {
+    if (current !== epoch) return;
+    if (e instanceof D2ApiError && ['wechat_legacy_not_private','wechat_legacy_unavailable'].includes(e.code)) {
+      wechatRebind.value = true;
+      wechatError.value = '旧连接保持不变。为此员工添加独享账号并保存能力包后才会切换。';
+    } else wechatError.value = e instanceof Error ? e.message : '暂时无法读取旧公众号账号';
+  } finally { if (current === epoch) wechatImporting.value = false; }
+}
+function removeWechat() {
+  const pin = wechatLegacyPin.value;
+  if (pin) form.value.plugins = form.value.plugins.filter(p => p !== pin);
+  wechatAdded.value = false; wechatSelection.value = []; wechatRebind.value = false; wechatError.value = '';
+}
 const xhsAccounts = ref<XiaohongshuBinding[]>();
 const xhsAdded = ref(false);
 const xhsScanPending = ref(false);
@@ -84,7 +108,7 @@ async function boundResource<T>(request:Promise<T>) {
 }
 let epoch = 0;
 let controller: AbortController | undefined;
-function discard() { wechatAdded.value = false; wechatSelection.value = []; wechatBefore.value = []; xhsAdded.value = false; xhsSelection.value = []; xhsBefore.value = []; xhsAccounts.value = undefined; preparing.value = ''; show.value = false; ++epoch; controller?.abort(); formError.value = ''; accounts.value = {}; busyAccounts.value = {}; dirtyAccounts.value = {}; }
+function discard() { wechatRebind.value = false; wechatImporting.value = false; wechatError.value = ''; wechatAdded.value = false; wechatSelection.value = []; wechatBefore.value = []; xhsAdded.value = false; xhsSelection.value = []; xhsBefore.value = []; xhsAccounts.value = undefined; preparing.value = ''; show.value = false; ++epoch; controller?.abort(); formError.value = ''; accounts.value = {}; busyAccounts.value = {}; dirtyAccounts.value = {}; }
 async function loadResources() {
   const current = epoch, w = activeWorkspaceId.value;
   controller?.abort(); controller = new AbortController(); const signal = controller.signal;
@@ -196,7 +220,9 @@ async function save() {
   const current = epoch, w = activeWorkspaceId.value;
   saving.value = true; formError.value = '';
   try {
-    await packagesApi.save(w, props.employeeId, { ...form.value, name: form.value.name.trim(), ...(xhsChanged() ? {xiaohongshu_accounts: xhsSelection.value} : {}), ...(wechatChanged() ? {wechat_binding_ids: wechatSelection.value} : {}) }, existing.value);
+    const switchesWechat = !!wechatLegacyPin.value && wechatRebind.value && wechatSelection.value.length > 0;
+    const plugins = switchesWechat ? otherPlugins.value : form.value.plugins;
+    await packagesApi.save(w, props.employeeId, { ...form.value, plugins, name: form.value.name.trim(), ...(xhsChanged() ? {xiaohongshu_accounts: xhsSelection.value} : {}), ...(wechatChanged() ? {wechat_binding_ids: wechatSelection.value} : {}) }, existing.value);
     if (current !== epoch || w !== activeWorkspaceId.value) return false;
     discard(); message.success('能力包配置已保存；实际使用仍受运行时权限校验'); await load(); return true;
   } catch (e) { if (current === epoch) formError.value = e instanceof Error ? e.message : '保存失败'; return false; }
@@ -389,11 +415,10 @@ onUnmounted(discard);
 
               <fieldset class="resource-fieldset package-resource-set">
                 <legend>插件</legend>
-                <div v-for="(b, index) in form.plugins" :key="b.plugin_id" class="resource-fieldset">
+                <div v-for="b in otherPlugins" :key="b.plugin_id" class="resource-fieldset">
                   <div class="resource-fieldset-head">
                     <strong>{{ plugins.find(p => p.id === b.plugin_id)?.name || b.plugin_id }}</strong>
-                    <NTag v-if="employeeId && plugins.some(p => p.id === b.plugin_id && isWechat(p))" size="tiny">旧版单账号</NTag>
-                    <NButton v-if="canManage" size="tiny" type="error" quaternary :disabled="busy" @click="form.plugins.splice(index, 1)">移除插件</NButton>
+                    <NButton v-if="canManage" size="tiny" type="error" quaternary :disabled="busy" @click="form.plugins = form.plugins.filter(pin => pin !== b)">移除插件</NButton>
                   </div>
                   <p class="resource-hint-sm">{{ pluginVersions[b.version_id] ? '当前使用版本 ' + pluginVersions[b.version_id]?.definition_version : '资源不可用' }} {{ pluginDefinition(b.plugin_id)?.listed === false ? ' · 已下架' : '' }}</p>
                   <template v-if="employeeId && existing && canManage && pluginDefinition(b.plugin_id)?.enabled && b.version_id !== pluginDefinition(b.plugin_id)?.version_id">
@@ -418,14 +443,17 @@ onUnmounted(discard);
                   />
                   <PluginToolList v-if="employeeId" :account="accounts[b.plugin_id]" />
                 </div>
-                <div v-if="wechatAdded && !hasLegacyWechat" class="resource-fieldset">
+                <div v-if="wechatAdded || wechatLegacyPin" class="resource-fieldset">
                   <div class="resource-fieldset-head">
                     <strong>微信公众号</strong>
-                    <NButton v-if="canManage" size="tiny" type="error" quaternary :disabled="busy" @click="wechatAdded=false; wechatSelection=[]">移除插件</NButton>
+                    <NButton v-if="canManage" size="tiny" type="error" quaternary :disabled="busy" @click="removeWechat">移除插件</NButton>
                   </div>
-                  <PlatformWechatAccounts v-if="employeeId && canManage" v-model="wechatSelection" :workspace-id="activeWorkspaceId"
-                    :employee-id="employeeId" :disabled="saving" @busy="busyAccounts.wechat = $event" @dirty="dirtyAccounts.wechat = $event" />
-                  <p v-else class="resource-hint-sm">已绑定 {{ wechatSelection.length }} 个公众号。</p>
+                  <p v-if="wechatLegacyPin && !wechatRebind" class="resource-hint-sm">此能力包使用旧版公众号连接。</p>
+                  <p v-if="wechatError" class="resource-hint-sm" role="status">{{ wechatError }}</p>
+                  <NButton v-if="wechatLegacyPin && !wechatRebind && canManage" size="small" :loading="wechatImporting" :disabled="busy" @click="addToLegacyWechat">添加公众号账号</NButton>
+                  <PlatformWechatAccounts v-if="employeeId && canManage && (!wechatLegacyPin || wechatRebind)" v-model="wechatSelection" :workspace-id="activeWorkspaceId"
+                    :employee-id="employeeId" :disabled="saving" :start-adding="wechatRebind" @busy="busyAccounts.wechat = $event" @dirty="dirtyAccounts.wechat = $event" />
+                  <p v-else-if="!canManage && !wechatLegacyPin" class="resource-hint-sm">已绑定 {{ wechatSelection.length }} 个公众号。</p>
                 </div>
                 <div v-if="xhsAdded" class="resource-fieldset">
                   <div class="resource-fieldset-head">
@@ -437,7 +465,7 @@ onUnmounted(discard);
                   <p v-else class="resource-hint-sm">已绑定 {{ xhsSelection.length }} 个账号。</p>
                 </div>
                 <NSelect v-if="canManage" v-model:value="addPluginID" :virtual-scroll="plugins.length > 30"
-                  :options="[...plugins.filter(p => p.enabled && p.listed !== false && !form.plugins.some(b => b.plugin_id === p.id) && (!employeeId || !isWechat(p) || (!wechatAdded && !hasLegacyWechat))).map(p => ({ label: (p.scope === 'official' ? '官方 · ' : '空间 · ') + p.name, value: p.id })), ...(xhsAccounts && !xhsAdded ? [{label:'官方 · 小红书',value:xhsPluginID}] : [])]"
+                  :options="[...plugins.filter(p => p.enabled && p.listed !== false && !form.plugins.some(b => b.plugin_id === p.id) && (!isWechat(p) || (!!employeeId && !wechatAdded && !wechatLegacyPin))).map(p => ({ label: (p.scope === 'official' ? '官方 · ' : '空间 · ') + p.name, value: p.id })), ...(xhsAccounts && !xhsAdded ? [{label:'官方 · 小红书',value:xhsPluginID}] : [])]"
                   placeholder="添加插件" @update:value="addPlugin" />
               </fieldset>
               </template>

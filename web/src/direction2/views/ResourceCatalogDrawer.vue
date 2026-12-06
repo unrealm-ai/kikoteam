@@ -3,7 +3,7 @@ import {computed, onMounted, ref, watch} from 'vue';
 import {NInput, NAlert, NButton, NDrawer, NDrawerContent, NSelect, NPagination, NPopconfirm, useMessage} from 'naive-ui';
 import {activeWorkspaceId} from '../api/client';
 import {agentsApi, type Agent} from '../api/agents';
-import {allPages} from '../api/capabilities';
+import {allPages,isWechatOfficialPlugin} from '../api/capabilities';
 import {catalogApi, versionOf, type Kind, type Item, type Use} from '../api/resource-catalog';
 import AssignmentTarget from './ResourceAssignmentTarget.vue';
 
@@ -14,6 +14,7 @@ const official = computed(() => props.item.scope === 'official');
 const pin = computed(() => versionOf(props.item));
 const officialClient=ref(""),officialSecret=ref("");
 const pinnedPlugin = computed(() => 'version_id' in props.item ? props.item : undefined);
+const employeeAccountsOnly = computed(() => !!pinnedPlugin.value && isWechatOfficialPlugin(pinnedPlugin.value));
 const pinnedSkill = computed(() => 'current_version' in props.item ? props.item.current_version : undefined);
 const agents = ref<Agent[]>([]), officials = ref<Item[]>([]), destination = ref('');
 const uses = ref<Use[]>([]), page = ref(1), total = ref(0);
@@ -34,7 +35,7 @@ const assignable = computed(() => pendingTargets.value.length > 0 && pendingTarg
   && new Set(pendingTargets.value.map(t => t.package_id)).size === pendingTargets.value.length);
 let useRequest = 0;
 async function loadUses() {
-  if (!props.canManage) return;
+  if (!props.canManage || employeeAccountsOnly.value) return;
   const request = ++useRequest;
   const result = await catalogApi.uses(workspace, props.kind, props.item.id, page.value);
   if (request === useRequest) { uses.value = result.items; total.value = result.total; }
@@ -44,7 +45,7 @@ async function load() {
   loading.value = true; error.value = '';
   try {
     await Promise.all([
-      props.canManage && allPages(n => agentsApi.list(workspace,n)).then(v => {agents.value=v;}),
+      props.canManage && !employeeAccountsOnly.value && allPages(n => agentsApi.list(workspace,n)).then(v => {agents.value=v;}),
       props.platformAdmin && props.canManage && !official.value && allPages(n => catalogApi.officials(props.kind,n)).then(v => {officials.value=v;}),
       loadUses()
     ]);
@@ -65,7 +66,7 @@ const listing = () => act(() => catalogApi.state(props.kind,props.item,{listed:p
 const toggle = () => act(() => catalogApi.state(props.kind,props.item,{enabled:!props.item.enabled}),'官方状态已更新');
 const archive = () => act(() => catalogApi.archive(workspace,props.kind,props.item),'空间资源已归档');
 async function assign() {
-  if (!assignable.value || busy.value || editingAccount.value) return;
+  if (employeeAccountsOnly.value || !assignable.value || busy.value || editingAccount.value) return;
   busy.value=true; error.value='';
   try {
     const payload=pendingTargets.value.map(({agent_id,package_id,package_version}) => ({agent_id,package_id,package_version}));
@@ -90,7 +91,7 @@ function close() {
         <details v-if="pinnedSkill"><summary>版本文件（{{pinnedSkill.manifest.files.length}}）</summary>
           <ul><li v-for="file in pinnedSkill.manifest.files" :key="file.path">{{file.path}} · {{file.size}} B</li></ul>
         </details>
-        <section v-if="canManage">
+        <section v-if="canManage && !employeeAccountsOnly">
           <h4>本空间已绑定的能力包</h4>
           <p v-if="!uses.length && !loading">暂无绑定</p>
           <ul v-else><li v-for="use in uses" :key="use.package_id">{{use.agent_name}} · {{use.package_name}} · {{use.enabled?'已启用':'已停用'}}
@@ -98,7 +99,8 @@ function close() {
           </li></ul>
           <NPagination v-if="total>20" v-model:page="page" :item-count="total" :page-size="20"/>
         </section>
-        <section v-if="canManage && item.enabled && item.listed !== false && !loading">
+        <p v-if="canManage && employeeAccountsOnly">请在员工的能力包中添加独享公众号账号。</p>
+        <section v-if="canManage && !employeeAccountsOnly && item.enabled && item.listed !== false && !loading">
           <h4>分配给员工</h4>
           <fieldset v-for="target in targets" :key="target.key" :disabled="busy || submitted(target)">
             <AssignmentTarget :agents="agents" :kind="kind" :plugin="pinnedPlugin" :pin="pin" :workspace="workspace"
@@ -111,7 +113,7 @@ function close() {
             <NButton type="primary" :loading="busy" :disabled="!assignable || editingAccount" @click="assign">确认分配</NButton></div>
         </section>
         <section v-if="!loading" class="catalog-sections">
-          <NButton v-if="canManage && official && item.enabled && item.listed!==false" :disabled="busy" @click="copy">复制此版本为空间自建资源</NButton>
+          <NButton v-if="canManage && official && !employeeAccountsOnly && item.enabled && item.listed!==false" :disabled="busy" @click="copy">复制此版本为空间自建资源</NButton>
           <template v-if="platformAdmin && canManage && !official && item.enabled">
             <label class="resource-form-label">发布到官方目录
               <NSelect v-model:value="destination" :options="[{label:'新建官方资源',value:''},...officials.map(i=>({label:i.name,value:i.id}))]"/>

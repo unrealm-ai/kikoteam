@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -138,7 +139,11 @@ func TestWechatDraftCatalogBindsEncryptedAccountAndCapability(t *testing.T) {
 	if err = read.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	private, err := runtime.Plugins.PutAccount(ctx, workspace, actor, employee, plugin.ID, service.PluginAccountPut{Name: "独享公众号", PluginVersionID: plugin.VersionID, Secret: &secret})
+	if _, err := runtime.Plugins.ImportPrivateWechatAccount(ctx, workspace, employee, actor, plugin.VersionID); err == nil {
+		t.Fatal("workspace account must not be copied to an employee")
+	}
+	privateSecret := `{"app_id":"wx2222222222222222","app_secret":"22222222222222222222222222222222"}`
+	private, err := runtime.Plugins.PutAccount(ctx, workspace, actor, employee, plugin.ID, service.PluginAccountPut{Name: "独享公众号", PluginVersionID: plugin.VersionID, Secret: &privateSecret})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,6 +246,38 @@ func TestWechatDraftCatalogBindsEncryptedAccountAndCapability(t *testing.T) {
 			t.Fatal(e)
 		}
 		resolve(0)
+		imported, e := runtime.Plugins.ImportPrivateWechatAccount(ctx, workspace, employee, actor, plugin.VersionID)
+		if e != nil || imported.Name != "独享公众号" || imported.AppID != "wx2222222222222222" || len(imported.Credential) != 0 {
+			t.Fatalf("private import failed: %v", e)
+		}
+		same, e := runtime.Plugins.ImportPrivateWechatAccount(ctx, workspace, employee, actor, plugin.VersionID)
+		if e != nil || same.ID != imported.ID {
+			t.Fatalf("import must be idempotent: %v", e)
+		}
+		old, e := runtime.Packages.Get(ctx, workspace, actor, employee, pack.ID)
+		if e != nil || len(old.Plugins) != 1 || len(old.WechatBindingIDs) != 0 {
+			t.Fatal("import prematurely switched the legacy package")
+		}
+		profileAvailable = true
+		refreshed, e := runtime.Plugins.RefreshWechatAccountName(ctx, workspace, employee, actor, imported.ID)
+		if e != nil || refreshed.Name != "真实公众号名" || refreshed.ID != imported.ID || len(refreshed.Credential) != 0 {
+			t.Fatalf("refresh failed: %v", e)
+		}
+		profileAvailable = false
+		if _, e = runtime.Plugins.RefreshWechatAccountName(ctx, workspace, employee, actor, imported.ID); e == nil {
+			t.Fatal("missing provider name must not overwrite account name")
+		}
+		picks, e := runtime.Plugins.ListWechatAccounts(ctx, workspace, employee, actor)
+		if e != nil || !slices.ContainsFunc(picks, func(a service.WechatAccount) bool { return a.ID == imported.ID && a.Name == refreshed.Name }) {
+			t.Fatal("prior label not preserved")
+		}
+		plugins := []service.PackagePlugin{}
+		bindings := []string{imported.ID, beta.ID}
+		updated, e := runtime.Packages.Update(ctx, workspace, actor, employee, old.ID, service.PackagePatch{Version: old.Version, Plugins: &plugins, WechatBindingIDs: &bindings})
+		if e != nil || len(updated.Plugins) != 0 || len(updated.WechatBindingIDs) != 2 {
+			t.Fatalf("atomic package upgrade failed: %v", e)
+		}
+
 	})
 
 }

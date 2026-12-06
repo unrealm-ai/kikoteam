@@ -84,3 +84,19 @@ func (t *packageTx) saveWechatBindings(ctx context.Context, p service.Capability
 	}
 	return nil
 }
+
+func (t *pluginTx) ImportWechatAccount(ctx context.Context, agent string, a service.WechatAccount) (service.WechatAccount, error) {
+	var out service.WechatAccount
+	err := t.model.tx.QueryRowContext(ctx, `INSERT INTO platform_wechat_employee_accounts(id,workspace_id,agent_id,app_id,name,plugin_version_id,credential) VALUES($1,$2,$3,$4,$5,$6,$7)
+		ON CONFLICT (workspace_id,agent_id,app_id) DO UPDATE SET app_id=excluded.app_id RETURNING id,app_id,name`, a.ID, t.model.workspace, agent, a.AppID, a.Name, a.VersionID, a.Credential).Scan(&out.ID, &out.AppID, &out.Name)
+	return out, err
+}
+
+func (t *pluginTx) UpdateWechatNameIfCurrent(ctx context.Context, agent, id, before, name string) (service.WechatAccount, error) {
+	var out service.WechatAccount
+	err := t.model.tx.QueryRowContext(ctx, `UPDATE platform_wechat_employee_accounts SET name=$5 WHERE workspace_id=$1 AND agent_id=$2 AND id=$3 AND name=$4 RETURNING id,app_id,name`, t.model.workspace, agent, id, before, name).Scan(&out.ID, &out.AppID, &out.Name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, service.Fail("wechat_name_changed", 409, "账号名称已变化，请刷新后重试")
+	}
+	return out, err
+}

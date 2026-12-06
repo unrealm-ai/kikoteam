@@ -34,6 +34,7 @@ function setPhase(value: Phase) {
   emit('scan-pending', pending.value);
 }
 const error = ref('');
+const maxAccounts = 10;
 const qr = ref('');
 let deadline = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -44,6 +45,8 @@ const options = computed(() => [...props.accounts, ...drafts.value].map(a => ({
   value: a.id, label: a.account_name ? `${a.account_name} · ${a.account_id}` : a.account_id
 })));
 const setSelected = (values: string[]) => {
+  if (values.length > maxAccounts) { error.value = '一个能力包最多绑定 10 个小红书账号。'; return; }
+  error.value = '';
   selected.value = values.map(value => {
     const draft = drafts.value.find(a => a.id === value);
     return draft ? {draft_id: draft.id, account_id: draft.account_id} : {binding_id: value};
@@ -112,7 +115,7 @@ function retryVerification() {
 }
 
 async function scan() {
-  if (pending.value || props.disabled || selected.value.length >= 10) return;
+  if (pending.value || props.disabled || selected.value.length >= maxAccounts) return;
   stop();
   attempt = new AbortController();
   const signal = attempt.signal;
@@ -141,9 +144,9 @@ onUnmounted(stop);
 <template>
   <div class="resource-fieldset">
     <label>小红书账号</label>
-    <NSelect v-if="options.length" multiple filterable :virtual-scroll="false" :value="modelValue.map(key)" :options="options" :disabled="disabled"
+    <NSelect v-if="options.length" multiple filterable :virtual-scroll="false" :value="modelValue.map(key)" :options="options" :disabled="disabled || pending"
       :max-tag-count="4" placeholder="选择此员工已有的账号" @update:value="setSelected" />
-    <NButton v-if="!pending" size="small" secondary :disabled="disabled || modelValue.length >= 10" @click="scan">
+    <NButton v-if="!pending" size="small" secondary :disabled="disabled || modelValue.length >= maxAccounts" @click="scan">
       {{ phase === 'expired' ? '重新取码' : '扫码添加新账号' }}
     </NButton>
     <div v-if="phase === 'preparing'" role="status">

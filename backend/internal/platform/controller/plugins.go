@@ -29,6 +29,8 @@ func (s *Server) pluginRoutes(m *http.ServeMux) {
 		"GET /api/v1/workspaces/{workspace_id}/agents/{agent_id}/wechat/accounts":                              s.wechatAccounts,
 		"POST /api/v1/workspaces/{workspace_id}/agents/{agent_id}/wechat/accounts":                             s.createWechatAccount,
 		"PATCH /api/v1/workspaces/{workspace_id}/agents/{agent_id}/wechat/accounts/{account_id}":               s.renameWechatAccount,
+		"POST /api/v1/workspaces/{workspace_id}/agents/{agent_id}/wechat/accounts/import-private":              s.importPrivateWechatAccount,
+		"POST /api/v1/workspaces/{workspace_id}/agents/{agent_id}/wechat/accounts/{account_id}/refresh-name":   s.refreshWechatAccountName,
 		"GET /api/v1/workspaces/{workspace_id}/plugin-accounts":                                                s.sharedAccounts,
 		"GET /api/v1/workspaces/{workspace_id}/plugin-accounts/{plugin_id}":                                    s.pluginAccountGet,
 		"PUT /api/v1/workspaces/{workspace_id}/plugin-accounts/{plugin_id}":                                    s.pluginAccountPut,

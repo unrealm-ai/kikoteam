@@ -48,3 +48,33 @@ func (s *Server) renameWechatAccount(w http.ResponseWriter, r *http.Request) (an
 	}
 	return v, 200, e
 }
+
+func (s *Server) importPrivateWechatAccount(w http.ResponseWriter, r *http.Request) (any, int, error) {
+	a, err := s.actor(r)
+	if err != nil {
+		return nil, 0, err
+	}
+	var req struct {
+		Version string `json:"plugin_version_id"`
+	}
+	if err = decode(r, &req); err != nil {
+		return nil, 0, err
+	}
+	out, err := s.Plugins.ImportPrivateWechatAccount(r.Context(), r.PathValue("workspace_id"), r.PathValue("agent_id"), a.ID, req.Version)
+	if err == nil {
+		s.pluginLog(w, r, a.ID, "plugin.account_imported", out.ID)
+	}
+	return out, 200, err
+}
+
+func (s *Server) refreshWechatAccountName(w http.ResponseWriter, r *http.Request) (any, int, error) {
+	a, err := s.actor(r)
+	if err != nil {
+		return nil, 0, err
+	}
+	out, err := s.Plugins.RefreshWechatAccountName(r.Context(), r.PathValue("workspace_id"), r.PathValue("agent_id"), a.ID, r.PathValue("account_id"))
+	if err == nil {
+		s.pluginLog(w, r, a.ID, "plugin.account_renamed", out.ID)
+	}
+	return out, 200, err
+}

@@ -1,0 +1,67 @@
+importPrivate:
+  post:
+    operationId: importPrivateEmployeeWechatAccount
+    description: Make the employee's active verified legacy private connection selectable without changing any package. Workspace connections are not copied.
+    security:
+    - sessionCookie: []
+    parameters:
+    - name: workspace_id
+      in: path
+      required: true
+      schema: &uuid
+        type: string
+        format: uuid
+    - name: agent_id
+      in: path
+      required: true
+      schema: *uuid
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [plugin_version_id]
+            properties:
+              plugin_version_id: *uuid
+    responses: &accountResponse
+      '200':
+        description: Account metadata only; no credentials are returned.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, app_id, name]
+              properties:
+                id: *uuid
+                app_id:
+                  type: string
+                name:
+                  type: string
+      default:
+        description: Invalid input, missing employee access or unavailable connection.
+        content:
+          application/json:
+            schema:
+              $ref: ../../openapi.yaml#/components/schemas/Error
+refreshName:
+  post:
+    operationId: refreshEmployeeWechatAccountName
+    description: Replace the account display name with the name returned by an official read-only WeChat request. If no name is returned, preserve the old name.
+    security:
+    - sessionCookie: []
+    parameters:
+    - name: workspace_id
+      in: path
+      required: true
+      schema: *uuid
+    - name: agent_id
+      in: path
+      required: true
+      schema: *uuid
+    - name: account_id
+      in: path
+      required: true
+      schema: *uuid
+    responses: *accountResponse

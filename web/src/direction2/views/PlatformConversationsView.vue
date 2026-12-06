@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { NAlert, NButton, NInput, NModal, NSkeleton } from 'naive-ui';
 import TraceEntryActions from '../components/TraceEntryActions.vue';
 import ProjectFileTree from '../components/ProjectFileTree.vue';
@@ -10,6 +10,7 @@ import ConversationControlIcon from '../components/ConversationControlIcon.vue';
 import { assistantApi, type AssistantCard, type AssistantEntry } from '../api/assistant';
 import ManagerSessionPanel from '../components/ManagerSessionPanel.vue';
 import SessionTaskInspector from '../components/SessionTaskInspector.vue';
+import { provideSubSessionActivity } from '../composables/useSubSessionActivity';
 import TaskDetailPanel from '../components/TaskDetailPanel.vue';
 import { activeWorkspaceId, D2ApiError } from '../api/client';
 import { agentsApi, type Agent } from '../api/agents';
@@ -37,6 +38,7 @@ const locked=computed(()=>sending.value||chatSending.value||conversation.value?.
 const showTasks = ref(false), mobileChat = ref(false), taskFullscreen = ref(false);
 const detailTaskID = ref(''), detailTurnID = ref('');
 const chatPanel = ref<InstanceType<typeof ManagerSessionPanel>>();
+const inspector = ref<InstanceType<typeof SessionTaskInspector>>();
 const inspectDetails = ref(false);
 let autoSelect = true;
 let followNewCards = true;
@@ -78,6 +80,7 @@ let refreshAfterRequest = false;
 let cardTargets: TaskNavigationTarget[] = [];
 const olderCards = ref<TaskRecord[]>([]);
 const cardTasks = computed(()=>[...tasks.value,...olderCards.value]);
+provideSubSessionActivity(cardTasks);
 
 const inspected = computed(() => cardTasks.value.find(task => task.task_id===detailTaskID.value && task.card));
 function rememberTask(id: string) {
@@ -346,6 +349,11 @@ function visibility() { if (!document.hidden) void refreshTasks(); }
 function cardCreated(id: string) {
   if (followNewCards && window.innerWidth > 1200) void openTask({kind:'task', id}, '', true);
 }
+async function openActivity(id: string) {
+  await openTask({kind:'task', id});
+  await nextTick();
+  if (detailTaskID.value === id) inspector.value?.openLive();
+}
 async function openTask(target: TaskNavigationTarget, turn = '', automatic = false) {
   if (!automatic) followNewCards = false;
   const g = generation, w = activeWorkspaceId.value, attempt = ++taskOpenGeneration;
@@ -457,6 +465,7 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
               :tasks="cardTasks"
               @task-targets="cardTargets = $event"
               @card-created="cardCreated"
+              @open-activity="openActivity"
               :attachment-paths="draft.paths.value"
               :attachment-ids="draft.attachmentIds.value"
               :attachment-pending="draft.unreserved.value"
@@ -588,7 +597,7 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
               <NButton v-if="taskCursor" size="small" @click="refreshTasks(true)">加载更多任务</NButton>
             </div>
             <div v-if="taskID && detailTaskID" class="task-detail">
-              <SessionTaskInspector v-if="inspected && !inspectDetails" :key="inspected.task_id" :workspace="activeWorkspaceId" :task="inspected" :can-revise="!locked" @revise="reviseSelected" @changed="refreshTasks()" @details="$event ? openTask({kind:'task',id:$event}) : inspectDetails=true" />
+              <SessionTaskInspector ref="inspector" v-if="inspected && !inspectDetails" :key="inspected.task_id" :workspace="activeWorkspaceId" :task="inspected" :can-revise="!locked" @revise="reviseSelected" @changed="refreshTasks()" @details="$event ? openTask({kind:'task',id:$event}) : inspectDetails=true" />
               <TaskDetailPanel v-else :key="detailTaskID" v-model:fullscreen="taskFullscreen" :workspace-id="activeWorkspaceId" :task-id="detailTaskID" :can-trace="!!canTrace" :initial-turn-id="detailTurnID" presentation="sidebar" @task-changed="refreshTasks()" @close="closeTaskDetails" @open-source-conversation="taskFullscreen = false" />
             </div>
           </aside>

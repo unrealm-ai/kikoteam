@@ -73,7 +73,9 @@ const chatTaskCardInstruction = "普通问答直接回复，顺手交文件调�
 // Older Engines use the original card tools, including a task-scoped finish tool.
 func cardInstructions(subSessions bool) (chat, delivery string) {
 	if subSessions {
-		return chatTaskCardInstruction, taskCardDeliveryInstruction
+		const handoff = "需要多轮长时间生成、分批处理或等待外部结果，且目标明确可独立执行时，主聊建卡并列好步骤后立即用 start_sub_session 交接，例如长篇分章写作。交接附原卡编号、当前步骤及验收要求，受理后主聊即可继续交流。用户明确要求留在主聊时遵从其要求。"
+		const progress = "从当前卡片的 plan_version 和步骤 ID 续办。开始某一步时用 update_task_progress 标为 in_progress，完成并核实后标为 done 并启动下一步。长步骤有已保存的中间成果时，用真实进度更新摘要。"
+		return chatTaskCardInstruction + handoff, progress + taskCardDeliveryInstruction
 	}
 	return "普通问答直接回复，顺手交文件用 artifact_publish。独立交付目标用 begin_task 建卡，明确要求本人验收时设 needs_acceptance。续办先按用户引用或 list_task_cards 确认原任务，再用原 task_id 修订。转后台用 task_delegation_create_session 并传原 task_id，已有后台会话用 task_delegation_supplement_task。",
 		strings.ReplaceAll(taskCardDeliveryInstruction, "submit_task_result", "finish_task")

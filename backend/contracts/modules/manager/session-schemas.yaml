@@ -150,7 +150,11 @@ Event:
       then:
         allOf:
           - {$ref: './tasks.yaml#/schemas/ReportedProgress'}
-          - {required: [source], properties: {source: {enum: [agent, executor]}}}
+          - required: [source]
+            properties:
+              source: {enum: [agent, executor]}
+              task_id: {type: string, format: uuid, description: 子会话更新的原任务卡}
+              edition: {type: integer, minimum: 1, description: 本次更新的任务卡版本}
     - if: {properties: {type: {const: session.requires_action}}}
       then:
         required: [required_actions]

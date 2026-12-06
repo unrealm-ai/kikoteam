@@ -113,6 +113,37 @@ test('the same tracked card shows worker approval and recovers its newer version
    assert.equal(m.calls.filter(c => c.url.endsWith('/chat/inputs')).length,0);
  } finally {await m.cleanup()}
 });
+test('an accepted handoff shares live public activity and paginated history with its task inspector', async () => {
+ const id='business-task1', session='task1';
+ const handoff={type:'agent.tool_result',seq:'11',tool_use_id:'call',name:'start_sub_session',source:{kind:'mcp',name:'task_delegation'},status:'completed',session_id:'chat',turn_id:'turn',output_state:'available',output:{accepted:true,task_id:id,sub_session_id:session}};
+ const task={...taskDetail(id),execution:{...resource(session).execution,state:'running'},card:{title:'写小说',edition:1,version:'1',state:'working',files:[],required_files:[]}};
+ const m=await mount({override:url=>{
+   if(url.includes('/tasks?'))return Response.json({items:[task],next_cursor:null});
+   if(url.includes('/chat/events?'))return Response.json({items:[handoff,{...handoff,seq:'12',tool_use_id:'retry',output:{already_started:true,task_id:id,sub_session_id:session}},{...handoff,seq:'13',tool_use_id:'failure',status:'failed',output:{}}],next_cursor:null,resume_cursor:'parent'});
+   if(url.includes('/task1/events?'))return Response.json(url.includes('cursor=earlier')
+     ? {items:[event(1,session,'第一章草稿')],next_cursor:null,resume_cursor:'old'}
+     : {items:[event(8,session,'第二章草稿'),{...event(9,session,'private text'),type:'agent.thinking'}],next_cursor:'earlier',resume_cursor:'child'});
+ }});
+ try {
+   const panel=m.host.querySelector('.chat-column .activity-stream');
+   assert.equal(m.host.querySelectorAll('.handoff-receipt').length,1);
+   assert.match(panel.textContent,/第二章草稿/);
+   assert.doesNotMatch(panel.textContent,/private text/);
+   button('查看实况 ↗').click();await pause();
+   const live=m.host.querySelector('[aria-label="子会话执行实况"]');
+   assert.ok(live);
+   const streams=FakeSource.all.filter(s=>!s.closed && s.url.includes('/task1/'));
+   assert.equal(streams.length,1);
+   streams[0].emit({type:'task.progress_updated',session_id:session,seq:'10',summary:'第三章已保存'});
+   await pause();
+   assert.match(panel.textContent,/第三章已保存/);assert.match(live.textContent,/第三章已保存/);
+   const expand=panel.querySelector('[aria-expanded]');
+   expand.click();await pause();assert.equal(expand.getAttribute('aria-expanded'),'true');
+   [...panel.querySelectorAll('button')].find(b=>b.textContent==='加载更早活动').click();await pause();
+   assert.match(panel.textContent,/第一章草稿.*第二章草稿.*第三章已保存/s);
+   assert.equal(m.calls.filter(c=>c.url.includes('/task1/events?')&&!c.url.includes('cursor=earlier')).length,1);
+ }finally{await m.cleanup()}
+});
 test('a delivered legacy card shows only its edition’s execution records above its previews', async () => {
  const id = 'business-task1';
  const file = (edition, name) => ({edition, name, artifact_id:name, session_id:'task1', version:name, media_type:'image/png', size_bytes:400});

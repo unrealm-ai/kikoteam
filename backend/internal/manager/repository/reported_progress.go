@@ -148,6 +148,17 @@ func updateCardProgress(ctx context.Context, tx *sql.Tx, src workSource, card ca
 	if err = saveCardProgress(ctx, tx, card, &p); err != nil {
 		return nil, err
 	}
+	if src.role != "chat" {
+		// The card version and session sequence are independent cursors.
+		writer := sessionTx{ctx: ctx, tx: tx, target: service.Target{Workspace: src.workspace, Session: src.session}}
+		err = writer.Event(service.ProgressEvent, &src.input, &src.turn, map[string]any{
+			"task_id": card.ID, "edition": card.Edition, "source": "agent",
+			"plan_version": p.PlanVersion, "summary": p.Summary, "steps": p.Steps, "metric": p.Metric,
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
 	return &p.ReportedProgress, tx.Commit()
 }
 

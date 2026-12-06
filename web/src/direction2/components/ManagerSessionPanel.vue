@@ -13,6 +13,8 @@ import PublishedArtifacts from './PublishedArtifacts.vue';
 import type { CardFocus } from '../api/tasks';
 import SessionMarkdown from './SessionMarkdown.vue';
 import SessionToolCall from './SessionToolCall.vue';
+import SubSessionActivity from './SubSessionActivity.vue';
+import { subSessionHandoff } from '../utils/session-presentation';
 import TaskStepProgress from './TaskStepProgress.vue';
 import type { TaskRecord, ReportedProgress } from '../api/tasks';
 import SessionTaskReport from './SessionTaskReport.vue';
@@ -20,7 +22,7 @@ import D2EmployeeAvatar from './D2EmployeeAvatar.vue';
 import { clockTime, eventText, presentationRows, sessionStatus as status, taskReport, toolFailed, toolTaskTarget, type TaskNavigationTarget } from '../utils/session-presentation';
 import { classifyArtifact, formatArtifactSize } from '../utils/artifact-preview';
 const props = withDefaults(defineProps<{ workspace: string; sessionId: string; dockedTasks?: boolean; attachmentPaths?:string[]; attachmentIds?:string[]; attachmentPending?:boolean; attachmentLookup?:boolean; uploadedAttachments?:Record<string, ProjectAttachment>; title: string; subtitle?: string | undefined; agentAvatar?: string | undefined; assistantAvatar?: boolean | undefined; assistantAvatarBusy?: boolean | undefined; agentId?: string | undefined; task?: boolean; taskCenter?: boolean; stopDisabled?: boolean; readOnly?: boolean; tasks?: TaskRecord[]; initialProgress?: ReportedProgress | null | undefined; turnId?: string | undefined; embedded?: boolean; publicDetail?: PublicTaskDetailFlow | undefined; artifacts?: TaskArtifact[] | undefined; initialInputText?: string | undefined; initialInputTime?: string | undefined; selectedArtifactId?: string | undefined }>(), { assistantAvatarBusy: undefined });
-const emit = defineEmits<{ cardCreated: [id: string]; assistantModelRequired: []; taskTargets: [targets: TaskNavigationTarget[]]; changed: []; sent: []; stopped: []; sending:[busy:boolean]; report:[]; close: []; openTask: [target: TaskNavigationTarget, turn?: string]; selectArtifact: [file: TaskArtifact]; downloadArtifact: [file: TaskArtifact] }>();
+const emit = defineEmits<{ openActivity: [task: string]; cardCreated: [id: string]; assistantModelRequired: []; taskTargets: [targets: TaskNavigationTarget[]]; changed: []; sent: []; stopped: []; sending:[busy:boolean]; report:[]; close: []; openTask: [target: TaskNavigationTarget, turn?: string]; selectArtifact: [file: TaskArtifact]; downloadArtifact: [file: TaskArtifact] }>();
 const flow = useSessionEvents(toRef(props, 'workspace'), toRef(props, 'sessionId'), event => {
   if (props.dockedTasks && event.type === 'task.card_created' && event.task_id) emit('cardCreated', event.task_id);
   emit('changed');
@@ -169,6 +171,18 @@ const sendLabel = computed(() => continuing.value ? '提交并重新开始' : ac
 watch(() => props.sessionId, () => { text.value = ''; focus.value=null; pending = null; actionError.value = ''; notice.value = ''; });
 const cardOperations = new Set(['revise_task', 'submit_task_result', 'start_sub_session', 'send_to_sub_session', 'stop_sub_session']);
 const cardQueries = new Set(['get_task', 'list_tasks', 'inspect_sub_session']);
+const handoffs = computed(() => {
+  const receipts = new Map<string, { session: string; task: string }>();
+  const seen = new Set<string>();
+  for (const row of rows.value) {
+    const receipt = subSessionHandoff(row);
+    if (receipt && !seen.has(receipt.session)) {
+      seen.add(receipt.session);
+      receipts.set(row.seq, receipt);
+    }
+  }
+  return receipts;
+});
 const messages = computed(() => {
   const pending = new Set(session.value?.execution.required_actions?.map(action => action.request_id));
   const trackedTurns = new Set<string>();
@@ -185,15 +199,17 @@ const messages = computed(() => {
   return presentationRows(rows.value).filter(({event}) => {
     if (event.action && pending.has(event.action.request_id)) return false;
     if (!props.dockedTasks) return true;
+    if (handoffs.value.has(event.seq)) return true;
     if (event.tool_use_id && cardQueries.has(event.name?.split('__').at(-1) || '') && !toolFailed(event)) return false;
     if (!event.turn_id || !trackedTurns.has(event.turn_id)) return true;
     if (event.type === 'agent.thinking') return false;
     if (event.tool_use_id) return false;
     return event.type !== 'turn.updated' || !!event.error || !!event.published_artifacts?.length;
-  });
+  }).map(row => ({ ...row, handoff: props.dockedTasks ? handoffs.value.get(row.event.seq) : undefined }));
 });
 watch(() => rows.value.flatMap(event=>{
-  const target: TaskNavigationTarget | null = event.type==='task.card_created' && event.task_id ? {kind:'task',id:event.task_id} : toolTaskTarget(event) || taskReport(event)?.task || null;
+  const cardID = event.type==='task.card_created' ? event.task_id : handoffs.value.get(event.seq)?.task;
+  const target: TaskNavigationTarget | null = cardID ? {kind:'task',id:cardID} : toolTaskTarget(event) || taskReport(event)?.task || null;
   return target ? [target] : [];
 }), targets=>{if (!props.task && !props.publicDetail) emit('taskTargets', targets)}, {immediate:true});
 // A report refers to the turn that produced it. A later queued input must not
@@ -371,8 +387,16 @@ watch(scrollSignature, async () => {
         <p class="body">{{ initialInputText }}</p>
       </article>
       <p v-if="!loading && !rows.length && !initialInputText" class="empty muted">{{ taskCenter || task ? '暂无执行记录。' : '暂无消息，发送工作需求开始协作。' }}</p>
-      <article v-for="{ event: row, replies } in messages" :key="messageKey(row)" :data-history-key="messageKey(row)" :class="['event', { user: isUser(row), tool: !!row.tool_use_id, thinking: row.type === 'agent.thinking', report: row.source_kind === 'task_report', 'turn-event': row.type === 'turn.updated', 'error-event': row.type === 'session.error' }]">
+      <article v-for="{ event: row, replies, handoff } in messages" :key="messageKey(row)" :data-history-key="messageKey(row)" :class="['event', { user: isUser(row), tool: !!row.tool_use_id, thinking: row.type === 'agent.thinking', report: row.source_kind === 'task_report', 'turn-event': row.type === 'turn.updated', 'error-event': row.type === 'session.error' }]">
         <template v-if="row.action"><strong>{{ row.action.title }}</strong><p class="body">{{ row.action.message }}</p></template>
+        <template v-else-if="handoff">
+          <div class="handoff-receipt">
+            <span aria-hidden="true">↳</span>
+            <div><strong>已启动子会话</strong><small>{{ tasks?.find(item => item.task_id === handoff.task)?.title }}</small></div>
+            <button type="button" class="card-link" @click="emit('openActivity',handoff.task)">查看实况 ↗</button>
+          </div>
+          <SubSessionActivity :key="workspace + handoff.session" :workspace="workspace" :session="handoff.session" compact />
+        </template>
         <template v-else-if="row.type==='task.card_created' && row.task_id">
           <button v-if="dockedTasks" class="card-link" @click="showOrigin(row.task_id)">查看任务 · {{ row.title || linkedTask(row)?.title }}</button>
           <TaskCard v-else-if="linkedTask(row)?.card" :task="linkedTask(row)!" :workspace="workspace" :can-revise="canCompose" @revise="revise(linkedTask(row)!, $event)" @changed="emit('changed')" @details="emit('openTask',{kind:'task',id:$event || row.task_id!})" />
@@ -443,6 +467,10 @@ watch(scrollSignature, async () => {
   </section>
 </template>
 <style scoped>
+.handoff-receipt{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.handoff-receipt>span{background:var(--id-accent-primary-soft);color:var(--id-accent-primary);border-radius:6px;padding:3px 7px}
+.handoff-receipt small{display:block;color:var(--id-text-secondary);font-size:12px}
+.handoff-receipt button{margin-left:auto;white-space:nowrap}
 .card-link,.card-focus button {border:0;background:none;color:var(--id-accent-primary);cursor:pointer;font:inherit}
 .card-focus {color:var(--id-text-secondary);font-size:13px;margin:4px 0 8px}
 

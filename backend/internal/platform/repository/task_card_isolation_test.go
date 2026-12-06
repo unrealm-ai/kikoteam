@@ -223,7 +223,29 @@ func TestSubSessionCursorAndStopAreScoped(t *testing.T) {
 		return card.ID, run.(map[string]any)["sub_session_id"].(string)
 	}
 	task, a := start("海报")
-	_, b := start("短片")
+	other, b := start("短片")
+	var childInput string
+	if err = store.DB.QueryRowContext(ctx, "SELECT initial_input_id FROM manager_sessions WHERE id=$1", b).Scan(&childInput); err != nil {
+		t.Fatal(err)
+	}
+	childIdentity, _ := startHistoryTestTask(t, store, w, b, childInput)
+	childScope := manager.WorkScope{Identity: childIdentity.DelegationIdentity, InputID: childInput}
+	update := manager.ProgressUpdate{TaskID: other, BaseVersion: "1", Summary: "正在核对分镜"}
+	for range 2 {
+		if _, err = store.UpdateTaskProgress(ctx, childScope, update); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var updates int
+	if err = store.DB.QueryRowContext(ctx, `SELECT count(*) FROM manager_session_events WHERE session_id=$1
+ AND event->>'type'='task.progress_updated' AND event->>'task_id'=$2 AND event->>'edition'='1'
+ AND event->>'summary'=$3`, b, other, update.Summary).Scan(&updates); err != nil || updates != 1 {
+		t.Fatalf("child progress/retry produced %d matching events: %v", updates, err)
+	}
+	childCard, err := m.GetTask(ctx, w, actor, other)
+	if err != nil || childCard.ReportedProgress == nil || childCard.ReportedProgress.Summary != update.Summary {
+		t.Fatal("task card and child event disagree", err)
+	}
 	inspect := func(child, cursor string) (any, error) {
 		return d.Call(ctx, scope, "inspect_sub_session", manager.DelegationArgs{SubSessionID: child, AfterCursor: cursor})
 	}

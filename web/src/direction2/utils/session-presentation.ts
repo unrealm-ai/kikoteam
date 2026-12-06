@@ -175,6 +175,16 @@ export function outputText(event: SessionEvent): string {
 // A business task ID is not a Session ID. Use the origin-documented namespace
 // so a stale event cannot accidentally navigate to a different resource.
 export type TaskNavigationTarget = { kind: 'task' | 'session'; id: string };
+export function subSessionHandoff(event: SessionEvent) {
+  const source = record(event.source);
+  const delegated = event.name === 'mcp__task_delegation__start_sub_session' ||
+    event.name === 'start_sub_session' && source.kind === 'mcp' && source.name === 'task_delegation';
+  if (!delegated || event.type !== 'agent.tool_result' || event.status !== 'completed' || toolFailed(event)) return;
+  const receipt = record(toolOutput(event));
+  if (!(receipt.accepted === true || receipt.already_started === true)) return;
+  const session = text(receipt.sub_session_id), task = text(receipt.task_id);
+  if (session && task) return { session, task };
+}
 function taskNavigationTarget(value: Record<string, unknown>, input: Record<string, unknown> = {}): TaskNavigationTarget | null {
   const task = text(value.task_id) || text(input.task_id);
   if (task) return { kind: 'task', id: task };
@@ -212,9 +222,9 @@ export function taskReport(event: SessionEvent) {
 }
 export type SessionTaskReport = NonNullable<ReturnType<typeof taskReport>>;
 
-export function clockTime(value: string): string {
+export function clockTime(value: string, seconds = false): string {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', ...(seconds ? {second:'2-digit'} : {}), hour12: false });
 }
 
 // Only fold replies whose input and turn identities both match. A new input,

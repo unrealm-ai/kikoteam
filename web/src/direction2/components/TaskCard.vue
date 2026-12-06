@@ -101,6 +101,7 @@ function answer(confirmed: boolean) {
         <p v-if="facts.length" class="facts">{{ facts.join(' · ') }}</p>
         <p v-else-if="!progress" class="facts">等待本版执行记录</p>
       </template>
+      <slot name="activity" />
     </div>
     <div v-if="pending" class="question">
       <p>{{ pending.message || pending.title }}</p>

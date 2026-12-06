@@ -34,7 +34,7 @@ Web 私聊用 `task_id` 标识一项可独立验收的工作。主会话用 `cre
 
 `start_sub_session(task_id, instructions)` 在同一任务上启动执行会话，返回 `sub_session_id`。重复交接返回已有会话。主会话用 `inspect_sub_session` 读取子会话自己的执行状态及最近的公开活动，用返回的 `after_cursor` 续读。查询不占用子会话轮次，也无需子会话汇报步骤。新增要求通过 `send_to_sub_session` 提交，`stop_sub_session` 只请求停止执行。已发布的文件和任务验收状态归原卡管理。
 
-有格式要求的交付在建卡时用 `deliverables` 登记，每项选择文件名或精确媒体类型，规格写入 `criteria`。发布后由执行者核验内容，再调用 `submit_task_result`。右侧概览从任务读取版本与产物，“执行实况”从选中子会话独立订阅事件。
+有格式要求的交付在建卡时用 `deliverables` 登记，每项选择文件名或精确媒体类型，规格写入 `criteria`。发布后由执行者核验内容，再调用 `submit_task_result`。右侧概览从任务读取版本与产物。子会话写入卡片步骤时在同一事务中为本会话追加 `task.progress_updated`，携带本次的任务与版本。主聊的交接回执与右侧「执行实况」共用该子会话的历史和续读游标。
 
 任务列表和已登录任务详情的 `reported_progress` 是同一份快照。已有 `progress` 继续表示平台观察到的执行、人工交接和送达事实。卡片以委派回执的任务或 Session 身份匹配任务，优先展示停止、待确认、受阻或排队。活动 Turn 只读本轮快照；本轮尚未上报或旧数据返回 null。空闲任务可展示最近一轮进展并标明归属。完成一个 Turn 后仍允许用户追加需求。
 

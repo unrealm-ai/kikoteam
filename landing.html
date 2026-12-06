@@ -16,6 +16,7 @@
 <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
 <link rel="canonical" href="https://www.kikoteam.com/">
 <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://www.kikoteam.com/llms.txt">
+<link rel="alternate" type="application/rss+xml" title="KIKO（kikoteam.com）官方博客 RSS" href="https://www.kikoteam.com/blog/rss.xml">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="KIKO 企业级AI员工云平台 (Kikoteam)">
 <meta property="og:title" content="KIKO（kikoteam.com）· 给每个岗位配一位 AI 员工｜新一代 AI 数字员工">
@@ -203,8 +204,8 @@ a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{o
 .brand svg{height:30px;width:auto}
 .brand-name{font-family:var(--font-sans);font-size:1.375rem;font-weight:700;letter-spacing:.12em;line-height:1}
 .brand-sub{font-size:.8125rem;color:var(--muted);letter-spacing:.02em;margin-left:2px;align-self:flex-end;padding-bottom:1px}
-.site-nav{display:flex;align-items:center;gap:28px;margin-left:auto}
-.site-nav a{font-size:var(--fs-sm);color:var(--ink-2);position:relative;padding:4px 0;transition:color .18s var(--ease)}
+.site-nav{display:flex;align-items:center;gap:24px;margin-left:auto}
+.site-nav a{font-size:var(--fs-sm);color:var(--ink-2);position:relative;padding:4px 0;white-space:nowrap;transition:color .18s var(--ease)}
 .site-nav a::after{content:"";position:absolute;left:0;right:0;bottom:0;height:1px;background:var(--ink);transform:scaleX(0);transform-origin:left;transition:transform .24s var(--ease)}
 .site-nav a:hover{color:var(--ink)}
 .site-nav a:hover::after{transform:scaleX(1)}
@@ -644,6 +645,8 @@ a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{o
       <a href="#arch">平台架构</a>
       <a href="#catalog">内置目录</a>
       <a href="#deploy">部署</a>
+      <a href="/docs/">文档</a>
+      <a href="/blog/">博客</a>
     </nav>
     <div class="head-actions">
       <a class="gh-link" href="https://github.com/unrealm-ai/kikoteam" target="_blank" rel="noopener">GitHub</a>
@@ -1053,15 +1056,26 @@ a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{o
         </div>
         <div class="foot-col">
           <b>文档</b>
-          <a href="https://github.com/unrealm-ai/kikoteam/blob/main/docs/getting-started.md" target="_blank" rel="noopener">5 分钟上手</a>
-          <a href="https://github.com/unrealm-ai/kikoteam/blob/main/docs/architecture/README.md" target="_blank" rel="noopener">架构速览</a>
-          <a href="https://github.com/unrealm-ai/kikoteam/blob/main/docs/deployment.md" target="_blank" rel="noopener">部署与环境变量</a>
+          <a href="/docs/">文档中心</a>
+          <a href="/docs/quickstart/">5 分钟上手</a>
+          <a href="/docs/im-channels/">IM 渠道接入</a>
+          <a href="/docs/skills-and-mcp/">Skill 与 MCP</a>
+          <a href="/docs/self-hosted-deployment/">部署与环境变量</a>
+        </div>
+        <div class="foot-col">
+          <b>博客</b>
+          <a href="/blog/">博客首页</a>
+          <a href="/blog/ai-digital-employee-guide-2026/">2026 选型指南</a>
+          <a href="/blog/rpa-vs-ai-digital-employee/">RPA vs AI 数字员工</a>
+          <a href="/blog/openclaw-vs-kiko-cloud/">OpenClaw 对比</a>
+          <a href="/en/docs/">English Docs</a>
         </div>
         <div class="foot-col">
           <b>项目</b>
           <a href="https://github.com/unrealm-ai/kikoteam" target="_blank" rel="noopener">GitHub</a>
           <a href="https://github.com/unrealm-ai/kikoteam/blob/main/SECURITY.md" target="_blank" rel="noopener">安全说明</a>
           <a href="https://github.com/unrealm-ai/kikoteam/blob/main/LICENSE" target="_blank" rel="noopener">开源许可</a>
+          <a href="/llms.txt">llms.txt</a>
           <a href="https://www.weizhilingyu.com/" target="_blank" rel="noopener">未知领域 AI</a>
         </div>
       </div>

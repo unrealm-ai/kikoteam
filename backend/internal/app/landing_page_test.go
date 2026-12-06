@@ -53,8 +53,15 @@ func TestWebFilesServesConfiguredLandingPage(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(spaShell), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "robots.txt"), []byte("User-agent: *\n"), 0o600); err != nil {
-		t.Fatal(err)
+	for name, body := range map[string]string{
+		"robots.txt":    "User-agent: *\nAllow: /\n",
+		"sitemap.xml":   "<?xml version=\"1.0\" encoding=\"UTF-8\"?><urlset/>",
+		"llms.txt":      "# KIKO\n",
+		"llms-full.txt": "# KIKO Full\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	resolver := &stubLandingResolver{
@@ -111,11 +118,36 @@ func TestWebFilesServesConfiguredLandingPage(t *testing.T) {
 		t.Fatalf("GET /landing/ = %d Location=%q", w.Code, w.Header().Get("Location"))
 	}
 
-	// Non-matching route falls through to SPA shell.
+	// Unknown non-SPA routes return HTTP 404 instead of a Soft-404 SPA shell.
+	for _, unknown := range []string{"/other", "/docs", "/blog", "/invite/"} {
+		w = httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, unknown, nil))
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("GET %s = %d %q, want 404", unknown, w.Code, w.Body.String())
+		}
+	}
+
+	// Static SEO/GEO files are served with HTTP 200 and never query ResolvePublic.
+	resolver.calls = nil
+	for _, seoPath := range []string{"/robots.txt", "/sitemap.xml", "/llms.txt", "/llms-full.txt"} {
+		w = httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, seoPath, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200", seoPath, w.Code)
+		}
+		if len(resolver.calls) != 0 {
+			t.Fatalf("path %q unexpectedly queried suffix resolver: %v", seoPath, resolver.calls)
+		}
+	}
+
+	// Invite entries serve the SPA shell uncached with no-referrer and noindex headers.
 	w = httptest.NewRecorder()
-	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/other", nil))
-	if w.Code != http.StatusOK || w.Body.String() != spaShell {
-		t.Fatalf("GET /other = %d %q", w.Code, w.Body.String())
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/invite/tok", nil))
+	if w.Code != http.StatusOK || w.Body.String() != spaShell ||
+		w.Header().Get("Cache-Control") != "no-store" ||
+		w.Header().Get("Referrer-Policy") != "no-referrer" ||
+		!strings.Contains(w.Header().Get("X-Robots-Tag"), "noindex") {
+		t.Fatalf("GET /invite/tok = %d headers=%v body=%q", w.Code, w.Header(), w.Body.String())
 	}
 
 	// Static assets, auth entries, and reserved SPA routes must never query ResolvePublic.
@@ -225,12 +257,12 @@ func TestRootLandingPageRoutesBySession(t *testing.T) {
 		t.Fatalf("invitation GET / = %d %q rootCalls=%d", w.Code, w.Body.String(), resolver.rootCalls)
 	}
 
-	// /login and /register always serve SPA shell for unauthenticated visitors.
+	// /login and /register always serve SPA shell with noindex for unauthenticated visitors.
 	for _, authPath := range []string{"/login", "/login/", "/register", "/register/"} {
 		w = httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, authPath, nil))
-		if w.Code != http.StatusOK || w.Body.String() != spaShell {
-			t.Fatalf("GET %s = %d %q, want SPA shell", authPath, w.Code, w.Body.String())
+		if w.Code != http.StatusOK || w.Body.String() != spaShell || !strings.Contains(w.Header().Get("X-Robots-Tag"), "noindex") {
+			t.Fatalf("GET %s = %d headers=%v %q, want noindex SPA shell", authPath, w.Code, w.Header(), w.Body.String())
 		}
 	}
 

@@ -14,6 +14,14 @@ export type ModelChoice = (ModelProfile & {source?: 'workspace'; prices?: undefi
   id: string; name: string; protocol: ModelProtocol; source: 'platform';
   enabled: boolean; validated: boolean; is_default: boolean; prices: ModelPrices;
 };
+export const modelProtocols = [
+  { label: 'Chat Completions', value: 'chat_completions' },
+  { label: 'OpenAI Responses', value: 'openai_responses' },
+  { label: 'Anthropic Messages', value: 'anthropic_messages' },
+  { label: '本地 Codex', value: 'codex_local' }
+] satisfies {label:string;value:ModelProtocol}[];
+export const modelProtocolLabel = (protocol: ModelProtocol) => modelProtocols.find(p => p.value === protocol)?.label ?? protocol;
+export const canRunModel = (m: ModelChoice) => m.protocol !== 'codex_local' && m.enabled && !!m.validated;
 export const choiceValue = (m: ModelChoice) => `${m.source ?? 'workspace'}:${m.id}`;
 export function modelSelection(value: string) {
   const [source, id] = value.split(':');
@@ -22,15 +30,15 @@ export function modelSelection(value: string) {
 export function modelOptions(models: ModelChoice[]) {
   return (['platform', 'workspace'] as const).flatMap(source => {
     const children = models.filter(m => (m.source ?? 'workspace') === source).map(m => ({
-      label: `${m.name}${m.is_default ? '（默认）' : ''}${m.prices ? ` · 输入 ${m.prices.input} / 输出 ${m.prices.output} 积分 / 百万 Token` : ''}`,
-      value: choiceValue(m), disabled: !m.enabled || !m.validated
+      label: `${m.name}${m.protocol === 'codex_local' ? '（待接入运行）' : ''}${m.is_default ? '（默认）' : ''}${m.prices ? ` · 输入 ${m.prices.input} / 输出 ${m.prices.output} 积分 / 百万 Token` : ''}`,
+      value: choiceValue(m), disabled: !canRunModel(m)
     }));
     return children.length ? [{ type: 'group' as const, key: source, label: source === 'platform' ? '官方模型' : '自备模型', children }] : [];
   });
 }
 export interface ModelConfiguration {
   name: string; description: string; protocol: ModelProtocol;
-  base_url: string; model_id: string; api_key?: string;
+  base_url?: string; model_id: string; api_key?: string;
 }
 export interface ModelCaseResult {
   status: 'passed' | 'failed' | 'unsupported' | 'unknown';

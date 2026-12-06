@@ -169,6 +169,8 @@ charge_units = ceil(
 
 不增加 `/configuration`、`/set-default`、`/enable` 或删除接口。GET 列表不返回明文/密文密钥；新建请求结果未知时先核对列表，不依靠同名去重。
 
+本地 Codex 使用 `protocol: codex_local` 和管理员手填的 `upstream_model_id`；不收模型地址或供应商 Key。验证对部署配置的 App Server 运行一次临时文字测试，成功返回 `connected: true`、`usage_available: false` 和测试回执。积分单价仍由平台管理员填写。该协议当前不经过积分 API 代理、不允许设为默认或绑定到员工执行；详见[本地 Codex 方案](../../docs/proposal/local-codex-models.md)。
+
 创建示例（域名、模型及价格均为示例）：
 
 ~~~json

@@ -22,7 +22,7 @@ func (s *ModelService) RuntimeModelKey(ctx context.Context, w, actor, id, protoc
 		if err != nil {
 			return err
 		}
-		if !v.Enabled || !v.Validated || v.Protocol != protocol || v.BaseURL != baseURL || v.ModelID != modelID {
+		if v.Protocol == LocalCodexProtocol || !v.Enabled || !v.Validated || v.Protocol != protocol || v.BaseURL != baseURL || v.ModelID != modelID {
 			return Fail("configuration_unusable", 422, "原会话模型目标已变更、停用或撤销")
 		}
 		key, err = s.decrypt(w, v)

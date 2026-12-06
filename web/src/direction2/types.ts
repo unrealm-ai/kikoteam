@@ -11,7 +11,7 @@ export function resolveD2AvatarPreset(preset: string | null | undefined, identit
 
 export type PlatformType = 'feishu' | 'dingtalk' | 'wecom';
 export type MemberProviderType = 'web' | 'feishu' | 'dingtalk' | 'wecom';
-export type ModelProtocol = 'chat_completions' | 'openai_responses' | 'anthropic_messages';
+export type ModelProtocol = 'chat_completions' | 'openai_responses' | 'anthropic_messages' | 'codex_local';
 export type ExecutionEngine = 'pi' | 'codex' | 'claudecode';
 
 export interface PrincipalRef {

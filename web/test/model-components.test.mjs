@@ -8,8 +8,8 @@ const window=new Window({url:'http://127.0.0.1:5173/'});
 for(const name of ['window','document','navigator','HTMLElement','Element','SVGElement','Node','Text','Comment','Image','InputEvent','MouseEvent','KeyboardEvent','HTMLInputElement','Document','MutationObserver','ResizeObserver','getComputedStyle','requestAnimationFrame','cancelAnimationFrame']){
  if(name==='window')globalThis.window=window;else if(window[name]!==undefined)Object.defineProperty(globalThis,name,{configurable:true,writable:true,value:typeof window[name]==='function'&&['getComputedStyle','requestAnimationFrame','cancelAnimationFrame'].includes(name)?window[name].bind(window):window[name]});
 }
-const built=await esbuild.build({stdin:{contents:"export {default as PlatformModelsPanel} from './src/direction2/views/PlatformModelsPanel.vue'; export {activeWorkspaceId} from './src/direction2/api/client'; export {createApp,h,nextTick} from 'vue'; export {NMessageProvider} from 'naive-ui';",resolveDir:process.cwd(),loader:'ts'},bundle:true,write:false,format:'esm',platform:'node',define:{'import.meta.env.VITE_PLATFORM_REAL':'true','import.meta.env.DEV':'false'},plugins:[{name:'vue-test',setup(build){build.onLoad({filter:/\.vue$/},async({path})=>{const source=await fs.readFile(path,'utf8');const {descriptor}=parse(source);return {contents:compileScript(descriptor,{id:path,inlineTemplate:true}).content,loader:'ts'};});}}]});
-const {PlatformModelsPanel,activeWorkspaceId,createApp,h,NMessageProvider,nextTick}=await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
+const built=await esbuild.build({stdin:{contents:"export {default as PlatformModelsPanel} from './src/direction2/views/PlatformModelsPanel.vue'; export {default as OfficialModelsView} from './src/direction2/views/OfficialModelsView.vue'; export {modelOptions} from './src/direction2/api/models'; export {activeWorkspaceId} from './src/direction2/api/client'; export {createApp,h,nextTick} from 'vue'; export {NMessageProvider} from 'naive-ui';",resolveDir:process.cwd(),loader:'ts'},bundle:true,write:false,format:'esm',platform:'node',define:{'import.meta.env.VITE_PLATFORM_REAL':'true','import.meta.env.DEV':'false'},plugins:[{name:'vue-test',setup(build){build.onLoad({filter:/\.vue$/},async({path})=>{const source=await fs.readFile(path,'utf8');const {descriptor}=parse(source);return {contents:compileScript(descriptor,{id:path,inlineTemplate:true}).content,loader:'ts'};});}}]});
+const {PlatformModelsPanel,OfficialModelsView,modelOptions,activeWorkspaceId,createApp,h,NMessageProvider,nextTick}=await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 const pause=async()=>{await new Promise(r=>setTimeout(r,40));await nextTick()};
 const profile={id:'p',name:'Existing',description:'',protocol:'chat_completions',base_url:'https://model.example/v1',model_id:'m',version:3,has_key:true,vision_status:'unknown',enabled:true,is_default:false};
 const result=(text='passed',image='unknown')=>({receipt:text==='passed'?'receipt':'',expires_at:new Date(Date.now()+60000).toISOString(),text:{status:text,output:'ACTUAL TEXT OUTPUT',duration_ms:4},image:{status:image,output:'ACTUAL IMAGE OUTPUT',issue:image==='unknown'?'timeout':'',duration_ms:8}});
@@ -87,4 +87,88 @@ test('New and previously keyless models require a nonblank credential before pro
    assert.equal(button('保存配置').disabled, true);
   } finally { await m.cleanup(); }
  }
+});
+
+async function chooseLocalCodex(){
+ const selection=document.querySelector('.n-base-selection');
+ assert.ok(selection);
+ selection.dispatchEvent(new window.MouseEvent('click',{bubbles:true})); await pause();
+ const option=[...document.querySelectorAll('.n-base-select-option')].find(n=>n.textContent.trim()==='本地 Codex');
+ assert.ok(option,'本地 Codex option');
+ option.click(); await pause();
+}
+async function inputValue(id,value){
+ const input=document.getElementById(id);
+ assert.ok(input,id);
+ input.value=value;
+ input.dispatchEvent(new window.Event('input',{bubbles:true}));
+ await pause();
+}
+
+test('Workspace local Codex uses manual ID without endpoint or key, and requires a current probe', async()=>{
+ const m=await mount({items:[],testResponse:result('passed','unsupported')});
+ try {
+  button('+ 添加模型配置').click(); await pause();
+  // Values from another transport in the same form must never reach the Codex probe.
+  fillKey('discarded-provider-key');
+  await chooseLocalCodex();
+  assert.equal(document.querySelector('input[type=password]'),null);
+  assert.equal(button('保存配置').disabled,true);
+  await inputValue('workspace-model-name','Mac Codex');
+  await inputValue('workspace-model-id','gpt-6-sol');
+  button('测试连接').click(); await pause();
+  assert.match(document.body.textContent,/本地 Codex 连通性 · 通过/);
+  assert.doesNotMatch(document.body.textContent,/图片测试 ·/);
+  assert.equal(button('保存配置').disabled,false);
+  const probe=m.calls.find(c=>c.url.endsWith('/test'));
+  assert.deepEqual(probe.body,{name:'Mac Codex',description:'',protocol:'codex_local',model_id:'gpt-6-sol'});
+  await inputValue('workspace-model-id','gpt-6-astra');
+  assert.equal(button('保存配置').disabled,true);
+  button('测试连接').click(); await pause();
+  button('保存配置').click(); await pause();
+  const save=m.calls.find(c=>c.init.method==='POST'&&!c.url.endsWith('/test'));
+  assert.equal(save.body.model_id,'gpt-6-astra');
+  assert.equal(save.body.test_receipt,'receipt');
+  assert.equal('base_url' in save.body,false);
+  assert.equal('api_key' in save.body,false);
+ } finally { await m.cleanup(); }
+});
+
+test('Platform local Codex saves admin prices after connectivity without claiming token usage or runtime support',async()=>{
+ const calls=[];
+ globalThis.fetch=async(url,init={})=>{
+  calls.push({url,method:init.method,body:init.body?JSON.parse(init.body):null});
+  if(url.endsWith('/test'))return Response.json({connected:true,usage_available:false,receipt:'codex-verified',expires_at:new Date(Date.now()+60000).toISOString()});
+  if(init.method==='POST')return Response.json({});
+  return Response.json({items:[],total:0});
+ };
+ const host=document.createElement('div'); document.body.appendChild(host);
+ const app=createApp({render:()=>h(OfficialModelsView)});
+ app.mount(host);
+ try {
+  await pause();
+  button('添加官方模型').click(); await pause();
+  await chooseLocalCodex();
+  assert.equal(button('保存').disabled,true);
+  assert.equal(document.querySelector('input[type=password]'),null);
+  await inputValue('official-model-name','平台 Mac Codex');
+  await inputValue('official-model-id','gpt-6-sol');
+  await inputValue('official-model-input-price','120');
+  await inputValue('official-model-output-price','450');
+  await inputValue('official-model-cache-read-price','10');
+  await inputValue('official-model-cache-write-price','15');
+  button('测试连接').click(); await pause();
+  assert.match(document.body.textContent,/本地 Codex 连通性测试通过/);
+  assert.doesNotMatch(document.body.textContent,/已收到流式计费用量/);
+  assert.equal(button('保存').disabled,false);
+  assert.deepEqual(calls.find(c=>c.url.endsWith('/test')).body,{name:'平台 Mac Codex',protocol:'codex_local',upstream_model_id:'gpt-6-sol'});
+  button('保存').click(); await pause();
+  const save=calls.find(c=>c.method==='POST'&&c.url.endsWith('/platform-models'));
+  assert.deepEqual(save.body.prices,{input:'120',output:'450',cache_read:'10',cache_write:'15'});
+  assert.equal(save.body.test_receipt,'codex-verified');
+  assert.equal(save.body.is_default,false);
+  assert.equal('api_key' in save.body,false);
+  assert.equal('base_url' in save.body,false);
+  assert.equal(modelOptions([{...profile,protocol:'codex_local',validated:true}])[0].children[0].disabled,true);
+ } finally { app.unmount(); host.remove(); await pause(); }
 });

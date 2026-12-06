@@ -27,7 +27,7 @@ func (s Store) Admit(ctx context.Context, key, id, protocol string, deadline tim
 		if e = admissionIdentity(ctx, tx, w, agent, payer, digest[:]); e != nil {
 			return e
 		}
-		call.Model, e = scanModel(tx.QueryRowContext(ctx, `SELECT `+columns+` FROM platform_proxy_models WHERE id=$1 AND protocol=$2 AND enabled AND validated FOR SHARE`, id, protocol))
+		call.Model, e = scanModel(tx.QueryRowContext(ctx, `SELECT `+columns+` FROM platform_proxy_models WHERE id=$1 AND protocol=$2 AND protocol<>'codex_local' AND enabled AND validated FOR SHARE`, id, protocol))
 		if errors.Is(e, sql.ErrNoRows) {
 			return platform.Fail("model_unavailable", 422, "官方模型不可用")
 		}

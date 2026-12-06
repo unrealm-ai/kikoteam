@@ -17,7 +17,7 @@ import { PORTRAIT_AVATAR_PRESETS } from '../types';
 import { activeWorkspaceId } from '../api/client';
 import { platformRequest } from '../api/platform';
 import { agentsApi, type Agent, type AgentConfiguration } from '../api/agents';
-import { modelProfilesApi, modelOptions, modelSelection, choiceValue, type ModelChoice } from '../api/models';
+import { modelProfilesApi, modelOptions, modelSelection, choiceValue, canRunModel, type ModelChoice } from '../api/models';
 
 const props = defineProps<{ selectedEmployeeId?: string | undefined }>();
 const emit = defineEmits<{ navigate: [target: string, param?: string, targetId?: string] }>();
@@ -96,12 +96,12 @@ const initialChoice = (agent: Agent) => agent.platform_model_id ? `platform:${ag
 const officialApplies = computed(() => form.value.model_profile_id.startsWith('platform:') || models.value.some(m => m.source === 'platform' && m.is_default));
 const firstBinding = computed(() => !!selected.value && !selected.value.payer && officialApplies.value);
 const confirmBilling = ref(false);
-const validModel = computed(() => models.value.some(m => choiceValue(m) === form.value.model_profile_id && m.enabled && m.validated));
+const validModel = computed(() => models.value.some(m => choiceValue(m) === form.value.model_profile_id && canRunModel(m)));
 const canSave = computed(() => canManage.value && !!form.value.name.trim() && (validModel.value || (!!selected.value && form.value.model_profile_id === initialChoice(selected.value))) && (!firstBinding.value || confirmBilling.value || form.value.model_profile_id === initialChoice(selected.value!)) && !saving.value && !detailLoading.value && !modelError.value && !detailFailed.value);
 function reset(agent?: Agent) {
   selected.value = agent;
   confirmBilling.value = false;
-  const preferred = models.value.find(m => m.enabled && m.validated && m.is_default) || models.value.find(m => m.enabled && m.validated);
+  const preferred = models.value.find(m => canRunModel(m) && m.is_default) || models.value.find(m => canRunModel(m));
   form.value = agent ? { name: agent.name, role: agent.role, avatar: agent.avatar, instruction: agent.instruction, model_profile_id: initialChoice(agent) } : { ...fresh(), model_profile_id: preferred ? choiceValue(preferred) : '' };
   baseline.value = JSON.stringify(form.value);
   detailError.value = ''; avatarPicker.value = false;
@@ -437,7 +437,7 @@ onUnmounted(() => { ++generation; ++detailGeneration; controller?.abort(); guard
               <NFormItem label="员工模型（必填）">
                 <NSelect v-model:value="form.model_profile_id" :options="options" placeholder="选择已通过测试且已启用的模型" />
               </NFormItem>
-              <NAlert v-if="!modelError && !models.some(m => m.enabled && m.validated)" type="warning" style="margin-bottom: 8px;">
+              <NAlert v-if="!modelError && !models.some(m => canRunModel(m))" type="warning" style="margin-bottom: 8px;">
                 尚无可用模型，请先在资源库添加并测试模型。
                 <NButton text type="primary" style="margin-left: 6px;" @click="emit('navigate', 'resources', 'models')">前往模型配置</NButton>
               </NAlert>

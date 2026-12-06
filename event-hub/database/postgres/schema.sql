@@ -4108,7 +4108,8 @@ CREATE TABLE public.platform_model_profile_versions (
     enabled boolean NOT NULL,
     tested_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT platform_model_profile_versions_protocol_check CHECK ((protocol = ANY (ARRAY['chat_completions'::text, 'openai_responses'::text, 'anthropic_messages'::text]))),
+    CONSTRAINT platform_model_profile_versions_codex_check CHECK (((protocol <> 'codex_local'::text) OR (base_url = ''::text))),
+    CONSTRAINT platform_model_profile_versions_protocol_check CHECK ((protocol = ANY (ARRAY['chat_completions'::text, 'openai_responses'::text, 'anthropic_messages'::text, 'codex_local'::text]))),
     CONSTRAINT platform_model_profile_versions_version_check CHECK ((version > 0)),
     CONSTRAINT platform_model_profile_versions_vision_status_check CHECK ((vision_status = ANY (ARRAY['passed'::text, 'unsupported'::text, 'unknown'::text])))
 );
@@ -4137,14 +4138,14 @@ CREATE TABLE public.platform_model_profiles (
     tested_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     management_number bigint DEFAULT nextval('public.platform_management_model_number_seq'::regclass) NOT NULL,
-    CONSTRAINT platform_model_profiles_base_url_check CHECK (((length(base_url) >= 1) AND (length(base_url) <= 2048))),
+    CONSTRAINT platform_model_profiles_base_url_check CHECK ((((protocol = 'codex_local'::text) AND (base_url = ''::text) AND (NOT has_key) AND (octet_length(credential) = 0) AND (NOT is_default)) OR ((protocol <> 'codex_local'::text) AND ((length(base_url) >= 1) AND (length(base_url) <= 2048))))),
     CONSTRAINT platform_model_profiles_check CHECK (((NOT is_default) OR enabled)),
     CONSTRAINT platform_model_profiles_check1 CHECK (((NOT enabled) OR validated)),
     CONSTRAINT platform_model_profiles_credential_revision_check CHECK ((credential_revision > 0)),
     CONSTRAINT platform_model_profiles_description_check CHECK ((length(description) <= 2000)),
     CONSTRAINT platform_model_profiles_model_id_check CHECK (((length(model_id) >= 1) AND (length(model_id) <= 256))),
     CONSTRAINT platform_model_profiles_name_check CHECK (((length(name) >= 1) AND (length(name) <= 100))),
-    CONSTRAINT platform_model_profiles_protocol_check CHECK ((protocol = ANY (ARRAY['chat_completions'::text, 'openai_responses'::text, 'anthropic_messages'::text]))),
+    CONSTRAINT platform_model_profiles_protocol_check CHECK ((protocol = ANY (ARRAY['chat_completions'::text, 'openai_responses'::text, 'anthropic_messages'::text, 'codex_local'::text]))),
     CONSTRAINT platform_model_profiles_version_check CHECK ((version > 0)),
     CONSTRAINT platform_model_profiles_vision_status_check CHECK ((vision_status = ANY (ARRAY['passed'::text, 'unsupported'::text, 'unknown'::text])))
 );
@@ -4380,9 +4381,10 @@ CREATE TABLE public.platform_proxy_models (
     CONSTRAINT platform_proxy_models_cache_write_price_units_check CHECK ((cache_write_price_units >= 0)),
     CONSTRAINT platform_proxy_models_check CHECK (((NOT enabled) OR validated)),
     CONSTRAINT platform_proxy_models_check1 CHECK (((NOT is_default) OR enabled)),
+    CONSTRAINT platform_proxy_models_codex_check CHECK (((protocol <> 'codex_local'::text) OR ((base_url = ''::text) AND (credential_ciphertext IS NULL) AND (NOT is_default)))),
     CONSTRAINT platform_proxy_models_input_price_units_check CHECK ((input_price_units >= 0)),
     CONSTRAINT platform_proxy_models_output_price_units_check CHECK ((output_price_units >= 0)),
-    CONSTRAINT platform_proxy_models_protocol_check CHECK ((protocol = ANY (ARRAY['chat_completions'::text, 'openai_responses'::text, 'anthropic_messages'::text]))),
+    CONSTRAINT platform_proxy_models_protocol_check CHECK ((protocol = ANY (ARRAY['chat_completions'::text, 'openai_responses'::text, 'anthropic_messages'::text, 'codex_local'::text]))),
     CONSTRAINT platform_proxy_models_version_check CHECK ((version > 0))
 );
 

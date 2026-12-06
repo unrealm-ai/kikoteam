@@ -6,7 +6,7 @@ import {
 } from 'naive-ui';
 import { activeWorkspaceId } from '../api/client';
 import { platformRequest } from '../api/platform';
-import { modelProfilesApi, type ModelProfile, type ModelConfiguration, type ModelTestResult, type ModelCaseResult } from '../api/models';
+import { modelProfilesApi, modelProtocolLabel, modelProtocols, type ModelProfile, type ModelConfiguration, type ModelTestResult, type ModelCaseResult } from '../api/models';
 
 const message = useMessage();
 const profiles = ref<ModelProfile[]>([]);
@@ -18,7 +18,7 @@ const page = ref(1);
 const total = ref(0);
 const show = ref(false);
 const existing = ref<ModelProfile>();
-const fresh = (): ModelConfiguration => ({ name: '', description: '', protocol: 'chat_completions', base_url: '', model_id: '' });
+const fresh = (): ModelConfiguration & {base_url:string} => ({ name: '', description: '', protocol: 'chat_completions', base_url: '', model_id: '' });
 const form = ref(fresh());
 const key = ref('');
 const testing = ref(false);
@@ -32,11 +32,10 @@ let testEpoch = 0;
 let loadController: AbortController | undefined;
 let testController: AbortController | undefined;
 const clock = setInterval(() => { now.value = Date.now(); }, 1000);
-const protocols = [
-  { label: 'Chat Completions', value: 'chat_completions' },
-  { label: 'OpenAI Responses', value: 'openai_responses' },
-  { label: 'Anthropic Messages', value: 'anthropic_messages' }
-];
+const localCodex = computed(() => form.value.protocol === 'codex_local');
+const allowedProtocols = computed(() => existing.value
+  ? modelProtocols.filter(p => (p.value === 'codex_local') === (existing.value?.protocol === 'codex_local'))
+  : modelProtocols);
 function normalizedBaseURL(value: string): string {
   try {
     const url = new URL(value.trim());
@@ -44,7 +43,7 @@ function normalizedBaseURL(value: string): string {
     return url.href;
   } catch { return value.trim(); }
 }
-const needsExplicitKey = computed(() => !!existing.value?.has_key && normalizedBaseURL(form.value.base_url) !== normalizedBaseURL(existing.value.base_url));
+const needsExplicitKey = computed(() => !localCodex.value && !!existing.value?.has_key && normalizedBaseURL(form.value.base_url) !== normalizedBaseURL(existing.value.base_url));
 const expiry = computed(() => result.value ? Date.parse(result.value.expires_at) : 0);
 const canSave = computed(() => canManage.value && !testing.value && !saving.value && !!result.value?.receipt && result.value.text.status === 'passed' && expiry.value > now.value && !!form.value.name.trim());
 function invalidate() {
@@ -64,7 +63,11 @@ function open(profile?: ModelProfile) {
   show.value = true;
 }
 function config(): ModelConfiguration {
-  return { ...form.value, name: form.value.name.trim(), description: form.value.description.trim(), base_url: form.value.base_url.trim(), model_id: form.value.model_id.trim(), ...(key.value.trim() ? { api_key: key.value.trim() } : {}) };
+  const f = form.value;
+  return {
+    name: f.name.trim(), description: f.description.trim(), protocol: f.protocol, model_id: f.model_id.trim(),
+    ...(!localCodex.value ? {base_url: f.base_url.trim(), ...(key.value.trim() ? {api_key: key.value.trim()} : {})} : {})
+  };
 }
 async function load() {
   const current = ++epoch;
@@ -88,8 +91,11 @@ watch(activeWorkspaceId, () => { show.value = false; invalidate(); page.value = 
 watch(page, () => { void load(); });
 async function runTest() {
   if (!canManage.value || testing.value || saving.value) return;
-  if ((!existing.value?.has_key || needsExplicitKey.value) && !key.value.trim()) { testError.value = needsExplicitKey.value ? 'API 地址已修改，请重新填写 API Key，避免将旧密钥发往其他服务。' : '请填写 API Key。'; return; }
-  if (!form.value.name.trim() || !form.value.base_url.trim() || !form.value.model_id.trim()) { testError.value = '请填写配置名称、API 地址和 Model ID。'; return; }
+  if (!localCodex.value && (!existing.value?.has_key || needsExplicitKey.value) && !key.value.trim()) { testError.value = needsExplicitKey.value ? 'API 地址已修改，请重新填写 API Key，避免将旧密钥发往其他服务。' : '请填写 API Key。'; return; }
+  if (!form.value.name.trim() || (!localCodex.value && !form.value.base_url.trim()) || !form.value.model_id.trim()) {
+    testError.value = localCodex.value ? '请填写配置名称和 Model ID。' : '请填写配置名称、API 地址和 Model ID。';
+    return;
+  }
   invalidate();
   const current = testEpoch;
   const workspace = activeWorkspaceId.value;
@@ -128,7 +134,7 @@ async function action(kind: 'status' | 'setDefault' | 'revokeKey', profile: Mode
   finally { actionBusy.value = false; }
 }
 function status(value: string) { return ({ passed: '通过', failed: '未通过', unsupported: '不支持', unknown: '不确定' } as Record<string, string>)[value] || '不确定'; }
-function cases(value: ModelTestResult): { name: string; result: ModelCaseResult }[] { return [{ name: '文字测试', result: value.text }, { name: '图片测试', result: value.image }]; }
+function cases(value: ModelTestResult): { name: string; result: ModelCaseResult }[] { return localCodex.value ? [{ name: '本地 Codex 连通性', result: value.text }] : [{ name: '文字测试', result: value.text }, { name: '图片测试', result: value.image }]; }
 onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterval(clock); });
 </script>
 
@@ -136,7 +142,7 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
   <section class="tab-content-panel">
     <div class="panel-action-bar">
       <div class="resource-toolbar-copy">
-        <p class="panel-hint"><strong>模型服务支持 3 种协议</strong>：文字和图片并行测试。文字通过后可保存，图片不支持或不确定不影响保存。</p>
+        <p class="panel-hint"><strong>支持 API 模型和本地 Codex</strong>。API 模型验证文字和图片；本地 Codex 验证指定模型能否完成实际请求。</p>
       </div>
       <NButton v-if="canManage" type="primary" size="small" @click="open()">+ 添加模型配置</NButton>
     </div>
@@ -176,13 +182,13 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
               </div>
               <div class="m-title-badges">
                 <span class="protocol-micro-pill">
-                  {{ m.protocol === 'chat_completions' ? 'Chat Completions' : m.protocol === 'openai_responses' ? 'OpenAI Responses' : 'Anthropic Messages' }}
+                  {{ modelProtocolLabel(m.protocol) }}
                 </span>
               </div>
             </div>
             <span class="status-pill" :class="m.validated === false ? 'status-pill--warning' : m.enabled ? 'status-pill--success' : 'status-pill--muted'">
               <span class="status-dot" :class="m.validated === false ? 'dot--warning' : m.enabled ? 'dot--success' : 'dot--muted'"></span>
-              <span>{{ m.validated === false ? '待重新测试' : m.enabled ? '已启用' : '已停用' }}</span>
+              <span>{{ m.validated === false ? '待重新测试' : m.enabled ? (m.protocol === 'codex_local' ? '已验证 · 待运行接入' : '已启用') : '已停用' }}</span>
             </span>
           </div>
 
@@ -192,6 +198,7 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
               <span class="m-lbl">Model ID</span>
               <code class="m-code" :title="m.model_id">{{ m.model_id }}</code>
             </div>
+            <template v-if="m.protocol !== 'codex_local'">
             <div class="m-row">
               <span class="m-lbl">API 端点</span>
               <code class="m-code" :title="m.base_url">{{ m.base_url }}</code>
@@ -204,6 +211,7 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
               <span class="m-lbl">图片能力</span>
               <span class="m-txt strong-txt tabular-num">{{ status(m.vision_status) }}</span>
             </div>
+            </template>
           </div>
 
           <div class="m-card-footer">
@@ -216,7 +224,7 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
                 {{ m.enabled ? '停用' : '启用' }}
               </NButton>
               <NButton
-                v-if="!m.is_default && m.enabled && m.validated !== false"
+                v-if="m.protocol !== 'codex_local' && !m.is_default && m.enabled && m.validated !== false"
                 size="tiny"
                 type="primary"
                 quaternary
@@ -225,7 +233,7 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
               >
                 设为默认
               </NButton>
-              <NPopconfirm v-if="m.has_key"
+              <NPopconfirm v-if="m.protocol !== 'codex_local' && m.has_key"
                 positive-text="确认吊销"
                 negative-text="取消"
                 @positive-click="action('revokeKey', m)"
@@ -249,22 +257,23 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
     <NDrawer class="library-drawer" v-model:show="show" :width="'min(580px, 95vw)'" :mask-closable="!saving" :close-on-esc="!saving">
       <NDrawerContent :title="existing ? '编辑模型配置' : '添加模型配置'" :closable="!saving">
         <NForm label-placement="top" :disabled="saving">
-          <NFormItem label="配置名称"><NInput v-model:value="form.name" :maxlength="100" placeholder="例如：研发模型" /></NFormItem>
+          <NFormItem label="配置名称" label-for="workspace-model-name"><NInput :input-props="{ id: 'workspace-model-name' }" v-model:value="form.name" :maxlength="100" placeholder="例如：研发模型" /></NFormItem>
           <NFormItem label="说明"><NInput v-model:value="form.description" :maxlength="2000" placeholder="用途说明（选填）" /></NFormItem>
-          <NFormItem label="接口协议"><NSelect v-model:value="form.protocol" :options="protocols" /></NFormItem>
-          <NFormItem label="Model ID"><NInput v-model:value="form.model_id" :maxlength="256" placeholder="模型标识" /></NFormItem>
-          <NFormItem label="API Base URL"><NInput v-model:value="form.base_url" :maxlength="2048" placeholder="https://api.example.com/v1" /></NFormItem>
-          <NFormItem label="API Key 凭据">
+          <NFormItem label="接入方式"><NSelect aria-label="接入方式" v-model:value="form.protocol" :options="allowedProtocols" :virtual-scroll="false" :disabled="existing?.protocol === 'codex_local'" /></NFormItem>
+          <NFormItem label="Model ID" label-for="workspace-model-id"><NInput :input-props="{ id: 'workspace-model-id' }" v-model:value="form.model_id" :maxlength="256" :placeholder="localCodex ? '例如：gpt-6-sol' : '模型标识'" /></NFormItem>
+          <NFormItem v-if="!localCodex" label="API Base URL"><NInput v-model:value="form.base_url" :maxlength="2048" placeholder="https://api.example.com/v1" /></NFormItem>
+          <NFormItem v-if="!localCodex" label="API Key 凭据">
             <NInput v-model:value="key" type="password" show-password-on="click" autocomplete="new-password" :maxlength="8192"
               :placeholder="existing?.has_key && !needsExplicitKey ? '留空沿用已保存的凭据' : '请输入 API Key'" />
           </NFormItem>
+          <NAlert v-if="localCodex" type="info">使用部署环境中已连接的 Codex，无需填写 API 地址和密钥。验证通过后可保存；员工运行支持尚未接入。</NAlert>
           <NAlert v-if="needsExplicitKey" type="warning">API 地址已修改，请填写新凭据，避免将旧密钥发往其他服务。</NAlert>
           <div class="test-receipt-block">
             <div class="trb-header">
               <strong>连通性测试</strong>
               <NButton type="primary" secondary size="small" :loading="testing" :disabled="saving || testing" @click="runTest">测试连接</NButton>
             </div>
-            <p v-if="testing" class="resource-hint-sm">正在并行测试，文字最多等待 20 秒，图片最多等待 40 秒…</p>
+            <p v-if="testing" class="resource-hint-sm">{{ localCodex ? '正在验证本地 Codex 和所填模型…' : '正在并行测试，文字最多等待 20 秒，图片最多等待 40 秒…' }}</p>
             <NAlert v-if="testError" type="error">{{ testError }}</NAlert>
             <template v-if="result">
               <article v-for="item in cases(result)" :key="item.name" class="case-result">
@@ -276,11 +285,11 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
                 <p v-else>未返回文本输出。</p>
                 <p v-if="item.result.issue" style="color: var(--id-status-warning);">{{ item.result.issue }}</p>
               </article>
-              <NAlert v-if="result.text.status !== 'passed'" type="error">文字测试未通过，不能保存。请检查模型配置后重试。</NAlert>
+              <NAlert v-if="result.text.status !== 'passed'" type="error">{{ localCodex ? '本地 Codex 连通性测试未通过，不能保存。' : '文字测试未通过，不能保存。请检查模型配置后重试。' }}</NAlert>
               <NAlert v-else-if="expiry <= now" type="warning">测试结果已过期，请重新测试后保存。</NAlert>
-              <NAlert v-else type="success">文字测试通过，可保存配置。修改配置后需要重新测试。</NAlert>
+              <NAlert v-else type="success">{{ localCodex ? '本地 Codex 连通性测试通过，可保存配置。' : '文字测试通过，可保存配置。' }}修改配置后需要重新测试。</NAlert>
             </template>
-            <p v-else-if="!testing" class="resource-hint-sm">使用测试用例检查实际响应，不根据模型名称推测图片能力。</p>
+            <p v-else-if="!testing" class="resource-hint-sm">{{ localCodex ? '测试会实际调用所填模型；不测试图片能力。' : '使用测试用例检查实际响应，不根据模型名称推测图片能力。' }}</p>
           </div>
         </NForm>
         <template #footer>

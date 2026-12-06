@@ -228,8 +228,8 @@ func (s *EmployeeManagementStore) Employees(ctx context.Context, v service.Emplo
 }
 
 var managementResources = map[string]string{
-	"model": `SELECT id,name,description AS summary,management_number,'workspace' AS source,'' AS version_id,version::text AS version,created_at FROM platform_model_profiles WHERE workspace_id=$1 AND enabled AND validated
- UNION ALL SELECT id,name,'' AS summary,management_number,'platform','',version::text,created_at FROM platform_proxy_models WHERE enabled AND validated`,
+	"model": `SELECT id,name,description AS summary,management_number,'workspace' AS source,'' AS version_id,version::text AS version,created_at FROM platform_model_profiles WHERE workspace_id=$1 AND enabled AND validated AND protocol<>'codex_local'
+ UNION ALL SELECT id,name,'' AS summary,management_number,'platform','',version::text,created_at FROM platform_proxy_models WHERE enabled AND validated AND protocol<>'codex_local'`,
 	"skill": `SELECT s.id,s.name,COALESCE(NULLIF(s.description,''),v.description) AS summary,CASE WHEN s.workspace_id IS NULL THEN 'platform' ELSE 'workspace' END AS source,
  v.id::text AS version_id,COALESCE(NULLIF(v.version_label,''),v.sequence::text) AS version,s.created_at FROM platform_skills s JOIN platform_skill_versions v ON v.id=s.current_version_id
  WHERE (s.workspace_id=$1 OR s.workspace_id IS NULL) AND s.enabled AND s.listed AND s.archived_at IS NULL`,
@@ -374,11 +374,11 @@ func lookupManagementModel(ctx context.Context, t *modelTx, ref string, id, sour
 		return service.Fail("invalid_employee_management_request", 400, "请使用模型查询返回的短 ID")
 	}
 	var available bool
-	err := t.tx.QueryRowContext(ctx, `SELECT id,enabled AND validated FROM platform_model_profiles WHERE workspace_id=$1 AND management_number=$2::text::bigint`, t.workspace, number).Scan(id, &available)
+	err := t.tx.QueryRowContext(ctx, `SELECT id,enabled AND validated AND protocol<>'codex_local' FROM platform_model_profiles WHERE workspace_id=$1 AND management_number=$2::text::bigint`, t.workspace, number).Scan(id, &available)
 	*source = "workspace"
 	if errors.Is(err, sql.ErrNoRows) {
 		*source = "platform"
-		err = t.tx.QueryRowContext(ctx, `SELECT id,enabled AND validated FROM platform_proxy_models WHERE management_number=$1::text::bigint`, number).Scan(id, &available)
+		err = t.tx.QueryRowContext(ctx, `SELECT id,enabled AND validated AND protocol<>'codex_local' FROM platform_proxy_models WHERE management_number=$1::text::bigint`, number).Scan(id, &available)
 	}
 	if err == nil && !available {
 		return service.Fail("model_unavailable", 409, "所选模型未通过验证或已停用，请重新查询可用模型")

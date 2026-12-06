@@ -84,8 +84,15 @@ func (s *ModelService) normalize(c ModelConfig) (ModelConfig, error) {
 	c.Name = strings.TrimSpace(c.Name)
 	c.Description = strings.TrimSpace(c.Description)
 	c.ModelID = strings.TrimSpace(c.ModelID)
-	if c.Name == "" || utf8.RuneCountInString(c.Name) > 100 || utf8.RuneCountInString(c.Description) > 2000 || c.ModelID == "" || utf8.RuneCountInString(c.ModelID) > 256 || strings.ContainsAny(c.ModelID, "\r\n") {
+	if c.Name == "" || utf8.RuneCountInString(c.Name) > 100 || utf8.RuneCountInString(c.Description) > 2000 || c.ModelID == "" || utf8.RuneCountInString(c.ModelID) > 256 || strings.ContainsAny(c.ModelID, "\r\n\x00") {
 		return c, Fail("invalid_model", 400, "模型名称、说明或标识无效")
+	}
+	if c.Protocol == LocalCodexProtocol {
+		if strings.TrimSpace(c.BaseURL) != "" || c.APIKey != nil {
+			return c, Fail("invalid_model", 400, "本地 Codex 使用部署配置，不接受模型地址或 API Key")
+		}
+		c.BaseURL = ""
+		return c, nil
 	}
 	if c.Protocol != "chat_completions" && c.Protocol != "openai_responses" && c.Protocol != "anthropic_messages" {
 		return c, Fail("invalid_protocol", 400, "不支持的模型协议")
@@ -168,6 +175,12 @@ func (s *ModelService) fingerprint(workspace, actor, id string, version int64, c
 	return hex.EncodeToString(h.Sum(nil))
 }
 func (s *ModelService) effectiveKey(workspace string, c ModelConfig, p ModelProfile) (string, error) {
+	if p.ID != "" && (p.Protocol == LocalCodexProtocol) != (c.Protocol == LocalCodexProtocol) {
+		return "", Fail("model_target_immutable", 409, "本地 Codex 和 API 模型不能互相转换，请新建模型")
+	}
+	if c.Protocol == LocalCodexProtocol {
+		return "", nil
+	}
 	if c.APIKey != nil {
 		return *c.APIKey, nil
 	}
@@ -221,10 +234,24 @@ func (s *ModelService) Test(ctx context.Context, workspace, actor string, req Mo
 	if e = s.Store.AllowProbe(ctx, workspace, actor); e != nil {
 		return out, e
 	}
-	if s.Prober == nil {
-		return out, Fail("model_probe_unavailable", 503, "模型验证尚未配置")
+	var result ProbeResult
+	if c.Protocol == LocalCodexProtocol {
+		if s.LocalCodex == nil {
+			return out, Fail("local_codex_unavailable", 503, "部署尚未配置本地 Codex 连接")
+		}
+		start := time.Now()
+		result.Image = ProbeCase{Status: "unsupported", Issue: "此连接仅验证文字模型"}
+		if err := s.LocalCodex.Verify(ctx, c.ModelID); err != nil {
+			result.Text = ProbeCase{Status: "failed", Issue: err.Error(), DurationMS: time.Since(start).Milliseconds()}
+		} else {
+			result.Text = ProbeCase{Status: "passed", Output: "本地 Codex 已完成文字测试", DurationMS: time.Since(start).Milliseconds()}
+		}
+	} else {
+		if s.Prober == nil {
+			return out, Fail("model_probe_unavailable", 503, "模型验证尚未配置")
+		}
+		result, e = s.Prober.Probe(ctx, ProbeInput{Protocol: c.Protocol, Endpoint: c.BaseURL, ModelID: c.ModelID, APIKey: key})
 	}
-	result, e := s.Prober.Probe(ctx, ProbeInput{Protocol: c.Protocol, Endpoint: c.BaseURL, ModelID: c.ModelID, APIKey: key})
 	if e != nil {
 		return out, e
 	}
@@ -366,6 +393,9 @@ func (s *ModelService) Change(ctx context.Context, workspace, actor, id, action 
 				p.IsDefault = false
 			}
 		case "set-default":
+			if p.Protocol == LocalCodexProtocol {
+				return Fail("local_codex_runtime_pending", 409, "本地 Codex 暂未接入员工执行，不能设为默认")
+			}
 			if !p.Enabled {
 				return Fail("model_disabled", 409, "已停用模型不能设为默认")
 			}

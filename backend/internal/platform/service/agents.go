@@ -257,6 +257,9 @@ func ValidateAgentModel(ctx context.Context, t AgentTx, v *Agent) error {
 	if e != nil {
 		return e
 	}
+	if m.Protocol == LocalCodexProtocol {
+		return Fail("local_codex_runtime_pending", 409, "本地 Codex 已支持连接配置，员工执行尚未接入")
+	}
 	if !m.Enabled || !m.Validated {
 		return Fail("model_unavailable", 409, "模型未通过验证或已停用")
 	}

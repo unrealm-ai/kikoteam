@@ -43,7 +43,7 @@ func (t *agentTx) Model(ctx context.Context, id string) (service.ModelProfile, e
 }
 
 func (t *agentTx) OfficialModel(ctx context.Context, id string) (m service.ModelProfile, e error) {
-	e = t.model.tx.QueryRowContext(ctx, `SELECT name,enabled,validated FROM platform_proxy_models WHERE id=$1 FOR SHARE`, id).Scan(&m.Name, &m.Enabled, &m.Validated)
+	e = t.model.tx.QueryRowContext(ctx, `SELECT name,enabled,validated,protocol FROM platform_proxy_models WHERE id=$1 FOR SHARE`, id).Scan(&m.Name, &m.Enabled, &m.Validated, &m.Protocol)
 	return m, workspaceDBError(e)
 }
 func (t *agentTx) EnsureModelKey(ctx context.Context, id string) error {
@@ -57,7 +57,7 @@ const agentModelJoins = ` LEFT JOIN LATERAL platform_assistant_default_model(a.w
  LEFT JOIN platform_model_profiles m ON m.id=COALESCE(a.model_profile_id,d.model_profile_id) AND m.workspace_id=a.workspace_id
  LEFT JOIN platform_proxy_models o ON o.id=COALESCE(a.platform_model_id,d.platform_model_id) LEFT JOIN platform_agent_model_keys k ON k.agent_id=a.id
  LEFT JOIN platform_accounts p ON p.id=k.payer_account_id`
-const agentColumns = `a.id,a.name,a.role,a.avatar,a.instruction,coalesce(a.model_profile_id::text,''),coalesce(a.platform_model_id::text,''),coalesce(m.name,o.name,''),coalesce(m.enabled AND m.validated,o.enabled AND o.validated,false),a.enabled,a.version,a.config_version,a.admission_epoch,a.created_at,a.updated_at,a.web_access,COALESCE(a.source_agent_template_version_id::text,''),a.template_parameters,COALESCE((SELECT template_id::text FROM platform_agent_template_versions WHERE id=a.source_agent_template_version_id),''),coalesce(p.id::text,''),coalesce(p.name,''),EXISTS(SELECT 1 FROM platform_workspaces w WHERE w.id=a.workspace_id AND w.assistant_agent_id=a.id)`
+const agentColumns = `a.id,a.name,a.role,a.avatar,a.instruction,coalesce(a.model_profile_id::text,''),coalesce(a.platform_model_id::text,''),coalesce(m.name,o.name,''),coalesce(m.enabled AND m.validated AND m.protocol<>'codex_local',o.enabled AND o.validated AND o.protocol<>'codex_local',false),a.enabled,a.version,a.config_version,a.admission_epoch,a.created_at,a.updated_at,a.web_access,COALESCE(a.source_agent_template_version_id::text,''),a.template_parameters,COALESCE((SELECT template_id::text FROM platform_agent_template_versions WHERE id=a.source_agent_template_version_id),''),coalesce(p.id::text,''),coalesce(p.name,''),EXISTS(SELECT 1 FROM platform_workspaces w WHERE w.id=a.workspace_id AND w.assistant_agent_id=a.id)`
 
 func scanAgent(row scanner, extra ...any) (service.Agent, error) {
 	var a service.Agent

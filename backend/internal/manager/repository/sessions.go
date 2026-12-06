@@ -283,7 +283,7 @@ func (t *sessionTx) modelConfiguration(mode string) (service.Configuration, erro
  WHERE a.id=$1`, t.state.AgentID).Scan(&v.AgentVersion, &v.Instruction, &model, &official, &assistant, &follow); err != nil {
 		return v, err
 	}
-	query := `SELECT id,version,protocol,base_url,model_id FROM platform_model_profiles WHERE workspace_id=$1 AND enabled AND validated AND id=NULLIF($2,'')::uuid`
+	query := `SELECT id,version,protocol,base_url,model_id FROM platform_model_profiles WHERE workspace_id=$1 AND enabled AND validated AND protocol<>'codex_local' AND id=NULLIF($2,'')::uuid`
 	if mode == "chat" {
 		v.Instruction = service.PlatformChatInstruction
 	}
@@ -342,7 +342,7 @@ func (t *sessionTx) Configuration(mode string) (service.Configuration, error) {
 	return v, nil
 }
 func (t *sessionTx) officialConfiguration(v service.Configuration, id string, autoBind bool) (service.Configuration, error) {
-	q := `SELECT id,version,protocol FROM platform_proxy_models WHERE enabled AND validated AND id=NULLIF($1,'')::uuid FOR SHARE`
+	q := `SELECT id,version,protocol FROM platform_proxy_models WHERE enabled AND validated AND protocol<>'codex_local' AND id=NULLIF($1,'')::uuid FOR SHARE`
 	if e := t.tx.QueryRowContext(t.ctx, q, id).Scan(&v.PlatformModelID, &v.ModelVersion, &v.Protocol); e != nil {
 		return v, e
 	}

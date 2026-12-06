@@ -104,12 +104,17 @@ func Run(stderr io.Writer, version string) int {
 	proxySecrets := mpservice.Secrets{Root: []byte(secret)}
 	proxyStore := mprepo.Store{DB: db}
 	proxyUpstream := mpintegration.Upstream{HTTP: mpintegration.Client()}
-	official := &mpservice.Models{Store: proxyStore, Secrets: proxySecrets, Upstream: proxyUpstream}
+	localCodex, err := configuredLocalCodexProbe()
+	if err != nil {
+		log.Error("Invalid local Codex configuration", "event", "startup.invalid_config", "error_code", "local_codex_config")
+		return 1
+	}
+	official := &mpservice.Models{Store: proxyStore, Secrets: proxySecrets, Upstream: proxyUpstream, LocalCodex: localCodex}
 	auth := &service.AuthService{Store: authStore, Mailer: mailer, Secret: []byte(secret), ReadMailPolicy: mailSettings.Policy}
 	ws := &service.WorkspaceService{Store: repository.NewWorkspaceStore(db), PublicURL: origin, ReadMailPolicy: mailSettings.Policy, MailSecret: []byte(secret)}
 	models := &service.ModelService{OnReleaseError: func() {
 		log.Warn("Model probe lease cleanup failed; will expire", "event", "model.probe_cleanup_failed", "error_code", "lease_cleanup_failed")
-	}, Store: repository.NewModelStore(db), Prober: &integration.ModelProber{}, NormalizeEndpoint: integration.NormalizeModelEndpoint, Secret: []byte(secret)}
+	}, Store: repository.NewModelStore(db), Prober: &integration.ModelProber{}, LocalCodex: localCodex, NormalizeEndpoint: integration.NormalizeModelEndpoint, Secret: []byte(secret)}
 
 	assetConfig, err := skillasset.LoadConfig(os.Getenv)
 	if err != nil {
@@ -423,4 +428,13 @@ func assistantToolDescriptions(key string) []service.AssistantToolDescription {
 	default:
 		return nil
 	}
+}
+
+// Leave the interface nil when the optional deployment feature is unconfigured.
+func configuredLocalCodexProbe() (service.LocalCodexVerifier, error) {
+	probe, err := integration.NewLocalCodexProbe(os.Getenv("KIKO_LOCAL_CODEX_WS_URL"), os.Getenv("KIKO_LOCAL_CODEX_WS_TOKEN"))
+	if probe == nil {
+		return nil, err
+	}
+	return probe, err
 }

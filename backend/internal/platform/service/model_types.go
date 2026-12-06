@@ -19,6 +19,13 @@ type ProbeResult struct {
 	Text  ProbeCase `json:"text"`
 	Image ProbeCase `json:"image"`
 }
+
+const LocalCodexProtocol = "codex_local"
+
+type LocalCodexVerifier interface {
+	Verify(context.Context, string) error
+}
+
 type ModelProbe interface {
 	Probe(context.Context, ProbeInput) (ProbeResult, error)
 }
@@ -104,6 +111,7 @@ type ModelService struct {
 	AllowLoopbackHTTP bool // Test-only construction; never supplied by API input.
 	Store             ModelStore
 	Prober            ModelProbe
+	LocalCodex        LocalCodexVerifier
 	NormalizeEndpoint func(string, string) (string, error)
 	Secret            []byte
 	Now               func() time.Time

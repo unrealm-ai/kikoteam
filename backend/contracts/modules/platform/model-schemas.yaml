@@ -17,9 +17,10 @@ ModelProfile:
       - chat_completions
       - openai_responses
       - anthropic_messages
+      - codex_local
     base_url: &id004
       type: string
-      format: uri
+      description: HTTPS provider endpoint for API protocols; blank for deployment-managed codex_local.
       maxLength: 2048
     model_id: &id005
       type: string
@@ -118,7 +119,6 @@ ModelTestRequest:
   required:
   - name
   - protocol
-  - base_url
   - model_id
 ModelSaveRequest:
   type: object
@@ -138,7 +138,6 @@ ModelSaveRequest:
   required:
   - name
   - protocol
-  - base_url
   - model_id
   - test_receipt
 ModelTestReceipt:

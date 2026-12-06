@@ -1,190 +1,302 @@
 <div align="center">
-
-<img src="web/public/brand/mark.svg" alt="KIKO Logo" height="56" />
-
-# KIKO 企业级 AI 员工云平台
-
-**把岗位职责、业务工具和工作方法配置成「AI 员工」，在 飞书、钉钉、企业微信里随时委派任务。**
-
-[![License](https://img.shields.io/badge/License-Apache_2.0_with_Additional_Conditions-blue.svg)](LICENSE)
-[![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white)](backend/go.mod)
-[![Vue](https://img.shields.io/badge/Vue-3.5-4FC08D?logo=vuedotjs&logoColor=white)](web/package.json)
-[![Node](https://img.shields.io/badge/Node.js-24+-339933?logo=nodedotjs&logoColor=white)](sandbox-runner/builtin-mcp/package.json)
-
-[快速开始](#快速开始) · [核心特性](#核心特性) · [整体架构](#整体架构) · [功能矩阵](#功能支持矩阵) · [文档中心](docs/README.md) · [部署指南](docs/deployment.md) · [安全说明](SECURITY.md) · [参与贡献](CONTRIBUTING.md)
-
+  <h1><img src="web/public/brand/mark.svg" alt="KIKO" height="36" align="absmiddle" />&nbsp; KIKO · KikoTeam</h1>
+  <p>开源企业级 AI 员工平台，把岗位职责、Skill 工作方法与业务 MCP 工具配置成团队专属「AI 员工」，在 Web 与飞书、钉钉、企业微信中随时协作。</p>
+  <p>
+    <a href="https://kikoteam.com">官方站点</a> ·
+    <a href="#截图预览">截图预览</a> ·
+    <a href="#真实案例">真实案例</a> ·
+    <a href="#快速开始">快速开始</a> ·
+    <a href="docs/deployment.md">部署文档</a> ·
+    <a href="docs/README.md">文档中心</a> ·
+    <a href="https://github.com/unrealm-ai/kikoteam/issues">反馈讨论</a>
+  </p>
+  <p>
+    <a href="https://github.com/unrealm-ai/kikoteam/actions/workflows/images.yml"><img alt="Images" src="https://img.shields.io/github/actions/workflow/status/unrealm-ai/kikoteam/images.yml?label=images&labelColor=black&logo=githubactions&logoColor=white&style=flat-square" /></a>
+    <a href="https://github.com/unrealm-ai/kikoteam/graphs/contributors"><img alt="Contributors" src="https://img.shields.io/github/contributors/unrealm-ai/kikoteam?color=c4f042&labelColor=black&style=flat-square" /></a>
+    <a href="https://github.com/unrealm-ai/kikoteam/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/unrealm-ai/kikoteam?logo=github&style=flat-square" /></a>
+    <a href="https://github.com/unrealm-ai/kikoteam/network/members"><img alt="Forks" src="https://img.shields.io/github/forks/unrealm-ai/kikoteam?style=flat-square" /></a>
+    <a href="https://github.com/unrealm-ai/kikoteam/issues"><img alt="Issues" src="https://img.shields.io/github/issues/unrealm-ai/kikoteam?style=flat-square" /></a>
+    <br />
+    <a href="backend/go.mod"><img alt="Go" src="https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white&style=flat-square" /></a>
+    <a href="web/package.json"><img alt="Vue" src="https://img.shields.io/badge/Vue-3.5-4FC08D?logo=vuedotjs&logoColor=white&style=flat-square" /></a>
+    <a href="sandbox-runner/builtin-mcp/package.json"><img alt="Node.js" src="https://img.shields.io/badge/Node.js-24+-339933?logo=nodedotjs&logoColor=white&style=flat-square" /></a>
+    <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache_2.0_with_Conditions-blue?style=flat-square" /></a>
+  </p>
 </div>
 
----
+## 版本说明
 
-**KIKO 企业级 AI 员工云平台**（KikoTeam）面向人机团队协作，支持企业自托管。可以为不同岗位（如研发交付助理、经营数据分析师）创建专属 AI 员工，为其绑定模型、**Skill（工作方法包）** 与 **MCP 插件（业务工具）**——**让 AI 员工持续关注业务，在工作群里沟通，在企业自己的环境里办事，并在授权范围内跨群推动结果。**
+- **在线体验**：[kikoteam.com](https://kikoteam.com) — 打开浏览器即可使用，工作区数据独立隔离。
+- **开源自托管**：本仓库提供完整源码，支持 `./start.sh` 一键本地运行或企业内网容器化部署，模型凭据与业务数据留在自有环境。
 
-不同于把记忆与账号绑在个人身上的**个人对话助手**，也不同于仅围绕研发工单驱动代码生成的**多 Agent 编排工具**，KIKO 面向企业多岗位日常协同，采用 **Super Agent「前台轻对话 + 后台隔离执行」** 双层架构，将持续沟通、后台长时任务、跨群多员工接力与分场景权限边界融为一体。
+## 截图预览
 
-## 核心特性
+以下界面均截取自线上真实环境 [kikoteam.com](https://kikoteam.com)，自动轮播展示 **前台对话与后台任务并行 · AI 员工广场 · 企业级 IM 接入 · 企业管理后台**：
 
-- **边聊边做，沟通与执行解耦**：前台对话负责澄清需求与同步进展，耗时的分析、文件处理与工具调用转入后台独立运行；任务执行期间照常聊天，随时补充要求也不打断进度。
-- **主动发现与推进，结果直达项目群**：不止被动等指令——可监听群消息、定时巡检、外部系统事件（Webhook）主动跟进变化、推进任务，并将结果直接投递回飞书、钉钉或企业微信群。
-- **人工把关与多AI员工接力闭环**：同一 AI 员工可跨私聊与多个工作群协作；遇到关键决策向指定同事发起人工确认，也可将事项交接给下一位 AI 员工复核验收，全流程进度在看板一目了然。
-- **企业自托管与可控授权**：一键部署在企业自有环境，数据与凭据不出内网；办公渠道走主动长连接，无需暴露公网入口，并可按私聊、群聊、自动触发分别限定可用工具。
+<p align="center">
+  <img src="docs/assets/readme/preview-carousel.gif" alt="KIKO 界面轮播预览：前台沟通与后台任务并行、AI 员工广场、企业级 IM 接入、企业管理后台" width="100%" />
+</p>
 
-## 整体架构
+<details>
+<summary>🔍 展开查看各场景高清静图与端到端交互动图</summary>
 
-![KIKO 平台架构手稿 V5：Backend 承担公网入口、Engine 注册与 Session 分配；event-hub 全局单活主动长连接办公渠道；agent-engine 托管每个活跃会话的专属 Pi 进程，直连 builtin MCP 与远程 HTTP MCP；sandbox-runner 管理持久项目目录与工具进程。](docs/architecture/assets/architecture-sketch-v5.png)
+<table>
+  <tr>
+    <td align="center">
+      <img src="docs/assets/readme/chat-tasks.png" alt="前台沟通与后台任务并行" />
+      <br /><sub><b>前台对话 + 后台任务区同屏</b>（持续沟通不阻塞，多任务并行推进）</sub>
+    </td>
+    <td align="center">
+      <img src="docs/assets/readme/market.png" alt="AI 员工广场与样例场景体验" />
+      <br /><sub><b>AI 员工广场</b>（样例场景体验 + 分类 / 行业 / 标签筛选）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="docs/assets/readme/im-channels.png" alt="企业级 IM 主动长连接接入" />
+      <br /><sub><b>企业级 IM 接入</b>（飞书 / 企业微信 / 钉钉长连接、群历史与通讯录同步）</sub>
+    </td>
+    <td align="center">
+      <img src="docs/assets/readme/admin-console.png" alt="企业管理后台与官方模型计费" />
+      <br /><sub><b>企业管理后台</b>（平台账户、官方模型、积分计费与全局策略）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="docs/assets/readme/skills.png" alt="官方 Skill 技能库" />
+      <br /><sub><b>官方 Skill 技能库</b>（12 个开箱即用的企业 SOP 工作方法包）</sub>
+    </td>
+    <td align="center">
+      <img src="docs/assets/readme/plugins.png" alt="官方 MCP 插件生态" />
+      <br /><sub><b>官方 MCP 业务插件</b>（飞书云文档、GitHub、CRM、行情与联网搜索）</sub>
+    </td>
+  </tr>
+</table>
 
-> **图示说明**：详见[整体架构速览](docs/architecture/README.md)。
+<p align="center">
+  <img src="docs/assets/demo-overview.gif" alt="KIKO 使用流程预览：从市场选模板、委派任务、边聊边做并行执行到下载交付报告" width="100%" />
+  <br /><sub><b>端到端交互动图</b>（选模板 → 委派任务 → 边聊边做 → 下载报告）</sub>
+</p>
 
-### 核心概念
+</details>
 
-| 概念 | 含义 |
-| --- | --- |
-| **AI 员工（`Agent`）** | 工作区内持续承接工作的岗位身份，绑定模型配置（`ModelProfile`）与一个或多个能力包（`CapabilityPackage`）。 |
-| **能力包（`CapabilityPackage`）** | 固定版本的 Skill、MCP 插件工具清单与账号绑定组合，可分别配置私聊、群聊、触发器三个场景的使用范围。 |
-| **业务会话（`Conversation`）** | 用户或群聊与某位 AI 员工的持续交互上下文，拥有唯一主对话（`chat` Session）和共享的工作目录（`Sandbox`）。 |
-| **后台任务（`Task`）** | 由对话委派或触发器创建的后台工作项，一对一绑定独立的执行会话（`task` Session），不阻塞前台继续聊天。 |
-| **输入与轮次（`Input` / `Turn`）** | 每次发送的消息或补充要求记为一条幂等 `Input`；Engine 领取后启动一个 `Turn`，期间可多次调用模型与 MCP 工具。 |
+## 真实案例
 
-### 功能支持矩阵
+<details>
+<summary><strong>🎨 案例一：内容运营编辑 — 一句话交付品牌宣传海报与短视频</strong></summary>
 
-| 功能模块 | 支持能力 | 状态 | 说明 |
-| --- | --- | --- | --- |
-| **AI 员工与模板市场** | 官方模板创建、自定义岗位、团队模板发布与复用 | ✅ 已支持 | 将零散的个人提示词沉淀为标准岗位配置，降低落地门槛，让验证成熟的经验在团队间快速复制 |
-| **对话与办公群聊** | Web 私聊与群聊、飞书/钉钉/企业微信接入、附件收发 | ✅ 已支持 | 团队原有沟通工具，让人机协同无缝融入日常办公场景，避免在多个工具间来回切换 |
-| **后台任务执行** | 边聊边做、待办计划、运行中补充要求、停止与归档 | ✅ 已支持 | 解决复杂长任务阻塞对话、中途难纠偏的痛点，让前台沟通与后台耗时执行解耦，随时补充需求也不打断进度 |
-| **多员工与人机协同** | 指定成员人工确认、跨员工事项交接、三列事项看板 | ✅ 已支持 | 避免 AI 在关键决策上“自作主张”，同时打通多岗位接力复核与状态追踪，形成可控可验收的团队交付闭环 |
-| **主动感知与自动触发** | 定时任务、固定时间提醒、外部系统事件（Webhook）触发 | ✅ 已支持 | 打破 AI“不问不动”的被动模式，让例行巡检、汇总汇报与异常跟进 7×24h 自动运转，减少人工盯盘与遗漏 |
-| **技能与业务工具** | 工作方法包（Skill）导入、外部业务系统（MCP）接入与账号绑定 | ✅ 已支持 | 解决通用大模型不懂企业 SOP、连不上内部系统的局限，让 AI 按团队规范操作真实业务工具完成交付 |
-| **权限与安全边界** | 成员/部门使用范围、跨群信息共享、分场景工具控制 | ✅ 已支持 | 防范敏感数据越权访问、跨群串话与高风险误操作，确保 AI 在私聊、群聊与自动触发下都守住权限边界 |
-| **模型与私有化部署** | 主流大模型接入、官方模型与积分、企业自有环境一键自托管 | ✅ 已支持 | 避免被单一模型厂商锁定，同时满足数据不出内网的合规要求，让模型、凭证与业务数据全部自主可控 |
-| **工作目录与脚本执行** | 持久项目目录、文件读写检索、命令行与脚本执行 | ✅ 已支持 | 让 AI 不再止步于文本回复，而是能直接处理文件、运行脚本并沉淀可复用成果（注：当前默认同账号运行，**不提供容器级安全隔离**） |
-| **后续规划** | 容器化强隔离沙箱、本地插件进程托管、图片与语音理解 | 🚧 规划中 | 面向高安全等级环境补齐执行隔离与本地工具接入能力，并打通群聊中图片、语音等非文本信息的处理链路 |
+- **委派方式**：在「内容运营编辑」对话中直接输入「为 `kikoteam.com` 制作 1080×1080 朋友圈/企微品牌亮相海报」与「制作宣传短视频」。
+- **后台交付**：后台任务自动核验官网文案与品牌色，263.9 秒内交付 3 份可下载产物（海报原图 `kiko_debut_poster_1080x1080.png`、缩略图与设计规范 `kiko_debut_poster_spec.md`）；同一会话中调用 `generate_video` 生成 10 秒竖版宣传短片写入 `project/outputs/videos/`。
+- **体验亮点**：前台随时沟通改版式、改比例，耗时制作与成果文件沉淀全部在后台与共享目录完成，随时在线预览或下载原文件。
 
-### 组件地图
+<table>
+  <tr>
+    <td align="center"><img src="docs/assets/readme/chat-workbench.png" alt="边聊边做工作台与共享项目文件" /><br /><sub><b>对话中调用视频生成 + 共享项目目录</b></sub></td>
+    <td align="center"><img src="docs/assets/readme/task-artifacts.png" alt="后台任务与海报产物在线预览" /><br /><sub><b>后台任务产物在线预览与下载</b></sub></td>
+  </tr>
+</table>
 
-| 组件 | 部署与实现 | 职责 |
-| --- | --- | --- |
-| [web](web/README.md) | Vue 3 + TypeScript 静态构建，随 `backend` 同容器发布 | AI 员工工作台、任务与事项协同中心、资源库与工作区管理控制台 |
-| [backend](backend/README.md) | Go，单一公网域名下可多副本 | 前端静态路由、账号与权限、资源与能力包、Engine 注册心跳、Session 分配与内部协作 MCP |
-| [event-hub](event-hub/README.md) | Go，基于 PostgreSQL Advisory Lock 全局单活（可部署热备） | 启动时自动执行 PostgreSQL 迁移；维护飞书/钉钉/企微长连接、业务定时触发与结果投递 |
-| [agent-engine](agent-engine/README.md) | Go，可多实例 | 为每个活跃 Session 托管专属 `pi --mode rpc` 进程，装配 Skill/MCP 配置，管理 Sandbox 与原生历史 |
-| [sandbox-runner](sandbox-runner/README.md) | Go 管理进程 + TypeScript [builtin-mcp](sandbox-runner/builtin-mcp/README.md) | 在 Sandbox 内管理工作目录与工具进程，向 Pi 暴露内置文件与受管 Bash 工具 |
+</details>
+
+<details>
+<summary><strong>⚡ 案例二：并行处理两单紧急客诉 — 自动核查、生成话术并严守授权边界</strong></summary>
+
+- **委派方式**：同一对话中同时跟进 `ORD-1042`（驿站代收丢件）与 `ORD-1087`（发错型号且客户明早活动急用）两起客诉。
+- **后台交付**：拆分为两条独立后台任务并行执行（分别用时 `19.8s` 与 `46.8s`），核实发货记录后自动产出核查报告 `ORD-1087_case_report.md` 以及可直接发给客户的安抚话术。
+- **体验亮点**：AI 严格守住授权边界——**未获批准前只查数据、不动单据、不代发消息**，列出「换货（路径 A）/ 退回+补发（路径 B）」交由人工拍板后，在底部输入框即可直接接续执行。
+
+<p align="center">
+  <img src="docs/assets/readme/case-parallel-orders.png" alt="急件客诉 ORD-1087 并行核查结果、可发话术与产物报告" width="96%" />
+</p>
+
+</details>
+
+<details>
+<summary><strong>🛡️ 案例三：能力包分场景授权 — 精细隔离私聊、群聊与自动触发边界</strong></summary>
+
+- **配置方式**：为「内容运营编辑」挂载基础交付、智谱联网搜索、Exa 公开资料检索等 4 个版本化能力包（`v1`）。
+- **权限控制**：每个能力包独立限定**私聊 / 群聊 / 触发器**三类场景的可用范围，并在每轮执行前实时复核权限与账号状态；手动升级能力包版本不会中断正在运行的任务轮次。
+
+<p align="center">
+  <img src="docs/assets/readme/case-capability-packages.png" alt="AI 员工能力包与分场景授权配置界面" width="96%" />
+</p>
+
+</details>
+
+## 功能列表
+
+<details>
+<summary><strong>🤖 AI 员工与模板市场</strong> — 从官方模板一键建岗，沉淀并复用团队配置</summary>
+<ul>
+  <li>内置 7 个官方岗位模板（经营数据分析师、会议跟进专员、客户跟进助理、内容运营编辑、用户反馈分析师、研发交付助理、行情简报员）与 3 个样例体验场景，支持按分类、行业与标签筛选</li>
+  <li>支持通过「KIKO 助手」对话式建岗，或自定义岗位职责、绑定模型与能力包并发布为工作区模板复用</li>
+  <li>模板创建采用独立副本，后续修改互不干扰</li>
+</ul>
+</details>
+
+<details>
+<summary><strong>💬 边聊边做与后台任务</strong> — 前台持续沟通，耗时工作转入后台并行执行</summary>
+<ul>
+  <li>前台主对话负责澄清需求与同步进度，文件处理、多步分析与工具调用自动转入后台任务</li>
+  <li>任务运行期间可照常聊天，也支持运行中追加补充要求（即时引导或排队）、随时停止、归档与 Trace 回放</li>
+  <li>每个业务会话配备持久项目目录，支持上传附件、读写检索、运行脚本以及产物在线预览与下载</li>
+</ul>
+</details>
+
+<details>
+<summary><strong>📱 办公渠道与自动触发</strong> — 深度接入飞书、钉钉、企业微信，7×24h 主动推进</summary>
+<ul>
+  <li>飞书（WebSocket）、钉钉（Stream）、企业微信智能机器人走主动长连接，<strong>无需暴露公网入站端口</strong></li>
+  <li>支持私聊与工作群协作、跨群历史共享，执行结果直达目标项目群</li>
+  <li>内置 Cron 定时巡检、固定提醒与 GitHub / 通用签名 Webhook 事件触发，自动跟进业务变化</li>
+</ul>
+</details>
+
+<details>
+<summary><strong>🤝 人机协同与多员工接力</strong> — 关键决策人工把关，复杂流程跨岗位闭环</summary>
+<ul>
+  <li>AI 员工遇到关键节点可向指定成员发起人工确认，答复后沿原上下文自动续跑</li>
+  <li>支持跨 AI 员工事项交接与复核验收，在三列事项看板统一追踪全流程状态</li>
+</ul>
+</details>
+
+<details>
+<summary><strong>🧩 Skill 技能与 MCP 插件生态</strong> — 按团队 SOP 干活，直连真实业务系统</summary>
+<ul>
+  <li>内置 12 个官方 Skill（周报汇总、Excel 合并与校验、账表对账、汇报 PPT 制作、GitHub PR 评审、视频剪辑等），支持通过 ZIP / GitHub / Markdown 导入自定义 Skill</li>
+  <li>内置官方插件目录（GitHub、Tavily、Exa、智谱搜索、飞书云文档、腾讯会议纪要、钉钉待办、纷享销客 CRM、高德地图、A 股行情，以及官方文生图 / 文生视频），并支持接入任意远程 HTTP MCP（免认证 / API Key / Bearer / OAuth）</li>
+  <li>沙箱内置 11 个文件与受管 Bash 工具（<code>read</code> / <code>write</code> / <code>edit</code> / <code>grep</code> / <code>find</code> / <code>ls</code> 与 <code>bash_*</code>）</li>
+</ul>
+</details>
+
+<details>
+<summary><strong>🔐 多模型接入与权限边界</strong> — 主流大模型自由切换，按成员与场景精细授权</summary>
+<ul>
+  <li>兼容 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 协议（支持 DeepSeek、OpenAI、Claude 等）</li>
+  <li>支持成员 / 部门黑白名单与跨群共享控制，并可按私聊、群聊、触发器三个场景分别限定可用工具</li>
+  <li>模型 Key 与插件凭据加密落库、接口永不回显，支持官方模型代理与积分结算</li>
+</ul>
+</details>
+
+> 🚧 **规划中**：容器化强隔离沙箱、本地 stdio 插件进程托管、群聊图片与语音理解（详细进度见 [功能状态](docs/README.md#功能状态)）。
+
+## 技术栈
+
+- **前端**：Vue 3.5 + TypeScript + Vite + Naive UI
+- **后端与调度**：Go 1.26+（Backend / Event Hub / Agent Engine / Sandbox Runner）
+- **执行运行时**：Pi（`pi --mode rpc`）+ Node.js 24+（TypeScript Builtin MCP）
+- **数据与存储**：PostgreSQL 16+（Goose 自动迁移 & Advisory Lock 选主）+ 本地存储 / S3 兼容对象存储
+- **办公集成**：飞书 WebSocket / 钉钉 Stream / 企业微信智能机器人长连接
 
 ## 快速开始
 
-### 1. 环境准备
+在 **macOS** 或 **Linux** 上准备 **Docker Engine + Docker Compose v2** 与空闲的 `18080` 端口（无需在宿主机安装 Go、Node.js、Python 或 PostgreSQL；未装 Docker 时 `./start.sh` 会提供官方源安装引导）：
 
-在 **macOS** 或 **Linux** 上准备：
-
-- **Docker Engine + Docker Compose v2**（若尚未安装，`./start.sh` 会提供交互式官方源安装引导）
-- Git（通过下方命令克隆时需要），以及空闲的本机 `18080` 端口
-
-> 不需要在宿主机安装 Python、Go、Node.js 或 PostgreSQL。办公渠道使用主动长连接，接入时无需开放入站端口；外部 Webhook 则需要调用方能访问的 Backend 地址。
-
-### 2. 一键启动
-
-```sh
+```bash
 git clone https://github.com/unrealm-ai/kikoteam.git
 cd kikoteam
 ./start.sh
 ```
 
-首次运行会自动初始化 `.env` 与 `.kiko-local/runtime.env`（生成随机数据库密码、认证密钥与内部服务 Token），启动 PostgreSQL、Backend（含 Web 前端）、Event Hub 与 Agent Engine。启动过程中自动完成迁移、同步内置目录并等待 Engine 注册。首次下载依赖和构建镜像可能需要数分钟。
+首次运行会自动初始化 `.env` 与随机密钥，启动 PostgreSQL、Backend（含 Web 前端）、Event Hub 与 Agent Engine，并自动完成数据库迁移和官方目录同步。启动后打开 **`http://localhost:18080`**：
 
-启动完成后，浏览器打开：
+1. **注册账号**：直接用邮箱和密码注册，**第一个登录的用户会自动成为平台管理员**。
+2. **添加模型**：进入「**资源库 → 模型**」，添加模型配置并点击测试连接。
+3. **创建 AI 员工**：进入「**AI 员工市场**」，选择一个内置模板绑定模型，即可发起对话与后台任务。
 
-```text
-http://localhost:18080
-```
-
-本地入口只监听回环地址；同一个 Docker 引擎默认只管理一套本地实例。已有实例应回到原目录启停，不要另克隆一份覆盖数据卷。
-
-### 3. 三步跑通第一个任务
-
-1. **注册账号**：本地默认关闭邮箱验证码，直接用邮箱和密码注册。**第一个注册并登录的用户会自动成为平台管理员**。
-2. **添加模型**：进入「**资源库 → 模型**」，添加一条模型配置（支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 协议，如 DeepSeek、OpenAI、Claude 等），点击测试连接并保存。
-3. **创建 AI 员工并委派任务**：进入「**AI 员工市场**」，选择一个内置模板（例如「经营数据分析师」或「行情简报员」），选定刚配置的模型即可完成创建。点击进入对话，直接发送需求或上传文件让它启动后台任务。
-
-### 常用管理命令
+<details>
+<summary>常用管理命令（<code>./start.sh</code>）</summary>
 
 | 命令 | 说明 |
 | --- | --- |
-| `./start.sh` 或 `./start.sh up` | 使用当前本地代码构建并启动，不拉取 Git 更新 |
-| `./start.sh --update` | 快进拉取当前分支的上游，再构建并启动 |
-| `./start.sh restart` | 兼容已有用法，有 Git 工作区时先拉取更新再构建并启动 |
+| `./start.sh` / `./start.sh up` | 使用当前本地代码构建并启动 |
+| `./start.sh --update` | 快进拉取当前分支上游更新后再构建启动 |
 | `./start.sh status` | 查看各容器运行与健康检查状态 |
 | `./start.sh logs` | 查看服务日志 |
-| `./start.sh down` | 停止容器（保留 PostgreSQL 数据卷与 `~/.kiko` 工作目录） |
+| `./start.sh down` | 停止容器（保留数据库卷与 `~/.kiko` 工作目录） |
+
+</details>
+
+> 完整上手教程与故障排查见 **[5 分钟快速上手](docs/getting-started.md)**。
+
+## 自部署指南
+
+生产环境支持多副本 `backend`、主备热切 `event-hub` 与多实例 `agent-engine`，完整拓扑、Nginx 反向代理内部路由屏蔽规则与全量环境变量见 **[部署与环境变量配置指南](docs/deployment.md)**。
 
 ### 容器镜像
 
-每次推送到 `main`，[GitHub Actions](.github/workflows/images.yml) 都会构建以下三个 `linux/amd64` 镜像。验收通过后，按提交的完整 SHA 和 7 位短 SHA 发布到 GHCR。当前 `main` 顶端提交还会更新 `latest` 和托管部署使用的 `backend:verified-deploy`。
+每次推送到 `main`，[GitHub Actions](.github/workflows/images.yml) 都会构建并验收以下 `linux/amd64` 镜像并发布至 GHCR：
 
 | GHCR 镜像 | 内容 |
 | --- | --- |
 | `ghcr.io/unrealm-ai/kikoteam/backend` | Backend 服务与 Web 前端静态资源 |
-| `ghcr.io/unrealm-ai/kikoteam/event-hub` | Event Hub 服务与内嵌的 PostgreSQL 迁移文件 |
+| `ghcr.io/unrealm-ai/kikoteam/event-hub` | Event Hub 服务与内嵌 PostgreSQL 迁移 |
 | `ghcr.io/unrealm-ai/kikoteam/agent-engine` | Agent Engine、Pi 运行时、Sandbox Runner 与 builtin-mcp |
 
-拉取示例（GHCR 包未公开时，需要先用有包读取权限的账号登录）：
-
-```sh
+```bash
 docker pull ghcr.io/unrealm-ai/kikoteam/backend:latest
 ```
 
 <details>
-<summary>镜像触发规则与手动验收工作流说明</summary>
+<summary>镜像标签与发布规范</summary>
 
-- 每个 PR 和每次推送到 `main` 都会运行静态检查，涉及相应路径时还会运行组件检查和本地 Compose 集成测试。各检查也可在 **Actions** 中手动运行。
-- 需要固定产品版本时，可对已进入 `main` 历史的提交推送正式 Git 标签（如 `v1.2.3`）。该流程经过相同验收，发布对应的不可变版本标签。托管部署继续跟随通过验收的 `main`。
-- 在 **Actions → Published image acceptance → Run workflow** 可单独复验 AMD64 镜像。留空读取部署指针，也可指定已发布的完整提交 SHA。
-- Mac 上的 `./start.sh` 从源码构建本机镜像。详见[镜像发布规范](docs/spec/tagged-multiarch-release.md)。
+- 每次验收通过后按完整 SHA 与 7 位短 SHA 发布，`main` 顶端同步更新 `latest` 与 `backend:verified-deploy`。
+- 需要固定版本时，对已合入 `main` 的提交推送 Git 标签（如 `v1.2.3`）即可发布不可变版本镜像。
+- Mac 上运行 `./start.sh` 默认从源码构建本机镜像；详见 [镜像发布规范](docs/spec/tagged-multiarch-release.md)。
 
 </details>
 
-完整教程与故障排查见 **[5 分钟快速上手](docs/getting-started.md)**；面向团队或生产环境上线前，请先阅读下方 **[安全提示](#安全提示)**。
+> [!IMPORTANT]
+> **安全提示**：当前版本的沙箱（`sandbox-runner` 与 `builtin-mcp`）采用持久目录 + 同运行账号子进程模式，**不提供操作系统级或容器级安全隔离**。请仅向受信任成员开放脚本执行能力，生产部署前务必阅读 **[安全说明（SECURITY.md）](SECURITY.md)**。
 
-## 开箱即用的内置资源
+## 架构与本地开发
 
-系统启动后会自动同步官方目录（源码与许可证清单见 [backend/internal/platform/service/catalog/](backend/internal/platform/service/catalog/)）：
+### 组件地图
 
-| 类别 | 内置清单 |
-| --- | --- |
-| **AI 员工模板（7 个）** | 经营数据分析师 · 会议跟进专员 · 客户跟进助理 · 内容运营编辑 · 用户反馈分析师 · 研发交付助理 · 行情简报员 |
-| **官方 Skill（12 个）** | 项目周报与风险汇总 · Excel 合并与公式校验 · 账表对账 · 用户反馈归纳 · 客服 FAQ 整理 · 竞品与行业简报 · 多渠道内容初稿 · 汇报 PPT 制作 · GitHub PR 评审 · Tavily 资讯检索与核实 · A 股收盘简报 · 视频剪辑与素材合成 |
-| **官方 MCP 插件（11 个）** | 免认证：A 股行情快查、Exa 公开资料检索<br>API Key / Bearer：GitHub、Tavily 联网搜索、智谱联网搜索、同花顺 A 股行情、飞书云文档、腾讯会议纪要、钉钉待办、高德地图<br>OAuth：纷享销客 CRM（GitHub 同时支持 OAuth 与 PAT） |
-| **沙箱内置工具（11 个）** | 文件工具：`read`、`write`、`edit`、`grep`、`find`、`ls`<br>受管进程工具：`bash_start`、`bash_poll`、`bash_write`、`bash_terminate`、`bash_list` |
+| 组件 | 技术与形态 | 职责 |
+| --- | --- | --- |
+| [web](web/README.md) | Vue 3 + TypeScript，随 `backend` 发布 | AI 员工工作台、任务与事项看板、资源库与控制台 |
+| [backend](backend/README.md) | Go，公网唯一入口（可多副本） | 账号与权限、资源与能力包、Engine 调度、Session 分配与内部 MCP |
+| [event-hub](event-hub/README.md) | Go，PostgreSQL Advisory Lock 全局单活 | 自动执行数据库迁移、维护 IM 长连接、定时触发与结果投递 |
+| [agent-engine](agent-engine/README.md) | Go，可多实例 | 托管每个活跃会话的 `pi --mode rpc` 进程、装配 Skill/MCP 与历史 |
+| [sandbox-runner](sandbox-runner/README.md) | Go + TypeScript [builtin-mcp](sandbox-runner/builtin-mcp/README.md) | 管理会话工作目录与工具进程，暴露文件与受管 Bash 工具 |
+
+<details>
+<summary>查看整体架构图</summary>
+
+![KIKO 平台架构图](docs/architecture/assets/architecture-sketch-v5.png)
+
+更多架构细节见 [整体架构速览](docs/architecture/README.md) · [领域模型](docs/architecture/domain-model.md) · [会话生命周期](docs/architecture/conversation-lifecycle.md)。
+
+</details>
+
+本地源码开发、原生进程联调（`tools/runtime.py`）与 `make lint` / `make check` 验收流程见 **[参与贡献指南](CONTRIBUTING.md)** 与 **[最小会话底座运行说明](docs/operations/minimal-agent-runtime.md)**。使用 AI 编码助手协作开发时，可直接将其入口指向 [AGENTS.md](AGENTS.md) 与 [AI_RULES.md](AI_RULES.md)。
 
 ## 文档导航
 
-- **新手与使用指南**
-  - [文档中心首页](docs/README.md)
-  - [5 分钟快速上手](docs/getting-started.md)
-  - [AI 员工、能力包、Skill 与 MCP 插件指南](docs/guides/employees-and-capabilities.md)
-  - [渠道接入、自动化触发与人机协同指南](docs/guides/channels-and-collaboration.md)
-- **部署、运维与安全**
-  - [部署与环境变量配置指南](docs/deployment.md)
-  - [安全模型与部署安全清单](SECURITY.md)
-  - [最小会话底座本机原生运行说明](docs/operations/minimal-agent-runtime.md)
-- **架构与二次开发**
-  - [参与贡献与本地开发指南](CONTRIBUTING.md)
-  - [设计与开发文档总索引](docs/design-index.md)
-  - [整体架构速览](docs/architecture/README.md) · [领域模型](docs/architecture/domain-model.md) · [会话生命周期](docs/architecture/conversation-lifecycle.md)
-  - [编码代理入口（AGENTS.md）](AGENTS.md) · [工程开发规则（AI_RULES.md）](AI_RULES.md)
+- **快速上手**：[文档中心](docs/README.md) · [5 分钟快速上手](docs/getting-started.md)
+- **使用指南**：[AI 员工、Skill 与 MCP 插件](docs/guides/employees-and-capabilities.md) · [渠道接入、自动触发与人机协同](docs/guides/channels-and-collaboration.md)
+- **部署安全**：[部署与环境变量配置](docs/deployment.md) · [安全模型与安全清单](SECURITY.md)
+- **二次开发**：[参与贡献指南](CONTRIBUTING.md) · [设计与开发文档索引](docs/design-index.md)
 
-## 安全提示
+## 贡献者
 
-> [!IMPORTANT]
-> 当前版本的 Sandbox（`sandbox-runner` 与 `builtin-mcp`）采用**宿主机/容器内持久目录 + 同运行账号子进程**模式，**不提供操作系统级或容器级安全隔离**。AI 员工执行的 Bash 命令与脚本拥有 `agent-engine` 运行账号相同的文件与网络访问权限。请仅向受信任的工作区成员开放代码执行类能力，生产部署前请务必阅读 **[SECURITY.md](SECURITY.md)**。
+欢迎提交 Issue 和 Pull Request！提交前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [行为准则](CODE_OF_CONDUCT.md)。
 
-## 参与贡献
+<a href="https://github.com/unrealm-ai/kikoteam/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=unrealm-ai/kikoteam" alt="Contributors" />
+</a>
 
-欢迎提交 Issue 和 Pull Request！在开始修改代码前，请先阅读 **[CONTRIBUTING.md](CONTRIBUTING.md)** 了解开发环境配置、`make lint` / `make check` 静态检查与测试要求，并遵守 **[行为准则（CODE_OF_CONDUCT.md）](CODE_OF_CONDUCT.md)**。如果你使用 AI 编码助手协作开发，可直接将其入口指向仓库根目录的 [AGENTS.md](AGENTS.md)。
+## Star History
 
-## 开源许可
+<a href="https://star-history.com/#unrealm-ai/kikoteam&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=unrealm-ai/kikoteam&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=unrealm-ai/kikoteam&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=unrealm-ai/kikoteam&type=Date" />
+  </picture>
+</a>
 
-本项目基于 **[KIKO Open Source License（Apache License 2.0 附加商业限制条款）](LICENSE)** 开放源码：
+## 开源协议
 
-- **免费与内部自托管**：允许个人学习研究、企业/组织**内部自托管部署**使用，或为特定单一客户内部自用提供私有化部署与定制集成。
-- **商业限制条款**：未经许可方另行书面商业授权，**禁止**将本项目或其衍生作品作为多租户 SaaS、托管云服务对外商业化运营或售卖，且**禁止**移除或篡改前端工作台与管理界面中的 `KIKO`（`KikoTeam`）品牌标识、Logo 与版权归属声明。
-
-第三方依赖与渠道商标归属说明见 **[NOTICE](NOTICE)** 及各组件目录下的 `THIRD_PARTY_NOTICES.md`。
+本项目基于 **[KIKO Open Source License（Apache License 2.0 附加商业限制条款）](LICENSE)** 开源：允许个人学习研究、企业内部自托管以及为单一客户内部自用提供私有化部署；未经书面授权，禁止作为多租户 SaaS / 托管云对外商业运营，且禁止移除或篡改 `KIKO`（`KikoTeam`）品牌标识与版权声明。第三方许可声明见 [NOTICE](NOTICE)。

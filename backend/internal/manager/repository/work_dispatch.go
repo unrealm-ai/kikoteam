@@ -9,6 +9,7 @@ import (
 
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 	platform "github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
+	"github.com/unrealm-ai/kikoteam/contracts/prompts"
 )
 
 // ReconcileWorkItems consumes durable Engine evidence even if the original
@@ -258,7 +259,7 @@ func (s *Store) dispatchWorkAssignment(ctx context.Context, tx *sql.Tx, b workBo
 	if _, err = tx.ExecContext(ctx, `INSERT INTO manager_work_assignments(id,work_item_id,source_agent_id,target_agent_id,session_id,summary,boundary_id) VALUES($1,$2,$3,$4,$5,$6,$7)`, assignment, w.id, b.src.agent, agent, session, brief, b.id); err != nil {
 		return err
 	}
-	prompt, err := workPrompt(w, employee, "你收到一个事项处理任务。调用 work_item_get_current 读取本次分配。继续转交时使用 work_item_handoff，完成工作时用 work_item_submit_result 提交成果供发起任务验收。", brief)
+	prompt, err := workPrompt(w, employee, prompts.Text("input/work-handoff"), brief)
 	if err != nil {
 		return err
 	}
@@ -306,7 +307,7 @@ func (s *Store) submitWorkResult(ctx context.Context, tx *sql.Tx, b workBoundary
 	if err := tx.QueryRowContext(ctx, `SELECT id,name FROM platform_agents WHERE id=$1`, b.src.agent).Scan(&employee.ID, &employee.Name); err != nil {
 		return err
 	}
-	prompt, err := workPrompt(w, employee, "已收到交接事项的新成果。调用 work_item_get_current 读取结果并按本次提交绑定的验收标准判断。通过时调用 work_item_accept，随后给出最终答复。需要整改时调用 work_item_handoff，写明缺陷与要求。", "")
+	prompt, err := workPrompt(w, employee, prompts.Text("input/work-review"), "")
 	if err != nil {
 		return err
 	}

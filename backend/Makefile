@@ -13,10 +13,10 @@ build:
 	$(GO) build -trimpath -ldflags '-X main.version=$(VERSION)' -o bin/backend ./cmd/backend
 
 fmt:
-	gofmt -w cmd internal contracts/taskdelegation
+	gofmt -w ../contracts cmd internal contracts/taskdelegation
 
 check-fmt:
-	@files="$$(gofmt -l ../shared/trigger cmd internal contracts/taskdelegation)" || exit $$?; test -z "$$files" || { echo "$$files"; exit 1; }
+	@files="$$(gofmt -l ../shared/trigger ../contracts cmd internal contracts/taskdelegation)" || exit $$?; test -z "$$files" || { echo "$$files"; exit 1; }
 
 vet:
 	$(GO) vet ./...
@@ -28,10 +28,12 @@ lint: check-fmt check-contracts $(GOLANGCI_LINT)
 
 test:
 	cd ../shared/trigger && $(GO) test -race ./...
+	cd ../contracts && $(GO) test -race ./...
 	$(GO) test -race -timeout $(TEST_TIMEOUT) ./...
 
 test-integration:
 	cd ../shared/trigger && $(GO) test -race ./...
+	cd ../contracts && $(GO) test -race ./...
 	@test -n "$(BACKEND_TEST_DATABASE_URL)" || { echo "BACKEND_TEST_DATABASE_URL is required"; exit 1; }
 	$(GO) test -race -count=1 -timeout $(TEST_TIMEOUT) ./...
 

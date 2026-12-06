@@ -80,8 +80,6 @@ type Delegation struct {
 type DelegationArgs struct {
 	SubSessionID      string `json:"sub_session_id,omitempty"`
 	AfterCursor       string `json:"after_cursor,omitempty"`
-	Keyword           string `json:"keyword,omitempty"`
-	CapabilityType    string `json:"type,omitempty"`
 	IncludeMessages   bool   `json:"include_messages,omitempty"`
 	modelQuery        bool
 	Enabled           *bool             `json:"enabled,omitempty"`
@@ -152,8 +150,6 @@ func (d *Delegation) Call(ctx context.Context, scope DelegationScope, name strin
 	switch name {
 	case "start_sub_session", "inspect_sub_session", "send_to_sub_session", "stop_sub_session":
 		return d.subSession(ctx, scope, name, args)
-	case "list_delegatable_capabilities":
-		return d.listDelegatableCapabilities(ctx, scope, args)
 	case "send_task_detail_link":
 		return d.taskDetailDispatch(ctx, scope, args.TaskID, args.Text)
 	case "get_trigger_run_result":
@@ -246,7 +242,7 @@ func pinsDelegationInput(name string, args DelegationArgs) bool {
 	if name == "start_sub_session" || name == "send_to_sub_session" || name == "stop_sub_session" {
 		return true
 	}
-	return len(args.AttachmentIDs) > 0 || (strings.HasSuffix(name, "_todo") || strings.HasSuffix(name, "_scheduled_task")) || name == "create_session" || name == "supplement_task" || name == "select_artifacts_for_delivery" || name == "get_trigger_run_result" || name == "send_task_detail_link" || name == "list_delegatable_capabilities"
+	return len(args.AttachmentIDs) > 0 || (strings.HasSuffix(name, "_todo") || strings.HasSuffix(name, "_scheduled_task")) || name == "create_session" || name == "supplement_task" || name == "select_artifacts_for_delivery" || name == "get_trigger_run_result" || name == "send_task_detail_link"
 }
 
 func (d *Delegation) supplementTask(ctx context.Context, scope DelegationScope, v Session, args DelegationArgs) (any, error) {

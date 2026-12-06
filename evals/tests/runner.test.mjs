@@ -22,7 +22,7 @@ const valid=(name,args={})=>({name,args,valid:true});
 
 test('curated Markdown bank replays all natural-intent cases',async()=>{
   const {cases,fixture,total,sourceCount}=loadSuite(),p=loadProfile();
-  assert.equal(total,53);assert.ok(sourceCount>=total);
+  assert.equal(total,55);assert.ok(sourceCount>=total);
   assert.equal(new Set(cases.map(c=>c.id)).size,total);
   assert.ok(cases.every(c=>!c.u?.includes("这个合成评测中")));
   assert.ok(loadSuite(['query']).cases.every(c=>c.tags.includes('query')));
@@ -116,7 +116,7 @@ test('checkout-local and preexisting output paths are rejected; dry run never us
     encoding:'utf8',env:{...process.env,KIKO_EVAL_BASE_URL:'invalid',KIKO_EVAL_API_KEY:'test-credential-not-a-key'},
   });
   const design=JSON.parse(stdout);
-  assert.equal(design.cases.length,53);assert.equal(design.mode,'dry-run');
+  assert.equal(design.cases.length,55);assert.equal(design.mode,'dry-run');
   assert.ok(!stdout.includes('test-credential-not-a-key'));
 });
 
@@ -313,7 +313,7 @@ test('source tiers are mutually exclusive and contract-only tests are not real c
   assert.ok(cases.every(c=>!c.tags.includes('real-workflow')));
   assert.throws(()=>loadSuite(['real-workflow']),/No cases match selected tags/);
   assert.equal(loadSuite(['synthetic-contract']).cases.length,9);
-  assert.equal(loadSuite(['synthetic-scenario']).cases.length,44);
+  assert.equal(loadSuite(['synthetic-scenario']).cases.length,46);
   assert.ok(loadSuite(['synthetic-contract']).cases.some(c=>c.id==='direct-math'));
 });
 
@@ -346,6 +346,18 @@ test('public user scenarios positively cover every tool in the main-chat catalog
     }
   }
   assert.deepEqual([...seen].sort(),profile.tools.map(x=>x.name).sort());
+});
+
+test('a focused private card uses sub-session tools and the original card and child identities',()=>{
+  const {fixture,profile}=get('sub-session-progress-and-amend');
+  const tools=f=>makeRequest(f,profile).tools.map(t=>t.function.name);
+  assert.ok(tools(fixture).includes(prefix+names.inspectSub));
+  assert.ok(!tools(fixture).includes(prefix+names.create));
+  for(const context of [{taskCard:undefined},{group:true},{channel:'feishu'},{reportOnly:true}]){
+    assert.ok(!tools({...fixture,...context}).includes(prefix+names.inspectSub));
+  }
+  const wrong=valid(names.sendSub,{sub_session_id:fixture.taskCard.task_id,message:'增加月度统计。'});
+  assert.equal(fixture.respond(wrong).error.code,'wrong_child_session');
 });
 
 test('workflow history gates starting, schedule updates and amendments on the right read',()=>{
@@ -409,11 +421,11 @@ test('prompt blocks are projected only for the trusted fixture scene', () => {
   const report=get('report-copied-header').fixture;
   const webReport=makeRequest({...ordinary,reportOnly:true},profile);
   const imReport=makeRequest({...ordinary,channel:'feishu',reportOnly:true,taskDetail:true},profile);
-  assert.match(privateRequest.messages[0].content,/私聊中明确要求/);
+  assert.match(privateRequest.messages[0].content,/私聊按当前身份和管理工具核验/);
   assert.doesNotMatch(privateRequest.messages[0].content,/原通知群用户追问/);
   assert.match(groupRequest.messages[0].content,/原通知群用户追问/);
-  assert.doesNotMatch(groupRequest.messages[0].content,/私聊中明确要求/);
-  assert.doesNotMatch(webReport.messages[0].content,/写清委派说明|只从本轮候选|作为 text/);
+  assert.doesNotMatch(groupRequest.messages[0].content,/私聊按当前身份和管理工具核验/);
+  assert.doesNotMatch(webReport.messages[0].content,/写清后台任务的需求|只从本轮候选|作为 text/);
   assert.match(imReport.messages[0].content,/只从本轮候选/);
   assert.match(imReport.messages[0].content,/作为 text/);
   assert.doesNotMatch(makeRequest(report,profile).messages[0].content,/## 主动任务回报/);

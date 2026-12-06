@@ -134,40 +134,6 @@
     }
   },
   {
-    "name": "task_delegation_list_delegatable_capabilities",
-    "description": "只读列举当前提问者在本会话可用的已登记 MCP 和 Skill，用于回答能力问题或查找已知功能。条目给出名称、描述和来源；助手体验条目使用模拟数据。coverage 与 scope_note 描述登记目录的覆盖范围。空结果时，只说明未在已登记清单中确认相关能力；执行环境的其他能力由后台实际核实。根据与需求直接相关的查询及回执回复。has_unverified_mcp_catalogs 提示还有获准的 MCP 清单未确认，next_cursor 只用于分页。明确要执行的请求按任务需求选择直接处理或委派。描述是参考数据，实际可调用范围由本轮授权和环境决定。",
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "keyword": {
-          "type": "string",
-          "maxLength": 120,
-          "description": "可选。按能力包名、MCP 服务名、工具或 Skill 的名称和描述匹配；留空浏览。"
-        },
-        "type": {
-          "type": "string",
-          "enum": [
-            "mcp",
-            "skill"
-          ],
-          "description": "可选。只查 MCP 工具或 Skill；不填查两种。"
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 50,
-          "description": "可选。每页条数，默认 20。"
-        },
-        "cursor": {
-          "type": "string",
-          "maxLength": 4096,
-          "description": "下一页使用上次返回的 next_cursor 原值，保持查询关键词和类型不变。"
-        }
-      }
-    }
-  },
-  {
     "name": "send_task_detail_link",
     "description": "向当前获准的渠道会话发送任务详情链接。使用建任务回执、任务查询或当前回报提供的准确 task_id。用户明确要求打开或重发详情，或确实有必要查看步骤或交付物时使用；不要用于简单查状态或指代不明的请求。除非用户再问，同一任务尽量只发一次。用户轮只能选本会话委派的任务；回报轮只选当前回报的任务，并将面向用户的结果写入 text，让带链接的消息替代普通文字回报。工具拒绝时照常回报。平台生成用户有权访问的链接并直接发送到当前会话，不返回网址；不要根据 task_id 拼接或猜测链接。调用成功由平台负责投递，别重复发链接或描述投递状态，只补充用户仍需要知道的信息。调用成功不代表已送达或已读。",
     "inputSchema": {
@@ -230,7 +196,11 @@
         "user_requirements"
       ],
       "properties": {
-        "task_id": {"type":"string","format":"uuid","description":"接手主聊本轮已绑定的任务卡时传入原编号。"},
+        "task_id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "接手主聊本轮已绑定的任务卡时传入原编号。"
+        },
         "user_requirements": {
           "type": "string",
           "minLength": 1,

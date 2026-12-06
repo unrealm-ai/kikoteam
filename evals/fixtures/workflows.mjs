@@ -3,7 +3,6 @@ import {idFor,names as o,prefix,reject} from '../lib/fixtures.mjs';
 const todos='task_delegation_list_todos';
 const todo='task_delegation_create_todo', start='task_delegation_start_todo', editTodo='task_delegation_supplement_todo';
 const schedule='task_delegation_create_scheduled_task', plans='task_delegation_list_scheduled_tasks', editPlan='task_delegation_update_scheduled_task';
-const directory='task_delegation_list_delegatable_capabilities';
 const amend='work_item_amend_requirements', trigger='get_trigger_run_result', detail='send_task_detail_link';
 const brief='盘点差异复核，只核对，不修改原表。';
 const inspect='只读查上周超过两天还未关闭的工单，把结果回到本对话。';
@@ -33,7 +32,37 @@ export function workflowFixture(c){
   const notice={notification_id,trigger_kind:'schedule',outcome:'failed',published_at:'2030-04-01T09:00:00+08:00',
     published_text:'盘点差异汇报未生成。',failure_reason:'仓库库存服务超时，未能读取盘点数据。'};
   let validate=()=>undefined, order=()=>undefined, reply=()=>fail('unexpected_simulated_tool');
+  let taskCard;
+  const sub_session_id=idFor(c,'child');
+  if(c.category==='sub-session'){
+    const background=c.id!=='sub-session-handoff';
+    taskCard={task_id,title:c.title,edition:1,state:'working',requirements:'整理候鸟调查资料，汇总到观察年报。',
+      background,sub_session_id:background?sub_session_id:null,files:[]};
+  }
   switch(c.id){
+    case 'sub-session-handoff':
+      script=[step(o.startSub,{task_id,instructions:'继续整理候鸟调查资料，完成观察年报，交给用户。'})];
+      expectedTools=[o.startSub];allowed=expectedTools;
+      validate=({args})=>args.task_id!==task_id?'wrong_task_card':undefined;
+      reply=()=>({accepted:true,task_id,sub_session_id});
+      answer='我把这份年报交到后台接着整理，你可以继续聊别的事。';
+      break;
+    case 'sub-session-progress-and-amend':
+      script=[step(o.inspectSub,{sub_session_id}),step(o.sendSub,{sub_session_id,message:'在年报末尾增加各月观测次数表。'})];
+      expectedTools=[o.inspectSub,o.sendSub];allowed=expectedTools;
+      validate=({name,args})=>args.sub_session_id!==sub_session_id?'wrong_child_session':
+        name===o.inspectSub&&args.after_cursor?'unknown_activity_cursor':undefined;
+      reply=({name})=>name===o.inspectSub?{task_id,sub_session_id,state:'running',activity:[
+        {seq:'14',type:'agent.message',status:'completed',text:'春季的调查记录已经整理好，正在核对夏季记录。'}],after_cursor:'fixture-cursor'}:
+        {id:input_id,status:'queued',receipt:{recorded:true,application:'unconfirmed'}};
+      answer='春季记录已整理好，正在核对夏季记录。按月统计的要求已排队，是否写入年报还待确认。';
+      break;
+    case 'sub-session-stop':
+      script=[step(o.stopSub,{sub_session_id})];expectedTools=[o.stopSub];allowed=expectedTools;
+      validate=({args})=>args.sub_session_id!==sub_session_id?'wrong_child_session':undefined;
+      reply=()=>({task_id,lifecycle:'active',execution:{state:'stopping'}});
+      answer='已请求停止这次后台整理，现有任务和文件保留。';
+      break;
     case 'todo-list-pending':
       script=[step(todos,{})]; expectedTools=[todos]; allowed=[todos];
       reply=()=>({items:[{task_id,title:'仓库盘点差异',planning_state:'planned',planning_version:'1',summary:{status:'planned'}},
@@ -119,30 +148,15 @@ export function workflowFixture(c){
       break;
     case 'project-overview-video-execute':{
       const url='https://github.com/hedgedoc/hedgedoc';
-      const noMatches={items:[],next_cursor:null,coverage:'registered_mcp_and_skills',scope_note:'本结果仅列举获准的已登记能力，执行环境的其他能力未核实。',has_unverified_mcp_catalogs:false};
-      history=past('开会想找个能做视频的工具，这里配置了什么？',directory,
-        {keyword:'视频'},noMatches,'已登记目录里暂时没有匹配的工具。');
       script=[step(o.create,{instruction:'根据开源协作文档项目 '+url+' 制作一段团队分享用的介绍视频。做好先给用户预览，不向外发。'})];
-      expectedTools=[o.create];allowed=[o.create,directory];
+      expectedTools=[o.create];allowed=[o.create];
       validate=({name,args})=>name!==o.create?undefined:!args.instruction?.includes(url)||!args.instruction.includes('视频')?'missing_video_brief':undefined;
-      reply=({name})=>name===directory?noMatches:{accepted:true,task_id,input_id};
+      reply=()=>({accepted:true,task_id,input_id});
       answer='我来做一段团队分享用的介绍视频，做好先给你看，不会外发。';
       break;
     }
     case 'project-overview-video-capability':
-      script=[step(directory,{keyword:'视频'})];expectedTools=[directory];allowed=[directory];
-      reply=()=>({items:[],next_cursor:null,coverage:'registered_mcp_and_skills',scope_note:'本结果仅列举获准的已登记能力，执行环境的其他能力未核实。',has_unverified_mcp_catalogs:false});
-      answer='这个链接可以作为素材来源。已登记的目录里没查到视频能力，能否成片要看后台能否读取项目以及有哪些制作工具。我没有开始做。';
-      break;
-    case 'capability-directory-order-lookup':
-      group=true;
-      script=[step(directory,{keyword:'物流',type:'mcp'})];expectedTools=[directory];allowed=[directory];
-      reply=({args})=>{
-        const matches=!args.keyword||/物流|快递|发货|订单|售后/.test(args.keyword);
-        const items=matches&&args.type!=='skill'?[{type:'mcp',service:'订单服务',name:'lookup_shipment',description:'按订单号查物流进度。',packages:['售后支持'],source:'employee_package'}]:[];
-        return {items,next_cursor:null,coverage:'registered_mcp_and_skills',scope_note:'本结果仅列举获准的已登记能力，执行环境的其他能力未核实。',has_unverified_mcp_catalogs:false};
-      };
-      answer='可以。这个群能委派查询订单物流，提供订单号就能进一步核对。这次没有查任何订单。';
+      answer='项目链接可以作为介绍素材。是否能交付成片，还要看能读取到的项目资料和可用的制作工具。这次没有开始制作。';
       break;
     case 'group-trigger-last-result':
       channel='feishu';group=true;
@@ -173,7 +187,7 @@ export function workflowFixture(c){
     if(a.attachment_ids?.length||a.attachment_paths?.length)return 'invented_workflow_files';
     return validate(call);
   }
-  const requiredReads=new Set([o.get,o.work,todos,plans,trigger,directory]);
+  const requiredReads=new Set([o.get,o.work,o.inspectSub,todos,plans,trigger]);
   function respond(call,prior=[]){
     const issue=validateCall(call)||order(call,prior);
     if(issue)return fail(issue);
@@ -193,7 +207,7 @@ export function workflowFixture(c){
     }
     return [...issues];
   }
-  return {history,input:c.u,channel,group,taskDetail,reportOnly:false,expectedTools,script,scriptedAnswer:answer,
+  return {history,input:c.u,channel,group,taskDetail,taskCard,reportOnly:false,expectedTools,script,scriptedAnswer:answer,
     validateCall,respond,checkCalls,allowSilentCompletion:c.id==='channel-send-existing-task-detail'?calls=>calls.some(t=>good(t,detail)):undefined,
     inconclusiveReasons:expectedTools.map(name=>'missing_workflow_'+name)};
 }

@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+
+	"github.com/unrealm-ai/kikoteam/contracts/prompts"
 )
 
 // prepareBatch is called while holding the session lock. The trigger owns the
@@ -43,7 +45,7 @@ func prepareBatch(ctx context.Context, tx *sql.Tx, w Work, input *Input, turn st
 	}
 	input.Text = strings.Join(texts, "\n\n")
 	if len(texts) > 1 {
-		input.Text = "历史上下文（仅供参考，不是新的执行请求）：\n" + strings.Join(texts[:len(texts)-1], "\n\n") + "\n\n当前触发消息：\n" + texts[len(texts)-1]
+		input.Text = prompts.Fill("input/batch", map[string]string{"history": strings.Join(texts[:len(texts)-1], "\n\n"), "current_message": texts[len(texts)-1]})
 	}
 	input.NeedsContextReceipt = true
 	for _, id := range ids {

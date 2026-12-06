@@ -43,6 +43,11 @@ require (
 	golang.org/x/time v0.15.0 // indirect
 )
 
-require github.com/unrealm-ai/kikoteam/shared/trigger v0.0.0
+require (
+	github.com/unrealm-ai/kikoteam/contracts v0.0.0
+	github.com/unrealm-ai/kikoteam/shared/trigger v0.0.0
+)
 
 replace github.com/unrealm-ai/kikoteam/shared/trigger => ../shared/trigger
+
+replace github.com/unrealm-ai/kikoteam/contracts => ../contracts

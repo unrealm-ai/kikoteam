@@ -3,6 +3,8 @@
 import { readFileSync } from "node:fs";
 import { createMcpToolName } from "@earendil-works/pi-mcp";
 import { formatSkillsForPrompt } from "@earendil-works/pi-coding-agent";
+import { readPrompt } from "../../contracts/prompts/read.mjs";
+
 
 export function installPolicy(pi, policy, request = fetch) {
   const permitted = new Map();
@@ -27,7 +29,7 @@ export function installPolicy(pi, policy, request = fetch) {
       // Reuse Pi's own parsed metadata and formatter, including its native
       // disable-model-invocation behavior. No Skill body is injected here.
       const catalog = formatSkillsForPrompt(options.skills ?? [], "indirect");
-      if (catalog) options.sections.platform_skills = `${catalog}\nRead Skill documents with builtin read; resolve references/scripts against the Skill directory. Execute scripts through builtin bash_start with the appropriate interpreter. Default command cwd remains the shared project.`;
+      if (catalog) options.sections.platform_skills = readPrompt("turn/skill-usage", { skill_catalog: catalog });
       else delete options.sections.platform_skills;
     }
   });

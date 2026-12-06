@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
+	"github.com/unrealm-ai/kikoteam/contracts/prompts"
 )
 
 // insertChannelHistory keeps source messages separate in storage. The Engine,
@@ -105,7 +106,7 @@ func (t *sessionTx) channelInputText(input service.Input) (string, error) {
 		text = renderGroupMessage(name, text, mentions)
 	}
 	if metadata.QuotedText != "" {
-		text += "\n\n[用户引用的内容，原始身份未核验]\n" + redactTaskDetailBearer(metadata.QuotedText)
+		text += prompts.Fill("input/channel-quote", map[string]string{"quoted_text": redactTaskDetailBearer(metadata.QuotedText)})
 	}
 	return text, nil
 }

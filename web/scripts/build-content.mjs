@@ -596,7 +596,7 @@ function renderHeader(config, locale, activeSection, switchHref, showDocsMenu) {
       </nav>
     </div>
     <div class="k-header-right">
-      <a class="k-lang-switch" href="${escapeHtml(switchHref)}" hreflang="${locale === 'zh' ? 'en' : 'zh-CN'}">${escapeHtml(ui.switchLabel)}</a>
+      <a class="k-lang-switch" href="${escapeHtml(switchHref)}" hreflang="${locale === 'zh' ? 'en' : 'zh-CN'}">${escapeHtml(l.switchLabel)}</a>
       <a class="k-btn k-btn-ghost" href="/login">${escapeHtml(ui.navLogin)}</a>
       <a class="k-btn k-btn-primary" href="/register">${escapeHtml(ui.navTry)}</a>
     </div>
@@ -1743,7 +1743,7 @@ export async function buildContent({
       <header class="k-article-header">
         <div class="k-meta-row">
           <span class="k-pill k-pill-emerald">${escapeHtml(blogCatLabel.get(p.category) || p.category)}</span>
-          ${p.tags.slice(0, 4).map((t) => `<span class="k-pill">${escapeHtml(t)}</span>`).join('')}
+          ${p.tags.filter((t) => t !== (blogCatLabel.get(p.category) || p.category)).slice(0, 4).map((t) => `<span class="k-pill">${escapeHtml(t)}</span>`).join('')}
         </div>
         <h1>${escapeHtml(p.title)}</h1>
         <div class="k-meta-bar">

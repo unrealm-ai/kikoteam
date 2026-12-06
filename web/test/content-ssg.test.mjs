@@ -104,6 +104,7 @@ test('buildContent emits complete HTML, .md mirrors, valid JSON-LD, hreflang, RS
       assert.match(html, /<meta name="robots" content="index, follow[^"]*" \/>/, file);
       assert.equal(/<meta name="robots"[^>]*noindex/i.test(html), false, `unexpected noindex meta in ${file}`);
       assert.match(html, /<h1>[\s\S]+?<\/h1>/, file);
+      assert.match(html, /class="k-lang-switch"[^>]*>(?:EN|中文)<\/a>/, `missing language switcher label in ${file}`);
       const jsonLdMatch = /<script type="application\/ld\+json">\s*([\s\S]*?)\s*<\/script>/.exec(html);
       assert.ok(jsonLdMatch, `missing JSON-LD in ${file}`);
       const parsed = JSON.parse(jsonLdMatch[1]);

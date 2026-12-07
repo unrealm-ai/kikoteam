@@ -107,7 +107,7 @@ func (e *eventWriter) update(u pi.Update) {
 		state.Output = output
 		state.OutputKnown = true
 	}
-	if state.Name != nil && (*state.Name == "mcp__task_progress__update_task_progress" || *state.Name == "update_task_progress") {
+	if state.Name != nil && (*state.Name == "mcp__task_progress__task_card_update_progress" || *state.Name == "task_card_update_progress") {
 		// The authorized task event carries the committed plan. Tool diagnostics
 		// (also visible on scoped share links) must not duplicate its contents.
 		state.Input, state.Output = nil, nil
@@ -136,7 +136,7 @@ func (e *eventWriter) update(u pi.Update) {
 func (e *eventWriter) privateHumanTool(name string, update pi.Update, state *toolState) bool {
 	name, mcp := strings.CutPrefix(name, "mcp__"+humanMCPServer+"__")
 	switch name {
-	case "ask_human":
+	case "task_card_confirmation_request":
 		raw, _ := update["result"].(map[string]any)
 		details, _ := raw["details"].(map[string]any)
 		if id, ok := details["human_request_id"].(string); ok && id != "" && state.Status == "completed" {
@@ -145,7 +145,7 @@ func (e *eventWriter) privateHumanTool(name string, update pi.Update, state *too
 		if unresolved, _ := details["human_request_unresolved"].(bool); unresolved {
 			e.humanUnresolved = true
 		}
-	case "list_task_card_confirmation_candidates", "list_human_recipients", "list_human_confirmation_scopes", "list_pending_human_confirmations", "submit_human_confirmation", "get_human_confirmation_receipt":
+	case "task_card_confirmation_list_candidates", "list_human_recipients", "task_card_confirmation_list", "task_card_confirmation_answer", "task_card_confirmation_receipt":
 	default:
 		return false
 	}
@@ -166,7 +166,7 @@ func (e *eventWriter) privateWorkTool(name string, update pi.Update, state *tool
 		name, mcp, server = tool, true, "task_delegation"
 	}
 	switch name {
-	case "work_item_handoff", "work_item_submit_result":
+	case "work_item_handoff", "work_item_submit_result", "task_card_handoff":
 		raw, _ := update["result"].(map[string]any)
 		details, _ := raw["details"].(map[string]any)
 		if id, ok := details["work_boundary_id"].(string); ok && id != "" && state.Status == "completed" {

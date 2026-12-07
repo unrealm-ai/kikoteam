@@ -154,9 +154,9 @@ func TestStableHumanMCPCatalogDeniesAllCallsWithoutStore(t *testing.T) {
 	f := newHumanMCPFixture(t)
 	requestID := service.NewID()
 	calls := []struct{ name, args, storeCall string }{
-		{"list_pending_human_confirmations", "{}", "list"},
-		{"submit_human_confirmation", fmt.Sprintf(`{"request_id":%q,"operationId":"fixture","version":"1","decision":"approve","questionDigest":%q,"association":"current_message","answers":[]}`, requestID, strings.Repeat("a", 64)), "submit"},
-		{"get_human_confirmation_receipt", fmt.Sprintf(`{"request_id":%q,"operationId":"fixture"}`, requestID), "receipt"},
+		{"task_card_confirmation_list", "{}", "list"},
+		{"task_card_confirmation_answer", fmt.Sprintf(`{"request_id":%q,"operationId":"fixture","version":"1","decision":"approve","questionDigest":%q,"association":"current_message","answers":[]}`, requestID, strings.Repeat("a", 64)), "submit"},
+		{"task_card_confirmation_receipt", fmt.Sprintf(`{"request_id":%q,"operationId":"fixture"}`, requestID), "receipt"},
 	}
 	for _, c := range calls {
 		t.Run(c.name, func(t *testing.T) {
@@ -211,7 +211,7 @@ func TestStableHumanMCPCatalogCannotReplaceAuthorization(t *testing.T) {
 			}
 		})
 	}
-	payload := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_human_confirmation_scopes","arguments":{}}}`
+	payload := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_card_confirmation_list_candidates","arguments":{}}}`
 	if res := f.request(taskMCP, payload, f.authHeaders(f.taskAuth)); res.Code != http.StatusOK ||
 		!strings.Contains(res.Body.String(), `"called":true`) || !reflect.DeepEqual(f.store.calls, []string{"recipients"}) {
 		t.Fatalf("original task authorization failed HTTP %d: %s", res.Code, res.Body)
@@ -234,7 +234,7 @@ func TestStableHumanMCPCatalogRejectsDuplicateAuthorization(t *testing.T) {
 
 func TestHumanMCPPagedResolvedList(t *testing.T) {
 	f := newHumanMCPFixture(t)
-	const payload = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_pending_human_confirmations","arguments":{"status":"resolved","requestId":"H-123456789ABC","page":2,"pageSize":1}}}`
+	const payload = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_card_confirmation_list","arguments":{"status":"resolved","requestId":"H-123456789ABC","page":2,"pageSize":1}}}`
 	response := f.request(chatMCP, payload, f.authHeaders(f.chatAuth))
 	q := f.store.query
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"called":true`) ||
@@ -247,7 +247,7 @@ func TestModelSubmitUsesOnlyValues(t *testing.T) {
 	f := newHumanMCPFixture(t)
 	args := fmt.Sprintf(`"request_id":%q,"operationId":"submit-1","version":"1","decision":"information","questionDigest":%q,"association":"current_message"`, service.NewID(), strings.Repeat("a", 64))
 	call := func(answer string) string {
-		payload := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"submit_human_confirmation","arguments":{%s,"answers":[%s]}}}`, args, answer)
+		payload := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_card_confirmation_answer","arguments":{%s,"answers":[%s]}}}`, args, answer)
 		return f.request(chatMCP, payload, f.authHeaders(f.chatAuth)).Body.String()
 	}
 	if body := call(`{"questionId":"time_slot","values":["1"]}`); !strings.Contains(body, `"called":true`) ||

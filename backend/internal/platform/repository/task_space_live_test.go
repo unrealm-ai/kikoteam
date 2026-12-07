@@ -219,11 +219,7 @@ func TestTaskSpaceRuntimeLiveModel(t *testing.T) {
 		id := call("POST", base+"/sessions", map[string]any{"task_space_id": space, "agent_id": agent.ID, "mode": "task", "input": map[string]string{"text": "这是独立任务。请记住任务口令 " + nonce + "。必须调用write工具在项目根目录创建 live-proof.txt 内容为该口令，再用 bash_start 读取该文件验证内容。仅操作当前项目，不访问网络，不安装依赖。完成回复 LIVE_TASK_OK。"}}, "live-space-task-"+nonce)["id"].(string)
 		sessions = append(sessions, id)
 		taskSpaceLiveAwaitTurn(t, ctx, db, call, base+"/sessions/"+id, 1)
-		var task string
-		if err = db.QueryRowContext(ctx, `SELECT task_id FROM manager_sessions WHERE id=$1`, id).Scan(&task); err != nil {
-			t.Fatal(err)
-		}
-		project := filepath.Join(temp, "workspaces", workspace, "projects", "task-"+task)
+		project := filepath.Join(temp, "workspaces", workspace, "projects", "session-"+id)
 		projects = append(projects, project)
 		proof, e := os.ReadFile(filepath.Join(project, "live-proof.txt"))
 		if e != nil || strings.TrimSpace(string(proof)) != nonces[n] {

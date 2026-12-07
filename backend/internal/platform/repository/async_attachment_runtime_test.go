@@ -84,17 +84,17 @@ func asyncAttachmentModelReply(t *testing.T, w http.ResponseWriter, body runtime
 		return true
 	}
 	args := map[string]any{"instructions": asyncTaskRequest, "attachment_ids": []string{id[1]}}
-	tool := "mcp__task_delegation__start_sub_session"
+	tool := "mcp__task_delegation__task_card_start_sub_session"
 	if isAppend {
 		if last.Role == "user" {
 			_, suffix, _ := strings.Cut(user, "task_id=")
-			humanToolStream(t, w, []string{"mcp__task_cards__get_task"}, []any{map[string]string{"task_id": strings.Fields(suffix)[0]}})
+			humanToolStream(t, w, []string{"mcp__task_cards__task_card_get"}, []any{map[string]string{"task_id": strings.Fields(suffix)[0]}})
 			return true
 		}
-		tool = "mcp__task_delegation__send_to_sub_session"
+		tool = "mcp__task_delegation__task_card_send_to_sub_session"
 		args = map[string]any{"sub_session_id": receiptID(body, childFieldID), "message": asyncRetry, "attachment_ids": []string{id[1]}}
 	} else if last.Role == "user" {
-		humanToolStream(t, w, []string{"mcp__task_cards__create_task"}, []any{map[string]string{"title": "核对上传附件", "goal": "核对指定附件内容", "request_key": "attachment"}})
+		humanToolStream(t, w, []string{"mcp__task_cards__task_card_create"}, []any{map[string]string{"title": "核对上传附件", "goal": "核对指定附件内容", "request_key": "attachment"}})
 		return true
 	} else {
 		args["task_id"] = receiptID(body, cardFieldID)

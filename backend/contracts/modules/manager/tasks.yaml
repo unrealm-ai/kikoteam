@@ -14,6 +14,7 @@ collection:
       - {name: lifecycle, in: query, schema: {enum: [active, archived]}}
       - $ref: '#/parameters/cursor'
       - $ref: '#/parameters/limit'
+      - {name: cards_only, in: query, schema: {type: boolean}, description: Only include task cards.}
       - {name: include_counts, in: query, schema: {type: boolean}, description: Include authorized counts across all pages.}
       - {name: work_item_id, in: query, schema: {type: string, format: uuid}, description: Visible root or assignment tasks of a visible item.}
     responses:
@@ -237,6 +238,17 @@ schemas:
           result: {type: string}
           required_files: {type: array, items: {type: string}}
           needs_acceptance: {type: boolean}
+          handoffs:
+            type: array
+            items:
+              type: object
+              required: [id, from, to, facts, state]
+              properties:
+                id: {type: string, format: uuid}
+                from: {type: string}
+                to: {type: string}
+                facts: {type: string}
+                state: {enum: [preparing, safe, committed, blocked, cancelled]}
           files:
             type: array
             items:

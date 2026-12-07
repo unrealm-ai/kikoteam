@@ -11,7 +11,7 @@ const config = (input = "first", role = "ordinary") => ({
   input, work_role: role, work_mcp_url: "https://example.test/mcp/work-items/" + role, work_mcp_token: "fixture-" + input,
 });
 
-function fixture(names = [listTool, "mcp__work_items__artifact_publish"]) {
+function fixture(names = ["mcp__work_items__artifact_publish"]) {
   let active = [...names];
   const calls = [];
   const pi = {
@@ -61,7 +61,7 @@ test("one task Pi rotates recipient, TaskSpace and plugin relay credentials", as
     else process.env.KIKO_HUMAN_TOOLS_CONFIG = prior;
   });
   const names = {
-    human_confirmation: ["list_human_confirmation_scopes"],
+    human_confirmation: ["task_card_confirmation_list_candidates"],
     task_space_history: ["task_space_history_list_tasks", "task_space_history_get_task", "task_space_history_save_summary"],
     plugin_test: ["lookup"],
   };
@@ -122,7 +122,7 @@ test("current assignment and submission IDs are not model inputs; genuine choice
   }
   try {
     const ordinary = toolsFor("ordinary");
-    check(ordinary.get("work_item_handoff"), ["target_employee_id", "summary", "title", "goal", "criteria"]);
+    assert.equal(ordinary.has("work_item_handoff"), false);
     assert.equal(ordinary.has("work_item_submit_result"), false);
     const assignee = toolsFor("assignee");
     check(assignee.get("work_item_handoff"), ["target_employee_id", "summary", "expected_version"]);
@@ -133,12 +133,10 @@ test("current assignment and submission IDs are not model inputs; genuine choice
     const reviewHandoff = review.get("work_item_handoff").description;
     assert.match(reviewHandoff, /优先选择本次成果的提交员工.*仍在名单中/);
     assert.match(review.get("work_item_handoff").parameters.properties.summary.description, /未达到的原验收标准.*不新增验收标准/);
-    assert.match(ordinary.get("work_item_handoff").parameters.properties.goal.description, /当前有效且获准共享/);
-    assert.match(ordinary.get("work_item_handoff").parameters.properties.criteria.description, /按用户原需求核对.*不自行制定/);
-    for (const role of [ordinary, assignee]) {
+    for (const role of [assignee]) {
       assert.match(role.get("work_item_handoff").parameters.properties.summary.description, /本环节已做.*不重抄前序摘要.*不写建议/);
     }
-    for (const role of [ordinary, assignee]) {
+    for (const role of [assignee]) {
       assert.doesNotMatch(role.get("work_item_handoff").description, /优先选择本次成果的提交员工/);
     }
   } finally {
@@ -158,7 +156,7 @@ test("legacy execution tool uses the same fallback guidance as Manager MCP", () 
     const tools = new Map();
     registerHumanTools({ on() {}, registerTool(tool) { tools.set(tool.name, tool); } });
     const contract = JSON.parse(readFileSync(new URL("../../backend/contracts/humanconfirmation/tools.json", import.meta.url), "utf8"));
-    const name = "list_human_confirmation_scopes";
+    const name = "task_card_confirmation_list_candidates";
     const description = tools.get(name).description;
     assert.equal(description, contract.task.find((tool) => tool.name === name).description);
     assert.match(description, /人选不明确时使用 default_recipient/);
@@ -170,7 +168,7 @@ test("legacy execution tool uses the same fallback guidance as Manager MCP", () 
   }
 });
 
-test("ask_human rejects a duplicate approval choice without fencing and accepts corrected zero-field approval", async () => {
+test("task_card_confirmation_request rejects a duplicate approval choice without fencing and accepts corrected zero-field approval", async () => {
   const dir = mkdtempSync(join(tmpdir(), "kiko-human-mode-"));
   const path = join(dir, "config.json");
   const prior = process.env.KIKO_HUMAN_TOOLS_CONFIG;
@@ -181,7 +179,7 @@ test("ask_human rejects a duplicate approval choice without fencing and accepts 
     const tools = new Map();
     const hooks = new Map();
     registerHumanTools({ on(name, handler) { hooks.set(name, handler); }, registerTool(tool) { tools.set(tool.name, tool); } });
-    const tool = tools.get("ask_human");
+    const tool = tools.get("task_card_confirmation_request");
     assert.ok(tool.parameters.required.includes("type"));
     assert.ok(!tool.parameters.required.includes("questions"));
     assert.deepEqual(tool.parameters.properties.type.enum, ["approval", "form"]);
@@ -223,7 +221,7 @@ test("ask_human rejects a duplicate approval choice without fencing and accepts 
   }
 });
 
-test("ask_human translates a form and disallows forms during reapproval", async () => {
+test("task_card_confirmation_request translates a form and disallows forms during reapproval", async () => {
   const dir = mkdtempSync(join(tmpdir(), "kiko-human-form-"));
   const path = join(dir, "config.json");
   const prior = process.env.KIKO_HUMAN_TOOLS_CONFIG;
@@ -235,7 +233,7 @@ test("ask_human translates a form and disallows forms during reapproval", async 
       writeFileSync(path, JSON.stringify({ ...config, ...flags }), { mode: 0o600 });
       const tools = new Map();
       registerHumanTools({ on() {}, registerTool(tool) { tools.set(tool.name, tool); } });
-      return tools.get("ask_human");
+      return tools.get("task_card_confirmation_request");
     };
     const calls = [];
     globalThis.fetch = async (_url, request) => {
@@ -278,7 +276,7 @@ test("legacy chat exposes the same model values and forwards them for Manager va
     registerHumanTools({ on(name, handler) { handlers.set(name, handler); }, registerTool(tool) { tools.set(tool.name, tool); },
       unregisterMcpServer() {}, getActiveTools() { return []; }, getAllTools() { return []; } });
     await handlers.get("before_agent_start")({}, {});
-    const tool = tools.get("submit_human_confirmation");
+    const tool = tools.get("task_card_confirmation_answer");
     const contract = JSON.parse(readFileSync(new URL("../../backend/contracts/humanconfirmation/tools.json", import.meta.url), "utf8"));
     const published = contract.chat.find(({ name }) => name === tool.name).inputSchema.properties.answers;
     assert.deepEqual(tool.parameters.properties.answers, published);
@@ -365,6 +363,65 @@ test("chat refresh removes revoked or failed turn grants before the model runs",
   }
 });
 
+test("task-card handoff fences one turn without parking the next input", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "kiko-card-handoff-"));
+  const path = join(dir, "config.json");
+  const prior = process.env.KIKO_HUMAN_TOOLS_CONFIG;
+  const originalFetch = globalThis.fetch;
+  const hooks = new Map(), tools = new Map(), operations = [];
+  let active = ["another_tool"];
+  const write = (input) => writeFileSync(path, JSON.stringify({
+    mode:"chat",input,card_confirmation_url:"https://example.test/human-tools",card_confirmation_token:"test-token",
+  }), {mode:0o600});
+  process.env.KIKO_HUMAN_TOOLS_CONFIG = path;
+  try {
+    write("first");
+    registerHumanTools({
+      on(name, hook) { hooks.set(name, hook); },
+      registerTool(tool) { tools.set(tool.name, tool); },
+      unregisterMcpServer() {},
+      getActiveTools: () => active,
+      setActiveTools(value) { active = value; },
+      getAllTools: () => active.map(name=>({name,exposure:"direct"})),
+    });
+    const start = () => hooks.get("before_agent_start")({}, {abort(){assert.fail("turn should start");}});
+    const branch = (names)=>({sessionManager:{getBranch:()=>[{type:"message",message:{role:"assistant",content:names.map(name=>({type:"toolCall",name}))}}]}});
+    globalThis.fetch = async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      operations.push(body.operation);
+      assert.equal(opts.headers["X-Kiko-Human-Input"],"first");
+      if (body.operation==="card_handoff_candidates") {
+        assert.deepEqual(body.arguments,{task_id:"same-card",q:"复核员工"});
+        return {ok:true,json:async()=>({items:[]})};
+      }
+      if (body.operation==="card_handoff_prepare") {
+        assert.deepEqual(body.arguments,{task_id:"same-card",target_employee_id:"employee-b",summary:"已核对原值",operation_id:"tool-invocation"});
+        return {ok:true,json:async()=>({id:"transfer",task_id:"same-card"})};
+      }
+      assert.deepEqual(body.arguments,{boundary_id:"transfer"});
+      return {ok:true,json:async()=>({fenced:true})};
+    };
+    await start();
+    assert(active.includes("task_card_list_eligible_employees"));
+    assert(!active.includes("work_item_handoff"));
+    await tools.get("task_card_list_eligible_employees").execute("lookup",{task_id:"same-card",query:"复核员工"});
+    assert.equal(hooks.get("tool_call")({toolName:"another_tool"},branch(["another_tool","task_card_handoff"])).block,true);
+    assert.equal(hooks.get("tool_call")({toolName:"task_card_handoff"},branch(["task_card_handoff","task_card_confirmation_request"])).block,true);
+    const receipt = await tools.get("task_card_handoff").execute("tool-invocation",{task_id:"same-card",target_employee_id:"employee-b",summary:"已核对原值"});
+    assert.equal(receipt.terminate,true);
+    assert.equal(receipt.details.work_boundary_id,"transfer");
+    assert.deepEqual(operations,["card_handoff_candidates","card_handoff_prepare","card_handoff_fenced"]);
+    write("second");
+    await start();
+    assert.equal(hooks.get("tool_call")({toolName:"another_tool"},branch(["another_tool"])),undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (prior===undefined) delete process.env.KIKO_HUMAN_TOOLS_CONFIG;
+    else process.env.KIKO_HUMAN_TOOLS_CONFIG=prior;
+    rmSync(dir,{recursive:true,force:true});
+  }
+});
+
 test("card confirmation is turn-scoped, exclusive, and leaves the next chat turn open", async () => {
   const dir = mkdtempSync(join(tmpdir(), "kiko-card-confirm-"));
   const path = join(dir, "config.json");
@@ -399,16 +456,16 @@ test("card confirmation is turn-scoped, exclusive, and leaves the next chat turn
       }}] },
     });
     await handlers.get("before_agent_start")({}, {abort: () => assert.fail("unexpected abort")});
-    assert(active.includes("ask_human"));
-    assert.equal(handlers.get("tool_call")({toolName: "other_tool"}, branch(["other_tool","ask_human"])).block, true);
-    assert.equal(handlers.get("tool_call")({toolName: "ask_human"}, branch(["other_tool","ask_human"])), undefined);
-    const result = await tools.get("ask_human").execute("invocation", {type: "approval", task_id: "original-card"});
+    assert(active.includes("task_card_confirmation_request"));
+    assert.equal(handlers.get("tool_call")({toolName: "other_tool"}, branch(["other_tool","task_card_confirmation_request"])).block, true);
+    assert.equal(handlers.get("tool_call")({toolName: "task_card_confirmation_request"}, branch(["other_tool","task_card_confirmation_request"])), undefined);
+    const result = await tools.get("task_card_confirmation_request").execute("invocation", {type: "approval", task_id: "original-card"});
     assert.equal(result.terminate, true);
     assert.deepEqual(operations, ["request", "fenced"]);
     assert.equal(handlers.get("tool_call")({toolName: "other_tool"}, branch(["other_tool"])).block, true);
     turn(false);
     await handlers.get("before_agent_start")({}, {abort: () => assert.fail("unexpected abort")});
-    assert(!active.includes("ask_human"));
+    assert(!active.includes("task_card_confirmation_request"));
     assert.equal(handlers.get("tool_call")({toolName: "other_tool"}, branch(["other_tool"])), undefined);
   } finally {
     globalThis.fetch = originalFetch;

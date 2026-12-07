@@ -32,11 +32,11 @@ func TestNativeChatSearchLoadsAndCallsDeferredTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	searches := map[string]string{
-		"有哪些没开始的待办": "task_delegation_list_todos",
-		"创建待办":      "task_delegation_create_todo", "启动已有待办": "task_delegation_start_todo",
-		"取消尚未启动的待办": "task_delegation_cancel_todo", "修改待办要求": "task_delegation_supplement_todo",
-		"创建定时任务": "task_delegation_create_scheduled_task", "查询已有定时任务": "task_delegation_list_scheduled_tasks",
-		"修改定时任务": "task_delegation_update_scheduled_task", "查询已交接事项": "work_item_get_current",
+		"有哪些没开始的待办": "task_card_todo_list",
+		"创建待办":      "task_card_todo_create", "启动已有待办": "task_card_todo_start",
+		"取消尚未启动的待办": "task_card_todo_cancel", "修改待办要求": "task_card_todo_update",
+		"创建定时任务": "task_card_schedule_create", "查询已有定时任务": "task_card_schedule_list",
+		"修改定时任务": "task_card_schedule_update", "查询已交接事项": "work_item_get_current",
 		"修改已交接事项需求": "work_item_amend_requirements", "查询群里通知过的执行结果": "get_trigger_run_result",
 		"发送任务详情链接": "send_task_detail_link",
 	}

@@ -15,6 +15,7 @@ export interface PublishedArtifact {
 export interface CardFocus { task_id?: string; artifact_id?: string }
 export interface TaskCardState {
   waiting_confirmation?: boolean;
+  handoffs?: { id: string; from: string; to: string; facts: string; state: string }[];
   progress?: ReportedProgress;
   related_task_id?: string;
   title: string; goal: string; edition: number; version: string; requirements: string; required_files: string[];
@@ -41,7 +42,7 @@ export interface TaskProgress {
 export interface TaskDetail extends TaskRecord { images?: {id:string;name:string}[]; videos?: {id:string;name:string}[]; video_generations?: {generation_id:string;status:string;seconds:number}[]; progress?: TaskProgress; artifacts?: TaskArtifact[]; initial_input: TaskInput | null; latest_result: { turn_id: string; text: string; truncated: boolean } | null }
 export interface TaskSupplementReceipt { input_id: string; input_seq: string; context_state: "pending" | "committed" | "unknown" | "absent" | null }
 export interface TaskReport { supplement_receipts?: TaskSupplementReceipt[]; supplement_receipts_truncated?: boolean; report_id: string | null; source_input_id: string; source_input_seq: string; source_turn_id: string | null; outcome: string; status: string; reason: string | null; created_at: string | null; target: { session_id: string; input_id: string; input_status: string; context_state: string | null; turn_id: string | null; turn_status: string | null } | null }
-export type TaskFilters = Partial<Record<'q' | 'work_item_id' | 'agent_id' | 'conversation_id' | 'task_space_id' | 'execution_state' | 'latest_turn_status' | 'lifecycle', string>>;
+export type TaskFilters = Partial<Record<'q' | 'cards_only' | 'work_item_id' | 'agent_id' | 'conversation_id' | 'task_space_id' | 'execution_state' | 'latest_turn_status' | 'lifecycle', string>>;
 const base = (w: string) => `/workspaces/${encodeURIComponent(w)}`;
 const task = (w: string, id: string) => `${base(w)}/tasks/${encodeURIComponent(id)}`;
 const session = (w: string, id: string) => `${base(w)}/sessions/${encodeURIComponent(id)}`;

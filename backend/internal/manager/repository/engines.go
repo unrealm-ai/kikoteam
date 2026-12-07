@@ -135,7 +135,9 @@ func (s *Store) Dispatch(ctx context.Context) error {
 					return err
 				}
 			} else if box == "" {
-				if _, err = t.tx.ExecContext(ctx, `INSERT INTO manager_conversation_sandboxes(id,workspace_id,conversation_id,manager_engine_id,host_id,task_id) VALUES($1,$2,$3,$4,$5,$6)`, service.NewID(), target.Workspace, nullID(t.target.Conversation), engine, engineHost, standaloneTaskID(t.state.Session)); err != nil {
+				if _, err = t.tx.ExecContext(ctx, `INSERT INTO manager_conversation_sandboxes(id,workspace_id,conversation_id,manager_engine_id,host_id,task_id,session_id)
+ SELECT $1,s.workspace_id,s.conversation_id,$3,$4,CASE WHEN s.legacy_task_sandbox THEN s.task_id END,
+ CASE WHEN s.task_space_id IS NOT NULL THEN s.id END FROM manager_sessions s WHERE s.id=$2`, service.NewID(), target.Session, engine, engineHost); err != nil {
 					return err
 				}
 			}
@@ -195,8 +197,9 @@ func (s *Store) HarnessConfig(ctx context.Context, engine, session, assignment s
  s.mode='chat' AND c.channel_binding_id IS NOT NULL,
  s.mode='chat' AND COALESCE(c.web_user_id IS NOT NULL OR (c.channel_chat_type='direct' AND c.channel_thread_id='' AND c.channel_created_by IS NOT NULL),false),
  s.mode='chat' AND `+chatIsGroup+`,
- CASE WHEN s.mode='task' THEN EXISTS(SELECT 1 FROM platform_agent_human_recipients h WHERE h.agent_id=s.agent_id AND h.recipients<>'[]')
- ELSE COALESCE(`+privateHumanInput+` AND (`+webHumanRecipientConfigured+` OR `+channelHumanRecipientConfigured+`),false) END,
+ CASE WHEN s.mode='task' THEN EXISTS(SELECT FROM manager_tasks k WHERE k.id=s.task_id AND k.card_title IS NOT NULL) AND EXISTS(SELECT 1 FROM platform_agent_human_recipients h WHERE h.agent_id=s.agent_id AND h.recipients<>'[]')
+ ELSE COALESCE((`+privateHumanInput+` AND (`+webHumanRecipientConfigured+` OR `+channelHumanRecipientConfigured+`))
+ OR (`+groupHumanInput+` AND `+channelHumanRecipientConfigured+`),false) END,
  EXISTS(SELECT FROM manager_human_chat_inputs h WHERE h.input_id=i.id),
  CASE WHEN s.mode='chat' THEN a.name ELSE COALESCE(av.name,'') END,
  CASE WHEN s.mode='chat' THEN a.role ELSE COALESCE(av.role,'') END,
@@ -260,15 +263,6 @@ func (s *Store) Release(ctx context.Context, engine, session, assignment string,
 // revalidated before assignment and by Engine Claim.
 func (s *Store) withDispatchSession(ctx context.Context, target service.Target, fn func(service.SessionTx) error) error {
 	return retrySessionTransaction(ctx, func() error { return s.withSessionAttempt(ctx, target, fn, true) })
-}
-
-// A Task ID alone is not an owner discriminator: Conversation tasks still share
-// their Conversation sandbox. Only a real TaskSpace task owns its environment.
-func standaloneTaskID(s service.Session) *string {
-	if s.TaskSpaceID == nil {
-		return nil
-	}
-	return s.TaskID
 }
 
 func (s *Store) turnCapabilities(ctx context.Context, cfg *service.HarnessConfig, actor string) error {

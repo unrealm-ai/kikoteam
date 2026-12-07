@@ -28,17 +28,17 @@
 
 ## 对话卡片与执行计划
 
-Web 私聊用 `task_id` 标识一项可独立验收的工作。主会话用 `create_task` 建卡，`goal` 保存用户明确交办的工作、限制和已确认前提；`steps` 是可选的执行计划，不属于用户需求。不传步骤时不自动补步骤、不产生进展记录，回执的 `plan_version` 为 `"0"`；显式提交的初始计划不算执行进展。回执包含已有步骤 ID 和 `plan_version`。更新时使用回执或 `get_task` 返回的版本。执行者按实际进展更新步骤，已发布文件和提交状态由平台按任务和交付版本记录。卡面分「用户要求」「已记录进展／执行记录」和默认收起的「执行计划」。待办未启动不展示执行进展；定时规则的原指令和每次触发卡的事实分别记录。旧卡不回填，原有计划仍能展开。
+Web 私聊用 `task_id` 标识一项可独立验收的工作。主会话用 `task_card_create` 建卡，`goal` 保存用户明确交办的工作、限制和已确认前提；`steps` 是可选的执行计划，不属于用户需求。不传步骤时不自动补步骤、不产生进展记录，回执的 `plan_version` 为 `"0"`；显式提交的初始计划不算执行进展。回执包含已有步骤 ID 和 `plan_version`。更新时使用回执或 `task_card_get` 返回的版本。执行者按实际进展更新步骤，已发布文件和提交状态由平台按任务和交付版本记录。卡面分「用户要求」「已记录进展／执行记录」和默认收起的「执行计划」。待办未启动不展示执行进展；定时规则的原指令和每次触发卡的事实分别记录。旧卡不回填，原有计划仍能展开。
 
-用 `list_tasks` 和 `get_task` 找回已有工作。主聊用 `revise_task` 修改原卡，已转交的任务在原子会话中续办。
+用 `task_card_list` 和 `task_card_get` 找回已有工作。主聊用 `task_card_revise` 修改原卡，已转交的任务在原子会话中续办。
 
-`start_sub_session(task_id, instructions)` 在同一任务上启动执行会话，返回 `sub_session_id`。重复交接返回已有会话。主会话用 `inspect_sub_session` 读取子会话自己的执行状态及最近的公开活动，用返回的 `after_cursor` 续读。查询不占用子会话轮次，也无需子会话汇报步骤。新增要求通过 `send_to_sub_session` 提交，`stop_sub_session` 只请求停止执行。已发布的文件和任务验收状态归原卡管理。
+`task_card_start_sub_session(task_id, instructions)` 在同一任务上启动执行会话，返回 `sub_session_id`。重复交接返回已有会话。主会话用 `task_card_inspect_sub_session` 读取子会话自己的执行状态及最近的公开活动，用返回的 `after_cursor` 续读。查询不占用子会话轮次，也无需子会话汇报步骤。新增要求通过 `task_card_send_to_sub_session` 提交，`task_card_stop_sub_session` 只请求停止执行。已发布的文件和任务验收状态归原卡管理。
 
-有格式要求的交付在建卡时用 `deliverables` 登记，每项选择文件名或精确媒体类型，只有用户明确提出或确认的规格才写入 `criteria`。发布后由执行者核验内容，再调用 `submit_task_result`。右侧概览从任务读取版本与产物。子会话写入卡片步骤时在同一事务中为本会话追加 `task.progress_updated`，携带本次的任务与版本。主聊的交接回执与右侧「执行实况」共用该子会话的历史和续读游标。
+有格式要求的交付在建卡时用 `deliverables` 登记，每项选择文件名或精确媒体类型，只有用户明确提出或确认的规格才写入 `criteria`。发布后由执行者核验内容，再调用 `task_card_submit_result`。右侧概览从任务读取版本与产物。子会话写入卡片步骤时在同一事务中为本会话追加 `task.progress_updated`，携带本次的任务与版本。主聊的交接回执与右侧「执行实况」共用该子会话的历史和续读游标。
 
 任务列表和已登录任务详情的 `reported_progress` 是同一份快照。已有 `progress` 继续表示平台观察到的执行、人工交接和送达事实。卡片以委派回执的任务或 Session 身份匹配任务，优先展示停止、待确认、受阻或排队。活动 Turn 只读本轮快照；本轮尚未上报或旧数据返回 null。空闲任务可展示最近一轮进展并标明归属。完成一个 Turn 后仍允许用户追加需求。
 
-普通 task 和有任务卡授权的 Web 私聊使用内部 MCP `/mcp/task-progress` 的 `update_task_progress`。专用 Bearer 和 `X-Kiko-Progress-Input` 绑定当前执行归属和输入。服务端在 Session 锁内重验归属、代次、活动 Turn、输入主体和停止状态。仅回报和仅修订计划的执行不挂载此工具。任务空间共享摘要继续使用原有独立接口。
+普通 task 和有任务卡授权的 Web 私聊使用内部 MCP `/mcp/task-progress` 的 `task_card_update_progress`。专用 Bearer 和 `X-Kiko-Progress-Input` 绑定当前执行归属和输入。服务端在 Session 锁内重验归属、代次、活动 Turn、输入主体和停止状态。仅回报和仅修订计划的执行不挂载此工具。任务空间共享摘要继续使用原有独立接口。
 
 开工或阶段变化时提交一句业务摘要。主聊和子会话均以当前卡片返回的 `plan_version` 为 `base_plan_version`；未建立计划的历史任务从 `"0"` 开始。成功返回 `plan_version`、`event_seq` 和 UTC 更新时间。可选的 `steps` 提交完整计划，省略保留现状，空数组清空。稳定步骤 ID 可跨更新复用，状态为 pending、in_progress、done 或 skipped。重复提交同一版本和内容返回原回执；冲突返回 progress_conflict 和最新快照，调用者重新核对。上报不会创建主对话输入或触发模型。详见[工具契约](../contracts/taskprogress/tool.json)。
 

@@ -192,11 +192,12 @@ const runtimeActorQuery = ` FROM manager_sessions s
  AND s.stop_revision=s.applied_stop_revision AND i.status='started' AND i.admission_epoch=a.admission_epoch
  AND (manager_input_actor_allowed(i.id) OR manager_human_chat_input_allowed(i.id))`
 
-const humanActorQuery = runtimeActorQuery + ` AND (s.mode='task' OR ` + privateHumanInput + `)`
+// Unlike the confirmation-only DM path, an external group message must
+// already have ordinary chat admission. This does not grant access to any request.
+const groupHumanInput = `(c.channel_binding_id IS NOT NULL AND c.channel_chat_type='group'
+ AND i.channel_principal_id IS NOT NULL AND manager_ordinary_chat_input(i.id))`
 
-func lockHumanRuntime(ctx context.Context, tx *sql.Tx, v service.HumanRuntimeScope) (service.HumanRuntimeScope, error) {
-	return lockRuntimeActor(ctx, tx, v, humanActorQuery)
-}
+const humanActorQuery = runtimeActorQuery + ` AND s.mode='chat' AND (` + privateHumanInput + ` OR ` + groupHumanInput + `)`
 
 func lockRuntimeActor(ctx context.Context, tx *sql.Tx, v service.HumanRuntimeScope, query string) (service.HumanRuntimeScope, error) {
 	id := v.Identity
@@ -214,7 +215,7 @@ func (s *Store) HumanTaskTool(ctx context.Context, scope service.HumanRuntimeSco
 		return nil, err
 	}
 	defer tx.Rollback() //nolint:errcheck // Commit handles success.
-	scope, err = lockRuntimeActor(ctx, tx, scope, runtimeActorQuery+` AND (s.mode='task' OR manager_ordinary_chat_input(i.id)
+	scope, err = lockRuntimeActor(ctx, tx, scope, runtimeActorQuery+` AND ((s.mode='task' AND EXISTS(SELECT FROM manager_tasks k WHERE k.id=s.task_id AND k.card_title IS NOT NULL)) OR manager_ordinary_chat_input(i.id)
  OR EXISTS(SELECT FROM manager_human_requests r WHERE r.id=i.human_request_id AND r.resume_input_id=i.id AND r.card_task_id IS NOT NULL))`)
 	if err != nil {
 		return nil, err
@@ -242,7 +243,7 @@ func (s *Store) HumanTaskTool(ctx context.Context, scope service.HumanRuntimeSco
 		return request, tx.Commit()
 	case "fenced":
 		return scanHumanRequest(tx.QueryRowContext(ctx, `SELECT id,version,state,question,fenced_at IS NOT NULL FROM manager_human_requests
- WHERE id=$1 AND session_id=$2 AND turn_id=$3`, requestID, scope.Identity.SessionID, scope.Turn))
+ WHERE id=$1 AND session_id=$2 AND turn_id=$3 AND card_task_id IS NOT NULL`, requestID, scope.Identity.SessionID, scope.Turn))
 	default:
 		return nil, service.Fail("invalid_human_operation", 400, "确认工具操作无效")
 	}
@@ -292,6 +293,9 @@ func createHumanRequest(ctx context.Context, tx *sql.Tx, scope service.HumanRunt
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT k.id::text FROM manager_tasks k JOIN manager_sessions s ON s.task_id=k.id WHERE s.id=$1 AND k.card_title IS NOT NULL),'')`, scope.Identity.SessionID).Scan(&question.TaskID); err != nil {
 			return out, err
 		}
+	}
+	if !service.ValidID(question.TaskID) {
+		return out, service.Fail("task_card_required", 409, "人工确认必须绑定当前任务卡")
 	}
 	if err := question.Validate(); err != nil {
 		return out, err
@@ -385,26 +389,7 @@ func createHumanRequest(ctx context.Context, tx *sql.Tx, scope service.HumanRunt
 	if err != nil {
 		return out, err
 	}
-	if card.ID != "" {
-		return out, cardVersion(ctx, tx, card)
-	}
-	// Transfer only the gate belonging to this revision. Both the replacement
-	// and the new request commit together so queued work never sees an open gate.
-	var updated string
-	err = tx.QueryRowContext(ctx, `UPDATE manager_sessions SET required_actions=COALESCE((
- SELECT jsonb_agg(q ORDER BY ord) FROM jsonb_array_elements(required_actions) WITH ORDINALITY x(q,ord)
- WHERE q->>'type' IS DISTINCT FROM 'human_confirmation' OR q->>'request_id' IS DISTINCT FROM $4
- ),'[]') || jsonb_build_array(jsonb_build_object('type','human_confirmation','request_id',$2::text,'turn_id',$3::text,'title','找人确认','message','正在停稳'))
- WHERE id=$1 AND ($4='' OR required_actions @> jsonb_build_array(jsonb_build_object('type','human_confirmation','request_id',$4::text)))
- RETURNING id`, session, out.ID, scope.Turn, scope.CorrectionRequestID).Scan(&updated)
-	if isMissing(err) {
-		return out, service.Fail("human_reapproval_changed", 409, "原整改的确认门禁已变化")
-	}
-	if err != nil {
-		return out, err
-	}
-	st := sessionTx{ctx: ctx, tx: tx, target: service.Target{Workspace: scope.Workspace, Session: session}}
-	return out, st.SnapshotEvent()
+	return out, cardVersion(ctx, tx, card)
 }
 
 func selectHumanRecipient(rules service.HumanRecipients, q service.HumanQuestion) (service.HumanRecipient, error) {

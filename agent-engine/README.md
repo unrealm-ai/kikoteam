@@ -25,7 +25,7 @@ Go 实现，可多实例部署，主动向 backend 注册、心跳和对账。ba
 - **后台进程与认证**　后台命令归执行 Session，可跨正常 Turn 存活；stop/归档收尾目标 Session，其他共享环境参与者不受影响。仍有后台进程时保留运行实例和环境引用。Sandbox MCP Token 生命周期固定，同 Session/同范围 builtin 与代理可共用，管理凭据独立。
 - **环境生命周期**　Backend 登记唯一 Sandbox、宿主及管理 Engine，同一 Conversation 的 chat 和 task 均分配到该管理 Engine，从首次执行开始准备共享 Runner。指定 Engine 执行创建及获准回收，Runner 管内部进程；环境管理职责不随单个 Session 释放解除。活跃 Conversation 不自动空闲回收，父归档全部停稳后释放运行资源，历史及工作文件保留。
 - **MCP 接入**　把 builtin MCP、Runner 对每个 stdio 插件提供的 HTTP 端点，以及远程 HTTP MCP 分别写入 Harness 配置。Pi 直接调用目标 MCP，Engine 不实现 MCP Gateway。
-- **人工确认整改**　原 Session 使用 Pi CLI 的受限配置继续原生历史。整改轮次只通过既有人工确认扩展开放职责查询和 `ask_human`，沿原停稳协议交给 Manager 等待新批准。
+- **人工确认整改**　原 Session 使用 Pi CLI 的受限配置继续原生历史。整改轮次只通过既有人工确认扩展开放职责查询和 `task_card_confirmation_request`，沿原停稳协议交给 Manager 等待新批准。
 - **事项交接与任务续聊**　Manager 按 Input 签发事项、人工确认职责查询、TaskSpace 历史及插件转发凭据。每轮开始前，既有授权扩展在同一个 Pi 内刷新对应的 MCP 连接。上轮的后台命令可继续运行，已发出的工具调用仍使用原凭据。模型或事项角色变更仍受 Runner 的停稳检查。见[事项交接](../backend/docs/work-items.md)。
 - **员工管理／助手体验 MCP**　普通任务保持同一 Pi 实例。权限与身份仍由 Manager 逐轮签发并逐调用复验。Engine 等上一轮 Pi 已停稳后才原子写入本轮凭据；既有授权扩展撤下旧连接，确认工具隐藏后才挂载本轮获准的连接。凭据变化或失去资格不会单独引起 Pi 重启；已派发的调用仍使用原连接的授权。连接准备失败时本轮不会提交模型请求。主对话和仅整改轮次不挂载这两个工具族。
 - **TaskSpace 执行历史**　仅 TaskSpace 的执行任务挂载 `task_space_history`，使用当前 Input 的专用凭据直连 Manager MCP。见 [TaskSpace 执行历史](../backend/docs/task-spaces.md#执行-agent-读取同空间任务)。

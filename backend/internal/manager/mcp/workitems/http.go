@@ -24,18 +24,18 @@ func Register(mux *http.ServeMux, store service.WorkToolStore, secret string) er
 	addTool(artifacts, specs["artifact_publish"], store, "artifact_publish")
 	mux.Handle("/mcp/work-items/chat-artifacts", handler(artifacts, secret, "chat-artifacts"))
 	cards := sdk.NewServer(&sdk.Implementation{Name: "task_cards", Version: "1.0.0"}, nil)
-	for _, name := range []string{"begin_task", "finish_task", "list_task_cards", "read_task_artifact"} {
-		addTool(cards, specs[name], store, name)
-	}
-	for name, op := range map[string]string{"create_task": "create_task", "revise_task": "revise_task", "get_task": "list_task_cards", "list_tasks": "list_task_cards", "submit_task_result": "finish_task"} {
+	for name, op := range map[string]string{
+		"task_card_create": "create_task", "task_card_revise": "revise_task", "task_card_get": "list_task_cards", "task_card_list": "list_task_cards",
+		"task_card_submit_result": "finish_task", "task_card_read_artifact": "read_task_artifact",
+	} {
 		addTool(cards, specs[name], store, op)
 	}
 	mux.Handle("/mcp/work-items/task-cards", handler(cards, secret, "task-cards"))
 	for _, role := range []string{"ordinary", "assignee", "review"} {
 		server := sdk.NewServer(&sdk.Implementation{Name: "work_items", Version: "1.0.0"}, nil)
 		addTool(server, specs["artifact_publish"], store, "artifact_publish")
-		addTool(server, specs["work_item_list_handoff_employees"], store, "employees")
 		if role != "ordinary" {
+			addTool(server, specs["work_item_list_handoff_employees"], store, "employees")
 			addTool(server, specs["work_item_get_current"], store, "get")
 			addTool(server, specs["work_item_read_file"], store, "file")
 		}

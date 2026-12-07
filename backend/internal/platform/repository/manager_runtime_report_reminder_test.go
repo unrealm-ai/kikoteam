@@ -194,15 +194,15 @@ func (c *reportReminderCalls) assertProviderRequests(t *testing.T, persisted, qu
 			slices.Sorted(maps.Keys(definitions)), slices.Sorted(maps.Keys(reportToolCatalog(quoted))), slices.Sorted(maps.Keys(reportToolCatalog(report))))
 	}
 	for _, name := range []string{
-		"tool_search", "mcp__task_cards__list_tasks",
-		"mcp__task_delegation__start_sub_session", "mcp__human_confirmation__list_pending_human_confirmations",
+		"tool_search", "mcp__task_cards__task_card_list",
+		"mcp__task_delegation__task_card_start_sub_session", "mcp__human_confirmation__task_card_confirmation_list",
 	} {
 		if definitions[name] == "" {
 			t.Fatalf("missing upfront chat tool %s", name)
 		}
 	}
 	for _, name := range []string{
-		scheduleFixtureTool, "mcp__task_delegation__task_delegation_create_todo",
+		scheduleFixtureTool, "mcp__task_delegation__task_card_todo_create",
 		"mcp__task_delegation__task_delegation_create_session",
 		"mcp__task_delegation__work_item_amend_requirements", "mcp__task_delegation__select_artifacts_for_delivery", "bash", "codemode",
 	} {
@@ -245,7 +245,7 @@ func (c *reportReminderCalls) assertProviderRequests(t *testing.T, persisted, qu
 	}
 }
 
-const scheduleFixtureTool = "mcp__task_delegation__task_delegation_create_scheduled_task"
+const scheduleFixtureTool = "mcp__task_delegation__task_card_schedule_create"
 
 func (c *reportReminderCalls) deferredProbe(t *testing.T, w http.ResponseWriter, req runtimeRequest) bool {
 	t.Helper()
@@ -254,7 +254,7 @@ func (c *reportReminderCalls) deferredProbe(t *testing.T, w http.ResponseWriter,
 	}
 	last := req.Messages[len(req.Messages)-1]
 	text := reminderText(last.Content)
-	if reportToolCatalog(req)["mcp__task_delegation__start_sub_session"] != "" {
+	if reportToolCatalog(req)["mcp__task_delegation__task_card_start_sub_session"] != "" {
 		for i := len(req.Messages) - 1; i >= 0; i-- {
 			if req.Messages[i].Role != "user" {
 				continue

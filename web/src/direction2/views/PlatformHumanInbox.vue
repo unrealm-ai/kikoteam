@@ -15,6 +15,7 @@ import {
 const props = defineProps<{
   workspace: string;
   readOnly?: boolean;
+  embedded?: boolean;
   selectedId?: string | undefined;
   initialFilter?: HistoryFilter;
   workspacePending?: number | undefined;
@@ -319,10 +320,10 @@ onUnmounted(() => {
 <template>
   <section
     class="approvals-container"
-    :aria-label="readOnly ? '人工确认' : '待人工确认'"
+    :aria-label="readOnly ? '人工确认' : '待我确认'"
   >
-    <header v-if="!readOnly" class="inbox-header">
-      <h2>待人工确认</h2>
+    <header v-if="!readOnly && !embedded" class="inbox-header">
+      <h2>待我确认</h2>
       <NButton :loading="loading" :disabled="!!answering" @click="load()"
         >刷新</NButton
       >
@@ -364,7 +365,7 @@ onUnmounted(() => {
       {{
         readOnly
           ? '当前筛选下没有可见的确认记录。'
-          : '目前没有分配给你的确认请求。'
+          : '目前没有分配给你的待确认任务卡。'
       }}
     </p>
     <article
@@ -389,6 +390,7 @@ onUnmounted(() => {
             <SessionMarkdown :text="item.question.question" />
           </div>
           <h3 v-else class="appr-title">{{ item.question.question }}</h3>
+          <small v-if="item.question.task_id" :title="item.question.task_id">任务卡 #{{ item.question.task_id.slice(0, 8) }}</small>
         </div>
       </div>
       <h3 v-else class="appr-title">人工确认</h3>

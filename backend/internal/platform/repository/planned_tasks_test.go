@@ -407,10 +407,10 @@ func TestPlannedTaskMCPProtocolAndRemovedTargetTool(t *testing.T) {
 		return w.Body.String()
 	}
 	list := call("tools/list", `{}`)
-	if strings.Contains(list, "task_delegation_list_targets") || strings.Contains(list, `"session_id"`) || !strings.Contains(list, "task_delegation_cancel_todo") {
+	if strings.Contains(list, "task_delegation_list_targets") || strings.Contains(list, `"session_id"`) || !strings.Contains(list, "task_card_todo_cancel") {
 		t.Fatal("wrong tool surface", list)
 	}
-	result := call("tools/call", `{"name":"task_delegation_create_todo","arguments":{"instruction":"deferred"}}`)
+	result := call("tools/call", `{"name":"task_card_todo_create","arguments":{"instruction":"deferred"}}`)
 	if strings.Contains(result, `"isError":true`) || !strings.Contains(result, "planned") || strings.Contains(result, `"accepted":true`) {
 		t.Fatal(result)
 	}
@@ -422,11 +422,11 @@ func TestPlannedTaskMCPProtocolAndRemovedTargetTool(t *testing.T) {
 	if strings.Contains(result, `"isError":true`) || !strings.Contains(result, `"instruction":"deferred"`) {
 		t.Fatal(result)
 	}
-	result = call("tools/call", `{"name":"task_delegation_supplement_todo","arguments":{"task_id":"`+task+`","expected_version":"1","instruction":"replacement"} }`)
+	result = call("tools/call", `{"name":"task_card_todo_update","arguments":{"task_id":"`+task+`","expected_version":"1","instruction":"replacement"} }`)
 	if strings.Contains(result, `"isError":true`) || !strings.Contains(result, `"instruction":"replacement"`) {
 		t.Fatal(result)
 	}
-	result = call("tools/call", `{"name":"task_delegation_start_todo","arguments":{"task_id":"`+task+`","expected_version":"2"}}`)
+	result = call("tools/call", `{"name":"task_card_todo_start","arguments":{"task_id":"`+task+`","expected_version":"2"}}`)
 	if strings.Contains(result, `"isError":true`) || !strings.Contains(result, "started") {
 		t.Fatal(result)
 	}

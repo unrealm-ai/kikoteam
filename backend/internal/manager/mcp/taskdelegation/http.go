@@ -58,6 +58,22 @@ func (a chatAudience) listsTool(name string) bool {
 	}
 }
 
+var taskCardOperations = map[string]string{
+	"task_card_start_sub_session":   "start_sub_session",
+	"task_card_inspect_sub_session": "inspect_sub_session",
+	"task_card_send_to_sub_session": "send_to_sub_session",
+	"task_card_stop_sub_session":    "stop_sub_session",
+	"task_card_todo_create":         "create_todo",
+	"task_card_todo_list":           "list_todos",
+	"task_card_todo_start":          "start_todo",
+	"task_card_todo_cancel":         "cancel_todo",
+	"task_card_todo_update":         "supplement_todo",
+	"task_card_schedule_create":     "create_scheduled_task",
+	"task_card_schedule_list":       "list_scheduled_tasks",
+	"task_card_schedule_update":     "update_scheduled_task",
+	"task_card_schedule_cancel":     "update_scheduled_task",
+}
+
 func Handler(d *manager.Delegation, log *slog.Logger) (http.Handler, error) {
 	var specs []sdk.Tool
 	if err := json.Unmarshal(contract.Tools, &specs); err != nil {
@@ -75,8 +91,14 @@ func Handler(d *manager.Delegation, log *slog.Logger) (http.Handler, error) {
 	empty := sdk.NewServer(&sdk.Implementation{Name: "task_report", Version: "1.0.0"}, nil)
 	for _, spec := range specs {
 		name := strings.TrimPrefix(spec.Name, "task_delegation_")
+		if op, ok := taskCardOperations[spec.Name]; ok {
+			name = op
+		}
 		call := func(ctx context.Context, _ *sdk.CallToolRequest, wire delegationToolArgs) (*sdk.CallToolResult, any, error) {
 			args := wire.DelegationArgs
+			if spec.Name == "task_card_schedule_cancel" {
+				args.Cancel = true
+			}
 			if name == "start_sub_session" {
 				args.Instruction = wire.Instructions
 			}

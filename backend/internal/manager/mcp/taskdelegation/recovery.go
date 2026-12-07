@@ -90,7 +90,7 @@ func recoveryForCreation(op, code string) *recoveryHint {
 	case "dependency_unavailable", "outcome_unknown":
 		tool := "task_delegation_list_sessions"
 		if op == "create_scheduled_task" {
-			tool = "task_delegation_list_scheduled_tasks"
+			tool = "task_card_schedule_list"
 		}
 		return &recoveryHint{Action: "query", Outcome: "unknown", Tool: tool,
 			Instructions: "创建结果尚未确认。先在当前会话核对与本次请求相符的记录；没有匹配不等于未受理，同名或相似记录也不能证明是本次操作。无法确认时如实说明，不重发或另建任务。"}

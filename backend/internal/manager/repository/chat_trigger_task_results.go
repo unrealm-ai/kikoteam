@@ -21,7 +21,7 @@ const chatTriggerTaskResultQuery = `WITH destination AS (
  FROM destination d JOIN manager_trigger_notifications n ON n.conversation_id=d.conversation_id
  JOIN manager_triggers r ON r.id=n.trigger_id AND r.workspace_id=d.workspace_id AND r.agent_id=d.agent_id
  JOIN manager_tasks k ON k.id=n.task_id AND k.workspace_id=d.workspace_id AND k.agent_id=d.agent_id AND k.trigger_id=n.trigger_id
- JOIN manager_sessions s ON s.task_id=k.id AND s.workspace_id=d.workspace_id AND s.agent_id=d.agent_id AND s.mode='task'
+ JOIN manager_sessions s ON s.task_id=k.id AND s.card_released_at IS NULL AND s.workspace_id=d.workspace_id AND s.agent_id=d.agent_id AND s.mode='task'
  JOIN manager_inputs i ON i.id=n.source_input_id AND i.workspace_id=d.workspace_id AND i.session_id=s.id
  LEFT JOIN manager_turns t ON t.id=n.source_turn_id AND t.workspace_id=d.workspace_id AND t.session_id=s.id AND t.input_id=i.id
  WHERE n.status='sent' AND n.confirmed_at IS NOT NULL

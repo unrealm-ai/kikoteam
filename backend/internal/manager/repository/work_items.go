@@ -470,13 +470,14 @@ func (s *Store) workHarness(ctx context.Context, cfg *service.HarnessConfig) err
 	if cfg.Mode != "task" {
 		return nil
 	}
-	return s.DB.QueryRowContext(ctx, `SELECT COALESCE(a.id::text,''),COALESCE(a.source_agent_id::text,''),
+	return s.DB.QueryRowContext(ctx, `SELECT COALESCE(COALESCE(a.id,card.id)::text,''),COALESCE(COALESCE(a.source_agent_id,card.source_agent_id)::text,''),
  CASE WHEN a.id IS NOT NULL THEN 'assignee'
  WHEN w.id IS NOT NULL THEN 'review'
  WHEN EXISTS(SELECT 1 FROM manager_work_items root WHERE root.root_session_id=i.session_id AND root.status IN ('working','awaiting_acceptance','blocked')) THEN ''
  ELSE 'ordinary' END
  FROM manager_inputs i
  LEFT JOIN manager_work_assignments a ON a.id=i.work_assignment_id AND a.session_id=i.session_id
+ LEFT JOIN manager_task_card_handoffs card ON card.id=i.card_handoff_id AND card.destination_session_id=i.session_id
  LEFT JOIN manager_human_requests h ON h.id=i.human_request_id LEFT JOIN manager_inputs original ON original.id=h.authority_input_id
  LEFT JOIN manager_work_boundaries b ON b.id=COALESCE(i.work_submission_id,original.work_submission_id)
  LEFT JOIN manager_work_items w ON w.id=b.work_item_id AND w.root_session_id=i.session_id AND w.current_submission_id=b.id

@@ -83,7 +83,7 @@ func employeeManagementFixtureReply(t *testing.T, out http.ResponseWriter, body 
 	var delegation, resources, get string
 	for _, tool := range r.Tools {
 		name := tool.Function.Name
-		if strings.HasSuffix(name, "__start_sub_session") {
+		if strings.HasSuffix(name, "__task_card_start_sub_session") {
 			delegation = name
 		}
 		if strings.HasSuffix(name, "get_employee") {

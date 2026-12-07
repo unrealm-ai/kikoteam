@@ -11,7 +11,7 @@ import (
 // A shared sandbox in preparation is not proof of assignment to this task.
 const taskPreparingEnvironment = `(s.assignment_id IS NOT NULL AND EXISTS (
  SELECT FROM manager_conversation_sandboxes sb WHERE sb.workspace_id=s.workspace_id
- AND sb.state='preparing' AND (sb.task_id=s.task_id OR sb.conversation_id=s.conversation_id)))`
+ AND sb.state='preparing' AND (sb.session_id=s.id OR sb.conversation_id=s.conversation_id)))`
 
 const taskSettledStop = `(s.stop_revision>0 AND s.stop_revision=s.applied_stop_revision
  AND s.stop_input_seq=s.last_input_seq AND s.background_process_count=0 AND s.active_turn_id IS NULL)`

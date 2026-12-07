@@ -52,7 +52,9 @@ func humanInboundEvidence(ctx context.Context, tx *sql.Tx, viewer humanViewer) (
 	}
 	var id, quote, text string
 	err := tx.QueryRowContext(ctx, `SELECT n.id,COALESCE(n.message_metadata->>'reply_message_id',''),n.text
- FROM manager_channel_inbox n WHERE n.input_id=$1 AND manager_human_channel_inbox_current(n.id,$2)`, viewer.input, viewer.actor).Scan(&id, &quote, &text)
+ FROM manager_channel_inbox n WHERE n.input_id=$1 AND n.principal_id=$2 AND
+ CASE WHEN $3 THEN n.chat_type='group' AND manager_ordinary_chat_input(n.input_id)
+ ELSE manager_human_channel_inbox_current(n.id,$2) END`, viewer.input, viewer.actor, viewer.group).Scan(&id, &quote, &text)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", "", nil
 	}
@@ -75,7 +77,8 @@ func readHumanReplyContext(ctx context.Context, tx *sql.Tx, viewer humanViewer, 
 	}
 	if out.QuotePresent {
 		out.QuotedRequests, err = visibleHumanClarification(ctx, tx, viewer, inbox, quote)
-		if err != nil || len(out.QuotedRequests) != 0 {
+		// A group may quote replies delivered in that room, never a private notice.
+		if err != nil || len(out.QuotedRequests) != 0 || viewer.group {
 			return out, err
 		}
 		quoteViewer := viewer

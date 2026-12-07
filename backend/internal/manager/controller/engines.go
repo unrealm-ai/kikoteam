@@ -168,7 +168,7 @@ func (s *Server) harnessConfig(r *http.Request) (any, int, error) {
 	if err == nil && v.HumanTools {
 		err = s.signHumanToolCredentials(&v, id)
 	}
-	if err == nil && v.Mode == "chat" && v.CardToken != "" && v.HumanToolsToken == "" {
+	if err == nil && v.CardToken != "" && v.HumanToolsToken == "" {
 		v.HumanToolsToken, err = service.SignHumanRuntime(s.EngineToken, v.InputID, id)
 	}
 	if err == nil && v.WorkRole != "" {
@@ -271,7 +271,9 @@ func (s *Server) signContextCredentials(v *service.HarnessConfig, id service.Del
 		_, _, v.ImageEditEnabled = editPlugin.tool(*v)
 		v.ImageGenerationToken, err = signRelay(s.EngineToken, platform.CatalogID("plugin", "image-generation"), v.InputID, id)
 	}
-	if err == nil && v.TaskSpaceID != "" {
+	// A card handoff authorizes this card; it is not a grant to browse
+	// every other task in the source TaskSpace.
+	if err == nil && v.TaskSpaceID != "" && !(v.CardEnabled && v.WorkRole == "ordinary" && v.WorkAssignmentID != "") {
 		v.TaskSpaceHistoryToken, err = service.SignTaskSpaceHistory(s.EngineToken, service.TaskSpaceHistoryIdentity{DelegationIdentity: id, InputID: v.InputID})
 	}
 	return err

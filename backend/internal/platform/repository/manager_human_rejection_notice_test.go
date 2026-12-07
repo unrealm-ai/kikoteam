@@ -31,6 +31,7 @@ func humanRejectionFixture(t *testing.T, db *sql.DB, store *managerrepo.Store, w
 	if err = store.RegisterEngine(ctx, manager.Engine{ID: identity.EngineID, HostID: "human-rejection", Endpoint: "http://127.0.0.1:1", Capacity: 10}); err != nil {
 		t.Fatal(err)
 	}
+	attachHumanTestCard(t, db, task, input)
 	turn := service.NewID()
 	reviewExec(t, db, `INSERT INTO manager_turns(id,workspace_id,session_id,input_id,turn_no,assignment_id,generation,status) VALUES($1,$2,$3,$4,1,$5,1,'running')`, turn, w, task, input, identity.AssignmentID)
 	reviewExec(t, db, `UPDATE manager_inputs SET status='started',turn_id=$2 WHERE id=$1`, input, turn)

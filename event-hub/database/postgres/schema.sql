@@ -62,7 +62,17 @@ CREATE FUNCTION public.manager_check_task_sandbox() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
- IF NEW.task_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM manager_tasks WHERE id=NEW.task_id AND workspace_id=NEW.workspace_id AND task_space_id IS NOT NULL) THEN RAISE EXCEPTION 'sandbox task must belong to TaskSpace'; END IF;
+ IF NEW.session_id IS NOT NULL THEN
+   IF NOT EXISTS(SELECT 1 FROM manager_sessions s WHERE s.id=NEW.session_id AND s.workspace_id=NEW.workspace_id
+         AND s.conversation_id IS NULL AND s.task_space_id IS NOT NULL AND s.task_id IS NOT NULL
+         AND ((NEW.task_id IS NULL AND NOT s.legacy_task_sandbox)
+            OR (NEW.task_id=s.task_id AND s.legacy_task_sandbox))) THEN
+     RAISE EXCEPTION 'invalid execution-session sandbox owner';
+   END IF;
+ ELSIF NEW.task_id IS NOT NULL AND (TG_OP='INSERT' OR NOT EXISTS(
+   SELECT 1 FROM manager_tasks k WHERE k.id=NEW.task_id AND k.workspace_id=NEW.workspace_id AND k.task_space_id IS NOT NULL)) THEN
+   RAISE EXCEPTION 'legacy task sandbox cannot be allocated without a session';
+ END IF;
  RETURN NEW;
 END $$;
 
@@ -214,7 +224,21 @@ CREATE TABLE public.manager_sessions (
     trigger_version bigint,
     system_owned boolean DEFAULT false NOT NULL,
     required_actions jsonb DEFAULT '[]'::jsonb NOT NULL,
+    card_released_at timestamp with time zone,
+    card_handoff_execution boolean DEFAULT false NOT NULL,
+    task_origin_conversation_id uuid GENERATED ALWAYS AS (
+CASE
+    WHEN (NOT card_handoff_execution) THEN conversation_id
+    ELSE NULL::uuid
+END) STORED,
+    task_origin_space_id uuid GENERATED ALWAYS AS (
+CASE
+    WHEN (NOT card_handoff_execution) THEN task_space_id
+    ELSE NULL::uuid
+END) STORED,
+    legacy_task_sandbox boolean DEFAULT false NOT NULL,
     CONSTRAINT manager_session_creator CHECK (((((((created_by IS NOT NULL))::integer + ((channel_created_by IS NOT NULL))::integer) + ((trigger_id IS NOT NULL))::integer) + (system_owned)::integer) = 1)),
+    CONSTRAINT manager_session_handoff_task_only CHECK (((NOT card_handoff_execution) OR (mode = 'task'::text))),
     CONSTRAINT manager_session_space_mode CHECK (((task_space_id IS NULL) OR ((mode = 'task'::text) AND (channel_created_by IS NULL) AND ((trigger_id IS NOT NULL) OR ((task_space_agent_epoch IS NOT NULL) AND (task_space_agent_epoch > 0)))))),
     CONSTRAINT manager_session_space_owner CHECK (((conversation_id IS NULL) <> (task_space_id IS NULL))),
     CONSTRAINT manager_session_system_chat CHECK (((NOT system_owned) OR ((conversation_id IS NOT NULL) AND (mode = 'chat'::text) AND (task_id IS NULL)))),
@@ -225,6 +249,7 @@ CREATE TABLE public.manager_sessions (
     CONSTRAINT manager_sessions_check2 CHECK ((stop_input_seq <= last_input_seq)),
     CONSTRAINT manager_sessions_check3 CHECK ((applied_stop_revision <= stop_revision)),
     CONSTRAINT manager_sessions_check4 CHECK (((engine_id IS NULL) = (assignment_id IS NULL))),
+    CONSTRAINT manager_sessions_check5 CHECK (((NOT legacy_task_sandbox) OR ((task_space_id IS NOT NULL) AND (task_id IS NOT NULL)))),
     CONSTRAINT manager_sessions_lifecycle_check CHECK ((lifecycle = ANY (ARRAY['active'::text, 'archived'::text]))),
     CONSTRAINT manager_sessions_mode_check CHECK ((mode = ANY (ARRAY['chat'::text, 'task'::text]))),
     CONSTRAINT manager_sessions_required_actions_check CHECK ((jsonb_typeof(required_actions) = 'array'::text)),
@@ -372,6 +397,36 @@ $_$;
 --
 
 CREATE FUNCTION public.manager_input_actor_allowed(input_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+ SELECT CASE
+ WHEN s.card_released_at IS NOT NULL THEN false
+ WHEN i.card_handoff_id IS NULL THEN manager_input_actor_before_card_handoff(i.id)
+ ELSE EXISTS (
+  SELECT FROM manager_task_card_handoffs h JOIN manager_tasks k ON k.id=h.task_id
+  JOIN platform_agents target ON target.id=h.target_agent_id
+  JOIN platform_agents sender ON sender.id=h.source_agent_id
+  JOIN manager_inputs authority ON authority.id=h.authority_input_id
+  JOIN manager_sessions origin ON origin.id=authority.session_id
+  WHERE h.id=i.card_handoff_id AND h.state='committed' AND h.destination_session_id=s.id AND k.id=s.task_id
+  AND k.workspace_id=i.workspace_id AND target.workspace_id=k.workspace_id AND sender.workspace_id=k.workspace_id
+  AND s.agent_id=target.id AND target.enabled AND sender.enabled AND target.admission_epoch=i.admission_epoch
+  AND target.admission_epoch=h.target_epoch AND manager_work_receiver_allows(target.id,sender.id)
+  AND s.lifecycle='active' AND origin.lifecycle='active' AND manager_input_actor_before_card_handoff(authority.id)
+  AND (i.id=s.initial_input_id OR EXISTS(SELECT FROM manager_human_requests q WHERE q.id=i.human_request_id
+    AND q.resume_input_id=i.id AND q.session_id=s.id AND q.card_task_id=k.id
+    AND q.state IN ('approved','revised') AND manager_task_card_confirmation_current(q,s)
+    AND manager_human_recipient_name(q.workspace_id,q.agent_id,q.recipient,false) IS NOT NULL))
+ ) END
+ FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id WHERE i.id=input_id;
+$$;
+
+
+--
+-- Name: manager_input_actor_before_card_handoff(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_input_actor_before_card_handoff(input_id uuid) RETURNS boolean
     LANGUAGE sql STABLE
     AS $_$
  SELECT CASE WHEN g.card_task_id IS NOT NULL AND g.session_id<>i.session_id THEN EXISTS (
@@ -558,6 +613,20 @@ $$;
 --
 
 CREATE FUNCTION public.manager_input_admission_allowed(input_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+ SELECT CASE WHEN s.card_released_at IS NOT NULL THEN false
+ WHEN i.card_handoff_id IS NOT NULL THEN manager_input_actor_allowed(i.id)
+ ELSE manager_input_admission_before_card_handoff(i.id) END
+ FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id WHERE i.id=input_id;
+$$;
+
+
+--
+-- Name: manager_input_admission_before_card_handoff(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_input_admission_before_card_handoff(input_id uuid) RETURNS boolean
     LANGUAGE sql STABLE
     AS $$
  SELECT CASE WHEN i.video_generation_id IS NULL THEN manager_input_admission_before_video(i.id)
@@ -1939,8 +2008,9 @@ CREATE TABLE public.manager_conversation_sandboxes (
     state text DEFAULT 'preparing'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     task_id uuid,
+    session_id uuid,
     CONSTRAINT manager_conversation_sandboxes_state_check CHECK ((state = ANY (ARRAY['preparing'::text, 'ready'::text, 'stopping'::text, 'stopped'::text, 'unknown'::text]))),
-    CONSTRAINT manager_sandbox_owner CHECK (((conversation_id IS NULL) <> (task_id IS NULL)))
+    CONSTRAINT manager_sandbox_owner CHECK ((((conversation_id IS NOT NULL) AND (task_id IS NULL) AND (session_id IS NULL)) OR ((conversation_id IS NULL) AND ((session_id IS NOT NULL) OR (task_id IS NOT NULL)))))
 );
 
 
@@ -2342,8 +2412,11 @@ CREATE TABLE public.manager_inputs (
     focus_task_id uuid,
     focus_artifact_id uuid,
     workspace_mcp_version bigint,
+    card_handoff_id uuid,
+    retired_legacy_work boolean DEFAULT false NOT NULL,
+    CONSTRAINT manager_card_handoff_input CHECK (((card_handoff_id IS NULL) OR ((source_kind = ANY (ARRAY['system'::text, 'human_confirmation'::text])) AND trigger_agent_loop AND (delivery_mode = 'queue'::text)))),
     CONSTRAINT manager_human_resume_input CHECK (((human_request_id IS NULL) OR ((source_kind = 'human_confirmation'::text) AND trigger_agent_loop AND (delivery_mode = 'queue'::text) AND (confirmation_request_id IS NULL)))),
-    CONSTRAINT manager_input_actor CHECK (((((((((submitted_by IS NOT NULL))::integer + ((channel_principal_id IS NOT NULL))::integer) + ((trigger_event_id IS NOT NULL))::integer) + ((notification_id IS NOT NULL))::integer) + ((work_assignment_id IS NOT NULL))::integer) = 1) AND ((channel_principal_id IS NULL) = (channel_generation IS NULL)))),
+    CONSTRAINT manager_input_actor CHECK ((((num_nonnulls(submitted_by, channel_principal_id, trigger_event_id, notification_id, work_assignment_id, card_handoff_id) + (retired_legacy_work)::integer) = 1) AND ((channel_principal_id IS NULL) = (channel_generation IS NULL)))),
     CONSTRAINT manager_inputs_attachments_check CHECK ((jsonb_typeof(attachments) = 'array'::text)),
     CONSTRAINT manager_inputs_channel_history_count_check CHECK (((channel_history_count >= 0) AND (channel_history_count <= 100))),
     CONSTRAINT manager_inputs_check CHECK (((confirmation_request_id IS NULL) = (confirmed IS NULL))),
@@ -2358,6 +2431,7 @@ CREATE TABLE public.manager_inputs (
     CONSTRAINT manager_inputs_workspace_mcp_actor CHECK (((workspace_mcp_version IS NULL) OR ((workspace_mcp_version > 0) AND (submitted_by IS NOT NULL)))),
     CONSTRAINT manager_notification_context_only CHECK (((notification_id IS NULL) OR ((NOT trigger_agent_loop) AND (report_id IS NULL) AND (delivery_mode = 'queue'::text)))),
     CONSTRAINT manager_report_source CHECK (((source_kind = 'task_report'::text) = (report_id IS NOT NULL))),
+    CONSTRAINT manager_retired_legacy_work_input CHECK (((NOT retired_legacy_work) OR ((source_kind = 'system'::text) AND (NOT trigger_agent_loop) AND (NOT report_enabled) AND (work_assignment_id IS NULL) AND (work_submission_id IS NULL) AND (status = ANY (ARRAY['processed'::text, 'rejected'::text, 'canceled'::text]))))),
     CONSTRAINT manager_task_result_server_source CHECK (((source_kind <> 'task_result'::text) OR ((notification_id IS NOT NULL) AND (NOT trigger_agent_loop)))),
     CONSTRAINT manager_work_input_kind CHECK ((((work_assignment_id IS NULL) OR (source_kind = ANY (ARRAY['work_item_assignment'::text, 'work_item_amendment'::text, 'human_confirmation'::text]))) AND ((source_kind <> ALL (ARRAY['work_item_assignment'::text, 'work_item_amendment'::text])) OR (work_assignment_id IS NOT NULL)) AND ((work_submission_id IS NOT NULL) = (source_kind = 'work_item_result'::text)) AND ((source_kind <> ALL (ARRAY['work_item_assignment'::text, 'work_item_amendment'::text, 'work_item_result'::text])) OR (trigger_agent_loop AND (delivery_mode = 'queue'::text)))))
 );
@@ -2443,6 +2517,35 @@ CREATE TABLE public.manager_task_card_editions (
     progress jsonb,
     CONSTRAINT manager_task_card_editions_edition_check CHECK ((edition > 0)),
     CONSTRAINT manager_task_card_editions_state_check CHECK ((state = ANY (ARRAY['working'::text, 'awaiting_files'::text, 'review'::text, 'delivered'::text, 'stopped'::text])))
+);
+
+
+--
+-- Name: manager_task_card_handoffs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.manager_task_card_handoffs (
+    id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    edition integer NOT NULL,
+    source_session_id uuid NOT NULL,
+    source_turn_id uuid NOT NULL,
+    source_input_id uuid NOT NULL,
+    authority_input_id uuid NOT NULL,
+    source_agent_id uuid NOT NULL,
+    target_agent_id uuid NOT NULL,
+    target_epoch bigint NOT NULL,
+    source_stop_revision bigint NOT NULL,
+    operation_id text NOT NULL,
+    facts text NOT NULL,
+    state text DEFAULT 'preparing'::text NOT NULL,
+    fenced_at timestamp with time zone,
+    destination_session_id uuid,
+    error_code text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT manager_task_card_handoffs_check CHECK ((source_agent_id <> target_agent_id)),
+    CONSTRAINT manager_task_card_handoffs_check1 CHECK (((state = 'committed'::text) = (destination_session_id IS NOT NULL))),
+    CONSTRAINT manager_task_card_handoffs_state_check CHECK ((state = ANY (ARRAY['preparing'::text, 'safe'::text, 'committed'::text, 'blocked'::text, 'cancelled'::text])))
 );
 
 
@@ -2654,6 +2757,9 @@ CREATE TABLE public.manager_tasks (
     related_task_id uuid,
     card_edition integer DEFAULT 1 NOT NULL,
     card_version bigint DEFAULT 1 NOT NULL,
+    handoff_task_space_id uuid,
+    execution_task_space_id uuid GENERATED ALWAYS AS (COALESCE(task_space_id, handoff_task_space_id)) STORED,
+    CONSTRAINT manager_task_handoff_space_origin CHECK (((handoff_task_space_id IS NULL) OR ((task_space_id IS NULL) AND (conversation_id IS NOT NULL) AND (card_title IS NOT NULL)))),
     CONSTRAINT manager_task_space_owner CHECK (((conversation_id IS NULL) <> (task_space_id IS NULL))),
     CONSTRAINT manager_task_space_source CHECK (((task_space_id IS NULL) OR ((source_chat_session_id IS NULL) AND (source_chat_input_id IS NULL)))),
     CONSTRAINT manager_task_trigger CHECK ((((trigger_id IS NULL) = (trigger_version IS NULL)) AND ((trigger_id IS NULL) OR ((task_space_id IS NOT NULL) AND (trigger_version > 0))))),
@@ -5228,6 +5334,14 @@ ALTER TABLE ONLY public.manager_conversation_sandboxes
 
 
 --
+-- Name: manager_conversation_sandboxes manager_conversation_sandboxes_session_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_conversation_sandboxes
+    ADD CONSTRAINT manager_conversation_sandboxes_session_id_key UNIQUE (session_id);
+
+
+--
 -- Name: manager_conversation_sandboxes manager_conversation_sandboxes_task_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5564,14 +5678,6 @@ ALTER TABLE ONLY public.manager_sessions
 
 
 --
--- Name: manager_sessions manager_sessions_task_id_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.manager_sessions
-    ADD CONSTRAINT manager_sessions_task_id_key UNIQUE (task_id);
-
-
---
 -- Name: manager_sessions manager_sessions_workspace_id_conversation_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5617,6 +5723,30 @@ ALTER TABLE ONLY public.manager_task_card_artifacts
 
 ALTER TABLE ONLY public.manager_task_card_editions
     ADD CONSTRAINT manager_task_card_editions_pkey PRIMARY KEY (task_id, edition);
+
+
+--
+-- Name: manager_task_card_handoffs manager_task_card_handoffs_destination_session_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_handoffs
+    ADD CONSTRAINT manager_task_card_handoffs_destination_session_id_key UNIQUE (destination_session_id);
+
+
+--
+-- Name: manager_task_card_handoffs manager_task_card_handoffs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_handoffs
+    ADD CONSTRAINT manager_task_card_handoffs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: manager_task_card_handoffs manager_task_card_handoffs_source_turn_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_handoffs
+    ADD CONSTRAINT manager_task_card_handoffs_source_turn_id_key UNIQUE (source_turn_id);
 
 
 --
@@ -5772,6 +5902,14 @@ ALTER TABLE ONLY public.manager_tasks
 
 
 --
+-- Name: manager_tasks manager_tasks_workspace_id_execution_task_space_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_tasks
+    ADD CONSTRAINT manager_tasks_workspace_id_execution_task_space_id_id_key UNIQUE (workspace_id, execution_task_space_id, id);
+
+
+--
 -- Name: manager_tasks manager_tasks_workspace_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5785,6 +5923,14 @@ ALTER TABLE ONLY public.manager_tasks
 
 ALTER TABLE ONLY public.manager_tasks
     ADD CONSTRAINT manager_tasks_workspace_id_task_space_id_agent_id_id_key UNIQUE (workspace_id, task_space_id, agent_id, id);
+
+
+--
+-- Name: manager_tasks manager_tasks_workspace_task; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_tasks
+    ADD CONSTRAINT manager_tasks_workspace_task UNIQUE (workspace_id, id);
 
 
 --
@@ -7507,6 +7653,13 @@ CREATE INDEX manager_report_candidates ON public.manager_inputs USING btree (fin
 
 
 --
+-- Name: manager_sessions_current_task; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX manager_sessions_current_task ON public.manager_sessions USING btree (task_id) WHERE (card_released_at IS NULL);
+
+
+--
 -- Name: manager_sessions_list; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -7518,6 +7671,20 @@ CREATE INDEX manager_sessions_list ON public.manager_sessions USING btree (works
 --
 
 CREATE INDEX manager_sessions_waiting ON public.manager_sessions USING btree (id) WHERE (required_actions <> '[]'::jsonb);
+
+
+--
+-- Name: manager_task_card_handoff_history; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX manager_task_card_handoff_history ON public.manager_task_card_handoffs USING btree (task_id, created_at, id);
+
+
+--
+-- Name: manager_task_card_pending_handoff; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX manager_task_card_pending_handoff ON public.manager_task_card_handoffs USING btree (task_id) WHERE (state = ANY (ARRAY['preparing'::text, 'safe'::text]));
 
 
 --
@@ -7553,6 +7720,13 @@ CREATE INDEX manager_task_detail_grants_expiry_idx ON public.manager_task_detail
 --
 
 CREATE INDEX manager_task_detail_grants_session_idx ON public.manager_task_detail_grants USING btree (session_id, expires_at);
+
+
+--
+-- Name: manager_task_handoff_space_unique; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX manager_task_handoff_space_unique ON public.manager_tasks USING btree (handoff_task_space_id) WHERE (handoff_task_space_id IS NOT NULL);
 
 
 --
@@ -8606,6 +8780,14 @@ ALTER TABLE ONLY public.manager_conversation_sandboxes
 
 
 --
+-- Name: manager_conversation_sandboxes manager_conversation_sandboxes_workspace_id_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_conversation_sandboxes
+    ADD CONSTRAINT manager_conversation_sandboxes_workspace_id_session_id_fkey FOREIGN KEY (workspace_id, session_id) REFERENCES public.manager_sessions(workspace_id, id);
+
+
+--
 -- Name: manager_conversations manager_conversations_channel_binding_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -9054,6 +9236,14 @@ ALTER TABLE ONLY public.manager_inputs
 
 
 --
+-- Name: manager_inputs manager_inputs_card_handoff_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_inputs
+    ADD CONSTRAINT manager_inputs_card_handoff_id_fkey FOREIGN KEY (card_handoff_id) REFERENCES public.manager_task_card_handoffs(id);
+
+
+--
 -- Name: manager_inputs manager_inputs_channel_principal_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -9182,6 +9372,14 @@ ALTER TABLE ONLY public.manager_sessions
 
 
 --
+-- Name: manager_sessions manager_session_card_execution_space_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_sessions
+    ADD CONSTRAINT manager_session_card_execution_space_fk FOREIGN KEY (workspace_id, task_space_id, task_id) REFERENCES public.manager_tasks(workspace_id, execution_task_space_id, id);
+
+
+--
 -- Name: manager_session_events manager_session_events_workspace_id_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -9214,11 +9412,11 @@ ALTER TABLE ONLY public.manager_session_plugin_tools
 
 
 --
--- Name: manager_sessions manager_session_space_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: manager_sessions manager_session_space_origin_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.manager_sessions
-    ADD CONSTRAINT manager_session_space_fk FOREIGN KEY (workspace_id, task_space_id, agent_id, task_id) REFERENCES public.manager_tasks(workspace_id, task_space_id, agent_id, id);
+    ADD CONSTRAINT manager_session_space_origin_fk FOREIGN KEY (workspace_id, task_origin_space_id, agent_id, task_id) REFERENCES public.manager_tasks(workspace_id, task_space_id, agent_id, id);
 
 
 --
@@ -9254,11 +9452,19 @@ ALTER TABLE ONLY public.manager_sessions
 
 
 --
--- Name: manager_sessions manager_sessions_workspace_id_conversation_id_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: manager_sessions manager_sessions_workspace_id_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.manager_sessions
-    ADD CONSTRAINT manager_sessions_workspace_id_conversation_id_task_id_fkey FOREIGN KEY (workspace_id, conversation_id, task_id) REFERENCES public.manager_tasks(workspace_id, conversation_id, id);
+    ADD CONSTRAINT manager_sessions_workspace_id_task_id_fkey FOREIGN KEY (workspace_id, task_id) REFERENCES public.manager_tasks(workspace_id, id);
+
+
+--
+-- Name: manager_sessions manager_sessions_workspace_id_task_origin_conversation_id__fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_sessions
+    ADD CONSTRAINT manager_sessions_workspace_id_task_origin_conversation_id__fkey FOREIGN KEY (workspace_id, task_origin_conversation_id, task_id) REFERENCES public.manager_tasks(workspace_id, conversation_id, id);
 
 
 --
@@ -9291,6 +9497,70 @@ ALTER TABLE ONLY public.manager_task_card_artifacts
 
 ALTER TABLE ONLY public.manager_task_card_editions
     ADD CONSTRAINT manager_task_card_editions_task_id_fkey FOREIGN KEY (task_id) REFERENCES public.manager_tasks(id);
+
+
+--
+-- Name: manager_task_card_handoffs manager_task_card_handoffs_authority_input_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_handoffs
+    ADD CONSTRAINT manager_task_card_handoffs_authority_input_id_fkey FOREIGN KEY (authority_input_id) REFERENCES public.manager_inputs(id);
+
+
+--
+-- Name: manager_task_card_handoffs manager_task_card_handoffs_destination_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_handoffs
+    ADD CONSTRAINT manager_task_card_handoffs_destination_session_id_fkey FOREIGN KEY (destination_session_id) REFERENCES public.manager_sessions(id);
+
+
+--
+-- Name: manager_task_card_handoffs manager_task_card_handoffs_source_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_handoffs
+    ADD CONSTRAINT manager_task_card_handoffs_source_agent_id_fkey FOREIGN KEY (source_agent_id) REFERENCES public.platform_agents(id);
+
+
+--
+-- Name: manager_task_card_handoffs manager_task_card_handoffs_source_input_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_handoffs
+    ADD CONSTRAINT manager_task_card_handoffs_source_input_id_fkey FOREIGN KEY (source_input_id) REFERENCES public.manager_inputs(id);
+
+
+--
+-- Name: manager_task_card_handoffs manager_task_card_handoffs_source_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_handoffs
+    ADD CONSTRAINT manager_task_card_handoffs_source_session_id_fkey FOREIGN KEY (source_session_id) REFERENCES public.manager_sessions(id);
+
+
+--
+-- Name: manager_task_card_handoffs manager_task_card_handoffs_source_turn_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_handoffs
+    ADD CONSTRAINT manager_task_card_handoffs_source_turn_id_fkey FOREIGN KEY (source_turn_id) REFERENCES public.manager_turns(id);
+
+
+--
+-- Name: manager_task_card_handoffs manager_task_card_handoffs_target_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_handoffs
+    ADD CONSTRAINT manager_task_card_handoffs_target_agent_id_fkey FOREIGN KEY (target_agent_id) REFERENCES public.platform_agents(id);
+
+
+--
+-- Name: manager_task_card_handoffs manager_task_card_handoffs_task_id_edition_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_handoffs
+    ADD CONSTRAINT manager_task_card_handoffs_task_id_edition_fkey FOREIGN KEY (task_id, edition) REFERENCES public.manager_task_card_editions(task_id, edition);
 
 
 --
@@ -9539,6 +9809,14 @@ ALTER TABLE ONLY public.manager_task_spaces
 
 ALTER TABLE ONLY public.manager_task_spaces
     ADD CONSTRAINT manager_task_spaces_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.platform_workspaces(id);
+
+
+--
+-- Name: manager_tasks manager_tasks_handoff_task_space_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_tasks
+    ADD CONSTRAINT manager_tasks_handoff_task_space_id_fkey FOREIGN KEY (handoff_task_space_id) REFERENCES public.manager_task_spaces(id);
 
 
 --

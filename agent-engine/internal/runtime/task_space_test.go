@@ -14,10 +14,26 @@ func TestTaskSpaceNativeAndSandboxIsolation(t *testing.T) {
 	if first != filepath.Join(worker.Root, "workspaces", w.WorkspaceID, "sessions", w.SessionID, "pi") {
 		t.Fatal(first)
 	}
-	v := integration.Sandbox{WorkspaceID: w.WorkspaceID, AgentID: w.AgentID, TaskSpaceID: w.TaskSpaceID, TaskID: w.TaskID}
+	v := integration.Sandbox{WorkspaceID: w.WorkspaceID, AgentID: w.AgentID, TaskSpaceID: w.TaskSpaceID, TaskID: w.TaskID, SessionID: w.SessionID}
 	if !sandboxMatches(v, w) {
 		t.Fatal("own task sandbox rejected")
 	}
+	original := w
+	w.SessionID = NewID()
+	if sandboxMatches(v, w) {
+		t.Fatal("same business task, different execution session matched")
+	}
+	w = original
+	w.LegacyTaskSandbox = true
+	if sandboxMatches(v, w) {
+		t.Fatal("legacy execution attempted to switch directory")
+	}
+	v.LegacyTaskDirectory = true
+	if !sandboxMatches(v, w) {
+		t.Fatal("pinned legacy execution rejected")
+	}
+	w = original
+	v.LegacyTaskDirectory = false
 	w.TaskID = NewID()
 	w.SessionID = NewID()
 	if sandboxMatches(v, w) || first == worker.nativeDirectory(w) {
@@ -36,6 +52,7 @@ func TestTaskSpaceNativeAndSandboxIsolation(t *testing.T) {
 	w.TaskSpaceID = ""
 	v.TaskSpaceID = ""
 	v.TaskID = ""
+	v.SessionID = ""
 	v.ConversationID = w.ConversationID
 	if !sandboxMatches(v, w) || worker.nativeDirectory(w) != filepath.Join(worker.Root, "workspaces", w.WorkspaceID, "sessions", w.SessionID, "pi") {
 		t.Fatal("conversation layout changed")

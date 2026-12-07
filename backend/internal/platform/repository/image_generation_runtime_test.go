@@ -211,7 +211,7 @@ func imageRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest)
 			humanTextStream(t, w, "翠鸟图已发布。")
 			return
 		}
-		humanToolStream(t, w, []string{"mcp__task_progress__update_task_progress"}, []any{map[string]string{"base_plan_version": "0", "summary": imageProgressSummary}})
+		humanToolStream(t, w, []string{"mcp__task_progress__task_card_update_progress"}, []any{map[string]string{"base_plan_version": "0", "summary": imageProgressSummary}})
 	default:
 		humanTextStream(t, w, "翠鸟图已发布。")
 	}

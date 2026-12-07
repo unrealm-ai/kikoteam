@@ -12,17 +12,19 @@ import (
 )
 
 type Sandbox struct {
-	ID             string `json:"sandbox_id"`
-	WorkspaceID    string `json:"workspace_id"`
-	AgentID        string `json:"agent_id"`
-	TaskSpaceID    string `json:"task_space_id,omitempty"`
-	TaskID         string `json:"task_id,omitempty"`
-	ConversationID string `json:"conversation_id"`
-	EngineID       string `json:"engine_id"`
-	Lifecycle      string `json:"lifecycle"`
-	State          string `json:"state"`
-	ConfigToken    string `json:"config_token"`
-	ReclaimAllowed bool   `json:"reclaim_allowed"`
+	ID                  string `json:"sandbox_id"`
+	WorkspaceID         string `json:"workspace_id"`
+	AgentID             string `json:"agent_id"`
+	TaskSpaceID         string `json:"task_space_id,omitempty"`
+	TaskID              string `json:"task_id,omitempty"`
+	SessionID           string `json:"sandbox_session_id,omitempty"`
+	LegacyTaskDirectory bool   `json:"legacy_task_directory,omitempty"`
+	ConversationID      string `json:"conversation_id"`
+	EngineID            string `json:"engine_id"`
+	Lifecycle           string `json:"lifecycle"`
+	State               string `json:"state"`
+	ConfigToken         string `json:"config_token"`
+	ReclaimAllowed      bool   `json:"reclaim_allowed"`
 }
 
 func (b *Backend) Sandboxes(ctx context.Context) ([]Sandbox, error) {

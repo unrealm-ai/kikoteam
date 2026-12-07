@@ -178,7 +178,7 @@ func (s *Store) ListChatSchedules(ctx context.Context, scope service.DelegationS
 const chatScheduleRunsProjection = `SELECT r.due,r.status,r.task_id,r.reason,
  NULLIF(COALESCE(t.status,i.status,''),'') AS execution_status
  FROM manager_chat_schedule_runs r
- LEFT JOIN manager_sessions s ON s.task_id=r.task_id
+ LEFT JOIN manager_sessions s ON s.task_id=r.task_id AND s.card_released_at IS NULL
  LEFT JOIN manager_inputs i ON i.id=s.initial_input_id
  LEFT JOIN manager_turns t ON t.id=i.turn_id
  WHERE r.schedule_id=`

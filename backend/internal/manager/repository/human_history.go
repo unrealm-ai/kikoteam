@@ -28,6 +28,22 @@ func (s *Store) HumanPendingCount(ctx context.Context, workspace, actor string) 
 	return count, err
 }
 
+// HumanMinePendingCount shares the exact eligibility predicate with the inbox.
+func (s *Store) HumanMinePendingCount(ctx context.Context, workspace, actor string) (int, error) {
+	if !service.ValidID(workspace) {
+		return 0, service.Fail("invalid_reference", 400, "工作区标识无效")
+	}
+	var count int
+	viewer := humanViewer{workspace: workspace, actor: actor}
+	args := append(viewer.queryArgs(), []string{}, "pending")
+	err := s.DB.QueryRowContext(ctx, `SELECT (SELECT count(*)`+humanInboxFrom+`)
+ FROM platform_members WHERE workspace_id=$1 AND user_id=$2 AND status='active'`, args...).Scan(&count)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, service.Fail("workspace_forbidden", 403, "工作区不可访问")
+	}
+	return count, err
+}
+
 func (s *Store) HumanHistory(ctx context.Context, workspace, actor, filter, id string, offset int) (service.HumanHistoryPage, error) {
 	out := service.HumanHistoryPage{Items: []service.HumanHistoryItem{}}
 	if !service.ValidID(workspace) {

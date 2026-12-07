@@ -105,11 +105,11 @@ func TestStableDelegationCatalogPreservesScope(t *testing.T) {
 		cards := request("?catalog=stable&task_cards=enabled", token, "", "", list, 200).Result.Tools
 		if !audience.group || isChannel {
 			for name, want := range map[string]bool{
-				"start_sub_session": true, "inspect_sub_session": true, "send_to_sub_session": true, "stop_sub_session": true,
+				"task_card_start_sub_session": true, "task_card_inspect_sub_session": true, "task_card_send_to_sub_session": true, "task_card_stop_sub_session": true,
 				"task_delegation_create_session": false, "task_delegation_get_session": false, "task_delegation_list_sessions": false,
 				"task_delegation_supplement_task": false, "task_delegation_stop_session": false,
-				"task_delegation_create_todo": true, "task_delegation_list_todos": true,
-				"task_delegation_create_scheduled_task": true, "task_delegation_list_scheduled_tasks": true,
+				"task_card_todo_create": true, "task_card_todo_list": true,
+				"task_card_schedule_create": true, "task_card_schedule_list": true,
 			} {
 				present := slices.ContainsFunc(cards, func(tool json.RawMessage) bool {
 					return strings.Contains(string(tool), `"name":"`+name+`"`)

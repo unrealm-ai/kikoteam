@@ -12,11 +12,11 @@ import (
 
 func (s *Store) publishArtifact(ctx context.Context, tx *sql.Tx, src workSource, p string, card cardBinding) (service.Artifact, error) {
 	var a service.Artifact
-	var conv, space, task string
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(conversation_id::text,''),COALESCE(task_space_id::text,''),COALESCE(task_id::text,'') FROM manager_sessions WHERE id=$1`, src.session).Scan(&conv, &space, &task); err != nil {
+	pScope, err := loadWorkProjectScope(ctx, tx, src.session)
+	if err != nil {
 		return a, err
 	}
-	data, err := service.ReadWorkFile(s.RuntimeRoot, src.workspace, src.agent, conv, space, task, p)
+	data, err := service.ReadWorkFile(s.RuntimeRoot, src.workspace, src.agent, pScope.conversation, pScope.space, pScope.task, p, pScope.session)
 	if err != nil {
 		return a, err
 	}

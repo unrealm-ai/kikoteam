@@ -76,7 +76,7 @@ func (s *Store) PlannedTaskCommand(ctx context.Context, scope service.Delegation
 func readPlannedTask(ctx context.Context, tx *sql.Tx, task string) (service.PlannedTask, error) {
 	var v service.PlannedTask
 	var raw []byte
-	err := tx.QueryRowContext(ctx, `SELECT k.id,s.id,k.planning_state,k.planning_version,COALESCE(k.planned_instruction,''),s.initial_input_id,s.lifecycle,k.planned_attachments FROM manager_tasks k JOIN manager_sessions s ON s.task_id=k.id WHERE k.id=$1`, task).Scan(&v.TaskID, &v.SessionID, &v.State, &v.Version, &v.Instruction, &v.InitialInputID, &v.Lifecycle, &raw)
+	err := tx.QueryRowContext(ctx, `SELECT k.id,s.id,k.planning_state,k.planning_version,COALESCE(k.planned_instruction,''),s.initial_input_id,s.lifecycle,k.planned_attachments FROM manager_tasks k JOIN manager_sessions s ON s.task_id=k.id AND s.card_released_at IS NULL WHERE k.id=$1`, task).Scan(&v.TaskID, &v.SessionID, &v.State, &v.Version, &v.Instruction, &v.InitialInputID, &v.Lifecycle, &raw)
 	if err == nil {
 		err = json.Unmarshal(raw, &v.Attachments)
 	}

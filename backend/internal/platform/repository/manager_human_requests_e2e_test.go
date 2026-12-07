@@ -35,18 +35,18 @@ func runtimeHumanReply(t *testing.T, w http.ResponseWriter, req runtimeRequest, 
 	}
 	for _, tool := range req.Tools {
 		switch tool.Function.Name {
-		case "list_human_confirmation_scopes":
-			if !strings.Contains(user, "人工决定：退回修改") {
-				t.Errorf("candidate tool was unexpectedly exposed locally: %s", tool.Function.Name)
+		case "task_card_confirmation_list_candidates":
+			if strings.Contains(user, "human-task-fixture") {
+				t.Errorf("background discovery should use the scoped MCP tool: %s", tool.Function.Name)
 			}
-		case "list_pending_human_confirmations", "submit_human_confirmation", "get_human_confirmation_receipt":
+		case "task_card_confirmation_list", "task_card_confirmation_answer", "task_card_confirmation_receipt":
 			t.Errorf("a migrated tool was also exposed locally: %s", tool.Function.Name)
 		}
 	}
 	switch {
 	case strings.Contains(user, "human-task-fixture"):
 		if tool == "" {
-			humanToolStream(t, w, []string{"mcp__human_confirmation__list_human_confirmation_scopes"}, []any{map[string]any{}})
+			humanToolStream(t, w, []string{"mcp__human_confirmation__task_card_confirmation_list_candidates"}, []any{map[string]any{}})
 			return true
 		}
 		var list struct {
@@ -73,7 +73,7 @@ func runtimeHumanReply(t *testing.T, w http.ResponseWriter, req runtimeRequest, 
 		if !beforeAsk() {
 			return true
 		}
-		humanToolStream(t, w, []string{write, "ask_human", write}, []any{
+		humanToolStream(t, w, []string{write, "task_card_confirmation_request", write}, []any{
 			map[string]string{"path": "human-forbidden-before.txt", "content": "unapproved"},
 			map[string]any{
 				"candidateId": list.Default.CandidateID, "rules_version": list.Version, "type": "approval",
@@ -87,13 +87,13 @@ func runtimeHumanReply(t *testing.T, w http.ResponseWriter, req runtimeRequest, 
 		for _, item := range req.Tools {
 			exposed[item.Function.Name] = true
 		}
-		if len(exposed) != 2 || !exposed["ask_human"] || !exposed["list_human_confirmation_scopes"] {
+		if len(exposed) != 2 || !exposed["task_card_confirmation_request"] || !exposed["task_card_confirmation_list_candidates"] {
 			t.Errorf("unexpected correction tools: %v", exposed)
 			w.WriteHeader(500)
 			return true
 		}
 		if tool == "" {
-			humanToolStream(t, w, []string{"list_human_confirmation_scopes"}, []any{map[string]any{}})
+			humanToolStream(t, w, []string{"task_card_confirmation_list_candidates"}, []any{map[string]any{}})
 			return true
 		}
 		var list struct {
@@ -105,14 +105,14 @@ func runtimeHumanReply(t *testing.T, w http.ResponseWriter, req runtimeRequest, 
 			w.WriteHeader(500)
 			return true
 		}
-		humanToolStream(t, w, []string{"ask_human"}, []any{map[string]any{
+		humanToolStream(t, w, []string{"task_card_confirmation_request"}, []any{map[string]any{
 			"candidateId": list.Default.CandidateID, "rules_version": list.Version, "type": "approval",
 			"background": "按意见将范围缩至已到账退款", "goal": "确认报表只统计已到账退款？", "knownFacts": []any{},
 			"completionCriteria": []string{"批准修订范围"}, "proposedAction": "仅统计已到账退款", "impactScope": "报表", "ifNotConfirmed": "保持等待",
 		}})
 	case strings.Contains(user, "human-inbox-fixture"):
 		if tool == "" {
-			humanToolStream(t, w, []string{"mcp__human_confirmation__list_pending_human_confirmations"}, []any{map[string]any{"page": 1, "pageSize": 1}})
+			humanToolStream(t, w, []string{"mcp__human_confirmation__task_card_confirmation_list"}, []any{map[string]any{"page": 1, "pageSize": 1}})
 		} else {
 			var list struct {
 				PageSize       int                   `json:"pageSize"`
@@ -128,7 +128,7 @@ func runtimeHumanReply(t *testing.T, w http.ResponseWriter, req runtimeRequest, 
 	case strings.Contains(user, "报表退款方案可以照做") || strings.Contains(user, "改完再给我确认"):
 		switch {
 		case tool == "":
-			humanToolStream(t, w, []string{"mcp__human_confirmation__list_pending_human_confirmations"}, []any{map[string]any{}})
+			humanToolStream(t, w, []string{"mcp__human_confirmation__task_card_confirmation_list"}, []any{map[string]any{}})
 		case strings.Contains(tool, "questionDigest"):
 			var list struct {
 				Items []manager.HumanRequest `json:"items"`
@@ -146,7 +146,7 @@ func runtimeHumanReply(t *testing.T, w http.ResponseWriter, req runtimeRequest, 
 			if strings.Contains(user, "改完再给我确认") {
 				answer["decision"], answer["text"] = "revise", "报表只统计已到账退款，改完再给我确认"
 			}
-			humanToolStream(t, w, []string{"mcp__human_confirmation__submit_human_confirmation"}, []any{answer})
+			humanToolStream(t, w, []string{"mcp__human_confirmation__task_card_confirmation_answer"}, []any{answer})
 		case toolCount == 2:
 			var receipt struct{ ID, OperationID string }
 			if err := json.Unmarshal([]byte(tool), &receipt); err != nil || receipt.ID == "" || receipt.OperationID != "submit-1" {
@@ -154,7 +154,7 @@ func runtimeHumanReply(t *testing.T, w http.ResponseWriter, req runtimeRequest, 
 				w.WriteHeader(500)
 				return true
 			}
-			humanToolStream(t, w, []string{"mcp__human_confirmation__get_human_confirmation_receipt"}, []any{
+			humanToolStream(t, w, []string{"mcp__human_confirmation__task_card_confirmation_receipt"}, []any{
 				map[string]string{"request_id": receipt.ID, "operationId": receipt.OperationID},
 			})
 		default:
@@ -252,6 +252,11 @@ func testRuntimeHumanRequests(t *testing.T, ctx context.Context, db *sql.DB, bas
 	}
 	conversation := call("POST", base+"/conversations", map[string]string{"agent_id": agent}, "")["id"]
 	task := call("POST", base+"/sessions", map[string]any{"conversation_id": conversation, "mode": "task", "input": map[string]string{"text": "human-task-fixture"}}, "ask-human")["id"].(string)
+	var firstInput string
+	if err := db.QueryRowContext(ctx, `SELECT initial_input_id FROM manager_sessions WHERE id=$1`, task).Scan(&firstInput); err != nil {
+		t.Fatal(err)
+	}
+	attachHumanTestCard(t, db, task, firstInput)
 	taskPath := base + "/sessions/" + task
 	wait(func() bool {
 		select {
@@ -321,8 +326,8 @@ func testRuntimeHumanRequests(t *testing.T, ctx context.Context, db *sql.DB, bas
 		t.Fatalf("new question did not retain original authority and require approval: %q %q %q %q %v", predecessor, sourceAuthority, revisedAuthority, answerType, err)
 	}
 	var gateCount int
-	if err = db.QueryRowContext(ctx, `SELECT count(*) FROM manager_sessions s CROSS JOIN LATERAL jsonb_array_elements(s.required_actions) q
- WHERE s.id=$1 AND q->>'type'='human_confirmation' AND q->>'request_id'=$2`, task, id).Scan(&gateCount); err != nil || gateCount != 1 {
+	if err = db.QueryRowContext(ctx, `SELECT count(*) FROM manager_sessions s JOIN manager_human_requests r ON r.session_id=s.id
+ WHERE s.id=$1 AND s.required_actions='[]' AND r.id=$2 AND r.card_task_id=s.task_id AND r.state='pending'`, task, id).Scan(&gateCount); err != nil || gateCount != 1 {
 		t.Fatalf("new approval gate missing: %d %v", gateCount, err)
 	}
 	if input := call("GET", taskPath+"/inputs/"+ordinary, nil, ""); input["status"] != "queued" {
@@ -335,8 +340,8 @@ func testRuntimeHumanRequests(t *testing.T, ctx context.Context, db *sql.DB, bas
 	})
 	for _, kind := range []string{"agent.tool_use", "agent.tool_result"} {
 		events := fmt.Sprint(answerer("GET", chatPath+"/events?type="+kind, nil, "")["items"])
-		if !strings.Contains(events, "human_confirmation") || !strings.Contains(events, "submit_human_confirmation") ||
-			!strings.Contains(events, "get_human_confirmation_receipt") ||
+		if !strings.Contains(events, "human_confirmation") || !strings.Contains(events, "task_card_confirmation_answer") ||
+			!strings.Contains(events, "task_card_confirmation_receipt") ||
 			strings.Contains(events, id) || strings.Contains(events, "fixture-private-background") {
 			t.Fatalf("expected redacted MCP %s events: %s", kind, events)
 		}

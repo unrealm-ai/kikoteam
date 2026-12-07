@@ -35,14 +35,18 @@ func TestTaskBriefDescriptionsPreserveFullAndIncrementalContracts(t *testing.T) 
 		phrases     []string
 	}{
 		{"create_session", "user_requirements", []string{"user_requirements"}, full, []string{noRecap, "执行者自行"}},
-		{"create_scheduled_task", "instruction", []string{"instruction", "schedule"}, full, []string{"时间放在 schedule", "向原会话回传的提醒内容"}},
-		{"create_todo", "instruction", []string{"instruction"}, full, []string{"业务截止时间", "等明确启动"}},
+		{"task_card_schedule_create", "instruction", []string{"instruction", "schedule"}, full, []string{"时间放在 schedule", "向原会话回传的提醒内容"}},
+		{"task_card_todo_create", "instruction", []string{"instruction"}, full, []string{"业务截止时间", "等明确启动"}},
 		{"supplement_task", "user_requirements", []string{"task_id"}, incremental, []string{noRecap}},
-		{"supplement_todo", "instruction", []string{"task_id", "expected_version"}, nil, []string{"更新后的完整说明", "整体替换", "删除已撤回", "保留其他要求", "仅追加附件时省略", "原文证据"}},
-		{"update_scheduled_task", "instruction", []string{"schedule_id"}, full, []string{"保留未变更的要求", "全量替换未来执行的已保存说明", "业务内容不变时省略"}},
+		{"task_card_todo_update", "instruction", []string{"task_id", "expected_version"}, nil, []string{"更新后的完整说明", "整体替换", "删除已撤回", "保留其他要求", "仅追加附件时省略", "原文证据"}},
+		{"task_card_schedule_update", "instruction", []string{"schedule_id"}, full, []string{"保留未变更的要求", "全量替换未来执行的已保存说明", "业务内容不变时省略"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := byName["task_delegation_"+tc.name]
+			name := tc.name
+			if !strings.HasPrefix(name, "task_card_") {
+				name = "task_delegation_" + name
+			}
+			s := byName[name]
 			if !slices.Equal(s.Required, tc.required) {
 				t.Fatalf("required fields = %v, want %v", s.Required, tc.required)
 			}

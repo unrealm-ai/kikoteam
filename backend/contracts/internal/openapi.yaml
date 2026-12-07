@@ -493,9 +493,12 @@ components:
       required: [sandbox_id, workspace_id, agent_id, engine_id, lifecycle, state, reclaim_allowed, sessions]
       oneOf:
         - required: [conversation_id]
-          not: {anyOf: [{required: [task_space_id]}, {required: [task_id]}]}
-        - required: [task_space_id, task_id]
+          not: {anyOf: [{required: [task_space_id]}, {required: [task_id]}, {required: [sandbox_session_id]}]}
+        - required: [task_space_id, task_id, sandbox_session_id]
           not: {required: [conversation_id]}
+        - required: [task_space_id, task_id, legacy_task_directory]
+          properties: {lifecycle: {const: archived}, legacy_task_directory: {const: true}}
+          not: {anyOf: [{required: [conversation_id]}, {required: [sandbox_session_id]}]}
       properties:
         sandbox_id: {type: string, format: uuid}
         workspace_id: {type: string, format: uuid}
@@ -503,6 +506,8 @@ components:
         conversation_id: {type: string, format: uuid}
         task_space_id: {type: string, format: uuid}
         task_id: {type: string, format: uuid}
+        sandbox_session_id: {type: string, format: uuid, description: Stable owner for an actual TaskSpace execution.}
+        legacy_task_directory: {type: boolean, description: Preserves the pre-migration task directory for the pinned original session.}
         engine_id: {type: string, format: uuid}
         lifecycle: {enum: [active, archived]}
         state: {enum: [preparing, ready, stopping, stopped, unknown]}

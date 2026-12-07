@@ -221,15 +221,15 @@ func testManagerRuntime(t *testing.T, mode string) {
 			// owner. Manager allows the recipient-side confirmation
 			// tools here and card-bound confirmation for an eligible Chat.
 			switch tool.Function.Name {
-			case "list_task_card_confirmation_candidates", "ask_human":
-				if !chat || reportToolCatalog(body)["mcp__task_cards__create_task"] == "" {
+			case "task_card_confirmation_list_candidates", "task_card_confirmation_request":
+				if !chat || reportToolCatalog(body)["mcp__task_cards__task_card_create"] == "" {
 					t.Errorf("card confirmation outside eligible chat: %s", tool.Function.Name)
 				}
-			case "mcp__task_cards__create_task", "mcp__task_cards__revise_task", "mcp__task_cards__get_task", "mcp__task_cards__list_tasks", "mcp__task_cards__read_task_artifact", "mcp__task_cards__submit_task_result", "mcp__task_progress__update_task_progress":
-				if !chat || reportToolCatalog(body)["mcp__task_delegation__start_sub_session"] == "" {
+			case "mcp__task_cards__task_card_create", "mcp__task_cards__task_card_revise", "mcp__task_cards__task_card_get", "mcp__task_cards__task_card_list", "mcp__task_cards__task_card_read_artifact", "mcp__task_cards__task_card_submit_result", "mcp__task_progress__task_card_update_progress":
+				if !chat || reportToolCatalog(body)["mcp__task_delegation__task_card_start_sub_session"] == "" {
 					t.Errorf("card tool exposed outside eligible private chat: %s", tool.Function.Name)
 				}
-			case "mcp__employee_management__get_employee", "mcp__employee_management__list_employee_resources", "mcp__employee_management__update_employee", "mcp__group_history__group_history_get_query", "mcp__group_history__group_history_list_contexts", "mcp__group_history__group_history_read_messages", "mcp__artifacts__artifact_publish", "mcp__input_attachments__attachment_get", "tool_search", "mcp__human_confirmation__list_pending_human_confirmations", "mcp__human_confirmation__submit_human_confirmation", "mcp__human_confirmation__get_human_confirmation_receipt":
+			case "mcp__employee_management__get_employee", "mcp__employee_management__list_employee_resources", "mcp__employee_management__update_employee", "mcp__group_history__group_history_get_query", "mcp__group_history__group_history_list_contexts", "mcp__group_history__group_history_read_messages", "mcp__artifacts__artifact_publish", "mcp__input_attachments__attachment_get", "tool_search", "mcp__human_confirmation__task_card_confirmation_list", "mcp__human_confirmation__task_card_confirmation_answer", "mcp__human_confirmation__task_card_confirmation_receipt":
 			default:
 				if chat && strings.HasPrefix(tool.Function.Name, "mcp__builtin__") {
 					continue

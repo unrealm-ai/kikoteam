@@ -23,7 +23,16 @@ type TaskCard struct {
 	RequiredFiles       []string          `json:"required_files"`
 	NeedsAcceptance     bool              `json:"needs_acceptance"`
 	WaitingConfirmation bool              `json:"waiting_confirmation,omitempty"`
+	Handoffs            []CardHandoff     `json:"handoffs,omitempty"`
 	Files               []CardArtifact    `json:"files"`
+}
+
+type CardHandoff struct {
+	ID    string `json:"id"`
+	From  string `json:"from"`
+	To    string `json:"to"`
+	Facts string `json:"facts"`
+	State string `json:"state"`
 }
 
 type CardArtifact struct {

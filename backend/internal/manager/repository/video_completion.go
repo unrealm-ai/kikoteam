@@ -70,7 +70,7 @@ func (s *Store) NotifyVideo(ctx context.Context, tx *sql.Tx, id, status string) 
 		// A late file stays on its original edition. Wake a worker only if that
 		// same edition still has work and the receiving session is authorized.
 		err = tx.QueryRowContext(ctx, `SELECT ex.id,CASE WHEN ex.id=$3 THEN $4::uuid ELSE ex.initial_input_id END FROM manager_tasks k
- JOIN manager_sessions ex ON ex.task_id=k.id JOIN manager_task_card_editions ed ON (ed.task_id,ed.edition)=(k.id,k.card_edition)
+ JOIN manager_sessions ex ON ex.task_id=k.id AND ex.card_released_at IS NULL JOIN manager_task_card_editions ed ON (ed.task_id,ed.edition)=(k.id,k.card_edition)
  WHERE k.id=$1 AND ed.edition=$2 AND ed.state='working' AND ex.lifecycle='active' AND ex.stop_revision=ex.applied_stop_revision
  AND (ex.id=$3 OR ex.stop_revision=0) AND manager_input_actor_allowed(ex.initial_input_id) FOR UPDATE OF k,ex`, card.ID, card.Edition, session, source).Scan(&session, &source)
 		if errors.Is(err, sql.ErrNoRows) {

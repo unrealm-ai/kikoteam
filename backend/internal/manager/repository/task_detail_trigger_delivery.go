@@ -14,7 +14,7 @@ func (s *Store) optionalTriggerTaskDetailURL(ctx context.Context, tx *sql.Tx, d 
 	var workspace, session, conversation string
 	err := tx.QueryRowContext(ctx, `SELECT k.workspace_id, s.id,n.conversation_id
  FROM manager_trigger_notifications n JOIN manager_tasks k ON k.id=n.task_id
- JOIN manager_sessions s ON s.task_id=k.id AND s.mode='task' AND s.trigger_id=n.trigger_id
+ JOIN manager_sessions s ON s.task_id=k.id AND s.card_released_at IS NULL AND s.mode='task' AND s.trigger_id=n.trigger_id
  JOIN manager_turns t ON t.id=n.source_turn_id AND t.session_id=s.id
  WHERE n.id=$1 AND n.result_status='completed' AND t.status='completed' AND n.reminder_event_id IS NULL`, d.ID).Scan(&workspace, &session, &conversation)
 	if errors.Is(err, sql.ErrNoRows) {

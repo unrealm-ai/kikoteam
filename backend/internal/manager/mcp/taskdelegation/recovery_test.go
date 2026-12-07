@@ -99,7 +99,7 @@ func TestCreateAndWorkItemRecoveryNeverSuggestsAnotherWrite(t *testing.T) {
 	}{
 		{"create_session", "dependency_unavailable", "query", "task_delegation_list_sessions", "unknown", "没有匹配不等于未受理"},
 		{"create_todo", "dependency_unavailable", "query", "task_delegation_list_sessions", "unknown", "不重发"},
-		{"create_scheduled_task", "dependency_unavailable", "query", "task_delegation_list_scheduled_tasks", "unknown", "不重发"},
+		{"create_scheduled_task", "dependency_unavailable", "query", "task_card_schedule_list", "unknown", "不重发"},
 		{"create_session", "invalid_argument", "clarify", "", "not_applied", "关键信息不明确时先澄清"},
 		{"create_session", "delegation_target_not_allowed", "stop", "", "not_applied", "不重试"},
 		{"work_item_amend_requirements", "dependency_unavailable", "query", "work_item_get_current", "unknown", "已核实的同一 task_id"},

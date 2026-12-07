@@ -556,7 +556,7 @@ test('topbar highlight switches exclusively between referral invite and pending 
   if (url === '/api/v1/me') return Response.json({ user: { id: 'u', name: 'Owner', email: 'owner@example.test' } });
   if (url.includes('/api/v1/workspaces?')) return Response.json({ items: [ws], total: 1 });
   if (url === '/api/v1/workspaces/w') return Response.json(ws);
-  if (url === '/api/v1/workspaces/w/human-requests/summary') return Response.json({ pending });
+  if (url === '/api/v1/workspaces/w/human-requests/summary?scope=mine') return Response.json({ pending });
   if (url === '/api/v1/referrals/me') return Response.json({ enabled: true, code: 'ref123' });
   if (url.includes('agent-templates') || url.includes('/agents?') || url.includes('/conversations?')) {
    return Response.json({ items: [], total: 0, page: 1, page_size: 20, next_cursor: null });

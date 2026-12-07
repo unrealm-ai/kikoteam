@@ -50,6 +50,7 @@ func TestHumanRecoveryReassignIsVersionedAndAudited(t *testing.T) {
 	reviewExec(t, db, `INSERT INTO manager_human_requests(id,workspace_id,agent_id,session_id,turn_id,input_id,authority_input_id,recipient,rules_version,question,stop_revision,fenced_at,state)
  VALUES($1,$2,$3,$4,$5,$6,$6,$7,1,jsonb_build_object('recipient_id',$8::text,'question','fixture','background','private context','answer_type','decision'),0,now(),'pending')`,
 		request, workspace, agent, task.ID, turn, input, raw, rules.Recipients[0].ID)
+	bindSeededHumanTestRequest(t, db, request)
 	if _, err = store.HumanRecoveryList(ctx, workspace, member, agent); err == nil {
 		t.Fatal("ordinary member can read recovery metadata")
 	}

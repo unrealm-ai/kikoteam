@@ -29,7 +29,7 @@ func startRuntimeDispatch(ctx context.Context, store *repository.Store, log *slo
 		defer timer.Stop()
 		for {
 			work, stop := context.WithTimeout(ctx, 5*time.Second)
-			err := errors.Join(store.ReconcileWorkItems(work), store.Dispatch(work), store.ReconcileWorkProgress(work))
+			err := errors.Join(store.ReconcileCardHandoffs(work), store.ReconcileWorkItems(work), store.Dispatch(work), store.ReconcileWorkProgress(work))
 			stop()
 			if err != nil && !errors.Is(err, context.Canceled) {
 				log.Warn("Runtime dispatch temporarily unavailable", "event", "runtime.dispatch_failed", "error_code", "dispatch_failed")

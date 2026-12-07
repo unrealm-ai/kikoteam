@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	managerrepo "github.com/unrealm-ai/kikoteam/backend/internal/manager/repository"
 	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
@@ -59,6 +60,7 @@ func testHumanRecipientFallbackAndRevocation(t *testing.T, decision string) {
 	if err := db.QueryRow(`SELECT id FROM manager_inputs WHERE session_id=$1 AND seq=1`, task.ID).Scan(&input); err != nil {
 		t.Fatal(err)
 	}
+	attachHumanTestCard(t, db, task.ID, input)
 	turn := service.NewID()
 	reviewExec(t, db, `INSERT INTO manager_turns(id,workspace_id,session_id,input_id,turn_no,assignment_id,generation,status) VALUES($1,$2,$3,$4,1,$5,1,'running')`, turn, workspace, task.ID, input, identity.AssignmentID)
 	reviewExec(t, db, `UPDATE manager_inputs SET status='started',turn_id=$2 WHERE id=$1`, input, turn)
@@ -194,7 +196,7 @@ func TestHumanRecipientsAcrossChannels(t *testing.T) {
 		}
 		reviewExec(t, db, `INSERT INTO platform_channel_bindings(id,workspace_id,agent_id,provider,connection_generation,rules_version,
  config_revision,enabled,app_id,external_tenant_id,bot_open_id,credential_ciphertext,trigger,history,access,identity_verified_generation)
- VALUES($1,$2,$3,$4,1,1,1,true,$5,$5,$5,decode('00','hex'),'{"mention":true}','{"enabled":false}','{"mode":"all"}',1)`,
+ VALUES($1,$2,$3,$4,1,1,1,true,$5,$5,$5,decode('00','hex'),'{"mention":true}','{"enabled":false,"limit":20}','{"mode":"all"}',1)`,
 			ref.BindingID, workspace, agent, provider, ref.TenantID)
 		if provider == "wecom" {
 			verification := service.NewID()
@@ -228,6 +230,7 @@ func TestHumanRecipientsAcrossChannels(t *testing.T) {
 	assertChannelError(t, err, "human_recipient_forbidden")
 
 	start := func(t *testing.T, session, input string) manager.HumanRuntimeScope {
+		attachHumanTestCard(t, db, session, input)
 		t.Helper()
 		assignment, turn := service.NewID(), service.NewID()
 		reviewExec(t, db, `INSERT INTO manager_turns(id,workspace_id,session_id,input_id,turn_no,assignment_id,generation,status)
@@ -328,7 +331,7 @@ func TestHumanRecipientsAcrossChannels(t *testing.T) {
 				t.Fatal(err)
 			}
 			required := true
-			// Preserve a historical mixed approval snapshot: new ask_human
+			// Preserve a historical mixed approval snapshot: new task_card_confirmation_request
 			// requests can't create this shape, but existing answers must work.
 			legacyQuestion := manager.HumanQuestion{
 				CandidateID: recipient.ID, RulesVersion: rules.Version, QuestionScope: recipient.Scope, Background: "有一笔费用待确认",
@@ -354,6 +357,11 @@ func TestHumanRecipientsAcrossChannels(t *testing.T) {
 				t.Fatal(err)
 			}
 			request := created.(manager.HumanRequest)
+			legacyQuestion.TaskID = request.Question.TaskID
+			rawLegacy, err = json.Marshal(legacyQuestion)
+			if err != nil {
+				t.Fatal(err)
+			}
 			reviewExec(t, db, `UPDATE manager_human_requests SET question=$2 WHERE id=$1`, request.ID, rawLegacy)
 			replayed, err := store.HumanTaskTool(ctx, scope, "request", "", &legacyQuestion)
 			if err != nil || replayed.(manager.HumanRequest).ID != request.ID {
@@ -505,7 +513,173 @@ func TestHumanRecipientsAcrossChannels(t *testing.T) {
 			reviewExec(t, db, `UPDATE platform_channel_bindings SET access='{"mode":"all"}' WHERE id=$1`, recipient.Ref.BindingID)
 		})
 	}
-	t.Run("verified_quote_preserves_decision_and_resumes_once", func(t *testing.T) {
+	for idx, recipient := range rules.Recipients[1:] {
+		t.Run("group_text_"+recipient.Ref.Provider, func(t *testing.T) {
+			create := manager.CreateSession{ConversationID: conversation.ID, Mode: "task"}
+			create.Input = &struct {
+				Text string `json:"text"`
+			}{Text: "群聊文字确认测试"}
+			task, _, err := sessions.CreateSession(ctx, workspace, owner, "group-human-"+recipient.Ref.Provider, create)
+			if err != nil {
+				t.Fatal(err)
+			}
+			input := *task.InitialInputID
+			q := manager.HumanQuestion{RecipientID: recipient.ID, RulesVersion: rules.Version, Question: "仅私聊可见的演练问题", AnswerType: "decision"}
+			if idx == 2 {
+				required, decision := true, false
+				q = manager.HumanQuestion{CandidateID: recipient.ID, RulesVersion: rules.Version, DecisionRequired: &decision,
+					Goal: "仅私聊可见的演练问题", Background: "仅私聊可见的背景", KnownFacts: []manager.HumanFact{},
+					Questions:          []manager.HumanQuestionItem{{ID: "slot", Text: "仅私聊可见的时间题", AnswerType: "text", Required: &required}},
+					CompletionCriteria: []string{"时间齐全"}, ProposedAction: "记录时段", ImpactScope: "仅测试", IfNotConfirmed: "等待"}
+			}
+			created, err := store.HumanTaskTool(ctx, start(t, task.ID, input), "request", "", &q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := created.(manager.HumanRequest)
+			code := manager.HumanShortCode(request.ID, request.Version)
+			reviewExec(t, db, `UPDATE manager_turns SET status='completed',finished_at=now() WHERE input_id=$1`, input)
+			reviewExec(t, db, `UPDATE manager_sessions SET active_turn_id=NULL WHERE id=$1`, task.ID)
+			reviewExec(t, db, `UPDATE manager_human_requests SET state='pending',fenced_at=now() WHERE id=$1`, request.ID)
+			notices, err := store.ClaimHumanNotices(ctx, 1, false)
+			if err != nil || len(notices) != 1 || notices[0].ChatType != "direct" || notices[0].RecipientID != recipient.Ref.ExternalID || !strings.Contains(notices[0].Text, code) {
+				t.Fatalf("confirmation must only be sent privately: %v (notices=%d)", err, len(notices))
+			}
+
+			group := func(sender, text string) (manager.HumanRuntimeScope, manager.HarnessConfig) {
+				t.Helper()
+				ref := recipient.Ref
+				v := inboundFixture(ref.BindingID, service.NewID(), sender)
+				v.ExternalTenantID, v.SenderTenant, v.SenderIDType, v.BotID, v.Text = ref.TenantID, ref.TenantID, ref.Namespace, ref.TenantID, text
+				v.ChatType, v.ExternalChatID, v.BotMentioned, v.CreatedAtMS = "group", "shared-group", true, time.Now().UnixMilli()
+				inbox, err := store.ReceiveChannel(ctx, v)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = store.ProcessChannelInbox(ctx, sessions); err != nil {
+					t.Fatal(err)
+				}
+				var sid, iid string
+				if err := db.QueryRow(`SELECT i.session_id,i.id FROM manager_inputs i JOIN manager_channel_inbox n ON n.input_id=i.id WHERE n.id=$1`, inbox.ID).Scan(&sid, &iid); err != nil {
+					var status, code string
+					_ = db.QueryRow(`SELECT status,COALESCE(error_code,'') FROM manager_channel_inbox WHERE id=$1`, inbox.ID).Scan(&status, &code)
+					t.Fatalf("group message lacks admitted input (%s %s): %v", status, code, err)
+				}
+				scope := start(t, sid, iid)
+				id := scope.Identity
+				cfg, _, err := store.HarnessConfig(ctx, id.EngineID, sid, id.AssignmentID, id.Generation, iid)
+				if err != nil || !cfg.ChatCatalogGroup || !cfg.ChatCatalogChannel || cfg.ConfirmationOnly {
+					t.Fatal("wrong group harness", err)
+				}
+				return scope, cfg
+			}
+			finish := func(scope manager.HumanRuntimeScope) {
+				reviewExec(t, db, `UPDATE manager_turns SET status='completed',finished_at=now() WHERE input_id=$1`, scope.InputID)
+				reviewExec(t, db, `UPDATE manager_inputs SET status='processed' WHERE id=$1`, scope.InputID)
+				reviewExec(t, db, `UPDATE manager_sessions SET active_turn_id=NULL WHERE id=$1`, scope.Identity.SessionID)
+				// Fixture-only turns above have no model reply. Discard generated
+				// fallback deliveries before checking a real delivered clarification.
+				if err := store.MaterializeChannelReplies(ctx); err != nil {
+					t.Fatal(err)
+				}
+				reviewExec(t, db, `UPDATE manager_channel_deliveries d SET status='cancelled'
+ FROM manager_channel_inbox n WHERE n.input_id=$1 AND n.id=d.inbox_id AND d.status='pending'`, scope.InputID)
+			}
+			wrong, cfg := group("another-member", code+" 同意")
+			if cfg.HumanTools {
+				t.Fatal("tools were visible to a non-recipient")
+			}
+			listed, err := store.HumanChatList(ctx, wrong, manager.HumanListQuery{RequestID: code})
+			if err != nil || listed.(map[string]any)["total"] != 0 {
+				t.Fatal("another group participant can see the request", err)
+			}
+			if _, err := store.HumanChatSubmitValues(ctx, wrong, request.ID, "wrong-user", manager.HumanAnswer{Version: 1, Decision: "approve"}, nil); err == nil {
+				t.Fatal("another group participant can submit")
+			}
+			finish(wrong)
+			direct := openChat(t, recipient.Ref, "查演练确认")
+			directList, err := store.HumanChatList(ctx, direct, manager.HumanListQuery{RequestID: code})
+			if err != nil || directList.(map[string]any)["total"] != 1 {
+				t.Fatal("recipient cannot retrieve the private confirmation", err)
+			}
+			privateItems := directList.(map[string]any)["items"].([]manager.HumanRequest)
+			finish(direct)
+			ambiguous, cfg := group(recipient.Ref.ExternalID, "同意")
+			if !cfg.HumanTools {
+				t.Fatal("group assignee is missing the confirmation MCP")
+			}
+			current := privateItems[0]
+			withoutAssociation, err := store.HumanChatSubmitValues(ctx, ambiguous, request.ID, "unclear", manager.HumanAnswer{
+				Version: current.Version, Decision: "approve", QuestionDigest: current.QuestionDigest, Association: "unclear",
+			}, nil)
+			if err != nil || withoutAssociation.(map[string]any)["reason"] != "human_request_ambiguous" {
+				t.Fatal("ambiguous group reply should not submit", withoutAssociation, err)
+			}
+			finish(ambiguous)
+			line, decision, state := "我同意演练问题所述事项", "approve", "approved"
+			association := "current_message"
+			if idx == 0 {
+				clarify, _ := group(recipient.Ref.ExternalID, "关于演练问题，有个地方还需要核实")
+				const question = "请确认：同意演练问题所述事项吗？"
+				out, e := store.HumanChatSubmitValues(ctx, clarify, request.ID, "clarify-group", manager.HumanAnswer{
+					Version: current.Version, Decision: "needs_more", QuestionDigest: current.QuestionDigest,
+					Association: "current_message", ClarificationText: question,
+				}, nil)
+				if e != nil || out.(map[string]any)["state"] != "needs_more" {
+					t.Fatal("group clarification should retain review focus", out, e)
+				}
+				deliverAgentReply(t, clarify, question, "reply-"+service.NewID())
+				line, association = "同意", "clarification"
+			}
+			var values []manager.HumanModelAnswerItem
+			switch idx {
+			case 1:
+				line, decision, state = "我拒绝演练问题所述事项", "reject", "rejected"
+			case 2:
+				line, decision = "演练问题的第 1 题答周五", "information"
+				values = []manager.HumanModelAnswerItem{{QuestionID: "slot", Values: []string{"周五"}}}
+			}
+			mine, _ := group(recipient.Ref.ExternalID, line)
+			listed, err = store.HumanChatList(ctx, mine, manager.HumanListQuery{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(listed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantItems, err := json.Marshal(privateItems)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var public struct {
+				Items          json.RawMessage
+				GroupTextOnly  bool
+				CurrentMessage struct{ Segments []struct{ ID, Text string } }
+			}
+			if err = json.Unmarshal(raw, &public); err != nil || !public.GroupTextOnly ||
+				string(public.Items) != string(wantItems) || len(public.CurrentMessage.Segments) != 1 {
+				t.Fatalf("group confirmation must expose the same item as a private chat: %v %s", err, raw)
+			}
+			answer := manager.HumanAnswer{Version: request.Version, Decision: decision, QuestionDigest: current.QuestionDigest,
+				Association: association, EvidenceSegmentIDs: []string{public.CurrentMessage.Segments[0].ID}}
+			for range 2 {
+				out, err := store.HumanChatSubmitValues(ctx, mine, request.ID, "group-answer", answer, values)
+				if err != nil || out.(map[string]any)["state"] != state {
+					t.Fatal("group reply did not commit idempotently", out, err)
+				}
+			}
+			var actual, author, card string
+			var resumed int
+			if err = db.QueryRow(`SELECT state,answer_input_id,card_task_id,(SELECT count(*) FROM manager_inputs WHERE human_request_id=r.id)
+ FROM manager_human_requests r WHERE id=$1`, request.ID).Scan(&actual, &author, &card, &resumed); err != nil ||
+				actual != state || author != mine.InputID || card != request.Question.TaskID ||
+				(state == "approved" && resumed != 1) || (state == "rejected" && resumed != 0) {
+				t.Fatal("audit or same-card continuation mismatch", actual, author, card, resumed, err)
+			}
+		})
+	}
+	t.Run("verified_quote_routes_to_confirmation_without_keyword_decision", func(t *testing.T) {
 		recipient := rules.Recipients[1]
 		create := manager.CreateSession{ConversationID: conversation.ID, Mode: "task"}
 		create.Input = &struct {
@@ -545,10 +719,10 @@ func TestHumanRecipientsAcrossChannels(t *testing.T) {
 		for range 2 {
 			box := receive(t, recipient.Ref, "同意", quote)
 			var ok bool
-			err = db.QueryRow(`SELECT n.status='accepted' AND n.input_id IS NULL AND r.answer->>'text'='同意' AND
-			 (SELECT count(*) FROM manager_inputs WHERE human_request_id=r.id)=1 FROM manager_channel_inbox n,manager_human_requests r WHERE n.id=$1 AND r.id=$2`, box.ID, request.ID).Scan(&ok)
+			err = db.QueryRow(`SELECT n.status='accepted' AND n.input_id IS NOT NULL AND r.answer IS NULL AND
+			 (SELECT count(*) FROM manager_inputs WHERE human_request_id=r.id)=0 FROM manager_channel_inbox n,manager_human_requests r WHERE n.id=$1 AND r.id=$2`, box.ID, request.ID).Scan(&ok)
 			if err != nil || !ok {
-				t.Fatalf("quoted answer did not resume original task exactly once: %v", err)
+				t.Fatalf("quoted text should wait for the confirmation model, not immediately resume the task: %v", err)
 			}
 		}
 	})

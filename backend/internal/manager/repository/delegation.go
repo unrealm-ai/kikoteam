@@ -87,7 +87,7 @@ func (s *Store) checkDelegationTx(ctx context.Context, tx *sql.Tx, target servic
 	if ch, ok := service.ChannelActorFrom(ctx); ok {
 		principal, generation = &ch.ID, ch.Generation
 	}
-	err := tx.QueryRowContext(ctx, `SELECT s.id FROM manager_sessions s JOIN manager_tasks t ON t.id=s.task_id WHERE s.id=$1 AND s.workspace_id=$2 AND s.mode='task' AND t.source_chat_session_id=$3
+	err := tx.QueryRowContext(ctx, `SELECT s.id FROM manager_sessions s JOIN manager_tasks t ON t.id=s.task_id WHERE s.id=$1 AND s.workspace_id=$2 AND s.mode='task' AND s.card_released_at IS NULL AND t.source_chat_session_id=$3
  AND NOT EXISTS(SELECT FROM manager_inputs i WHERE i.id=NULLIF($4,'')::uuid AND i.focus_task_id IS NOT NULL AND i.focus_task_id<>t.id)
  AND (t.card_title IS NULL OR $5::uuid IS NULL OR EXISTS(
  SELECT FROM manager_inputs original WHERE original.id=t.source_chat_input_id AND original.channel_principal_id=$5 AND original.channel_generation=$6))`,
@@ -113,7 +113,7 @@ func (s *Store) delegatedSessionByIdentity(ctx context.Context, scope service.De
 	if scope.Channel != nil {
 		channelActor, channelGeneration = &scope.Channel.ID, scope.Channel.Generation
 	}
-	err := s.DB.QueryRowContext(ctx, `SELECT s.id FROM manager_sessions s JOIN manager_tasks t ON t.id=s.task_id WHERE s.workspace_id=$1 AND s.conversation_id=$2 AND s.mode='task' AND t.source_chat_session_id=$4 AND `+column+`=$3
+	err := s.DB.QueryRowContext(ctx, `SELECT s.id FROM manager_sessions s JOIN manager_tasks t ON t.id=s.task_id WHERE s.workspace_id=$1 AND s.conversation_id=$2 AND s.mode='task' AND s.card_released_at IS NULL AND t.source_chat_session_id=$4 AND `+column+`=$3
  AND (NOT $5 OR (t.card_title IS NOT NULL AND t.planning_state='started' AND ($6::uuid IS NULL OR EXISTS(
  SELECT FROM manager_inputs original WHERE original.id=t.source_chat_input_id AND original.channel_principal_id=$6 AND original.channel_generation=$7))))`,
 		scope.WorkspaceID, scope.ConversationID, id, scope.Identity.SessionID, scope.CardOnly, channelActor, channelGeneration).Scan(&found)

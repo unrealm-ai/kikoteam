@@ -172,7 +172,7 @@ func (f workRuntimeFixture) reply(t *testing.T, w http.ResponseWriter, r *http.R
 			for _, file := range item.Files {
 				if !readFiles[file.ID] {
 					if planVersion == "" {
-						single("mcp__task_progress__update_task_progress", map[string]any{"base_plan_version": "0", "summary": "读取交接文件", "steps": []map[string]string{{"id": "read", "label": "读取文件", "status": "in_progress"}}})
+						single("mcp__task_progress__task_card_update_progress", map[string]any{"base_plan_version": "0", "summary": "读取交接文件", "steps": []map[string]string{{"id": "read", "label": "读取文件", "status": "in_progress"}}})
 						return true
 					}
 					single("mcp__work_items__work_item_read_file", map[string]string{"file_id": file.ID, "progress_step_id": "read", "progress_plan_version": planVersion})
@@ -275,12 +275,12 @@ func testRuntimeWorkItems(t *testing.T, ctx context.Context, db *sql.DB, store *
 			t.Fatal(err)
 		}
 	}
-	var assignee, space, task string
-	if err := db.QueryRowContext(ctx, `SELECT s.agent_id,s.task_space_id,s.task_id FROM manager_work_items w JOIN manager_work_assignments a ON a.id=w.current_assignment_id JOIN manager_sessions s ON s.id=a.session_id WHERE w.root_session_id=$1`, root).Scan(&assignee, &space, &task); err != nil {
+	var assigneeSession string
+	if err := db.QueryRowContext(ctx, `SELECT s.id FROM manager_work_items w JOIN manager_work_assignments a ON a.id=w.current_assignment_id JOIN manager_sessions s ON s.id=a.session_id WHERE w.root_session_id=$1`, root).Scan(&assigneeSession); err != nil {
 		t.Fatal(err)
 	}
 	assertWorkAssigneeFences(t, ctx, db, store, root)
-	product := filepath.Join(store.RuntimeRoot, "workspaces", workspace, "projects", "task-"+task, "result.txt")
+	product := filepath.Join(store.RuntimeRoot, "workspaces", workspace, "projects", "session-"+assigneeSession, "result.txt")
 	if err := os.WriteFile(product, []byte("C produced artifact"), 0600); err != nil {
 		t.Fatal(err)
 	}

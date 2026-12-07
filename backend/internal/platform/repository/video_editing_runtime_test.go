@@ -54,7 +54,7 @@ func videoEditingReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) {
 	}
 	tool := func(name string, args any) { humanToolStream(t, w, []string{name}, []any{args}) }
 	for _, entry := range b.Tools {
-		if entry.Function.Name == "mcp__task_delegation__start_sub_session" {
+		if entry.Function.Name == "mcp__task_delegation__task_card_start_sub_session" {
 			fixtureHandoff(t, w, b, "剪辑短片", videoInstruction, map[string]any{"attachment_ids": ids})
 			return
 		}

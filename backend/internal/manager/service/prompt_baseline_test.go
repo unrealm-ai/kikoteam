@@ -17,9 +17,9 @@ func TestHarnessPromptMigrationBaseline(t *testing.T) {
 		set  func(*HarnessConfig)
 		want string
 	}{
-		{"chat private", func(c *HarnessConfig) { c.ChatCatalogPrivate = true }, "7fdad3f856fded1f9c3be819adfe1a2fb43a45299a6b1b07f6f325c82db1b631"},
-		{"chat channel group", func(c *HarnessConfig) { c.ChatCatalogGroup = true }, "e9b4f013fedb10fdace1380c9f7209ef574da52b9f04949c3c1dda17a138e864"},
-		{"chat web group", func(c *HarnessConfig) { c.WebGroup = true }, "549bb830ab9ab6a964c9b4d9f39da5b44ea846d44ff370bace31b17f36380212"},
+		{"chat private", func(c *HarnessConfig) { c.ChatCatalogPrivate = true }, "767b469c4f827ae92d03b182bdba23b245620570b141f9b5f39c00f8533665de"},
+		{"chat channel group", func(c *HarnessConfig) { c.ChatCatalogGroup = true }, "ef9673361f58fd9796127014fa58bb97927789b3207794dc497933ea21dce21e"},
+		{"chat web group", func(c *HarnessConfig) { c.WebGroup = true }, "67c8d8d8b3d6baaec287e99aa01f5fcab1a3ee88e23ef5ea09ffcd386fcc7e42"},
 		{"chat report web", func(c *HarnessConfig) { c.ReportOnly = true }, "d4d0da74694ae39884d3a79f6f98432822e20da93116454373e778365ddc660f"},
 		{"chat report channel", func(c *HarnessConfig) {
 			c.ReportOnly = true
@@ -27,7 +27,7 @@ func TestHarnessPromptMigrationBaseline(t *testing.T) {
 			c.TaskDetailCardEnabled = true
 		}, "4087258284cabd4c32c0dd98dd96cf5bd603eb9c8eb27de047f9aab4acaeffc5"},
 		{"chat confirmation only", func(c *HarnessConfig) { c.ConfirmationOnly = true }, "0da13218b26e269bba034148c3798d77d7e10a4c0e445f5bebe0923b98e2ac6b"},
-		{"chat legacy", func(c *HarnessConfig) { c.ChatPromptSections = false }, "6617759860c78b4f8f1c63d0351c339c4a316e62394f1c8217f132f56e4365aa"},
+		{"chat legacy", func(c *HarnessConfig) { c.ChatPromptSections = false }, "498a54b4ad51196a560eacc008c9bd31b77301cbd163cd2b8285b136c3865a65"},
 		{"task", func(c *HarnessConfig) { c.Mode = "task" }, "9a8ae0ef26069c7597dc7eccf5646071489ec821a57caf0d3237820b9233dce0"},
 		{"task todo", func(c *HarnessConfig) { c.Mode = "task"; c.TodoStarted = true }, "b035d89974874a1aa32d7be884c311bff537d00f84b38d0f16b0fefa06959ebc"},
 	}

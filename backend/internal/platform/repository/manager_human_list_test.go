@@ -47,6 +47,7 @@ func TestHumanChatListPagesAndReferences(t *testing.T) {
 		reviewExec(t, db, `INSERT INTO manager_human_requests(id,workspace_id,agent_id,session_id,turn_id,input_id,authority_input_id,recipient,rules_version,question,stop_revision,fenced_at,state,created_at)
  VALUES($1,$2,$3,$4,$5,$6,$6,$7,1,jsonb_build_object('recipient_id',$8::text,'question','请确认','answer_type','decision'),0,now(),'pending',now()+$9*interval '1 second')`,
 			request, workspace, agent, created.ID, turn, *created.InitialInputID, recipientJSON, rules.Recipients[0].ID, i)
+		bindSeededHumanTestRequest(t, db, request)
 		ids = append(ids, request)
 	}
 	direct, err := sessions.ResolveWebConversation(ctx, workspace, owner, agent)

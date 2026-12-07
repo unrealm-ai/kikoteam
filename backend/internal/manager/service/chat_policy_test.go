@@ -80,7 +80,7 @@ func TestChatTurnPromptMatchesAuthorizedScene(t *testing.T) {
 	blocks := map[string]string{
 		"files": chatAttachmentInstruction, "delegation": chatDelegationInstruction,
 		"private": chatPrivateDelegationInstruction, "group": chatGroupInstruction,
-		"human": chatHumanInstruction, "restricted": chatConfirmationOnlyInstruction,
+		"human": chatHumanInstruction, "group-human": chatGroupHumanInstruction, "restricted": chatConfirmationOnlyInstruction,
 		"report": chatReportInstruction, "artifacts": chatReportArtifactsInstruction, "link": chatReportLinkInstruction,
 	}
 	for _, tc := range []struct {
@@ -91,6 +91,7 @@ func TestChatTurnPromptMatchesAuthorizedScene(t *testing.T) {
 		{"private with human", HarnessConfig{DelegationToken: "call", HumanMCPToken: "call", ChatCatalogPrivate: true}, "files delegation private human"},
 		{"private schema grant only", HarnessConfig{DelegationToken: "call", ChatHumanCatalogToken: "catalog", ChatCatalogPrivate: true}, "files delegation private"},
 		{"group", HarnessConfig{DelegationToken: "call", ChatCatalogGroup: true, ChatCatalogChannel: true}, "files delegation group"},
+		{"channel group with human", HarnessConfig{DelegationToken: "call", HumanMCPToken: "call", ChatCatalogGroup: true, ChatCatalogChannel: true}, "files delegation group human group-human"},
 		{"confirmation only", HarnessConfig{ConfirmationOnly: true, HumanMCPToken: "call", ChatCatalogPrivate: true}, "human restricted"},
 		{"web report", HarnessConfig{ReportOnly: true, DelegationToken: "call", HumanMCPToken: "call", ChatCatalogPrivate: true}, "report"},
 		{"im report", HarnessConfig{ReportOnly: true, DelegationToken: "call", ChatCatalogChannel: true}, "report artifacts"},

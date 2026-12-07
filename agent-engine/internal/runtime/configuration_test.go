@@ -104,7 +104,7 @@ func TestReportChatOnlyUsesSelectionEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacy := ordinary.ChatMCP["task_delegation"]
-	if legacy.ToolExposure["start_sub_session"] != "hidden" || !slices.Equal(legacy.RequiredTools, []string{"task_delegation_create_session"}) {
+	if legacy.ToolExposure["task_card_start_sub_session"] != "hidden" || !slices.Equal(legacy.RequiredTools, []string{"task_delegation_create_session"}) {
 		t.Fatal("legacy chat must retain delegation and hide sub-session tools", legacy.ToolExposure)
 	}
 	if out.Instruction != ordinary.Instruction || strings.Contains(out.Instruction, "<system-reminder>") {
@@ -309,13 +309,12 @@ func TestNegotiatedTaskVocabulary(t *testing.T) {
 		w.configureChatDelegation(&out, "input", cfg)
 		w.configureCardTools(&out, cfg)
 		cards := out.ChatMCP["task_cards"]
-		if cards.Exposure != "hidden" || (cards.ToolExposure["revise_task"] == "direct") != modern ||
-			(cards.ToolExposure["begin_task"] == "direct") == modern {
+		if cards.Exposure != "hidden" || cards.ToolExposure["task_card_revise"] != "direct" || cards.ToolExposure["begin_task"] != "" {
 			t.Fatalf("wrong card vocabulary for modern=%v: %+v", modern, cards)
 		}
 		delegation := out.ChatMCP["task_delegation"]
 		if (delegation.ToolExposure["task_delegation_create_session"] == "hidden") != modern ||
-			slices.Contains(delegation.RequiredTools, "start_sub_session") != modern {
+			slices.Contains(delegation.RequiredTools, "task_card_start_sub_session") != modern {
 			t.Fatalf("wrong delegation vocabulary for modern=%v: %+v", modern, delegation)
 		}
 		cfg.Mode = "task"
@@ -323,7 +322,7 @@ func TestNegotiatedTaskVocabulary(t *testing.T) {
 		out.RelayHeaders = map[string]map[string]string{}
 		w.configureCardTools(&out, cfg)
 		tools := out.RelayServers["task_cards"].ToolExposure
-		if len(tools) != 2 || (tools["submit_task_result"] == "direct") != modern || (tools["finish_task"] == "direct") == modern {
+		if len(tools) != 2 || tools["task_card_submit_result"] != "direct" || tools["finish_task"] != "" {
 			t.Fatalf("wrong worker vocabulary for modern=%v: %v", modern, tools)
 		}
 	}
@@ -337,7 +336,7 @@ func TestCardDelegationVisibleInOrdinaryIM(t *testing.T) {
 	w.configureChatDelegation(&out, "input", cfg)
 	m := out.ChatMCP["task_delegation"]
 	if !strings.Contains(m.URL, "task_cards=enabled") ||
-		!slices.Equal(m.RequiredTools, []string{"start_sub_session", "inspect_sub_session", "send_to_sub_session", "stop_sub_session"}) {
+		!slices.Equal(m.RequiredTools, []string{"task_card_start_sub_session", "task_card_inspect_sub_session", "task_card_send_to_sub_session", "task_card_stop_sub_session"}) {
 		t.Fatalf("wrong IM card delegation catalog: %+v", m)
 	}
 	for _, name := range []string{"create_session", "list_sessions", "get_session", "supplement_task", "stop_session"} {
@@ -345,8 +344,8 @@ func TestCardDelegationVisibleInOrdinaryIM(t *testing.T) {
 			t.Fatalf("legacy delegate tool still exposed: %s", name)
 		}
 	}
-	for _, name := range []string{"create_todo", "list_todos", "start_todo", "cancel_todo", "supplement_todo", "create_scheduled_task", "list_scheduled_tasks", "update_scheduled_task"} {
-		if m.ToolExposure["task_delegation_"+name] != "deferred" {
+	for _, name := range []string{"task_card_todo_create", "task_card_todo_list", "task_card_todo_start", "task_card_todo_cancel", "task_card_todo_update", "task_card_schedule_create", "task_card_schedule_list", "task_card_schedule_update", "task_card_schedule_cancel"} {
+		if m.ToolExposure[name] != "deferred" {
 			t.Fatalf("independent tool no longer searchable: %s", name)
 		}
 	}
@@ -545,7 +544,7 @@ func TestChatDiscoveryTracksCurrentAuthorityWithoutChangingPi(t *testing.T) {
 				}
 			default:
 				if !hasHuman || !hasDelegation || delegation.ToolExposure["task_delegation_create_session"] != "" ||
-					delegation.ToolExposure["task_delegation_create_scheduled_task"] != "deferred" ||
+					delegation.ToolExposure["task_card_schedule_create"] != "deferred" ||
 					delegation.ToolExposure["get_trigger_run_result"] != "deferred" || delegation.ToolExposure["send_task_detail_link"] != "deferred" {
 					t.Fatal("ordinary turn must directly expose core tools and defer optional operations")
 				}

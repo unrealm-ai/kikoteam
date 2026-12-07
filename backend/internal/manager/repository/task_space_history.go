@@ -24,7 +24,7 @@ const taskSpaceHistorySourceSQL = `SELECT s.workspace_id,s.task_space_id,t.id
  LEFT JOIN manager_human_requests h ON h.id=i.human_request_id
  WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND i.id=$5
  AND t.assignment_id=$3 AND t.generation=$4 AND t.status='running' AND i.status='started' AND i.turn_id=t.id
- AND s.mode='task' AND s.task_id IS NOT NULL AND s.lifecycle='active' AND p.lifecycle='active'
+ AND s.mode='task' AND NOT s.card_handoff_execution AND s.task_id IS NOT NULL AND s.lifecycle='active' AND p.lifecycle='active'
  AND s.stop_revision=s.applied_stop_revision AND a.enabled AND i.admission_epoch=a.admission_epoch
  AND manager_input_actor_allowed(i.id)
  AND (s.trigger_id IS NULL OR EXISTS (

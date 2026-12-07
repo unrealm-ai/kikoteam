@@ -26,7 +26,7 @@ type Arguments struct {
 var requestKey = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,128}$`)
 
 type Scope = manager.GenerationScope
-type owner struct{ workspace, agent, conversation, space, task, turn string }
+type owner struct{ workspace, agent, conversation, space, task, turn, sessionSandbox string }
 type Result struct {
 	Operation string  `json:"operation"`
 	ID        string  `json:"generation_id"`
@@ -43,7 +43,7 @@ type Result struct {
 }
 
 func scopeOwner(ctx context.Context, db repo.RowReader, scope Scope, tool string) (v owner, err error) {
-	err = db.QueryRowContext(ctx, `SELECT s.workspace_id,s.agent_id,COALESCE(s.conversation_id::text,''),COALESCE(s.task_space_id::text,''),coalesce(s.task_id::text,''),t.id
+	err = db.QueryRowContext(ctx, `SELECT s.workspace_id,s.agent_id,COALESCE(s.conversation_id::text,''),COALESCE(s.task_space_id::text,''),coalesce(s.task_id::text,''),t.id, CASE WHEN s.task_space_id IS NOT NULL AND NOT s.legacy_task_sandbox THEN s.id::text ELSE '' END
  FROM manager_sessions s JOIN manager_turns t ON t.id=s.active_turn_id JOIN manager_inputs i ON i.id=t.input_id JOIN platform_agents a ON a.id=s.agent_id
  LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces p ON p.id=s.task_space_id
  WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND t.input_id=$5 AND t.assignment_id=s.assignment_id AND t.generation=s.generation
@@ -52,7 +52,7 @@ func scopeOwner(ctx context.Context, db repo.RowReader, scope Scope, tool string
  AND (s.mode='task' OR manager_ordinary_chat_input(i.id)) AND s.lifecycle='active' AND s.stop_revision=s.applied_stop_revision AND COALESCE(c.lifecycle,p.lifecycle)='active'
  AND EXISTS (SELECT FROM jsonb_array_elements(t.capability_snapshot->'default_plugins') pin WHERE pin->>'plugin_id'=$6 AND pin->>'version_id'=$7
  AND pin->>'handler_key'='image_generation' AND pin->'tools' @> jsonb_build_array(jsonb_build_object('name',$8::text)))
- FOR SHARE OF s,t,i,a`, scope.SessionID, scope.EngineID, scope.AssignmentID, scope.Generation, scope.Input, pluginID, scope.Version, tool).Scan(&v.workspace, &v.agent, &v.conversation, &v.space, &v.task, &v.turn)
+ FOR SHARE OF s,t,i,a`, scope.SessionID, scope.EngineID, scope.AssignmentID, scope.Generation, scope.Input, pluginID, scope.Version, tool).Scan(&v.workspace, &v.agent, &v.conversation, &v.space, &v.task, &v.turn, &v.sessionSandbox)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = service.Fail("capability_forbidden", 403, "当前任务无出图权限")
 	}
@@ -208,7 +208,7 @@ func (s *Service) run(ctx context.Context, scope Scope, args Arguments, source *
 		var data []byte
 		data, err = manager.ImageOriginal(s.Root, o.workspace, id)
 		if err == nil {
-			err = manager.MaterializeImage(s.Root, o.workspace, o.agent, o.conversation, o.space, o.task, id, data)
+			err = manager.MaterializeImage(s.Root, o.workspace, o.agent, o.conversation, o.space, o.task, id, data, o.sessionSandbox)
 		}
 	}
 	return result, err

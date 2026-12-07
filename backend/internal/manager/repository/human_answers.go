@@ -19,7 +19,7 @@ type humanQueryer interface {
 const humanRecipientStillConfigured = `EXISTS(SELECT 1 FROM platform_agent_human_recipients h WHERE h.agent_id=r.agent_id
  AND h.recipients @> jsonb_build_array(jsonb_build_object('id',r.question->>'recipient_id','ref',r.recipient)))`
 
-const humanAnswerTarget = `r.workspace_id=$1 AND ($3='' OR r.agent_id::text=$3)
+const humanAnswerTarget = `r.card_task_id IS NOT NULL AND r.workspace_id=$1 AND ($3='' OR r.agent_id::text=$3)
  AND (NOT $4 OR CASE WHEN $5::text<>'' THEN (manager_input_actor_allowed(NULLIF($5::text,'')::uuid)
  OR manager_human_chat_input_allowed(NULLIF($5::text,'')::uuid))
  ELSE manager_human_channel_inbox_current(NULLIF($6::text,'')::uuid,$2) END)
@@ -31,7 +31,7 @@ const humanRequestActive = `s.lifecycle='active' AND COALESCE(c.lifecycle,p.life
 
 type humanViewer struct {
 	workspace, actor, agent, input, inbox string
-	channel                               bool
+	channel, group                        bool
 }
 
 func (v humanViewer) queryArgs() []any {
@@ -109,16 +109,20 @@ func humanListLocators(id string) []string {
 }
 
 func lockHumanChat(ctx context.Context, tx *sql.Tx, scope service.HumanRuntimeScope) (service.HumanRuntimeScope, humanViewer, error) {
-	scope, err := lockHumanRuntime(ctx, tx, scope)
+	scope, err := lockRuntimeActor(ctx, tx, scope, humanActorQuery)
 	if err != nil {
 		return scope, humanViewer{}, err
 	}
 	if scope.Mode != "chat" || (scope.User == "" && scope.ChannelPrincipal == "") {
-		return scope, humanViewer{}, service.Fail("human_tool_forbidden", 403, "请在员工主私聊处理确认")
+		return scope, humanViewer{}, service.Fail("human_tool_forbidden", 403, "当前消息不能处理人工确认")
 	}
 	viewer := humanViewer{workspace: scope.Workspace, actor: scope.User, agent: scope.Agent, input: scope.InputID}
 	if scope.ChannelPrincipal != "" {
 		viewer.actor, viewer.channel = scope.ChannelPrincipal, true
+		if err = tx.QueryRowContext(ctx, `SELECT c.channel_chat_type='group' FROM manager_sessions s
+ JOIN manager_conversations c ON c.id=s.conversation_id WHERE s.id=$1`, scope.Identity.SessionID).Scan(&viewer.group); err != nil {
+			return scope, humanViewer{}, err
+		}
 	}
 	return scope, viewer, nil
 }
@@ -164,6 +168,7 @@ func (s *Store) HumanChatList(ctx context.Context, scope service.HumanRuntimeSco
 	return map[string]any{
 		"items": items, "page": page, "pageSize": size, "total": total, "totalPages": pages,
 		"hasMore": hasMore, "truncated": page > 1 || hasMore, "currentMessage": evidence, "referencedRequests": related,
+		"groupTextOnly": viewer.group,
 	}, nil
 }
 
@@ -371,9 +376,9 @@ func enqueueHumanResume(st *sessionTx, request string) (string, error) {
 		return "", err
 	}
 	_, err = st.tx.ExecContext(st.ctx, `INSERT INTO manager_inputs(id,workspace_id,session_id,seq,text,submitted_by,admission_epoch,
- channel_principal_id,channel_generation,trigger_event_id,status,delivery_mode,source_kind,human_request_id,work_assignment_id,focus_task_id)
+ channel_principal_id,channel_generation,trigger_event_id,status,delivery_mode,source_kind,human_request_id,work_assignment_id,focus_task_id,card_handoff_id)
  SELECT $1,i.workspace_id,i.session_id,$2,'已收到人工答复',i.submitted_by,i.admission_epoch,i.channel_principal_id,i.channel_generation,
- i.trigger_event_id,'queued','queue','human_confirmation',r.id,i.work_assignment_id,r.card_task_id FROM manager_human_requests r JOIN manager_inputs i ON i.id=r.authority_input_id WHERE r.id=$3`,
+ i.trigger_event_id,'queued','queue','human_confirmation',r.id,i.work_assignment_id,r.card_task_id,i.card_handoff_id FROM manager_human_requests r JOIN manager_inputs i ON i.id=r.authority_input_id WHERE r.id=$3`,
 		id, seq, request)
 	if err != nil {
 		return "", err

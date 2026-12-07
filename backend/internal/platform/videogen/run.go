@@ -25,8 +25,8 @@ type Arguments struct {
 }
 type Scope = manager.GenerationScope
 type owner struct {
-	workspace, agent, session, task, conversation, space string
-	stop                                                 int64
+	workspace, agent, session, task, conversation, space, sessionSandbox string
+	stop                                                                 int64
 }
 type Result struct {
 	ID      string `json:"generation_id"`
@@ -39,13 +39,13 @@ type Result struct {
 }
 
 func authority(ctx context.Context, db repo.RowReader, scope Scope) (o owner, err error) {
-	err = db.QueryRowContext(ctx, `SELECT s.workspace_id,s.agent_id,s.id,coalesce(s.task_id::text,''),s.stop_revision,coalesce(s.conversation_id::text,''),coalesce(s.task_space_id::text,'') FROM manager_sessions s JOIN manager_turns t ON t.id=s.active_turn_id JOIN manager_inputs i ON i.id=t.input_id JOIN platform_agents a ON a.id=s.agent_id
+	err = db.QueryRowContext(ctx, `SELECT s.workspace_id,s.agent_id,s.id,coalesce(s.task_id::text,''),s.stop_revision,coalesce(s.conversation_id::text,''),coalesce(s.task_space_id::text,''), CASE WHEN s.task_space_id IS NOT NULL AND NOT s.legacy_task_sandbox THEN s.id::text ELSE '' END FROM manager_sessions s JOIN manager_turns t ON t.id=s.active_turn_id JOIN manager_inputs i ON i.id=t.input_id JOIN platform_agents a ON a.id=s.agent_id
  LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces p ON p.id=s.task_space_id
  WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND t.input_id=$5 AND t.assignment_id=s.assignment_id AND t.generation=s.generation
  AND NOT EXISTS (SELECT FROM manager_human_requests h WHERE h.id=i.human_request_id AND h.state='revised')
  AND t.status='running' AND i.status='started' AND i.admission_epoch=a.admission_epoch AND manager_input_actor_allowed(i.id) AND a.enabled
  AND (s.mode='task' OR manager_ordinary_chat_input(i.id)) AND s.lifecycle='active' AND s.stop_revision=s.applied_stop_revision AND COALESCE(c.lifecycle,p.lifecycle)='active'
- AND EXISTS(SELECT FROM jsonb_array_elements(t.capability_snapshot->'default_plugins') pin WHERE pin->>'plugin_id'=$6 AND pin->>'version_id'=$7 AND pin->>'handler_key'='video_generation' AND pin->'tools' @> '[{"name":"generate_video"}]') FOR SHARE OF s,t,i,a`, scope.SessionID, scope.EngineID, scope.AssignmentID, scope.Generation, scope.Input, pluginID, scope.Version).Scan(&o.workspace, &o.agent, &o.session, &o.task, &o.stop, &o.conversation, &o.space)
+ AND EXISTS(SELECT FROM jsonb_array_elements(t.capability_snapshot->'default_plugins') pin WHERE pin->>'plugin_id'=$6 AND pin->>'version_id'=$7 AND pin->>'handler_key'='video_generation' AND pin->'tools' @> '[{"name":"generate_video"}]') FOR SHARE OF s,t,i,a`, scope.SessionID, scope.EngineID, scope.AssignmentID, scope.Generation, scope.Input, pluginID, scope.Version).Scan(&o.workspace, &o.agent, &o.session, &o.task, &o.stop, &o.conversation, &o.space, &o.sessionSandbox)
 	if missing(err) {
 		err = service.Fail("capability_forbidden", 403, "当前任务无视频生成权限")
 	}
@@ -197,7 +197,7 @@ func (s *Service) Run(ctx context.Context, scope Scope, a Arguments) (Result, er
 	if err != nil {
 		return Result{}, err
 	}
-	if err = manager.MaterializeVideo(s.Root, o.workspace, o.agent, o.conversation, o.space, o.task, id, b); err != nil {
+	if err = manager.MaterializeVideo(s.Root, o.workspace, o.agent, o.conversation, o.space, o.task, id, b, o.sessionSandbox); err != nil {
 		return Result{}, err
 	}
 	return r, nil

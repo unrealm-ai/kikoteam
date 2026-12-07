@@ -102,7 +102,7 @@ func lockTaskDetailDispatchTarget(ctx context.Context, tx *sql.Tx, scope service
  WHEN EXISTS(SELECT FROM manager_inputs q WHERE q.session_id=k.id AND q.status='queued' AND q.trigger_agent_loop) THEN 'queued'
  ELSE 'finished' END`+delegationTables+`
  JOIN manager_tasks tsk ON tsk.id=$9 AND tsk.source_chat_session_id=s.id AND tsk.workspace_id=s.workspace_id
- JOIN manager_sessions k ON k.task_id=tsk.id AND k.mode='task'
+ JOIN manager_sessions k ON k.task_id=tsk.id AND k.card_released_at IS NULL AND k.mode='task'
  JOIN manager_channel_inbox n ON n.input_id=CASE WHEN i.source_kind='task_report' THEN tsk.source_chat_input_id ELSE $8::uuid END
  AND n.conversation_id=s.conversation_id AND n.status='accepted'
  JOIN platform_channel_bindings b ON b.id=n.binding_id AND b.id=c.channel_binding_id `+delegationFilter+`

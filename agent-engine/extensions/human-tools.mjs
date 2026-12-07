@@ -9,7 +9,9 @@ const relayUnavailablePrompt = readPrompt("turn/chat-relay-unavailable");
 const assistantUnavailablePrompt = readPrompt("turn/chat-assistant-unavailable");
 const schema = (properties = {}, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 const string = { type: "string" };
-const askName = "ask_human";
+const askName = "task_card_confirmation_request";
+const handoffName = "task_card_handoff";
+const handoffList = "task_card_list_eligible_employees";
 const approvalMode = "审批用 type=approval，不传 questions。同意／拒绝是确认决定，不得作为一道题或一组选项。goal 是给确认人看的简短审批问题（标题），background 单独写背景。";
 const informationMode = "提交表单（收集信息）用 type=form，questions 至少一道实际问题。选择题用 choice 或 multi_choice 并提供 options，文字或数字填空用 text 或 number。提交表单不能替代审批。";
 function askQuestionModeError({ type, questions }, reapprovalOnly) {
@@ -25,7 +27,7 @@ const recipientsUnavailable = "[kiko_human_mcp_unavailable]";
 const historyUnavailable = "[kiko_task_space_history_mcp_unavailable]";
 const taskServers = [
   { name: recipientsServer, url: "recipients_mcp_url", token: "recipients_mcp_token", header: "X-Kiko-Human-Input",
-    tools: ["list_human_confirmation_scopes"], error: recipientsUnavailable },
+    tools: ["task_card_confirmation_list_candidates"], error: recipientsUnavailable },
   { name: "task_space_history", url: "task_space_history_url", token: "task_space_history_token", header: "X-Kiko-Task-Space-Input",
     tools: ["task_space_history_list_tasks", "task_space_history_get_task", "task_space_history_save_summary"], error: historyUnavailable },
 ];
@@ -46,7 +48,7 @@ const assistantFamilies = [
   },
 ];
 const roleTools = {
-  ordinary: ["work_item_list_handoff_employees"],
+  ordinary: [],
   assignee: ["work_item_list_handoff_employees", "work_item_get_current","work_item_read_file"],
   review: ["work_item_list_handoff_employees", "work_item_get_current","work_item_read_file", "work_item_accept"],
 };
@@ -260,6 +262,42 @@ export default function humanTools(pi) {
       }, { executionMode: "sequential" });
   }
 
+  function registerCardHandoff(getRound, closeGate) {
+    const credentials = () => {
+      const round = getRound();
+      if (!round?.card_confirmation_token) throw new Error("本轮无任务卡交接权限");
+      return {input: round.input, token: round.card_confirmation_token, url: round.card_confirmation_url};
+    };
+    const identifier = {type:"string", format:"uuid"};
+    register(handoffList, "查指定任务卡可以交接的员工。只返回员工身份和职责；不派发任务。", schema({task_id:identifier,query:{type:"string",maxLength:100}}, ["task_id"]),
+      async (_id,{task_id,query},signal)=>result(await call(credentials(),"card_handoff_candidates",{arguments:{task_id,q:query}},signal)));
+    register(handoffName, "单独调用。把指定任务卡交给另一员工继续，不另建卡，也不要求原员工验收。先查可接手员工。summary 只写本轮已做、仍未完成或不确定的事实；原始需求从卡片读取，不自行添加目标、约束、验收标准。",
+      schema({task_id:identifier,target_employee_id:identifier,summary:{type:"string",minLength:1,maxLength:4000}},["task_id","target_employee_id","summary"]),
+      async (id,args,signal)=>{
+        const auth = credentials();
+        const body = {arguments:{...args,operation_id:id}};
+        let accepted = false;
+        try {
+          let receipt;
+          try { receipt = await call(auth,"card_handoff_prepare",body,signal); }
+          catch (error) {
+            if (error.rejected || signal?.aborted) throw error;
+            receipt = await call(auth,"card_handoff_prepare",body,signal);
+          }
+          accepted = true;
+          closeGate();
+          const deadline = Date.now()+8000;
+          do {
+            const fence = await call(auth,"card_handoff_fenced",{arguments:{boundary_id:receipt.id}},signal);
+            if (fence.fenced) return result({state:"accepted",task_id:receipt.task_id}, {details:{work_boundary_id:receipt.id},terminate:true});
+            await setTimeout(120,undefined,{signal});
+          } while(Date.now()<deadline);
+        } catch(error) { if (error.rejected && !accepted) throw error; }
+        closeGate();
+        return result({state:"handoff_unresolved"}, {details:{work_boundary_unresolved:true},terminate:true,isError:true});
+      }, {executionMode:"sequential"});
+  }
+
   if (mode === "chat") {
     const managed = new Set();
     let current;
@@ -268,13 +306,16 @@ export default function humanTools(pi) {
       if (!current?.card_confirmation_token) throw new Error("当前轮无权发起任务卡确认");
       return {input: current.input, token: current.card_confirmation_token, url: current.card_confirmation_url};
     };
-    if (pi.registerTool) register("list_task_card_confirmation_candidates", "查询可处理任务卡确认的候选人与职责。选定 candidateId 和 version 后再调用 ask_human。", schema(),
+    if (pi.registerTool) register("task_card_confirmation_list_candidates", "查询可处理任务卡确认的候选人与职责。选定 candidateId 和 version 后再调用 task_card_confirmation_request。", schema(),
       async (_id, _args, signal) => result(await call(cardCredentials(), "recipients", {}, signal)));
-    if (pi.registerTool) registerAsk(cardCredentials, () => { cardGate = true; }, true);
+    if (pi.registerTool) {
+      registerAsk(cardCredentials, () => { cardGate = true; }, true);
+      registerCardHandoff(() => current, () => { cardGate = true; });
+    }
     pi.on("tool_call", (event, ctx) => {
       const assistant = [...ctx.sessionManager.getBranch()].reverse().find((entry) => entry.type === "message" && entry.message.role === "assistant");
-      const calls = assistant?.message?.content.filter((part) => part.type === "toolCall" && part.name === askName) ?? [];
-      if (cardGate || (current?.card_confirmation_token && (calls.length > 1 || (calls.length === 1 && event.toolName !== askName)))) {
+      const calls = assistant?.message?.content.filter((part) => part.type === "toolCall" && (part.name === askName || part.name === handoffName)) ?? [];
+      if (cardGate || (current?.card_confirmation_token && (calls.length > 1 || (calls.length === 1 && event.toolName !== calls[0].name)))) {
         return {block: true, terminate: true, reason: "发起确认须单独调用。同批其他操作未执行。"};
       }
     });
@@ -294,7 +335,7 @@ export default function humanTools(pi) {
         }
         if (pi.setActiveTools) {
           const names = new Set(pi.getActiveTools());
-          for (const tool of [askName, "list_task_card_confirmation_candidates"]) {
+          for (const tool of [askName, "task_card_confirmation_list_candidates", handoffName, handoffList]) {
             if (next.card_confirmation_token) names.add(tool);
             else names.delete(tool);
           }
@@ -333,11 +374,11 @@ export default function humanTools(pi) {
       return current;
     };
     const operationId = { type: "string", pattern: "^[A-Za-z0-9_-]{1,64}$" };
-    register("list_pending_human_confirmations", "按创建时间倒序分页查询当前用户的确认单及当前消息证据。不带编号默认查 pending；提供编号但不传 status 时，精确查该单的待确认或已处理状态。明确传 status 时只查指定状态。已处理结果仅供查询。可传完整 ID 或短码精确定位。", schema({
+    register("task_card_confirmation_list", "按创建时间倒序分页查询当前用户的确认单及当前消息证据。不带编号默认查 pending；提供编号但不传 status 时，精确查该单的待确认或已处理状态。明确传 status 时只查指定状态。已处理结果仅供查询。可传完整 ID 或短码精确定位。", schema({
         requestId: string, status: { enum: ["pending", "resolved"] }, page: { type: "integer", minimum: 1 }, pageSize: { type: "integer", minimum: 1, maximum: 50 },
       }), async (_id, { requestId, status, page, pageSize }, signal) =>
         result(await call(credentials(), "pending", { request_id: requestId, status, page, pageSize }, signal)));
-    register("submit_human_confirmation", "提交当前消息中明确对应一张确认单的答复。先查询问题。每题统一传 values 字符串数组：选择题填选项 ID，单选及填空恰好一项，多选按实际选择传一项或多项。没有小题答案时传 answers: []。题目不明确就直接追问；若答复不完整或回执返回 explicit_decision_required，提交 needs_more 和 clarificationText，最终回复原样发出追问。approve 或 reject 的 text 只填用户明确提供的说明，没有就省略，不替用户写理由。revise 的 text 填入用户修改意见。每次提交指定当前消息内唯一的 operationId，例如 submit-1；超时用原标识查回执，原样重试沿用，变更内容用新标识。",
+    register("task_card_confirmation_answer", "提交当前消息中明确对应一张确认单的答复。先查询问题。每题统一传 values 字符串数组：选择题填选项 ID，单选及填空恰好一项，多选按实际选择传一项或多项。没有小题答案时传 answers: []。题目不明确就直接追问；若答复不完整或回执返回 explicit_decision_required，提交 needs_more 和 clarificationText，最终回复原样发出追问。approve 或 reject 的 text 只填用户明确提供的说明，没有就省略，不替用户写理由。revise 的 text 填入用户修改意见。每次提交指定当前消息内唯一的 operationId，例如 submit-1；超时用原标识查回执，原样重试沿用，变更内容用新标识。",
       schema({ request_id: string, operationId, version: string, questionDigest: string,
         association: { enum: ["current_message", "clarification", "unclear"] },
         decision: { enum: ["approve", "reject", "information", "needs_more", "revise"] },
@@ -345,13 +386,13 @@ export default function humanTools(pi) {
         answers: { type: "array", maxItems: 12, description: "每道小题传实际回答。选择题用选项 ID，单选或填空一项，多选按实际填写；无小题答案传空数组。明确同意或拒绝写在 decision 中。", items: schema({ questionId: string, values: { type: "array", minItems: 1, maxItems: 20, uniqueItems: true, description: "单选和填空恰好一项；选择题传选项 ID，数字填空传数字字符串。", items: { type: "string", minLength: 1, maxLength: 2000 } } }, ["questionId", "values"]) },
       }, ["request_id", "operationId", "version", "questionDigest", "association", "decision", "answers"]),
       async (_id, { request_id, operationId, answers, ...answer }, signal) => result(await call(credentials(), "propose", { request_id, operationId, answer, modelAnswers: answers }, signal)));
-    register("get_human_confirmation_receipt", "提交超时或结果未知时，按当前用户消息内的原提交标识和确认单 ID 查回执。unknown 表示暂未查到，已排队不代表任务完成。",
+    register("task_card_confirmation_receipt", "提交超时或结果未知时，按当前用户消息内的原提交标识和确认单 ID 查回执。unknown 表示暂未查到，已排队不代表任务完成。",
       schema({ request_id: string, operationId }, ["request_id", "operationId"]),
       async (_id, { request_id, operationId }, signal) => result(await call(credentials(), "receipt", { request_id, operationId }, signal)));
     return;
   }
 
-  const terminal = new Set([askName, "work_item_handoff", "work_item_submit_result"]);
+  const terminal = new Set([askName, handoffName, "work_item_handoff", "work_item_submit_result"]);
   let gate = false;
   let roundConfig;
   pi.on("before_agent_start", async (_event, ctx) => {
@@ -413,7 +454,9 @@ export default function humanTools(pi) {
     if (gate) ctx.abort();
   });
 
-  if (work_role) {
+  if (initial.card_confirmation_token && !reapproval_only) registerCardHandoff(() => roundConfig, () => { gate = true; });
+
+  if (work_role && work_role !== "ordinary" && !initial.card_confirmation_token) {
     const text = (maxLength) => ({ type: "string", minLength: 1, maxLength });
     const identifier = { type: "string", format: "uuid" };
     const version = { type: "string", pattern: "^[1-9][0-9]*$" };
@@ -479,7 +522,7 @@ export default function humanTools(pi) {
   if (!token) return;
 
   if (!recipients_mcp) {
-    register("list_human_confirmation_scopes", "查看可用的确认职责范围。按问题语义匹配 items 的 questionScope，能够确定时使用对应 candidateId；没有匹配或人选不明确时使用 default_recipient 的 candidateId，默认范围无需匹配。没有默认人就报告阻塞。把选中的 candidateId 与 version 一同交给 ask_human。",
+    register("task_card_confirmation_list_candidates", "查看可用的确认职责范围。按问题语义匹配 items 的 questionScope，能够确定时使用对应 candidateId；没有匹配或人选不明确时使用 default_recipient 的 candidateId，默认范围无需匹配。没有默认人就报告阻塞。把选中的 candidateId 与 version 一同交给 task_card_confirmation_request。",
       schema(), async (_id, _args, signal) => result(await call(config(), "recipients", {}, signal)));
   }
   registerAsk(() => roundConfig ?? config(), ()=> { gate = true; }, false);

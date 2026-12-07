@@ -223,23 +223,33 @@ func (s *Service) resolveInputAttachments(ctx context.Context, c Conversation, a
 	return out, nil
 }
 
-func workProjectBase(workspace, agent, conversation, space, task string) (string, error) {
+func workProjectBase(workspace, agent, conversation, space, task string, sessionSandbox ...string) (string, error) {
 	if !ValidID(workspace) || !ValidID(agent) {
 		return "", Fail("invalid_argument", 400, "事项文件归属无效")
 	}
 	base := path.Join("workspaces", workspace, "projects")
+	session := ""
+	if len(sessionSandbox) > 0 {
+		session = sessionSandbox[0]
+	}
 	switch {
-	case ValidID(conversation) && space == "":
+	case ValidID(conversation) && space == "" && session == "":
 		base = path.Join(base, "conv-"+conversation)
 	case conversation == "" && ValidID(space) && ValidID(task):
-		base = path.Join(base, "task-"+task)
+		if session == "" {
+			base = path.Join(base, "task-"+task)
+		} else if ValidID(session) {
+			base = path.Join(base, "session-"+session)
+		} else {
+			return "", Fail("invalid_argument", 400, "事项文件归属无效")
+		}
 	default:
 		return "", Fail("invalid_argument", 400, "事项文件归属无效")
 	}
 	return base, nil
 }
-func ReadWorkFile(root, workspace, agent, conversation, space, task, p string) ([]byte, error) {
-	base, err := workProjectBase(workspace, agent, conversation, space, task)
+func ReadWorkFile(root, workspace, agent, conversation, space, task, p string, sessionSandbox ...string) ([]byte, error) {
+	base, err := workProjectBase(workspace, agent, conversation, space, task, sessionSandbox...)
 	if err != nil {
 		return nil, err
 	}

@@ -14,7 +14,7 @@ import { taskApi, type TaskRecord, type TaskFilters } from '../api/tasks';
 import TaskDetailPanel from '../components/TaskDetailPanel.vue';
 import D2EmployeeAvatar from '../components/D2EmployeeAvatar.vue';
 import { copyText } from '../utils/clipboard';
-import { sessionStatus, workItemProgress } from '../utils/session-presentation';
+import { sessionStatus, taskCardState } from '../utils/session-presentation';
 const props = defineProps<{
   canTrace?: boolean;
   selectedTaskId?: string | undefined;
@@ -51,6 +51,7 @@ let generation = 0,
   debounce: ReturnType<typeof setTimeout> | undefined,
   busy = false;
 const filters = computed<TaskFilters>(() => ({
+  cards_only: 'true',
   q: q.value.trim(),
   agent_id: employee.value,
   execution_state: state.value,
@@ -207,12 +208,9 @@ async function copyTaskId(id: string) {
     }, 1800);
   } catch { /* clipboard unavailable */ }
 }
-function openWork(id: string) {
-  emit('navigate', 'tasks', 'work-items', id, 'work-item');
-}
 </script>
 <template>
-  <section class="tasks-table-container" aria-label="任务记录">
+  <section class="tasks-table-container" aria-label="任务卡列表">
     <div class="tasks-filter-bar">
       <div class="filter-left">
         <span class="lbl">执行状态</span>
@@ -283,10 +281,10 @@ function openWork(id: string) {
       <table class="custom-d2-table">
         <thead>
           <tr>
-            <th>任务</th>
+            <th>任务卡</th>
             <th>执行阶段与状态</th>
             <th>执行员工</th>
-            <th>来源与关联事项</th>
+            <th>来源</th>
             <th class="col-right">耗时与操作</th>
           </tr>
         </thead>
@@ -332,16 +330,7 @@ function openWork(id: string) {
                 class="status-pill"
                 :class="taskStatusTone(task)"
                 ><span class="status-dot" />{{
-                  task.planning_state === 'planned'
-                    ? '待办：尚未启动'
-                    : task.planning_state === 'canceled'
-                      ? '待办已取消（未执行）'
-                      : workItemProgress(task.execution) ||
-                        (task.execution.required_actions?.length
-                          ? '待确认'
-                          : task.execution.state === 'idle'
-                            ? '当前无执行轮次'
-                            : sessionStatus(task.execution.state))
+                  taskCardState(task).label
                 }}</span
               >
               <small class="stage-subline">
@@ -399,15 +388,8 @@ function openWork(id: string) {
                 >
                   主对话 ↗</button
                 ><span v-else class="source-muted">{{
-                  task.task_space_id ? '任务空间' : '未指定'
+                  task.source.kind === 'trigger' || task.task_space_id ? '由触发器发起' : '独立任务卡'
                 }}</span>
-                <button
-                  v-if="task.work_item_id"
-                  class="jump-work-item-btn"
-                  @click.stop="openWork(task.work_item_id)"
-                >
-                  前往事项 ↗
-                </button>
               </div>
             </td>
             <td class="col-right">
@@ -427,7 +409,7 @@ function openWork(id: string) {
         </tbody>
       </table>
       <p v-if="!tasks.length && !error" class="empty">
-        当前筛选条件下暂无任务记录。
+        当前筛选条件下暂无任务卡。
       </p>
     </div>
     <footer class="task-page-nav">
@@ -464,7 +446,6 @@ function openWork(id: string) {
           task-center
           :can-trace="!!canTrace"
           task-record-actions
-          @open-work="openWork"
           @close="close"
           @task-changed="load(true)"
           @open-source-conversation="

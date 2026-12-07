@@ -30,26 +30,27 @@ async function mount(component=Detail, override=()=>null, initial={}) {
   const host=document.createElement('div');document.body.appendChild(host);const app=createApp({render:()=>h(component,{...props.value,onNavigate:(...args)=>navigation.push(args)})});app.mount(host);await wait();await wait();
   return {calls,props,host,navigation,async cleanup(){app.unmount();host.remove();await wait();}};
 }
-test('task navigation opens task records first and preserves explicit work board links', async () => {
-  const m = await mount(Center, url => url.includes('/work-items?') ? empty() : null, {workspace:'w'});
+test('task center shows only cards and my confirmations; old board links fall back safely', async () => {
+  const m = await mount(Center, url => url.endsWith('/human-requests') ? Response.json({items:[],total:0}) : null, {workspace:'w'});
   try {
-    assert.equal(m.host.querySelector('.d2-page-header h1')?.textContent,'任务');
+    assert.equal(m.host.querySelector('.d2-page-header h1')?.textContent,'任务卡');
     const tabs = () => [...m.host.querySelectorAll('.module-tabs .n-tabs-tab')].filter(tab => tab.textContent.trim());
     const selected = () => m.host.querySelector('.module-tabs .n-tabs-tab--active')?.textContent?.trim();
-    assert.deepEqual(tabs().map(tab => tab.textContent.trim()), ['任务记录','协作事项看板','待人工确认','任务空间']);
-    assert.equal(selected(), '任务记录');
+    assert.deepEqual(tabs().map(tab => tab.textContent.trim()), ['任务卡列表','待我确认']);
+    assert.equal(selected(), '任务卡列表');
     assert.match(m.host.textContent, /任务 one/);
-    assert.ok(!m.calls.some(call => call.url.includes('/work-items?')));
+    assert.ok(m.calls.some(call => call.url.includes('/tasks?') && call.url.includes('cards_only=true')));
     tabs()[1].click();
     await wait();
-    assert.deepEqual(m.navigation, [['tasks', 'work-items']]);
+    assert.deepEqual(m.navigation, [['tasks', 'approvals']]);
+    m.props.value = {workspace:'w', initialTab:'approvals'};
+    await wait();
+    assert.equal(selected(), '待我确认');
+    assert.ok(m.calls.some(call => call.url.endsWith('/human-requests')));
     m.props.value = {workspace:'w', initialTab:'work-items'};
     await wait();
-    assert.equal(selected(), '协作事项看板');
-    assert.ok(m.calls.some(call => call.url.includes('/work-items?')));
-    m.props.value = {workspace:'w'};
-    await wait();
-    assert.equal(selected(), '任务记录');
+    assert.equal(selected(), '任务卡列表');
+    assert.ok(!m.calls.some(call => call.url.includes('/work-items?')));
   } finally { await m.cleanup(); }
 });
 test('task list reads Manager data with server search, paging and no legacy approval dependencies',async()=>{
@@ -388,7 +389,7 @@ test('task detail removes turn selector, opens drawer fullscreen, and previews m
     assert.ok(expandBtn);
     expandBtn.click();
     await wait();
-    assert.ok(button('← 返回任务列表'));
+    assert.ok(button('← 返回任务卡列表'));
     assert.ok(button('⤡ 退出全屏'));
     const preview = document.querySelector('[aria-label="产物预览画布"]');
     assert.ok(preview);
@@ -406,7 +407,7 @@ test('task detail removes turn selector, opens drawer fullscreen, and previews m
 
     button('⤡ 退出全屏').click();
     await wait();
-    assert.equal(button('← 返回任务列表'), undefined);
+    assert.equal(button('← 返回任务卡列表'), undefined);
   } finally { await m.cleanup(); }
 });
 

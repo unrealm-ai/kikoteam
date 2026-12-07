@@ -33,6 +33,7 @@ export interface HumanRequest {
   version: string;
   state: string;
   question: {
+    task_id?: string;
     question: string;
     background?: string;
     answer_type: 'decision' | 'information';
@@ -71,7 +72,7 @@ export const humanRequestsApi = {
     platformRequest<HumanRecipients>(recipients(workspace, employee), { method: 'PATCH', body: JSON.stringify(value), signal }),
   inbox: (workspace: string, signal?: AbortSignal, offset = 0, id = '') =>
     platformRequest<{ items: HumanRequest[]; total?:number }>(`${root(workspace)}/human-requests${id ? '?request_id=' + encodeURIComponent(id) : offset ? '?offset=' + offset : ''}`, signal ? { signal: readSignal(signal) } : {}),
-  summary: (workspace: string) => platformRequest<{pending: number}>(root(workspace) + '/human-requests/summary'),
+  summary: (workspace: string, scope: 'mine' | 'workspace' = 'workspace') => platformRequest<{pending: number}>(root(workspace) + '/human-requests/summary' + (scope === 'mine' ? '?scope=mine' : '')),
   history: (workspace: string, signal: AbortSignal, filter: HistoryFilter = 'all', offset = 0, id = '') => {
     const query = new URLSearchParams({ filter, offset: String(offset) });
     if (id) query.set('request_id', id);

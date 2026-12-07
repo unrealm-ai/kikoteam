@@ -136,7 +136,7 @@ func prepareTriggerTaskDetailGrant(ctx context.Context, tx *sql.Tx, g *service.T
  COALESCE(n.target->>'binding_id',''),COALESCE((n.target->>'generation')::bigint,0),
  COALESCE(n.target->>'chat_id',''),COALESCE(n.target->>'thread_id','')
  FROM manager_trigger_notifications n JOIN manager_tasks k ON k.id=n.task_id AND k.trigger_id=n.trigger_id AND k.trigger_version=n.trigger_version
- JOIN manager_sessions s ON s.task_id=n.task_id AND s.workspace_id=k.workspace_id AND s.trigger_id=n.trigger_id
+ JOIN manager_sessions s ON s.task_id=n.task_id AND s.card_released_at IS NULL AND s.workspace_id=k.workspace_id AND s.trigger_id=n.trigger_id
  JOIN manager_conversations c ON c.id=n.conversation_id AND c.workspace_id=s.workspace_id
  JOIN manager_trigger_notification_targets nt ON nt.task_id=k.id AND nt.conversation_id=c.id AND nt.target=n.target
  WHERE n.id=$1 AND s.id=$2 AND s.mode='task' AND n.source_input_id IS NOT NULL AND n.reminder_event_id IS NULL

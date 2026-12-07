@@ -113,18 +113,20 @@ type EngineStore interface {
 
 // Sandbox is a limited Runner configuration; it never contains model keys.
 type Sandbox struct {
-	ID             string           `json:"sandbox_id"`
-	WorkspaceID    string           `json:"workspace_id"`
-	AgentID        string           `json:"agent_id"`
-	ConversationID string           `json:"conversation_id,omitempty"`
-	TaskSpaceID    string           `json:"task_space_id,omitempty"`
-	TaskID         string           `json:"task_id,omitempty"`
-	EngineID       string           `json:"engine_id"`
-	Lifecycle      string           `json:"lifecycle"`
-	State          string           `json:"state"`
-	ReclaimAllowed bool             `json:"reclaim_allowed"`
-	ConfigToken    string           `json:"config_token,omitempty"`
-	Sessions       []SandboxSession `json:"sessions"`
+	ID                  string           `json:"sandbox_id"`
+	WorkspaceID         string           `json:"workspace_id"`
+	AgentID             string           `json:"agent_id"`
+	ConversationID      string           `json:"conversation_id,omitempty"`
+	TaskSpaceID         string           `json:"task_space_id,omitempty"`
+	TaskID              string           `json:"task_id,omitempty"`
+	SessionID           string           `json:"sandbox_session_id,omitempty"`
+	LegacyTaskDirectory bool             `json:"legacy_task_directory,omitempty"`
+	EngineID            string           `json:"engine_id"`
+	Lifecycle           string           `json:"lifecycle"`
+	State               string           `json:"state"`
+	ReclaimAllowed      bool             `json:"reclaim_allowed"`
+	ConfigToken         string           `json:"config_token,omitempty"`
+	Sessions            []SandboxSession `json:"sessions"`
 }
 type SandboxSession struct {
 	Chat           bool    `json:"chat,omitempty"`

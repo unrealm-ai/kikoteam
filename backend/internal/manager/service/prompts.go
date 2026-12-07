@@ -19,6 +19,7 @@ var chatPrivateDelegationInstruction = prompts.Text("turn/chat-private")
 var chatGroupInstruction = prompts.Text("turn/chat-channel-group")
 
 var chatHumanInstruction = prompts.Text("turn/chat-human-confirmation")
+var chatGroupHumanInstruction = prompts.Text("turn/chat-group-confirmation")
 
 var chatConfirmationOnlyInstruction = prompts.Text("turn/chat-confirmation-only")
 
@@ -118,6 +119,9 @@ func chatTurnInstruction(cfg HarnessConfig) string {
 	}
 	if cfg.HumanMCPToken != "" {
 		sections = append(sections, chatHumanInstruction)
+		if cfg.ChatCatalogChannel && cfg.ChatCatalogGroup {
+			sections = append(sections, chatGroupHumanInstruction)
+		}
 	}
 	if cfg.ConfirmationOnly {
 		sections = append(sections, chatConfirmationOnlyInstruction)

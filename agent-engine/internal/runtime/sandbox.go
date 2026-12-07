@@ -253,7 +253,7 @@ func sandboxMatches(v integration.Sandbox, w repository.Work) bool {
 		return false
 	}
 	if w.TaskSpaceID != "" {
-		return w.ConversationID == "" && w.TaskID != "" && v.ConversationID == "" && v.TaskSpaceID == w.TaskSpaceID && v.TaskID == w.TaskID
+		return w.ConversationID == "" && w.TaskID != "" && v.ConversationID == "" && v.TaskSpaceID == w.TaskSpaceID && v.TaskID == w.TaskID && v.SessionID == w.SessionID && v.LegacyTaskDirectory == w.LegacyTaskSandbox
 	}
-	return w.ConversationID != "" && v.ConversationID == w.ConversationID && v.TaskSpaceID == "" && v.TaskID == ""
+	return w.ConversationID != "" && v.ConversationID == w.ConversationID && v.TaskSpaceID == "" && v.TaskID == "" && v.SessionID == "" && !v.LegacyTaskDirectory
 }

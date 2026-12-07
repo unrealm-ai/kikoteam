@@ -12,7 +12,7 @@ import (
 // Keep execution filtering identical to scanSession, including unknown local
 // activity and outstanding stop acknowledgements.
 const taskExecutionSQL = `CASE WHEN ` + publicBlockReason + ` IS NOT NULL OR s.background_process_count IS NULL THEN 'blocked' WHEN s.stop_revision>s.applied_stop_revision THEN 'stopping' WHEN s.active_turn_id IS NOT NULL THEN 'running' WHEN EXISTS(SELECT 1 FROM manager_inputs q WHERE q.session_id=s.id AND q.status='queued') THEN 'queued' ELSE 'idle' END`
-const taskOwner = ` FROM manager_tasks k JOIN manager_sessions s ON s.id=COALESCE((SELECT ex.id FROM manager_sessions ex WHERE ex.task_id=k.id),CASE WHEN k.card_title IS NOT NULL THEN k.source_chat_session_id END)` + sessionJoins
+const taskOwner = ` FROM manager_tasks k JOIN manager_sessions s ON s.id=COALESCE((SELECT ex.id FROM manager_sessions ex WHERE ex.task_id=k.id AND ex.card_released_at IS NULL),CASE WHEN k.card_title IS NOT NULL THEN k.source_chat_session_id END)` + sessionJoins
 const cardExecution = `CASE WHEN s.mode='chat' THEN CASE WHEN lt.value->>'status'='running' THEN 'running' WHEN li.value->>'status'='queued' THEN 'queued' ELSE 'idle' END ELSE ` + taskExecutionSQL + ` END`
 const taskFrom = taskOwner + ` LEFT JOIN manager_task_card_editions ed ON (ed.task_id,ed.edition)=(k.id,k.card_edition)
  LEFT JOIN LATERAL (SELECT to_jsonb(i)-'text' AS value FROM manager_inputs i WHERE i.session_id=s.id AND (s.mode<>'chat' OR EXISTS(SELECT FROM manager_task_card_inputs ci WHERE ci.input_id=i.id AND ci.task_id=k.id AND ci.edition=k.card_edition)) ORDER BY seq DESC LIMIT 1) li ON true
@@ -22,7 +22,7 @@ const taskColumns = publicSessionColumns + `,k.id,k.created_at,a.name,a.avatar,k
  AND e.event->>'turn_id'=COALESCE(s.active_turn_id::text,lt.value->>'id') ORDER BY e.seq DESC LIMIT 1),
  (SELECT g.status FROM platform_video_generations g WHERE g.task_id=k.id AND g.stop_revision=s.stop_revision
  AND g.status IN ('submitting','queued','in_progress','saving','pending_review') ORDER BY g.started_at DESC,g.id DESC LIMIT 1),
- CASE WHEN ed.task_id IS NOT NULL THEN jsonb_build_object('title',k.card_title,'goal',k.card_goal,'related_task_id',k.related_task_id,'edition',ed.edition,'version',k.card_version::text,'requirements',ed.requirements,'required_files',ed.required_files,'needs_acceptance',ed.needs_acceptance,'state',ed.state,'waiting_confirmation',EXISTS(SELECT FROM manager_human_requests r WHERE r.card_task_id=k.id AND r.card_gate_released_at IS NULL AND r.state IN ('preparing','pending','blocked','revised')),'result',ed.result,'progress',ed.progress-'request_digest'-'metric_key','files',COALESCE((SELECT jsonb_agg(` + fileFields + `||jsonb_build_object('edition',ca.edition) ORDER BY ca.edition DESC,f.created_at,f.id)
+ CASE WHEN ed.task_id IS NOT NULL THEN jsonb_build_object('title',k.card_title,'goal',k.card_goal,'related_task_id',k.related_task_id,'edition',ed.edition,'version',k.card_version::text,'requirements',ed.requirements,'handoffs',` + cardHandoffHistory + `,'required_files',ed.required_files,'needs_acceptance',ed.needs_acceptance,'state',ed.state,'waiting_confirmation',EXISTS(SELECT FROM manager_human_requests r WHERE r.card_task_id=k.id AND r.card_gate_released_at IS NULL AND r.state IN ('preparing','pending','blocked','revised')),'result',ed.result,'progress',ed.progress-'request_digest'-'metric_key','files',COALESCE((SELECT jsonb_agg(` + fileFields + `||jsonb_build_object('edition',ca.edition) ORDER BY ca.edition DESC,f.created_at,f.id)
  FROM manager_task_card_artifacts ca JOIN manager_task_artifacts f ON f.id=ca.artifact_id JOIN manager_turns ft ON ft.id=f.turn_id WHERE ca.task_id=k.id),'[]'::jsonb)) END`
 const fileFields = `jsonb_build_object('artifact_id',f.id,'name',f.name,'version',f.version,'size_bytes',f.size_bytes,'media_type',f.media_type,'session_id',ft.session_id)`
 
@@ -145,10 +145,10 @@ func taskSelection(ctx context.Context, actor string) string {
  AND p.debug_package_ids IS NULL AND ($3='' OR position(lower($3) in lower(COALESCE(k.card_title,s.title,'')))>0 OR k.id::text=lower($3))
  AND ($4='' OR s.agent_id::text=$4) AND ($5='' OR s.conversation_id::text=$5)
  AND ($6='' OR lt.value->>'status'=$6) AND ($7='' OR s.lifecycle=$7) AND ($8='' OR s.task_space_id::text=$8)
- AND ($9='' OR EXISTS(SELECT 1` + relatedWork + ` AND w.id=NULLIF($9,'')::uuid))`
+ AND ($9='' OR EXISTS(SELECT 1` + relatedWork + ` AND w.id=NULLIF($9,'')::uuid)) AND (NOT $10 OR k.card_title IS NOT NULL)`
 }
 func taskArgs(w, actor string, f service.TaskFilter) []any {
-	return []any{w, actor, f.Q, f.Agent, f.Conversation, f.LatestTurnStatus, f.Lifecycle, f.TaskSpace, f.WorkItem}
+	return []any{w, actor, f.Q, f.Agent, f.Conversation, f.LatestTurnStatus, f.Lifecycle, f.TaskSpace, f.WorkItem, f.CardsOnly}
 }
 func (s *Store) TaskCounts(ctx context.Context, w, actor string, f service.TaskFilter) (map[string]int, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+cardExecution+`, count(*)`+taskSelection(ctx, actor)+` GROUP BY 1`, taskArgs(w, actor, f)...)
@@ -173,8 +173,8 @@ func readStatusCounts(rows *sql.Rows, err error) (map[string]int, error) {
 func (s *Store) Tasks(ctx context.Context, w, actor string, f service.TaskFilter) ([]service.Task, error) {
 	args := append(taskArgs(w, actor, f), f.ExecutionState, f.BeforeID, f.BeforeTime, f.Limit)
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+taskReadColumns+taskSelection(ctx, actor)+`
- AND ($10='' OR (`+cardExecution+`)=$10) AND ($11='' OR (k.created_at,k.id)<($12::timestamptz,NULLIF($11,'')::uuid))
- ORDER BY k.created_at DESC,k.id DESC LIMIT $13`, args...)
+ AND ($11='' OR (`+cardExecution+`)=$11) AND ($12='' OR (k.created_at,k.id)<($13::timestamptz,NULLIF($12,'')::uuid))
+ ORDER BY k.created_at DESC,k.id DESC LIMIT $14`, args...)
 	if err != nil {
 		return nil, err
 	}

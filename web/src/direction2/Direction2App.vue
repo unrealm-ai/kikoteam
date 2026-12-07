@@ -392,8 +392,8 @@ function onSearchInput(val: string) {
     try {
       const res = await dashboardApi.search(q, wsId, request.signal);
       if (!current()) return;
-      searchResults.value = res.items;
-      searchUnavailable.value = res.unavailable ?? [];
+      searchResults.value = res.items.filter(item => item.kind !== "work_item");
+      searchUnavailable.value = (res.unavailable ?? []).filter(kind => kind !== "work_item");
     } catch (error) {
       if (current()) searchError.value = error instanceof D2ApiError && [401,403,404].includes(error.status)
         ? '当前无法搜索这个工作区' : '搜索失败，请稍后重试';
@@ -452,7 +452,7 @@ async function refreshHumanCount() {
   const request = ++humanCountRequest, workspace = activeWorkspaceId.value;
   if (!realPlatform || !workspace || shellStatus.value !== 'ready') return;
   try {
-    const result = await humanRequestsApi.summary(workspace);
+    const result = await humanRequestsApi.summary(workspace, 'mine');
     if (request === humanCountRequest && workspace === activeWorkspaceId.value && shellStatus.value === 'ready') {
       pendingApprovalsCount.value = typeof result?.pending === 'number' && Number.isFinite(result.pending) ? result.pending : 0;
     }
@@ -915,7 +915,7 @@ function openApproval(id: string) {
               type="button"
               v-if="realPlatform"
               class="reminder-pill-btn"
-              :aria-label="`当前工作区待人工确认 ${pendingApprovalsCount} 项`"
+              :aria-label="`待我确认 ${pendingApprovalsCount} 项`"
               :class="{ 'has-pending': pendingApprovalsCount > 0 }"
               @click="navigate('tasks', 'approvals')"
             >
@@ -925,7 +925,7 @@ function openApproval(id: string) {
                   <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
                 </svg>
               </span>
-              <span class="reminder-text">待人工确认</span>
+              <span class="reminder-text">待我确认</span>
               <span v-if="pendingApprovalsCount > 0" class="badge-count tabular-num">{{ pendingApprovalsCount }}</span>
             </button>
           </div>
@@ -1169,11 +1169,11 @@ function openApproval(id: string) {
                 @navigate="navigate"
               />
               <TasksAndCollaborationView v-else-if="realPlatform && currentView === 'tasks'" :key="'tasks-' + activeWorkspaceId"
-                :workspace="activeWorkspaceId" :can-trace="canTrace" :trace-target="targetTrace" :workspace-pending="pendingApprovalsCount" :initial-tab="subParam"
-                :selected-work-id="targetWorkItemId" :selected-task-id="targetTaskId" :selected-approval-id="targetApprovalId"
+                :workspace="activeWorkspaceId" :can-trace="canTrace" :trace-target="targetTrace" :initial-tab="subParam"
+                :selected-task-id="targetTaskId" :selected-approval-id="targetApprovalId"
                 :selected-employee-id="targetEmployeeId" @count="updateHumanCount" @navigate="navigate" />
-              <NAlert v-else-if="currentView === 'tasks'" type="info" title="任务与协同中心需要真实后端">
-                本地演示不提供任务、事项、人工确认或任务空间数据。请连接真实后端后重新打开此页面。
+              <NAlert v-else-if="currentView === 'tasks'" type="info" title="任务卡需要真实后端">
+                本地演示不提供任务卡或人工确认数据。请连接真实后端后重新打开此页面。
               </NAlert>
               <ResourcesView
                 :platform-admin="currentUser?.isPlatformAdmin === true"

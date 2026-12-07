@@ -24,7 +24,7 @@ func TestProgressRotatesCredentialsWithoutRestartingPi(t *testing.T) {
 		if signature != "" && signature != next {
 			t.Fatal("per-input progress credential restarted Pi")
 		}
-		if out.RelayServers["task_progress"].ToolExposure["update_task_progress"] != "direct" || out.RelayHeaders["task_progress"]["Authorization"] != "Bearer "+token || out.RelayHeaders["task_progress"]["X-Kiko-Progress-Input"] != input {
+		if out.RelayServers["task_progress"].ToolExposure["task_card_update_progress"] != "direct" || out.RelayHeaders["task_progress"]["Authorization"] != "Bearer "+token || out.RelayHeaders["task_progress"]["X-Kiko-Progress-Input"] != input {
 			t.Fatal("missing active scoped progress tool")
 		}
 		if !strings.Contains(out.Instruction, "进展上报失败时继续业务执行") || strings.Contains(out.Instruction, "base_plan_version") {

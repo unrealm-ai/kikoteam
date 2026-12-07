@@ -516,7 +516,7 @@ const navTabs = computed(() => {
         { id: 'inputs', label: '输入记录' },
         { id: 'reports', label: '主会话回报' },
       ];
-  if (detail.value?.work_item_id) base.push({ id: 'work', label: '事项时间线' });
+  if (detail.value?.work_item_id && !detail.value.card) base.push({ id: 'work', label: '事项时间线' });
   return base;
 });
 
@@ -553,7 +553,7 @@ onUnmounted(() => {
     <header class="session-topbar">
       <div class="topbar-left">
         <NButton v-if="!guest && isFullscreen" size="small" secondary @click="setFullscreen(false)">
-          ← {{ taskCenter ? '返回任务列表' : '返回对话' }}
+          ← {{ taskCenter ? '返回任务卡列表' : '返回对话' }}
         </NButton>
         <D2EmployeeAvatar
           v-if="detail"
@@ -788,13 +788,21 @@ onUnmounted(() => {
               <TaskProgressSummary v-if="progress" :progress="progress" />
               <p v-else class="muted">当前阶段：{{ primaryStatusLabel }}</p>
             </div>
+            <div v-if="!guest && detail?.card?.handoffs?.length" class="surface-card">
+              <h3>交接记录</h3>
+              <article v-for="handoff in detail.card.handoffs" :key="handoff.id">
+                <strong>{{ handoff.from }} → {{ handoff.to }}</strong>
+                <small class="muted"> · {{ handoff.state === 'committed' ? '已接手' : handoff.state === 'blocked' ? '待核对' : handoff.state === 'cancelled' ? '已取消' : '交接中' }}</small>
+                <p>{{ handoff.facts }}</p>
+              </article>
+            </div>
             <div v-if="detail" class="surface-card">
               <h3>任务元信息</h3>
               <p class="muted">任务 ID：{{ detail.task_id }}<br />创建时间：{{ new Date(detail.created_at).toLocaleString('zh-CN') }}</p>
               <NButton size="tiny" secondary @click="copyID">复制任务 ID</NButton>
-              <details v-if="detail.initial_input?.text" style="margin-top:10px">
+              <details v-if="detail.card?.requirements || detail.initial_input?.text" style="margin-top:10px">
                 <summary>初始任务要求</summary>
-                <SessionMarkdown :text="detail.initial_input.text" />
+                <SessionMarkdown :text="detail.card?.requirements || detail.initial_input?.text || ''" />
               </details>
               <details v-if="taskCenter && detail.latest_result?.text" style="margin-top:10px">
                 <summary>最近一轮结果{{ detail.latest_result.truncated ? '（摘要）' : '' }}</summary>
@@ -821,7 +829,7 @@ onUnmounted(() => {
 
           <!-- Surface Pane 4: Reports (Web Only) -->
           <div v-if="!guest && isTabActive('reports') && detail" class="surface-content records">
-            <p v-if="detail.task_space_id" class="muted">此任务没有来源对话，不会向主会话回报。</p>
+            <p v-if="!detail.source.chat_session_id" class="muted">此任务没有来源对话，不会向主会话回报。</p>
             <p v-else class="muted">回报受理、主会话处理和回复分别确认。</p>
             <p v-if="!visibleReports.length" class="muted">尚无已结束轮次的回报</p>
             <article v-for="r in visibleReports" :key="r.source_input_id">

@@ -66,7 +66,7 @@ func (w *Worker) fenceBoundary(ctx context.Context, work repository.Work, turn r
 			return executionBoundary{id: id, name: humanBoundaryKind}, err
 		}
 	}
-	if work.Mode == "task" && workEnabled {
+	if workEnabled {
 		id, err := w.fenceWorkBoundary(ctx, work, turn, client, steer)
 		if id != "" || err != nil {
 			return executionBoundary{id: id, name: workBoundaryKind}, err

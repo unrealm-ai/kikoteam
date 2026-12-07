@@ -69,10 +69,24 @@ func (s *Server) humanInbox(r *http.Request, actor string) (any, int, error) {
 }
 
 func (s *Server) humanSummary(r *http.Request, actor string) (any, int, error) {
-	if err := taskQuery(r); err != nil {
+	if err := taskQuery(r, "scope"); err != nil {
 		return nil, 400, err
 	}
+	scope := r.URL.Query().Get("scope")
 	store, _ := s.Engines.(humanStore)
+	if scope == "mine" {
+		counter, ok := s.Engines.(interface {
+			HumanMinePendingCount(context.Context, string, string) (int, error)
+		})
+		if !ok {
+			return nil, 503, service.Fail("dependency_unavailable", 503, "确认数量暂不可用")
+		}
+		count, err := counter.HumanMinePendingCount(r.Context(), workspace(r), actor)
+		return map[string]int{"pending": count}, 200, err
+	}
+	if scope != "" && scope != "workspace" {
+		return nil, 400, service.Fail("invalid_argument", 400, "确认汇总范围无效")
+	}
 	count, err := store.HumanPendingCount(r.Context(), workspace(r), actor)
 	return map[string]int{"pending": count}, 200, err
 }
@@ -135,6 +149,7 @@ func (s *Server) humanTool(r *http.Request) (any, int, error) {
 	var req struct {
 		Operation    string                         `json:"operation"`
 		OperationID  string                         `json:"operationId,omitempty"`
+		Arguments    service.WorkArguments          `json:"arguments,omitempty"`
 		Status       string                         `json:"status,omitempty"`
 		Page         *int                           `json:"page,omitempty"`
 		PageSize     *int                           `json:"pageSize,omitempty"`
@@ -155,6 +170,14 @@ func (s *Server) humanTool(r *http.Request) (any, int, error) {
 		return nil, 400, service.Fail("invalid_human_answers", 400, "模型答复需要提交标识和答复")
 	}
 	switch req.Operation {
+	case "card_handoff_candidates", "card_handoff_prepare", "card_handoff_fenced":
+		handoff, ok := s.Engines.(interface {
+			CardHandoffTool(context.Context, service.HumanRuntimeScope, string, service.WorkArguments) (any, error)
+		})
+		if !ok {
+			return nil, 503, service.Fail("dependency_unavailable", 503, "任务卡交接暂不可用")
+		}
+		out, err = handoff.CardHandoffTool(r.Context(), scope, req.Operation, req.Arguments)
 	case "recipients", "request", "fenced":
 		out, err = store.HumanTaskTool(r.Context(), scope, req.Operation, req.RequestID, req.Question)
 	case "pending":

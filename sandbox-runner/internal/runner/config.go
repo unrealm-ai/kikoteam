@@ -27,16 +27,18 @@ type Config struct {
 	Builtin         string `json:"builtin"`
 }
 type scope struct {
-	ID             string         `json:"sandbox_id"`
-	WorkspaceID    string         `json:"workspace_id"`
-	AgentID        string         `json:"agent_id"`
-	ConversationID string         `json:"conversation_id,omitempty"`
-	TaskSpaceID    string         `json:"task_space_id,omitempty"`
-	TaskID         string         `json:"task_id,omitempty"`
-	EngineID       string         `json:"engine_id"`
-	Lifecycle      string         `json:"lifecycle"`
-	ReclaimAllowed bool           `json:"reclaim_allowed"`
-	Sessions       []sessionScope `json:"sessions"`
+	ID                  string         `json:"sandbox_id"`
+	WorkspaceID         string         `json:"workspace_id"`
+	AgentID             string         `json:"agent_id"`
+	ConversationID      string         `json:"conversation_id,omitempty"`
+	TaskSpaceID         string         `json:"task_space_id,omitempty"`
+	TaskID              string         `json:"task_id,omitempty"`
+	SessionID           string         `json:"sandbox_session_id,omitempty"`
+	LegacyTaskDirectory bool           `json:"legacy_task_directory,omitempty"`
+	EngineID            string         `json:"engine_id"`
+	Lifecycle           string         `json:"lifecycle"`
+	ReclaimAllowed      bool           `json:"reclaim_allowed"`
+	Sessions            []sessionScope `json:"sessions"`
 }
 type sessionScope struct {
 	Chat           bool    `json:"chat,omitempty"`

@@ -64,7 +64,7 @@ func (w *Worker) prepareConfiguration(ctx context.Context, current repository.Wo
 	if cfg.HumanToolsToken != "" && (current.Mode == "task" || cfg.HumanMCPToken == "" && cfg.CardToken == "") {
 		w.configureHumanTools(&out, turn, cfg, cfg.HumanMCPToken != "")
 	}
-	if current.Mode == "task" && cfg.WorkLocalToken != "" && cfg.WorkMCPToken != "" {
+	if current.Mode == "task" && cfg.CardToken == "" && cfg.WorkLocalToken != "" && cfg.WorkMCPToken != "" {
 		out.HumanTools.WorkURL = w.Backend.URL + "/api/internal/v1/sessions/" + current.SessionID + "/work-item-tools"
 		out.HumanTools.WorkToken = cfg.WorkLocalToken
 		out.HumanTools.WorkRole = cfg.WorkRole
@@ -74,6 +74,10 @@ func (w *Worker) prepareConfiguration(ctx context.Context, current repository.Wo
 		out.WorkMCPRole = cfg.WorkRole
 	}
 	if current.Mode == "task" {
+		if cfg.CardToken != "" && cfg.HumanToolsToken != "" {
+			out.HumanTools.CardConfirmationToken = cfg.HumanToolsToken
+			out.HumanTools.CardConfirmationURL = w.Backend.URL + "/api/internal/v1/sessions/" + cfg.SessionID + "/human-tools"
+		}
 		if cfg.HumanMCPToken != "" {
 			out.HumanTools.RecipientsMCPURL = w.Backend.URL + "/mcp/human-confirmations/task"
 			out.HumanTools.RecipientsMCPToken = cfg.HumanMCPToken
@@ -157,7 +161,7 @@ func (w *Worker) configureChatHumanMCP(out *pi.Config, input string, cfg integra
 		headers = map[string]string{"Authorization": "Bearer " + cfg.HumanMCPToken, "X-Kiko-Human-Input": input}
 	}
 	out.ChatMCP[humanMCPServer] = pi.ChatMCPServer{URL: route, Headers: headers,
-		RequiredTools: []string{"list_pending_human_confirmations", "submit_human_confirmation", "get_human_confirmation_receipt"}}
+		RequiredTools: []string{"task_card_confirmation_list", "task_card_confirmation_answer", "task_card_confirmation_receipt"}}
 }
 
 func chatCatalogHeaders(token, input string) map[string]string {
@@ -202,7 +206,7 @@ func (w *Worker) configureChatDelegation(out *pi.Config, input string, cfg integ
 		if spec.ToolExposure == nil {
 			spec.ToolExposure = map[string]string{}
 		}
-		subSessionTools := []string{"start_sub_session", "inspect_sub_session", "send_to_sub_session", "stop_sub_session"}
+		subSessionTools := []string{"task_card_start_sub_session", "task_card_inspect_sub_session", "task_card_send_to_sub_session", "task_card_stop_sub_session"}
 		if cfg.SubSessions && cfg.CardToken != "" {
 			spec.RequiredTools = subSessionTools
 			for _, name := range subSessionTools {
@@ -239,12 +243,13 @@ func configureChatDiscovery(spec *pi.ChatMCPServer, cfg integration.HarnessConfi
 	}
 	spec.Description = "任务委派；另可搜索待办、定时执行、事项变更及当前渠道支持的结果交付工具"
 	spec.ToolExposure = map[string]string{
-		"task_delegation_list_todos":  "deferred",
-		"task_delegation_create_todo": "deferred", "task_delegation_start_todo": "deferred",
-		"task_delegation_cancel_todo": "deferred", "task_delegation_supplement_todo": "deferred",
-		"task_delegation_create_scheduled_task": "deferred", "task_delegation_list_scheduled_tasks": "deferred",
-		"task_delegation_update_scheduled_task": "deferred",
-		"work_item_get_current":                 "deferred", "work_item_amend_requirements": "deferred",
+		"task_card_todo_list":   "deferred",
+		"task_card_todo_create": "deferred", "task_card_todo_start": "deferred",
+		"task_card_todo_cancel": "deferred", "task_card_todo_update": "deferred",
+		"task_card_schedule_create": "deferred", "task_card_schedule_list": "deferred",
+		"task_card_schedule_update": "deferred",
+		"task_card_schedule_cancel": "deferred",
+		"work_item_get_current":     "deferred", "work_item_amend_requirements": "deferred",
 		"get_trigger_run_result": "deferred", "send_task_detail_link": "deferred",
 		"select_artifacts_for_delivery": "direct",
 	}
@@ -285,13 +290,9 @@ func appendBusinessInstruction(out *pi.Config, message string) {
 func (w *Worker) configureCardTools(out *pi.Config, cfg integration.HarnessConfig) {
 	headers := map[string]string{"Authorization": "Bearer " + cfg.CardToken, "X-Kiko-Work-Input": out.HumanTools.Input}
 	url := w.Backend.URL + "/mcp/work-items/task-cards"
-	submit := "finish_task"
-	chatTools := []string{"begin_task", "list_task_cards"}
-	if cfg.SubSessions {
-		submit = "submit_task_result"
-		chatTools = []string{"create_task", "revise_task", "get_task", "list_tasks"}
-	}
-	exposure := map[string]string{submit: "direct", "read_task_artifact": "direct"}
+	submit := "task_card_submit_result"
+	chatTools := []string{"task_card_create", "task_card_revise", "task_card_get", "task_card_list"}
+	exposure := map[string]string{submit: "direct", "task_card_read_artifact": "direct"}
 	if cfg.Mode == "task" {
 		out.RelayServers["task_cards"] = pi.RelayServer{URL: url, ToolExposure: exposure}
 		out.RelayHeaders["task_cards"] = headers
@@ -300,8 +301,8 @@ func (w *Worker) configureCardTools(out *pi.Config, cfg integration.HarnessConfi
 	for _, name := range chatTools {
 		exposure[name] = "direct"
 	}
-	out.ChatMCP["task_cards"] = pi.ChatMCPServer{URL: url, Headers: headers, Exposure: "hidden", ToolExposure: exposure, RequiredTools: append(chatTools, submit, "read_task_artifact")}
-	out.ChatMCP["task_progress"] = pi.ChatMCPServer{URL: w.Backend.URL + "/mcp/task-progress", Headers: map[string]string{"Authorization": "Bearer " + cfg.TaskProgressToken, "X-Kiko-Progress-Input": out.HumanTools.Input}, RequiredTools: []string{"update_task_progress"}}
+	out.ChatMCP["task_cards"] = pi.ChatMCPServer{URL: url, Headers: headers, Exposure: "hidden", ToolExposure: exposure, RequiredTools: append(chatTools, submit, "task_card_read_artifact")}
+	out.ChatMCP["task_progress"] = pi.ChatMCPServer{URL: w.Backend.URL + "/mcp/task-progress", Headers: map[string]string{"Authorization": "Bearer " + cfg.TaskProgressToken, "X-Kiko-Progress-Input": out.HumanTools.Input}, RequiredTools: []string{"task_card_update_progress"}}
 }
 
 func (w *Worker) configureBusinessTools(out *pi.Config, cfg integration.HarnessConfig) {
@@ -309,7 +310,7 @@ func (w *Worker) configureBusinessTools(out *pi.Config, cfg integration.HarnessC
 		w.configureCardTools(out, cfg)
 	}
 	if cfg.Mode == "task" && cfg.TaskProgressToken != "" && !cfg.ReportOnly {
-		out.RelayServers["task_progress"] = pi.RelayServer{URL: w.Backend.URL + "/mcp/task-progress", ToolExposure: map[string]string{"update_task_progress": "direct"}}
+		out.RelayServers["task_progress"] = pi.RelayServer{URL: w.Backend.URL + "/mcp/task-progress", ToolExposure: map[string]string{"task_card_update_progress": "direct"}}
 		out.RelayHeaders["task_progress"] = map[string]string{"Authorization": "Bearer " + cfg.TaskProgressToken, "X-Kiko-Progress-Input": out.HumanTools.Input}
 		out.Instruction += prompts.Text("turn/task-progress")
 	}

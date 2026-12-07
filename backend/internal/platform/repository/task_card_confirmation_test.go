@@ -180,7 +180,7 @@ func runtimeCardHumanReply(t *testing.T, w http.ResponseWriter, req runtimeReque
 	}
 	if strings.Contains(user, "card-human-create") && !strings.Contains(user, "card-human-run:") {
 		if outputs == 0 {
-			humanToolStream(t, w, []string{"mcp__task_cards__create_task"}, []any{map[string]any{"request_key": "card-human", "title": "E2E confirmation", "goal": "card-human-create"}})
+			humanToolStream(t, w, []string{"mcp__task_cards__task_card_create"}, []any{map[string]any{"request_key": "card-human", "title": "E2E confirmation", "goal": "card-human-create"}})
 		} else {
 			humanTextStream(t, w, "CARD-CREATED")
 		}
@@ -189,7 +189,7 @@ func runtimeCardHumanReply(t *testing.T, w http.ResponseWriter, req runtimeReque
 	if _, tail, ok := strings.Cut(user, "card-human-send:"); ok && !strings.Contains(user, "card-human-run:") {
 		if outputs == 0 {
 			taskID := strings.Fields(tail)[0]
-			humanToolStream(t, w, []string{"mcp__task_delegation__start_sub_session"}, []any{map[string]any{"task_id": taskID, "instructions": "card-human-run:" + taskID, "source_files_unused": true}})
+			humanToolStream(t, w, []string{"mcp__task_delegation__task_card_start_sub_session"}, []any{map[string]any{"task_id": taskID, "instructions": "card-human-run:" + taskID, "source_files_unused": true}})
 		} else {
 			humanTextStream(t, w, "CARD-DELEGATED")
 		}
@@ -206,9 +206,9 @@ func runtimeCardHumanReply(t *testing.T, w http.ResponseWriter, req runtimeReque
 	taskID := strings.Fields(tail)[0]
 	switch outputs {
 	case 0:
-		candidate := "list_task_card_confirmation_candidates"
+		candidate := "task_card_confirmation_list_candidates"
 		if background {
-			candidate = "mcp__human_confirmation__list_human_confirmation_scopes"
+			candidate = "mcp__human_confirmation__task_card_confirmation_list_candidates"
 		}
 		humanToolStream(t, w, []string{candidate}, []any{map[string]any{}})
 	case 1:
@@ -223,7 +223,7 @@ func runtimeCardHumanReply(t *testing.T, w http.ResponseWriter, req runtimeReque
 			w.WriteHeader(500)
 			return true
 		}
-		humanToolStream(t, w, []string{"ask_human"}, []any{map[string]any{
+		humanToolStream(t, w, []string{"task_card_confirmation_request"}, []any{map[string]any{
 			"task_id": taskID, "candidateId": list.Default.Candidate, "rules_version": list.Version, "type": "approval", "background": "测试确认", "goal": "批准提交报表吗？", "knownFacts": []any{}, "completionCriteria": []string{"明确是否批准"}, "proposedAction": "提交测试报表", "impactScope": "测试", "ifNotConfirmed": "不提交",
 		}})
 	default:
@@ -262,4 +262,28 @@ func testRuntimeCardHuman(t *testing.T, db *sql.DB, store *managerrepo.Store, ba
 		var count int
 		return db.QueryRow(`SELECT count(*) FROM manager_human_requests r JOIN manager_inputs i ON i.id=r.resume_input_id JOIN manager_turns t ON t.id=i.turn_id WHERE r.id=$1 AND i.focus_task_id=$2 AND t.status='completed' AND t.result_summary='TASK-CARD-RESUMED'`, request, id).Scan(&count) == nil && count == 1
 	})
+}
+
+// The confirmation rules and channel fixtures exercise the production task-card
+// boundary; a bare legacy Session is intentionally not eligible.
+func attachHumanTestCard(t *testing.T, db *sql.DB, session, input string) {
+	t.Helper()
+	reviewExec(t, db, `UPDATE manager_tasks k SET card_title=COALESCE(k.card_title,'确认测试'),card_goal=COALESCE(k.card_goal,'核对确认事项'),card_edition=COALESCE(k.card_edition,1)
+ FROM manager_sessions s WHERE s.id=$1 AND k.id=s.task_id AND k.card_title IS NULL`, session)
+	reviewExec(t, db, `INSERT INTO manager_task_card_editions(task_id,edition,requirements)
+ SELECT k.id,k.card_edition,'核对确认事项' FROM manager_tasks k JOIN manager_sessions s ON s.task_id=k.id WHERE s.id=$1 ON CONFLICT DO NOTHING`, session)
+	reviewExec(t, db, `INSERT INTO manager_task_card_inputs(input_id,task_id,edition)
+ SELECT i.id,k.id,k.card_edition FROM manager_tasks k JOIN manager_sessions s ON s.task_id=k.id
+ JOIN manager_inputs i ON i.session_id=s.id WHERE s.id=$1 AND i.id=$2 ON CONFLICT DO NOTHING`, session, input)
+}
+
+func bindSeededHumanTestRequest(t *testing.T, db *sql.DB, request string) {
+	t.Helper()
+	var session, input string
+	if err := db.QueryRow(`SELECT session_id,input_id FROM manager_human_requests WHERE id=$1`, request).Scan(&session, &input); err != nil {
+		t.Fatal(err)
+	}
+	attachHumanTestCard(t, db, session, input)
+	reviewExec(t, db, `UPDATE manager_human_requests r SET card_task_id=s.task_id,card_edition=k.card_edition
+ FROM manager_sessions s JOIN manager_tasks k ON k.id=s.task_id WHERE r.id=$1 AND r.session_id=s.id`, request)
 }

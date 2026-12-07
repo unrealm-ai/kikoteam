@@ -145,7 +145,7 @@ func (e *eventWriter) privateHumanTool(name string, update pi.Update, state *too
 		if unresolved, _ := details["human_request_unresolved"].(bool); unresolved {
 			e.humanUnresolved = true
 		}
-	case "list_human_recipients", "list_human_confirmation_scopes", "list_pending_human_confirmations", "submit_human_confirmation", "get_human_confirmation_receipt":
+	case "list_task_card_confirmation_candidates", "list_human_recipients", "list_human_confirmation_scopes", "list_pending_human_confirmations", "submit_human_confirmation", "get_human_confirmation_receipt":
 	default:
 		return false
 	}

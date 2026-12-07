@@ -40,3 +40,32 @@ func TestTaskReportDoesNotEchoUnrecognizedErrorCodes(t *testing.T) {
 		t.Fatal(code, message)
 	}
 }
+
+func TestTaskCardReportUsesCommittedEditionState(t *testing.T) {
+	for _, tc := range []struct {
+		state, outcome string
+		current        bool
+	}{
+		{"working", "card_working", true},
+		{"awaiting_files", "card_awaiting_files", true},
+		{"review", "card_review", true},
+		{"stopped", "card_stopped", true},
+		{"delivered", "completed", true},
+		{"delivered", "card_superseded", false},
+	} {
+		t.Run(tc.outcome, func(t *testing.T) {
+			raw := taskReportText(reportSource{
+				status: "completed", text: "BAD turn asserts delivery",
+				cardState: tc.state, cardResult: "GOOD committed result", cardCurrent: tc.current,
+			}, service.TaskResult{})
+			var body map[string]any
+			if err := json.Unmarshal([]byte(raw[strings.LastIndexByte(raw, '\n')+1:]), &body); err != nil {
+				t.Fatal(err)
+			}
+			if body["outcome"] != tc.outcome || strings.Contains(raw, "BAD") ||
+				strings.Contains(raw, "GOOD") != (tc.outcome == "completed") {
+				t.Fatalf("unexpected card report: %s", raw)
+			}
+		})
+	}
+}

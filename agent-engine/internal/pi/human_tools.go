@@ -34,6 +34,8 @@ type HumanToolsConfig struct {
 	URL                     string `json:"url"`
 	Token                   string `json:"token"`
 	Input                   string `json:"input"`
+	CardConfirmationToken   string `json:"card_confirmation_token,omitempty"`
+	CardConfirmationURL     string `json:"card_confirmation_url,omitempty"`
 	Mode                    string `json:"mode"`
 	ChatTurnInstruction     string `json:"chat_turn_instruction,omitempty"`
 	ChatClock               string `json:"chat_clock,omitempty"`

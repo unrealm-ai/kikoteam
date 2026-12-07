@@ -56,6 +56,7 @@ func (q HumanListQuery) Pagination() (page, size int, err error) {
 }
 
 type HumanQuestion struct {
+	TaskID             string              `json:"task_id,omitempty"`
 	CandidateID        string              `json:"candidateId,omitempty"`
 	QuestionScope      string              `json:"questionScope,omitempty"`
 	DecisionRequired   *bool               `json:"decisionRequired,omitempty"`

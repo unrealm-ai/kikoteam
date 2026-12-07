@@ -104,7 +104,17 @@ func TestChatScheduleIdleOccurrenceAndOrdinaryReport(t *testing.T) {
 	if err = db.QueryRow(`SELECT t.conversation_id,t.source_chat_session_id,t.source_chat_input_id,i.text,p.status FROM manager_chat_schedule_runs run JOIN manager_chat_schedules p ON p.id=run.schedule_id JOIN manager_tasks t ON t.id=run.task_id JOIN manager_sessions s ON s.task_id=t.id JOIN manager_inputs i ON i.id=s.initial_input_id WHERE run.schedule_id=$1`, plan.ID).Scan(&conversation, &source, &input, &body, &status); err != nil || conversation != scope.ConversationID || source != scope.Identity.SessionID || input != scope.InputID || body != content || status != "completed" {
 		t.Fatal(conversation, source, input, body, status, err)
 	}
-	turn := reviewStartTurn(t, db, scope.WorkspaceID, receipt.SessionID, receipt.InputID, manager.NewID(), 1)
+	var requirements, cardState string
+	if err = db.QueryRow(`SELECT e.requirements,e.state FROM manager_task_card_editions e JOIN manager_task_card_inputs ci
+ ON (ci.task_id,ci.edition)=(e.task_id,e.edition) WHERE e.task_id=$1 AND ci.input_id=$2 AND e.edition=1`,
+		receipt.TaskID, receipt.InputID).Scan(&requirements, &cardState); err != nil || requirements != content || cardState != "working" {
+		t.Fatal(requirements, cardState, err)
+	}
+	identity, turn := startHistoryTestTask(t, d.Store.(*repo.Store), scope.WorkspaceID, receipt.SessionID, receipt.InputID)
+	result := "该喝水了。"
+	if _, err = d.Store.(*repo.Store).WorkTool(ctx, manager.WorkScope{Identity: identity.DelegationIdentity, InputID: receipt.InputID}, "finish_task", manager.WorkArguments{TaskID: receipt.TaskID, Result: result}); err != nil {
+		t.Fatal(err)
+	}
 	reviewFinishTurn(t, db, receipt.SessionID, receipt.InputID, turn)
 	reviewExec(t, db, `UPDATE manager_turns SET result_summary='该喝水了。' WHERE id=$1`, turn)
 	managed, err := m.ManagedChatSchedules(ctx, scope.WorkspaceID, scope.ActorID, scope.AgentID)
@@ -306,5 +316,44 @@ func TestChatSchedulePlatformDefaultAndExplicitTimezone(t *testing.T) {
 	}
 	if !seen["America/New_York"] || !seen["Asia/Tokyo"] {
 		t.Fatal(rows)
+	}
+}
+
+func TestChatScheduleReadsOriginalAndPreservesOmittedFields(t *testing.T) {
+	_, _, d, scope := plannedFixture(t)
+	ctx := t.Context()
+	const original = "汇总订单，但不修改源数据"
+	rule := &manager.ChatScheduleRule{Frequency: "daily", Times: []string{"09:00"}, Timezone: "Asia/Shanghai"}
+	raw, err := d.Call(ctx, scope, "create_scheduled_task", manager.DelegationArgs{Instruction: original, Schedule: rule})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := raw.(manager.ChatSchedule).ID
+	list, err := d.Call(ctx, scope, "list_scheduled_tasks", manager.DelegationArgs{ScheduleID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := list.([]manager.ChatSchedule)
+	if len(items) != 1 || items[0].ID != id || items[0].Instruction != original {
+		t.Fatal(items)
+	}
+	changed := items[0].Rule
+	changed.Times = []string{"10:30"}
+	raw, err = d.Call(ctx, scope, "update_scheduled_task", manager.DelegationArgs{ScheduleID: id, Schedule: &changed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterTime := raw.(manager.ChatSchedule)
+	if afterTime.Instruction != original || afterTime.Rule.Timezone != "Asia/Shanghai" || len(afterTime.Rule.Times) != 1 || afterTime.Rule.Times[0] != "10:30" {
+		t.Fatal(afterTime)
+	}
+	brief := original + "；增加退款数量"
+	raw, err = d.Call(ctx, scope, "update_scheduled_task", manager.DelegationArgs{ScheduleID: id, Instruction: brief})
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterBrief := raw.(manager.ChatSchedule)
+	if afterBrief.Instruction != brief || afterBrief.Rule.Timezone != "Asia/Shanghai" || len(afterBrief.Rule.Times) != 1 || afterBrief.Rule.Times[0] != "10:30" {
+		t.Fatal(afterBrief)
 	}
 }

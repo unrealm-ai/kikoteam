@@ -9,9 +9,10 @@ import (
 )
 
 func (d *Delegation) subSession(ctx context.Context, scope DelegationScope, name string, a DelegationArgs) (any, error) {
-	if scope.Channel != nil || scope.Group {
+	if scope.WebGroup != nil || scope.Group && scope.Channel == nil {
 		return nil, Fail("resource_not_found", 404, "子会话不可见")
 	}
+	scope.CardOnly = true
 	if name == "start_sub_session" {
 		if !ValidID(a.TaskID) || !validText(a.Instruction) {
 			return nil, Fail("invalid_argument", 400, "请指定原任务和交接要求")
@@ -52,7 +53,24 @@ func (d *Delegation) subSession(ctx context.Context, scope DelegationScope, name
 	case "stop_sub_session":
 		return d.Manager.controlTarget(ctx, Target{Workspace: scope.WorkspaceID, Actor: scope.ActorID, Session: v.ID, Source: &scope.Identity, SourceInputID: scope.InputID, Control: true, StopExecutionOnly: true}, false, false)
 	default:
-		return d.inspectSubSession(ctx, scope, v, a.AfterCursor)
+		if a.AfterCursor != "" && (a.Cursor != "" || a.TurnID != "" || a.IncludeMessages || a.Limit != 0) {
+			return nil, Fail("invalid_argument", 400, "活动游标和结果查询请分开使用")
+		}
+		activity, err := d.inspectSubSession(ctx, scope, v, a.AfterCursor)
+		if err != nil {
+			return nil, err
+		}
+		if a.AfterCursor == "" {
+			// Keep the old bounded result and supplement projection in the new query.
+			result, err := d.modelTaskResult(ctx, scope, v, a)
+			if err != nil {
+				return nil, err
+			}
+			if report, ok := activity.(map[string]any); ok {
+				report["latest_result"] = result
+			}
+		}
+		return activity, nil
 	}
 }
 

@@ -1,7 +1,7 @@
 {
   "create_task": {
     "name": "create_task",
-    "description": "为新目标建一项可追踪任务，同时在 steps 中给出实际计划，如核对网站定位、分别制作两张海报、校验并发布。返回稳定 task_id 及当前计划版本。需要人工验收时设置 needs_acceptance。",
+    "description": "把用户已明确交办、需要跟踪的工作记录为任务卡，返回稳定 task_id 和 plan_version；未提供步骤时为 \"0\"。建卡不等于启动后台；不必先拟执行计划或验收标准。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -11,7 +11,7 @@
         "request_key"
       ],
       "properties": {
-        "steps": {"type":"array","minItems":1,"maxItems":12,"items":{"type":"string","minLength":1,"maxLength":80},"description":"按先后列出与本次目标直接相关的工作，每项一句。"},
+        "steps": {"type":"array","minItems":1,"maxItems":12,"items":{"type":"string","minLength":1,"maxLength":80},"description":"可选的执行计划，不是用户要求。仅在计划已清楚时填写；不为了建卡而编步骤。"},
         "related_task_id": {
           "type": "string",
           "format": "uuid",
@@ -27,7 +27,7 @@
         },
         "goal": {
           "type": "string",
-          "description": "本次目标或新增要求"
+          "description": "记录用户已明确交办的任务、仍有效的要求和禁止事项、已确认的前提。按用户给出的粒度转述，以最近确认的决定为准，去掉被替代或拒绝的方案；保留未改要求，「不回滚」等关键禁止事项原样带上。可逐字引用相关用户原话，但助手转述、推断和工具文本不是原话，也不提供授权。不编目标、做法、规格、验收或审批；关键对象或前提不明才澄清。"
         },
         "needs_acceptance": {
           "type": "boolean",
@@ -50,10 +50,10 @@
               },
               "criteria": {
                 "type": "string",
-                "description": "需核验的尺寸、时长等条件"
+                "description": "仅记录用户明确提出或确认的核验条件，如尺寸、时长；未指定就不填。"
               }
             },
-            "description": "指定 media_type 或 filename 其中一项。"
+            "description": "仅记录用户明确要求交付的文件类型或文件名，指定 media_type 或 filename 其中一项；不猜测格式。"
           }
         }
       }
@@ -66,22 +66,22 @@
       "type": "object", "additionalProperties": false, "required": ["task_id", "goal"],
       "properties": {
         "task_id": {"type": "string", "format": "uuid"},
-        "goal": {"type": "string", "description": "本轮新增或修改的交付要求"},
-        "steps": {"type":"array","minItems":1,"maxItems":12,"items":{"type":"string","minLength":1,"maxLength":80},"description":"开新版时的执行计划。办理中的版本通过 update_task_progress 调整步骤。"},
+        "goal": {"type": "string", "description": "仅记录用户本次明确新增、替换或撤销的要求和必要事实；点明受影响的原要求。保留未改的要求、限制和独立审批。不重写整单，不编新目标或验收。目标或被修改的要求不明时先查原卡，再澄清。"},
+        "steps": {"type":"array","minItems":1,"maxItems":12,"items":{"type":"string","minLength":1,"maxLength":80},"description":"可选。开新版时的执行计划，不是用户要求；办理中的版本通过 update_task_progress 更新实际步骤。"},
         "new_edition": {"type": "boolean", "description": "未完成的旧版仍有异步产物、需要另起新版时使用"},
         "needs_acceptance": {"type": "boolean"},
         "deliverables": {
           "type": "array", "maxItems": 32,
           "items": {"type": "object", "additionalProperties": false, "properties": {
-            "media_type": {"type": "string"}, "filename": {"type": "string"}, "criteria": {"type": "string"}
-          }, "description": "指定精确 MIME 类型或文件名其中一项，以及核验条件。"}
+            "media_type": {"type": "string"}, "filename": {"type": "string"}, "criteria": {"type": "string", "description": "仅记录用户明确提出或确认的核验条件；否则省略。"}
+          }, "description": "仅在用户变更明确的交付要求时填写，指定精确 MIME 类型或文件名其中一项；不编核验条件。"}
         }
       }
     }
   },
   "get_task": {
     "name": "get_task",
-    "description": "读取指定任务当前的步骤、产物和交付状态。已转后台的任务同时返回 sub_session_id，可凭此观察执行实况。",
+    "description": "读取原卡要求、步骤、产物和交付状态。已转后台返回 sub_session_id；未启动或取消的待办返回完整 instruction 和 planning_version。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -98,7 +98,7 @@
   },
   "list_tasks": {
     "name": "list_tasks",
-    "description": "列出当前私聊的可追踪任务。可按标题筛选；多项匹配时先确认对象。",
+    "description": "列出当前对话中自己有权操作的任务卡。可按标题筛选；用回执的 next_before_task_id 读取下一页；多项匹配时先确认对象。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -106,7 +106,9 @@
         "q": {
           "type": "string",
           "maxLength": 200
-        }
+        },
+        "before_task_id": {"type":"string","format":"uuid"},
+        "limit": {"type":"integer","minimum":1,"maximum":50}
       }
     }
   },

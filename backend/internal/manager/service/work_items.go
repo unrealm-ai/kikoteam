@@ -51,6 +51,8 @@ type WorkArguments struct {
 	Result               string `json:"result,omitempty"`
 	Evidence             string `json:"completion_evidence,omitempty"`
 	Query                string `json:"q,omitempty"`
+	BeforeTaskID         string `json:"before_task_id,omitempty"`
+	Limit                int    `json:"limit,omitempty"`
 }
 
 func SignWorkTool(secret, audience, input string, identity DelegationIdentity) (string, error) {

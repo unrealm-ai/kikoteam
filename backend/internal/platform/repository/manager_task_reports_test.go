@@ -380,3 +380,43 @@ func TestInputModesAndDedup(t *testing.T) {
 		t.Fatal("unknown mode accepted")
 	}
 }
+
+// The adopted execution still uses the normal reply table and source chat,
+// but its persisted card edition, not the end of one turn, determines delivery.
+func TestTaskCardReportUsesExistingSourceChatAndDeduplicates(t *testing.T) {
+	db, svc, _, workspace, actor, agent, _ := managerFixture(t)
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := svc.CreateConversation(ctx, workspace, actor, manager.CreateConversation{AgentID: agent})
+	must(err)
+	chat, _, err := svc.CreateSession(ctx, workspace, actor, "", manager.CreateSession{ConversationID: c.ID, Mode: "chat"})
+	must(err)
+	task, _, err := svc.CreateSession(ctx, workspace, actor, "card-report", manager.CreateSession{ConversationID: c.ID, Mode: "task", Input: &struct {
+		Text string `json:"text"`
+	}{Text: "test"}})
+	must(err)
+	id, input, turn := *task.TaskID, *task.InitialInputID, manager.NewID()
+	reviewExec(t, db, `UPDATE manager_tasks SET source_chat_session_id=$2,card_title='Card',card_goal='Goal' WHERE id=$1`, id, chat.ID)
+	reviewExec(t, db, `INSERT INTO manager_task_card_editions(task_id,edition,requirements,state,result) VALUES($1,1,'test','awaiting_files','DO NOT ANNOUNCE DELIVERY')`, id)
+	reviewExec(t, db, `INSERT INTO manager_task_card_inputs(input_id,task_id,edition) VALUES($1,$2,1)`, input, id)
+	reviewExec(t, db, `INSERT INTO manager_turns(id,workspace_id,session_id,input_id,turn_no,assignment_id,generation,status,result_summary,finished_at) VALUES($1,$2,$3,$4,1,$5,1,'completed','DO NOT ANNOUNCE DELIVERY',now())`, turn, workspace, task.ID, input, manager.NewID())
+	reviewExec(t, db, `UPDATE manager_inputs SET status='processed',turn_id=$2,finished_at=now() WHERE id=$1`, input, turn)
+	store := &repo.Store{DB: db}
+	r, err := store.ReportTaskResult(ctx, manager.TaskResult{TurnID: turn})
+	must(err)
+	again, err := store.ReportTaskResult(ctx, manager.TaskResult{TurnID: turn})
+	must(err)
+	if r.Status != "admitted" || r.TargetInputID == nil || r.ID != again.ID {
+		t.Fatalf("card callback did not deduplicate: %+v %+v", r, again)
+	}
+	var target, body string
+	must(db.QueryRowContext(ctx, `SELECT session_id,text FROM manager_inputs WHERE id=$1`, *r.TargetInputID).Scan(&target, &body))
+	if target != chat.ID || !strings.Contains(body, "card_awaiting_files") || strings.Contains(body, "DO NOT ANNOUNCE") {
+		t.Fatalf("unexpected automatic report to %s: %s", target, body)
+	}
+}

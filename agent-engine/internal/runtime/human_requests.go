@@ -26,6 +26,14 @@ func (w *Worker) finishHumanRequest(ctx context.Context, writer *eventWriter, cl
 	writer.finish()
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	defer cancel()
+	card, lookupErr := w.Store.IsCardConfirmation(finish, id)
+	if lookupErr == nil && card {
+		quiet, err := w.Store.CanRetireConfirmation(finish, writer.work, writer.turn.ID)
+		if err == nil && quiet && problem == nil && writer.err == nil && id == writer.humanRequest {
+			return "interrupted", "awaiting_confirmation", ""
+		}
+		return "interrupted", "human_confirmation_unresolved", ""
+	}
 	if err := w.stopBoundaryRuntime(finish, writer, client, runner); err != nil || problem != nil || writer.err != nil || id != writer.humanRequest {
 		return "interrupted", "human_confirmation_unresolved", ""
 	}

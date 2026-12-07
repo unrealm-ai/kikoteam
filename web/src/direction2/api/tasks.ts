@@ -14,6 +14,7 @@ export interface PublishedArtifact {
 }
 export interface CardFocus { task_id?: string; artifact_id?: string }
 export interface TaskCardState {
+  waiting_confirmation?: boolean;
   progress?: ReportedProgress;
   related_task_id?: string;
   title: string; goal: string; edition: number; version: string; requirements: string; required_files: string[];

@@ -83,7 +83,7 @@ type HarnessConfig struct {
 
 func (c *HarnessConfig) ConfigureClientFeatures(cards, promptSections, subSessions bool) {
 	c.ChatPromptSections = promptSections
-	c.CardEnabled = c.CardEnabled && cards
+	c.CardEnabled = c.CardEnabled && cards && (!c.ChatCatalogChannel || subSessions)
 	c.SubSessions = c.CardEnabled && subSessions
 	if !c.CardEnabled {
 		c.CardContext = ""

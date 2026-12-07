@@ -10,6 +10,12 @@ import (
 
 var errHumanResumeScopeChanged = errors.New("human continuation scope changed")
 
+func (s *Store) IsCardConfirmation(ctx context.Context, id string) (bool, error) {
+	var yes bool
+	err := s.DB.QueryRowContext(ctx, `SELECT card_task_id IS NOT NULL FROM manager_human_requests WHERE id=$1`, id).Scan(&yes)
+	return yes, err
+}
+
 func (s *Store) HumanRequestToFence(ctx context.Context, w Work, turn string) (string, error) {
 	var id string
 	err := s.DB.QueryRowContext(ctx, `SELECT r.id FROM manager_human_requests r JOIN manager_sessions s ON s.id=r.session_id
@@ -76,6 +82,7 @@ func useHumanResume(ctx context.Context, tx *sql.Tx, input *Input) error {
  (CASE WHEN r.continuation_context->>'answer' IS NULL THEN COALESCE(r.continuation_context->'source'=fresh.context->'source',true)
  ELSE r.continuation_context=fresh.context END) AND r.stop_revision=s.stop_revision
  AND r.fenced_at IS NOT NULL AND r.answer IS NOT NULL
+ AND (r.card_task_id IS NULL OR manager_task_card_confirmation_current(r,s))
  FROM manager_human_requests r JOIN manager_sessions s ON s.id=r.session_id
  JOIN manager_inputs i ON i.id=r.resume_input_id AND i.session_id=s.id
  CROSS JOIN LATERAL (SELECT manager_human_continuation_context(r,s,r.answer) AS context) fresh

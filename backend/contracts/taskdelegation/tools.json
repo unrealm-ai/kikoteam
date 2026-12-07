@@ -1,7 +1,7 @@
 [
   {
     "name": "start_sub_session",
-    "description": "让当前私聊的已有任务转后台执行。原 task_id 保持不变，子会话自动看到原卡各版产物及步骤，可用 read_task_artifact 读取原稿。已有交付需要修改时先 revise_task，再交接。只有额外的用户上传文件需要填写 attachment_ids 或 attachment_paths。返回 sub_session_id；重复交接不追加一轮。",
+    "description": "将本次发起人在当前会话中的已有任务转给同一员工后台执行。原 task_id 保持不变，子会话自动看到原卡各版产物及步骤，可用 read_task_artifact 读取原稿。已有交付需要修改时先 revise_task，再交接。只有额外的用户上传文件需要填写 attachment_ids 或 attachment_paths。返回 sub_session_id；重复交接不追加一轮。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -16,7 +16,8 @@
         },
         "instructions": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "只交接已核实的进展、未知结果和剩余工作。沿用原卡的用户要求及限制，不另设目标，不添加用户未确认的做法、约束、验收或授权。"
         },
         "attachment_paths": {
           "type": "array",
@@ -49,7 +50,7 @@
   },
   {
     "name": "inspect_sub_session",
-    "description": "观察当前主会话所属子会话的实时执行事实，无需子会话上报步骤。首次返回快照及最近活动，按需用 after_cursor 增量读取。",
+    "description": "查询当前用户可操作的子会话执行事实，无需子会话上报。默认返回最近活动、执行状态、结果摘要和补充回执；用 after_cursor 续读活动，或用 turn_id、include_messages、cursor 查询指定轮次结果。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -64,19 +65,34 @@
         "after_cursor": {
           "type": "string",
           "minLength": 1
+        },
+        "turn_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "include_messages": {
+          "type": "boolean"
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
         }
       }
     }
   },
   {
     "name": "send_to_sub_session",
-    "description": "将新增要求提交给已启动的子会话，返回输入回执。",
+    "description": "向已启动的子会话提交本次新增要求，或明确替换、撤销哪条既有要求，保留未改的要求和权限，返回输入回执。可只补附件；受理不代表已应用。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "sub_session_id",
-        "message"
+        "sub_session_id"
       ],
       "properties": {
         "sub_session_id": {
@@ -85,7 +101,8 @@
         },
         "message": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "只写本次用户明确新增、替换或撤销的要求及必要事实，点明受影响的原要求、对象或交付物。未变更的要求、限制和独立审批继续有效。仅在需要时逐字引用相关用户原话。只补附件可省略；不要重写任务或编造要求。"
         },
         "attachment_paths": {
           "type": "array",
@@ -445,7 +462,7 @@
   },
   {
     "name": "task_delegation_create_todo",
-    "description": "创建待办：用户明确要先记下、稍后做时，为当前员工和来源会话保存一项未启动待办。待办状态记录延后意图；用户明确要求启动并调用 start_todo 前，不运行模型、工具或任务输入。同一授权用户输入内参数完全一致时去重；后续消息问起结果不明的保存操作，先查询。",
+    "description": "创建待办：用户明确要先记下、稍后做时，为当前员工和来源会话保存一项未启动待办。待办状态记录延后意图；用户明确要求启动并调用 start_todo 前，不运行模型、工具或任务输入。同一授权用户输入内参数完全一致时去重；后续消息问起结果不明的保存操作，先查询。不写模型拟定的步骤、验收标准或尚未发生的进展。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -491,7 +508,7 @@
   },
   {
     "name": "task_delegation_list_todos",
-    "description": "查询本会话有权查看的未启动待办列表。只读，不启动或修改待办；不列已启动、取消或归档的待办，也不列定时计划。返回任务标题、task_id、状态和版本；需查看具体要求或准备修改时，用 get_session 读取详情。多项同名且指代不明确时请用户确认。",
+    "description": "查询本会话有权查看的未启动待办列表。只读，不启动或修改待办；不列已启动、取消或归档的待办，也不列定时计划。返回任务标题、task_id、状态和版本；需查看用户要求或修改时优先用 get_task；旧目录用 get_session。多项同名且指代不明确时请用户确认。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -503,7 +520,7 @@
   },
   {
     "name": "task_delegation_start_todo",
-    "description": "用户明确要求开始已有待办时，启动尚未开始的那一项。重新核验当前权限和模型配置，提交已保存的业务要求。使用 get_session 提供的当前 planning_version；本轮用户同时明确要求修改后启动时，可直接使用同一未启动待办的非重放补充成功回执提供的新版本，不必再次查询。补充未确认、缺少版本、版本冲突或回执是重放时，先查同一待办的最新状态和完整正文；仅在确认要求已保存、仍符合用户意图且待办未启动时再启动。已启动或已取消不再启动。启动仅授权排入执行，不替代独立的业务审批。启动结果不明先查，同一用户输入内只有原样重试才保留原操作。受理不等于完成。",
+    "description": "用户明确要求开始已有待办时，启动尚未开始的那一项。重新核验当前权限和模型配置，提交已保存的业务要求。使用 get_task（旧目录用 get_session）提供的当前 planning_version；本轮用户同时明确要求修改后启动时，可直接使用同一未启动待办的非重放补充成功回执提供的新版本，不必再次查询。补充未确认、缺少版本、版本冲突或回执是重放时，先查同一待办的最新状态和完整正文；仅在确认要求已保存、仍符合用户意图且待办未启动时再启动。已启动或已取消不再启动。启动仅授权排入执行，不替代独立的业务审批。启动结果不明先查，同一用户输入内只有原样重试才保留原操作。受理不等于完成。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -547,7 +564,7 @@
   },
   {
     "name": "task_delegation_supplement_todo",
-    "description": "修改未启动待办。先用 task_delegation_get_session 读取同一待办当前的完整说明和 planning_version；若分页，继续读取直至正文完整。将用户本次新增、替换或撤销合并进原说明，保留未改要求，用当前版本提交完整新正文，服务端全量覆盖。只补附件时省略 instruction，原正文不变。不启动待办。同一用户输入内相同参数由服务端去重。",
+    "description": "修改未启动待办。先用 get_task 读取同一待办的完整说明和 planning_version。仅没有 get_task 时使用旧 task_delegation_get_session；若分页，继续读取直至正文完整。将用户本次新增、替换或撤销合并进原说明，保留未改要求，不添加模型拟定的计划、约束、验收标准或进展，用当前版本提交完整新正文，服务端全量覆盖。只补附件时省略 instruction，原正文不变。不启动待办。同一用户输入内相同参数由服务端去重。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -565,7 +582,7 @@
         "expected_version": {
           "type": "string",
           "pattern": "^[1-9][0-9]*$",
-          "description": "当前待办在 task_delegation_get_session 返回的准确 planning_version（十进制字符串）。版本冲突时重新读取最新完整正文，按用户要求重新合并；目标或变化有冲突时先澄清，不能只换版本号重发旧正文。"
+          "description": "get_task 或旧 task_delegation_get_session 返回的准确 planning_version（十进制字符串）。版本冲突时重新读取最新完整正文，按用户要求重新合并；目标或变化有冲突时先澄清，不能只换版本号重发旧正文。"
         },
         "attachment_ids": {
           "type": "array",
@@ -654,7 +671,7 @@
   },
   {
     "name": "task_delegation_create_scheduled_task",
-    "description": "用户明确要求在指定时间执行一次、重复执行或到点提醒时，在当前会话沙箱中创建计划，不立即启动任务。平台绑定原会话和发起人，每次运行重新核验权限并向原会话回报；提醒也由平台发回原会话。必要时间条件不明先澄清。不是设置业务触发器，也不是保存待办。同一输入内参数完全相同则去重。",
+    "description": "用户明确要求在指定时间执行一次、重复执行或到点提醒时，在当前会话沙箱中创建计划，不立即启动任务。平台绑定原会话和发起人，每次运行重新核验权限并向原会话回报；提醒也由平台发回原会话。必要时间条件不明先澄清。不是设置业务触发器，也不是保存待办。同一输入内参数完全相同则去重。定时指令不存拟定的执行计划或未来进度；每次真正执行才记录本次事实。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -801,7 +818,7 @@
   },
   {
     "name": "task_delegation_update_scheduled_task",
-    "description": "修改本会话已有定时计划的未来执行，包括改时间、暂停、恢复或取消。先用 list_scheduled_tasks 读取当前计划，确定准确的 schedule_id。只合并用户要求的修改；传入的 schedule 或 instruction 各自全量替换已保存的对应字段，字段内未改的内容要保留，不修改的字段省略。enabled=false 暂停，enabled=true 恢复且不补跑。单独传 cancel=true 仅取消未来执行，不停止已生成的任务。",
+    "description": "修改本会话已有定时计划的未来执行，包括改时间、暂停、恢复或取消。先用 list_scheduled_tasks 读取当前计划，确定准确的 schedule_id。只合并用户要求的修改；传入的 schedule 或 instruction 各自全量替换已保存的对应字段，字段内未改的内容要保留，不修改的字段省略。enabled=false 暂停，enabled=true 恢复且不补跑。单独传 cancel=true 仅取消未来执行，不停止已生成的任务。保留其他仍有效的用户要求，不加入模型的计划、假设或拟定验收标准。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,

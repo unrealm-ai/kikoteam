@@ -160,7 +160,11 @@ CREATE TABLE public.manager_human_requests (
     answer_channel_inbox_id uuid,
     proactive_notice_enabled boolean DEFAULT true NOT NULL,
     continuation_context jsonb,
+    card_task_id uuid,
+    card_edition integer,
+    card_gate_released_at timestamp with time zone,
     CONSTRAINT manager_human_answer_evidence_kind CHECK (((num_nonnulls(answer_input_id, answer_channel_inbox_id) <= 1) AND ((answer_channel_inbox_id IS NULL) OR (answer IS NOT NULL)))),
+    CONSTRAINT manager_human_requests_card_shape CHECK (((card_task_id IS NULL) = (card_edition IS NULL))),
     CONSTRAINT manager_human_requests_check CHECK (((answer IS NULL) = (answered_at IS NULL))),
     CONSTRAINT manager_human_requests_check1 CHECK (((state <> 'pending'::text) OR (fenced_at IS NOT NULL))),
     CONSTRAINT manager_human_requests_rules_version_check CHECK ((rules_version > 0)),
@@ -816,6 +820,23 @@ CREATE FUNCTION public.manager_sharing_target_matches(input uuid, ref jsonb) RET
  ELSE c.channel_binding_id::text=ref->>'binding_id' AND c.channel_identity_epoch::text=ref->>'identity_epoch' AND c.channel_tenant_id=ref->>'tenant_id'
  AND CASE WHEN ref->>'kind'='group' THEN c.channel_chat_type='group' AND c.external_chat_id=ref->>'external_id'
  ELSE c.channel_chat_type='direct' AND c.channel_created_by=p.id AND p.external_user_id=ref->>'external_id' END END);
+$$;
+
+
+--
+-- Name: manager_task_card_confirmation_current(public.manager_human_requests, public.manager_sessions); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_task_card_confirmation_current(r public.manager_human_requests, s public.manager_sessions) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+ SELECT EXISTS(
+  SELECT FROM manager_tasks k JOIN manager_task_card_editions e ON (e.task_id,e.edition)=(k.id,k.card_edition)
+  LEFT JOIN manager_sessions ex ON ex.task_id=k.id
+  WHERE k.id=r.card_task_id AND r.card_gate_released_at IS NULL
+   AND k.workspace_id=r.workspace_id AND k.card_edition=r.card_edition
+   AND e.state IN ('working','awaiting_files') AND COALESCE(ex.id,k.source_chat_session_id)=s.id
+ );
 $$;
 
 
@@ -7426,7 +7447,14 @@ CREATE INDEX manager_human_rejection_notices_pending ON public.manager_human_rej
 -- Name: manager_human_requests_active; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX manager_human_requests_active ON public.manager_human_requests USING btree (session_id) WHERE (state = ANY (ARRAY['preparing'::text, 'pending'::text, 'blocked'::text]));
+CREATE UNIQUE INDEX manager_human_requests_active ON public.manager_human_requests USING btree (session_id) WHERE ((card_task_id IS NULL) AND (state = ANY (ARRAY['preparing'::text, 'pending'::text, 'blocked'::text])));
+
+
+--
+-- Name: manager_human_requests_active_card; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX manager_human_requests_active_card ON public.manager_human_requests USING btree (card_task_id) WHERE ((card_task_id IS NOT NULL) AND (card_gate_released_at IS NULL) AND (state = ANY (ARRAY['preparing'::text, 'pending'::text, 'blocked'::text, 'revised'::text])));
 
 
 --
@@ -8927,6 +8955,14 @@ ALTER TABLE ONLY public.manager_human_requests
 
 ALTER TABLE ONLY public.manager_human_requests
     ADD CONSTRAINT manager_human_requests_authority_input_id_fkey FOREIGN KEY (authority_input_id) REFERENCES public.manager_inputs(id);
+
+
+--
+-- Name: manager_human_requests manager_human_requests_card_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_human_requests
+    ADD CONSTRAINT manager_human_requests_card_task_id_fkey FOREIGN KEY (card_task_id) REFERENCES public.manager_tasks(id) ON DELETE CASCADE;
 
 
 --

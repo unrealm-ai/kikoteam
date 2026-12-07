@@ -31,6 +31,8 @@ type reportSource struct {
 	generation                                                        int64
 	allowed, privateRecipient                                         bool
 	reasonCode                                                        string
+	cardState, cardResult                                             string
+	cardCurrent                                                       bool
 	confirmation                                                      *reportConfirmation
 }
 
@@ -83,6 +85,9 @@ func (s *Store) ReportTaskResult(ctx context.Context, r service.TaskResult) (ser
 					return e
 				}
 			}
+			if e = loadReportCard(ctx, tx.tx, &src); e != nil {
+				return e
+			}
 			src.privateRecipient, src.confirmation = false, nil
 			if e = loadReportPresentation(ctx, tx.tx, &src, r.TurnID); e != nil {
 				return e
@@ -118,6 +123,24 @@ func nullID(v string) any {
 		return nil
 	}
 	return v
+}
+
+// Read only the edition the reporting input executed. Never attach or describe
+// a newer revision's work as this input's result.
+func loadReportCard(ctx context.Context, tx *sql.Tx, src *reportSource) error {
+	err := tx.QueryRowContext(ctx, `SELECT e.state,e.result,k.card_edition=b.edition
+ FROM manager_task_card_inputs b JOIN manager_tasks k ON k.id=b.task_id
+ JOIN manager_task_card_editions e ON (e.task_id,e.edition)=(b.task_id,b.edition)
+ WHERE b.input_id=$1 AND b.task_id=$2`, src.input, src.task).
+		Scan(&src.cardState, &src.cardResult, &src.cardCurrent)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	// An interim or superseded revision must not publish candidate files to IM.
+	if err == nil && (!src.cardCurrent || src.cardState != "delivered") {
+		src.artifacts = nil
+	}
+	return err
 }
 
 const reportPreviewLimit = 3000
@@ -170,10 +193,31 @@ func loadReportPresentation(ctx context.Context, tx *sql.Tx, src *reportSource, 
 }
 
 func taskReportText(src reportSource, r service.TaskResult) string {
-	body := map[string]any{"background_process_count": src.background, "has_unknown_tool_results": src.unknown, "queued_input_count": src.queued, "task_id": src.task, "turn_id": r.TurnID, "input_id": src.input, "outcome": src.status, "artifact_candidates": src.artifacts}
-	switch src.status {
-	case "completed":
-		text := []rune(src.text)
+	body := map[string]any{"background_process_count": src.background, "has_unknown_tool_results": src.unknown, "queued_input_count": src.queued, "task_id": src.task, "turn_id": r.TurnID, "input_id": src.input, "artifact_candidates": src.artifacts}
+	outcome, preview := src.status, src.text
+	if src.cardState != "" {
+		body["card_state"] = src.cardState
+		if !src.cardCurrent {
+			outcome, preview = "card_superseded", "本轮对应的任务卡版本已更新，请查看当前卡片。"
+		} else if src.status == "completed" {
+			switch src.cardState {
+			case "working":
+				outcome, preview = "card_working", "本轮处理已结束，任务卡尚未提交交付。"
+			case "awaiting_files":
+				outcome, preview = "card_awaiting_files", "仍在等待必需文件，任务卡尚未交付。"
+			case "review":
+				outcome, preview = "card_review", "结果已提交，等待验收，尚未交付。"
+			case "stopped":
+				outcome, preview = "card_stopped", "任务卡已停止。"
+			case "delivered":
+				preview = src.cardResult
+			}
+		}
+	}
+	body["outcome"] = outcome
+	switch outcome {
+	case "completed", "card_superseded", "card_working", "card_awaiting_files", "card_review", "card_stopped":
+		text := []rune(preview)
 		if len(text) > reportPreviewLimit {
 			text = text[:reportPreviewLimit]
 			body["result_truncated"] = true

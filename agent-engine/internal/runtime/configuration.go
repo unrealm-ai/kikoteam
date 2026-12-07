@@ -53,6 +53,7 @@ func (w *Worker) prepareConfiguration(ctx context.Context, current repository.Wo
 		if cfg.HumanToolsToken != "" {
 			w.configureHumanTools(&out, turn, cfg, false)
 			out.HumanTools.ReapprovalOnly = true
+			out.HumanTools.Mode = "task" // The restricted adapter only exposes candidate lookup and reapproval.
 		}
 		return configurationSignature(out, cfg.APIKey)
 	}
@@ -60,7 +61,7 @@ func (w *Worker) prepareConfiguration(ctx context.Context, current repository.Wo
 		cfg.HumanMCPToken = ""
 		cfg.HumanToolsToken = ""
 	}
-	if cfg.HumanToolsToken != "" && (current.Mode == "task" || cfg.HumanMCPToken == "") {
+	if cfg.HumanToolsToken != "" && (current.Mode == "task" || cfg.HumanMCPToken == "" && cfg.CardToken == "") {
 		w.configureHumanTools(&out, turn, cfg, cfg.HumanMCPToken != "")
 	}
 	if current.Mode == "task" && cfg.WorkLocalToken != "" && cfg.WorkMCPToken != "" {
@@ -83,6 +84,10 @@ func (w *Worker) prepareConfiguration(ctx context.Context, current repository.Wo
 	}
 	if current.Mode == "chat" {
 		w.configureChatTurnMCP(&out, turn.Input.ID, cfg)
+		if cfg.CardToken != "" && cfg.HumanToolsToken != "" && !cfg.ConfirmationOnly && !cfg.ReportOnly {
+			out.HumanTools.CardConfirmationToken = cfg.HumanToolsToken
+			out.HumanTools.CardConfirmationURL = w.Backend.URL + "/api/internal/v1/sessions/" + cfg.SessionID + "/human-tools"
+		}
 	}
 	configureBuiltin(&out, cfg, endpoint)
 	if cfg.EmployeeResourcesAllowed() {
@@ -181,6 +186,14 @@ func (w *Worker) configureChatDelegation(out *pi.Config, input string, cfg integ
 		out.MCP["task_delegation"] = map[string]any{"url": route + "?mode=report", "headers": headers, "exposure": "direct"}
 		return
 	}
+	// Select the new catalog only for a per-input grant in an ordinary chat.
+	if cfg.SubSessions && cfg.CardToken != "" && !cfg.ReportOnly && cfg.DelegationToken != "" {
+		separator := "?"
+		if cfg.ChatDelegationCatalogToken != "" {
+			separator = "&"
+		}
+		route += separator + "task_cards=enabled"
+	}
 	spec := pi.ChatMCPServer{URL: route, Headers: headers, RequiredTools: []string{"task_delegation_create_session"}}
 	if cfg.ChatCatalogChannel != nil && !configureChatDiscovery(&spec, cfg) {
 		return
@@ -192,11 +205,11 @@ func (w *Worker) configureChatDelegation(out *pi.Config, input string, cfg integ
 		subSessionTools := []string{"start_sub_session", "inspect_sub_session", "send_to_sub_session", "stop_sub_session"}
 		if cfg.SubSessions && cfg.CardToken != "" {
 			spec.RequiredTools = subSessionTools
-			spec.ToolExposure["task_delegation_create_session"] = "hidden"
-			if cfg.ChatCatalogChannel != nil {
-				for _, legacy := range []string{"task_delegation_list_sessions", "task_delegation_get_session", "task_delegation_supplement_task", "task_delegation_stop_session"} {
-					spec.ToolExposure[legacy] = "deferred"
-				}
+			for _, name := range subSessionTools {
+				spec.ToolExposure[name] = "direct"
+			}
+			for _, name := range []string{"task_delegation_create_session", "task_delegation_list_sessions", "task_delegation_get_session", "task_delegation_supplement_task", "task_delegation_stop_session"} {
+				spec.ToolExposure[name] = "hidden"
 			}
 		} else {
 			for _, name := range subSessionTools {

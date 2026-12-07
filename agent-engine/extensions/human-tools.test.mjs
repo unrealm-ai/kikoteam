@@ -364,3 +364,56 @@ test("chat refresh removes revoked or failed turn grants before the model runs",
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("card confirmation is turn-scoped, exclusive, and leaves the next chat turn open", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "kiko-card-confirm-"));
+  const path = join(dir, "config.json");
+  const prior = process.env.KIKO_HUMAN_TOOLS_CONFIG;
+  const originalFetch = globalThis.fetch;
+  const handlers = new Map(), tools = new Map(), operations = [];
+  let active = ["other_tool"];
+  const turn = (enabled) => writeFileSync(path, JSON.stringify({
+    mode: "chat", input: "current-input",
+    ...(enabled && { card_confirmation_token: "fixture", card_confirmation_url: "https://example.test/human-tools" }),
+  }), { mode: 0o600 });
+  process.env.KIKO_HUMAN_TOOLS_CONFIG = path;
+  try {
+    turn(true);
+    registerHumanTools({
+      on(event, handler) { handlers.set(event, handler); },
+      registerTool(tool) { tools.set(tool.name, tool); },
+      unregisterMcpServer() {},
+      getActiveTools() { return active; },
+      setActiveTools(value) { active = value; },
+      getAllTools() { return active.map((name) => ({name, exposure: "direct"})); },
+    });
+    globalThis.fetch = async (_url, opts) => {
+      const { operation, question } = JSON.parse(opts.body);
+      operations.push(operation);
+      if (operation === "request") assert.equal(question.task_id, "original-card");
+      return { ok: true, json: async () => operation === "request" ? { id: "request" } : { fenced: true } };
+    };
+    const branch = (names) => ({
+      sessionManager: { getBranch: () => [{type: "message", message: {
+        role: "assistant", content: names.map((name) => ({ type: "toolCall", name })),
+      }}] },
+    });
+    await handlers.get("before_agent_start")({}, {abort: () => assert.fail("unexpected abort")});
+    assert(active.includes("ask_human"));
+    assert.equal(handlers.get("tool_call")({toolName: "other_tool"}, branch(["other_tool","ask_human"])).block, true);
+    assert.equal(handlers.get("tool_call")({toolName: "ask_human"}, branch(["other_tool","ask_human"])), undefined);
+    const result = await tools.get("ask_human").execute("invocation", {type: "approval", task_id: "original-card"});
+    assert.equal(result.terminate, true);
+    assert.deepEqual(operations, ["request", "fenced"]);
+    assert.equal(handlers.get("tool_call")({toolName: "other_tool"}, branch(["other_tool"])).block, true);
+    turn(false);
+    await handlers.get("before_agent_start")({}, {abort: () => assert.fail("unexpected abort")});
+    assert(!active.includes("ask_human"));
+    assert.equal(handlers.get("tool_call")({toolName: "other_tool"}, branch(["other_tool"])), undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (prior === undefined) delete process.env.KIKO_HUMAN_TOOLS_CONFIG;
+    else process.env.KIKO_HUMAN_TOOLS_CONFIG = prior;
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

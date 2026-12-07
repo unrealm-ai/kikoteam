@@ -126,13 +126,13 @@ func (s *Store) createTriggerTask(ctx context.Context, tx *sql.Tx, b service.Tri
 	if err != nil {
 		return out, err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO manager_tasks(id,workspace_id,task_space_id,agent_id,trigger_id,trigger_version) VALUES($1,$2,$3,$4,$5,$6)`, out.TaskID, b.WorkspaceID, out.TaskSpaceID, b.AgentID, b.ID, b.Version); err != nil {
+	title := b.Name + " · " + q.OccurredAt.UTC().Format("2006-01-02 15:04:05 UTC")
+	if _, err = tx.ExecContext(ctx, `INSERT INTO manager_tasks(id,workspace_id,task_space_id,agent_id,trigger_id,trigger_version,card_title,card_goal) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, out.TaskID, b.WorkspaceID, out.TaskSpaceID, b.AgentID, b.ID, b.Version, title, q.Command.Description); err != nil {
 		return out, err
 	}
 	if err = SnapshotTriggerNotificationsTx(ctx, tx, b.ID, out.TaskID, b.Version, b.NotificationTargets); err != nil {
 		return out, err
 	}
-	title := b.Name + " · " + q.OccurredAt.UTC().Format("2006-01-02 15:04:05 UTC")
 	if _, err = tx.ExecContext(ctx, `INSERT INTO manager_sessions(id,workspace_id,agent_id,task_id,task_space_id,trigger_id,trigger_version,mode,title,configuration) VALUES($1,$2,$3,$4,$5,$6,$7,'task',$8,$9)`, out.SessionID, b.WorkspaceID, b.AgentID, out.TaskID, out.TaskSpaceID, b.ID, b.Version, title, raw); err != nil {
 		return out, err
 	}
@@ -149,6 +149,9 @@ func (s *Store) createTriggerTask(ctx context.Context, tx *sql.Tx, b service.Tri
 		if err != nil {
 			return out, err
 		}
+	}
+	if _, err = startCardEdition(ctx, tx, out.TaskID, 1, service.WorkArguments{Goal: text}, true); err != nil {
+		return out, err
 	}
 	out.InputID, err = appendTriggerInput(t, eid, text)
 	if err != nil {
@@ -185,7 +188,15 @@ func (s *Store) updateTriggerTask(ctx context.Context, tx *sql.Tx, b service.Tri
 		return out, err
 	}
 	if q.Command.Action == "supplement_task" {
-		out.InputID, err = appendTriggerInput(t, eid, q.Command.Description)
+		// Existing trigger tasks without a card keep their original behavior.
+		var edition int
+		err = tx.QueryRowContext(ctx, "SELECT card_edition FROM manager_tasks WHERE id=$1 AND card_title IS NOT NULL FOR UPDATE", out.TaskID).Scan(&edition)
+		if err == nil {
+			_, err = startCardEdition(ctx, tx, out.TaskID, edition, service.WorkArguments{Goal: q.Command.Description}, false)
+		}
+		if err == nil || errors.Is(err, sql.ErrNoRows) {
+			out.InputID, err = appendTriggerInput(t, eid, q.Command.Description)
+		}
 	} else {
 		err = cancelTriggerSession(t, "trigger_canceled")
 	}
@@ -207,7 +218,11 @@ func appendTriggerInput(t *sessionTx, eid, text string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Trigger inputs are inserted directly, bypassing the generic InsertInput helper.
 	v := service.Input{ID: id, SessionID: t.target.Session, PrincipalType: "trigger", Text: "[系统消息]" + text, Seq: seq, Status: "queued", DeliveryMode: "queue", SourceKind: "system", CreatedAt: time.Now().UTC()}
+	if err = t.bindCardInput(v); err != nil {
+		return "", err
+	}
 	if err = t.Event("user.message", &id, nil, service.InputFields(v)); err != nil {
 		return "", err
 	}

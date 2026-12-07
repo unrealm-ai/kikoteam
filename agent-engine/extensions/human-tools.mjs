@@ -207,11 +207,80 @@ export default function humanTools(pi) {
     pi.registerTool({ name, label: name, description, parameters, execute, ...extra });
   };
 
+  function registerAsk(getCredentials, closeGate, requireTask) {
+    const questionFields = {
+      ...(!reapproval_only ? { task_id: {type:"string",description:"任务卡 ID。已有任务卡务必填写；主对话必须填写。"} } : {}),
+      candidateId: { type: "string", description: "确认职责列表中选定的候选 ID；没有明确匹配时使用有效默认确认人。" },
+      rules_version: { type: "string", description: "与选定候选来自同一次查询的 version。" },
+      type: { type: "string", enum: reapproval_only ? ["approval"] : ["approval", "form"], description: reapproval_only ? approvalMode : approvalMode + informationMode },
+      background: { type: "string", description: "独立的背景说明：交代与这次确认直接相关的用户或触发器原始需求，不用重复标题，不披露无关内容。" },
+      goal: { type: "string", description: "审批时填写确认人直接看到的简短问题（标题）；提交表单时填写收集信息的目标。" },
+      knownFacts: { type: "array", description: "只列已完成或已核实的事实；明确哪些还没查实，不写猜测或新约束。没有事实就传空数组。", items: schema({ text: string, evidenceRefs: { type: "array", items: string } }, ["text"]) },
+      ...(!reapproval_only ? { questions: { type: "array", description: "仅提交表单时必填，至少一道实际问题。审批不传。", minItems: 1, maxItems: 12, items: schema({
+        id: string, text: string, required: { type: "boolean" }, answerType: { enum: ["text", "choice", "multi_choice", "boolean", "number"] },
+        constraints: { type: "array", items: string },
+        options: { type: "array", minItems: 1, maxItems: 20, items: schema({ id: string, label: string }, ["id", "label"]) },
+      }, ["id", "text", "required", "answerType"]) } } : {}),
+      completionCriteria: { type: "array", description: "仅写用户明确提供的标准；任务卡没有约定时可以省略，非任务卡确认沿用原要求。", items: string },
+      proposedAction: string, impactScope: string, ifNotConfirmed: string,
+    };
+    register(askName, reapproval_only
+      ? "提交修改后的方案，向已选职责对应的确认人请求明确批准。交代目标、完成标准、拟执行动作和影响范围。" + approvalMode + "单独调用，成功后等待新批准。"
+      : "向已选职责对应的确认人提问，每次只选一种模式。" + approvalMode + informationMode + "明确写出拟执行动作和影响范围。单独调用。绑定任务卡时只结束本轮，任务卡等待确认。",
+      schema(questionFields, Object.keys(questionFields).filter((name) => name !== "questions" && name !== "completionCriteria" && (name !== "task_id" || requireTask))),
+      async (_id, question, signal) => {
+        const message = askQuestionModeError(question, reapproval_only);
+        if (message) {
+          return result({ status: "invalid_question_mode", code: "human_question_mode_conflict", message }, { isError: true });
+        }
+        const credentials = getCredentials();
+        let committed = false;
+        try {
+          const { type, ...internalQuestion } = question;
+          const request = await call(credentials, "request", { question: { ...internalQuestion, decisionRequired: type === "approval" } }, signal);
+          committed = true;
+          closeGate();
+          const deadline = Date.now() + 8000;
+          do {
+            const snapshot = await call(credentials, "fenced", { request_id: request.id }, signal);
+            if (snapshot.fenced) {
+              return result({ status: "waiting_human", request_id: request.id }, {
+                details: { human_request_id: request.id }, terminate: true,
+              });
+            }
+            await setTimeout(120, undefined, { signal });
+          } while (Date.now() < deadline);
+        } catch (error) {
+          if (error.rejected && !committed) throw error;
+        }
+        closeGate();
+        return result({ status: "human_request_unresolved" }, {
+          details: { human_request_unresolved: true }, terminate: true, isError: true,
+        });
+      }, { executionMode: "sequential" });
+  }
+
   if (mode === "chat") {
     const managed = new Set();
     let current;
+    let cardGate = false;
+    const cardCredentials = () => {
+      if (!current?.card_confirmation_token) throw new Error("当前轮无权发起任务卡确认");
+      return {input: current.input, token: current.card_confirmation_token, url: current.card_confirmation_url};
+    };
+    if (pi.registerTool) register("list_task_card_confirmation_candidates", "查询可处理任务卡确认的候选人与职责。选定 candidateId 和 version 后再调用 ask_human。", schema(),
+      async (_id, _args, signal) => result(await call(cardCredentials(), "recipients", {}, signal)));
+    if (pi.registerTool) registerAsk(cardCredentials, () => { cardGate = true; }, true);
+    pi.on("tool_call", (event, ctx) => {
+      const assistant = [...ctx.sessionManager.getBranch()].reverse().find((entry) => entry.type === "message" && entry.message.role === "assistant");
+      const calls = assistant?.message?.content.filter((part) => part.type === "toolCall" && part.name === askName) ?? [];
+      if (cardGate || (current?.card_confirmation_token && (calls.length > 1 || (calls.length === 1 && event.toolName !== askName)))) {
+        return {block: true, terminate: true, reason: "发起确认须单独调用。同批其他操作未执行。"};
+      }
+    });
     pi.on("before_agent_start", async (_event, ctx) => {
       current = undefined;
+      cardGate = false;
       try {
         const next = config();
         await refreshChatMCP(pi, managed, next, ctx.signal);
@@ -222,6 +291,14 @@ export default function humanTools(pi) {
           removeAssistantMCP(pi);
           await waitForMCP(() => assistantFamilies.every(({ name }) => visibleMCP(pi, name).size === 0), ctx.signal, assistantUnavailable);
           next.chat_turn_instruction = [next.chat_turn_instruction, assistantUnavailablePrompt].filter(Boolean).join("\n");
+        }
+        if (pi.setActiveTools) {
+          const names = new Set(pi.getActiveTools());
+          for (const tool of [askName, "list_task_card_confirmation_candidates"]) {
+            if (next.card_confirmation_token) names.add(tool);
+            else names.delete(tool);
+          }
+          pi.setActiveTools([...names]);
         }
         current = Object.freeze(next);
       } catch {
@@ -235,7 +312,7 @@ export default function humanTools(pi) {
       }
     });
     pi.on("before_provider_request", (_event, ctx) => {
-      if (!current) ctx.abort();
+      if (!current || cardGate) ctx.abort();
     });
     pi.on("context_with_system", ({ messages }) => {
       const instruction = current?.chat_turn_instruction;
@@ -405,51 +482,5 @@ export default function humanTools(pi) {
     register("list_human_confirmation_scopes", "查看可用的确认职责范围。按问题语义匹配 items 的 questionScope，能够确定时使用对应 candidateId；没有匹配或人选不明确时使用 default_recipient 的 candidateId，默认范围无需匹配。没有默认人就报告阻塞。把选中的 candidateId 与 version 一同交给 ask_human。",
       schema(), async (_id, _args, signal) => result(await call(config(), "recipients", {}, signal)));
   }
-  const questionFields = {
-    candidateId: { type: "string", description: "确认职责列表中选定的候选 ID；没有明确匹配时使用有效默认确认人。" },
-    rules_version: { type: "string", description: "与选定候选来自同一次查询的 version。" },
-    type: { type: "string", enum: reapproval_only ? ["approval"] : ["approval", "form"], description: reapproval_only ? approvalMode : approvalMode + informationMode },
-    background: { type: "string", description: "独立的背景说明，不用重复审批标题。" },
-    goal: { type: "string", description: "审批时填写确认人直接看到的简短问题（标题）；提交表单时填写收集信息的目标。" },
-    knownFacts: { type: "array", items: schema({ text: string, evidenceRefs: { type: "array", items: string } }, ["text"]) },
-    ...(!reapproval_only ? { questions: { type: "array", description: "仅提交表单时必填，至少一道实际问题。审批不传。", minItems: 1, maxItems: 12, items: schema({
-      id: string, text: string, required: { type: "boolean" }, answerType: { enum: ["text", "choice", "multi_choice", "boolean", "number"] },
-      constraints: { type: "array", items: string },
-      options: { type: "array", minItems: 1, maxItems: 20, items: schema({ id: string, label: string }, ["id", "label"]) },
-    }, ["id", "text", "required", "answerType"]) } } : {}),
-    completionCriteria: { type: "array", items: string },
-    proposedAction: string, impactScope: string, ifNotConfirmed: string,
-  };
-  register(askName, reapproval_only
-    ? "提交修改后的方案，向已选职责对应的确认人请求明确批准。交代目标、完成标准、拟执行动作和影响范围。" + approvalMode + "单独调用，成功后等待新批准。"
-    : "向已选职责对应的确认人提问，每次只选一种模式。" + approvalMode + informationMode + "明确写出拟执行动作和影响范围。单独调用，成功后暂停当前执行段。",
-    schema(questionFields, Object.keys(questionFields).filter((name) => name !== "questions")),
-    async (_id, question, signal) => {
-      const message = askQuestionModeError(question, reapproval_only);
-      if (message) {
-        return result({ status: "invalid_question_mode", code: "human_question_mode_conflict", message }, { isError: true });
-      }
-      const credentials = config();
-      try {
-        const { type, ...internalQuestion } = question;
-        const request = await call(credentials, "request", { question: { ...internalQuestion, decisionRequired: type === "approval" } }, signal);
-        gate = true;
-        const deadline = Date.now() + 8000;
-        do {
-          const snapshot = await call(credentials, "fenced", { request_id: request.id }, signal);
-          if (snapshot.fenced) {
-            return result({ status: "waiting_human", request_id: request.id }, {
-              details: { human_request_id: request.id }, terminate: true,
-            });
-          }
-          await setTimeout(120, undefined, { signal });
-        } while (Date.now() < deadline);
-      } catch (error) {
-        if (error.rejected && !gate) throw error;
-      }
-      gate = true;
-      return result({ status: "human_request_unresolved" }, {
-        details: { human_request_unresolved: true }, terminate: true, isError: true,
-      });
-    }, { executionMode: "sequential" });
+  registerAsk(() => roundConfig ?? config(), ()=> { gate = true; }, false);
 }

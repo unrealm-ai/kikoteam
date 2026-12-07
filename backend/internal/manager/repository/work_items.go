@@ -64,7 +64,7 @@ func lockWorkSource(ctx context.Context, tx *sql.Tx, scoped service.WorkScope) (
  LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces p ON p.id=s.task_space_id
  WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND i.id=$5
  AND t.assignment_id=$3 AND t.generation=$4 AND t.status='running' AND i.status='started'
- AND (s.mode='task' OR manager_ordinary_chat_input(i.id)) AND s.lifecycle='active' AND COALESCE(c.lifecycle,p.lifecycle)='active'
+ AND (s.mode='task' OR manager_ordinary_chat_input(i.id) OR (h.resume_input_id=i.id AND h.state='approved' AND h.card_task_id=i.focus_task_id AND manager_task_card_confirmation_current(h,s))) AND s.lifecycle='active' AND COALESCE(c.lifecycle,p.lifecycle)='active'
  AND s.stop_revision=s.applied_stop_revision AND a.enabled AND i.admission_epoch=a.admission_epoch
  AND manager_input_actor_allowed(i.id) FOR UPDATE OF s`, id.SessionID, id.EngineID, id.AssignmentID, id.Generation, scoped.InputID).
 		Scan(&v.workspace, &v.agent, &v.turn, &v.stopRev, &v.authority, &v.assignment, &v.submission, &v.role)
@@ -118,6 +118,11 @@ func (s *Store) WorkTool(ctx context.Context, scope service.WorkScope, op string
 		card, err := boundCard(ctx, tx, src, arg.TaskID)
 		if err != nil {
 			return nil, err
+		}
+		if card.ID != "" {
+			if err = ensureCardNotWaiting(ctx, tx, card.ID); err != nil {
+				return nil, err
+			}
 		}
 		a, err := s.publishArtifact(ctx, tx, src, arg.Path, card)
 		if err != nil {

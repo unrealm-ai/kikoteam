@@ -168,6 +168,9 @@ func (s *Server) harnessConfig(r *http.Request) (any, int, error) {
 	if err == nil && v.HumanTools {
 		err = s.signHumanToolCredentials(&v, id)
 	}
+	if err == nil && v.Mode == "chat" && v.CardToken != "" && v.HumanToolsToken == "" {
+		v.HumanToolsToken, err = service.SignHumanRuntime(s.EngineToken, v.InputID, id)
+	}
 	if err == nil && v.WorkRole != "" {
 		err = s.signWorkCredentials(&v, id)
 	}

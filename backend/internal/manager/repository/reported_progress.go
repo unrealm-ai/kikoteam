@@ -76,6 +76,9 @@ func (s *Store) UpdateTaskProgress(ctx context.Context, scope service.WorkScope,
 		return nil, err
 	}
 	if card.ID != "" {
+		if err = ensureCardNotWaiting(ctx, tx, card.ID); err != nil {
+			return nil, err
+		}
 		return updateCardProgress(ctx, tx, src, card, update, next)
 	}
 	if src.role == "chat" {

@@ -59,8 +59,14 @@ func TestTriggerAtomicIdentityReplayAndTaskActions(t *testing.T) {
 		t.Fatal(e)
 	}
 	again, e := signedTrigger(t, st, b, c, q)
-	if e != nil || !again.Duplicate || again.TaskID != first.TaskID || again.TaskSpaceID != first.TaskSpaceID {
+	if e != nil || !again.Duplicate || again.TaskID != first.TaskID || again.TaskSpaceID != first.TaskSpaceID || again.SessionID != first.SessionID || again.InputID != first.InputID {
 		t.Fatal(again, e)
+	}
+	var requirements, cardState string
+	if e = st.DB.QueryRow(`SELECT e.requirements,e.state FROM manager_task_card_editions e
+ JOIN manager_task_card_inputs ci ON (ci.task_id,ci.edition)=(e.task_id,e.edition)
+ WHERE e.task_id=$1 AND ci.input_id=$2 AND e.edition=1`, first.TaskID, first.InputID).Scan(&requirements, &cardState); e != nil || requirements != q.Description || cardState != "working" {
+		t.Fatal(requirements, cardState, e)
 	}
 	q.Description = "other"
 	if _, e = signedTrigger(t, st, b, c, q); e == nil {
@@ -92,6 +98,11 @@ func TestTriggerAtomicIdentityReplayAndTaskActions(t *testing.T) {
 	}
 	if supp.TaskID != first.TaskID || supp.InputID == first.InputID {
 		t.Fatal(supp)
+	}
+	if e = st.DB.QueryRow(`SELECT e.requirements FROM manager_task_card_editions e
+ JOIN manager_task_card_inputs ci ON (ci.task_id,ci.edition)=(e.task_id,e.edition)
+ WHERE e.task_id=$1 AND ci.input_id=$2 AND e.edition=1`, first.TaskID, supp.InputID).Scan(&requirements); e != nil || requirements != "执行检查\n再检查" {
+		t.Fatal(requirements, e)
 	}
 	q = manager.TriggerCommand{Version: 1, EventID: "cancel", Action: "cancel_task", TaskID: first.TaskID}
 	if _, e = signedTrigger(t, st, b, c, q); e != nil {

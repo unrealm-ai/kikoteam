@@ -74,10 +74,14 @@ func MaterializeVideo(root, workspace, agent, conversation, space, task, id stri
 
 // Give an executing input a content-verified copy without replacing the working original.
 func MaterializeTaskArtifact(root, workspace, agent, conversation, id, name string, data []byte) (string, error) {
+	return MaterializeScopedTaskArtifact(root, workspace, agent, conversation, "", "", id, name, data)
+}
+
+func MaterializeScopedTaskArtifact(root, workspace, agent, conversation, space, task, id, name string, data []byte) (string, error) {
 	if !ValidID(id) || name == "" || name == "." || name == ".." || path.Base(name) != name {
 		return "", Fail("invalid_argument", 400, "产物文件名无效")
 	}
-	base, err := workProjectBase(workspace, agent, conversation, "", "")
+	base, err := workProjectBase(workspace, agent, conversation, space, task)
 	if err != nil {
 		return "", err
 	}

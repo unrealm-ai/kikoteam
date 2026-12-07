@@ -102,6 +102,23 @@ func TestStableDelegationCatalogPreservesScope(t *testing.T) {
 		if retired := request("?catalog=stable", token, "", "", directoryCall, 200); retired.Error == nil || !strings.Contains(retired.Error.Message, "unknown tool") {
 			t.Fatal("retired capability directory can still be called", retired)
 		}
+		cards := request("?catalog=stable&task_cards=enabled", token, "", "", list, 200).Result.Tools
+		if !audience.group || isChannel {
+			for name, want := range map[string]bool{
+				"start_sub_session": true, "inspect_sub_session": true, "send_to_sub_session": true, "stop_sub_session": true,
+				"task_delegation_create_session": false, "task_delegation_get_session": false, "task_delegation_list_sessions": false,
+				"task_delegation_supplement_task": false, "task_delegation_stop_session": false,
+				"task_delegation_create_todo": true, "task_delegation_list_todos": true,
+				"task_delegation_create_scheduled_task": true, "task_delegation_list_scheduled_tasks": true,
+			} {
+				present := slices.ContainsFunc(cards, func(tool json.RawMessage) bool {
+					return strings.Contains(string(tool), `"name":"`+name+`"`)
+				})
+				if present != want {
+					t.Fatalf("card catalog %+v: %s visibility = %t, want %t", audience, name, present, want)
+				}
+			}
+		}
 		store.scope.ReportOnly = true
 		report := request("?catalog=stable&mode=report", token, "", "", list, 200).Result.Tools
 		legacy := request("?mode=report", token, "", "", list, 200).Result.Tools

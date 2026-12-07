@@ -329,6 +329,35 @@ func TestNegotiatedTaskVocabulary(t *testing.T) {
 	}
 }
 
+func TestCardDelegationVisibleInOrdinaryIM(t *testing.T) {
+	w := Worker{Backend: &integration.Backend{URL: "http://manager.invalid"}}
+	channel := true
+	cfg := integration.HarnessConfig{Mode: "chat", CardToken: "card", DelegationToken: "delegate", SubSessions: true, ChatCatalogChannel: &channel, ChatDelegationCatalogToken: "schema"}
+	out := pi.Config{ChatMCP: map[string]pi.ChatMCPServer{}}
+	w.configureChatDelegation(&out, "input", cfg)
+	m := out.ChatMCP["task_delegation"]
+	if !strings.Contains(m.URL, "task_cards=enabled") ||
+		!slices.Equal(m.RequiredTools, []string{"start_sub_session", "inspect_sub_session", "send_to_sub_session", "stop_sub_session"}) {
+		t.Fatalf("wrong IM card delegation catalog: %+v", m)
+	}
+	for _, name := range []string{"create_session", "list_sessions", "get_session", "supplement_task", "stop_session"} {
+		if m.ToolExposure["task_delegation_"+name] != "hidden" {
+			t.Fatalf("legacy delegate tool still exposed: %s", name)
+		}
+	}
+	for _, name := range []string{"create_todo", "list_todos", "start_todo", "cancel_todo", "supplement_todo", "create_scheduled_task", "list_scheduled_tasks", "update_scheduled_task"} {
+		if m.ToolExposure["task_delegation_"+name] != "deferred" {
+			t.Fatalf("independent tool no longer searchable: %s", name)
+		}
+	}
+	cfg.ReportOnly = true
+	w.configureChatDelegation(&out, "input", cfg)
+	m = out.ChatMCP["task_delegation"]
+	if strings.Contains(m.URL, "task_cards=enabled") || !slices.Equal(m.RequiredTools, []string{"select_artifacts_for_delivery"}) {
+		t.Fatalf("report-only catalog changed: %+v", m)
+	}
+}
+
 func TestAssistantTurnCredentialsDoNotReplacePi(t *testing.T) {
 	t.Setenv("KIKO_RUNTIME_TEMP_ROOT", t.TempDir())
 	worker := Worker{Root: t.TempDir(), Backend: &integration.Backend{URL: "http://manager.invalid"}}

@@ -13,7 +13,7 @@
       "base_plan_version": {
         "type": "string",
         "pattern": "^(0|[1-9][0-9]*)$",
-        "description": "任务卡使用 create_task、get_task 或当前版本上下文里的 progress.plan_version，包括刚接手的子会话。仅没有已有计划时从字符串 0 开始；后续使用最新回执的 plan_version。"
+        "description": "任务卡使用 create_task、get_task 或当前版本上下文里的 plan_version（历史兼容 progress.plan_version），包括刚接手的子会话。仅没有已有计划时从字符串 0 开始；后续使用最新回执的 plan_version。"
       },
       "summary": {
         "type": "string",
@@ -24,7 +24,7 @@
       "steps": {
         "type": "array",
         "maxItems": 12,
-        "description": "多步骤任务首次给出计划；步骤变化时提交调整后的完整步骤，而非只传有变化的项。步骤不变或简单任务无需计划时省略；省略保留已有步骤。不要放私有材料。",
+        "description": "多步骤任务首次给出计划；步骤变化时提交调整后的完整步骤，而非只传有变化的项。步骤不变或简单任务无需计划时省略；省略保留已有步骤。步骤只写计划，未实际完成不得标为 done；不要放私有材料。",
         "items": {
           "type": "object",
           "additionalProperties": false,

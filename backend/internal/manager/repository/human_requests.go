@@ -214,11 +214,17 @@ func (s *Store) HumanTaskTool(ctx context.Context, scope service.HumanRuntimeSco
 		return nil, err
 	}
 	defer tx.Rollback() //nolint:errcheck // Commit handles success.
-	scope, err = lockHumanRuntime(ctx, tx, scope)
+	scope, err = lockRuntimeActor(ctx, tx, scope, runtimeActorQuery+` AND (s.mode='task' OR manager_ordinary_chat_input(i.id)
+ OR EXISTS(SELECT FROM manager_human_requests r WHERE r.id=i.human_request_id AND r.resume_input_id=i.id AND r.card_task_id IS NOT NULL))`)
 	if err != nil {
 		return nil, err
 	}
-	if scope.Mode != "task" {
+	if scope.Mode == "chat" && operation == "request" && question != nil && question.TaskID == "" && scope.CorrectionRequestID != "" {
+		if err = tx.QueryRowContext(ctx, `SELECT COALESCE(card_task_id::text,'') FROM manager_human_requests WHERE id=$1`, scope.CorrectionRequestID).Scan(&question.TaskID); err != nil {
+			return nil, err
+		}
+	}
+	if scope.Mode != "task" && (scope.Mode != "chat" || (operation == "request" && (question == nil || question.TaskID == ""))) {
 		return nil, service.Fail("human_tool_forbidden", 403, "此操作仅供后台任务执行")
 	}
 	switch operation {
@@ -282,12 +288,18 @@ func createHumanRequest(ctx context.Context, tx *sql.Tx, scope service.HumanRunt
 	if question == nil {
 		return out, service.Fail("invalid_human_question", 400, "确认问题不能为空")
 	}
+	if scope.Mode == "task" && question.TaskID == "" {
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT k.id::text FROM manager_tasks k JOIN manager_sessions s ON s.task_id=k.id WHERE s.id=$1 AND k.card_title IS NOT NULL),'')`, scope.Identity.SessionID).Scan(&question.TaskID); err != nil {
+			return out, err
+		}
+	}
 	if err := question.Validate(); err != nil {
 		return out, err
 	}
 	if scope.CorrectionRequestID != "" && question.AnswerType != "decision" {
 		return out, service.Fail("human_reapproval_required", 409, "请为修改后的方案提交需要明确批准的问题")
 	}
+
 	existing, err := scanHumanRequest(tx.QueryRowContext(ctx, `SELECT id,version,state,question,fenced_at IS NOT NULL FROM manager_human_requests WHERE turn_id=$1`, scope.Turn))
 	if err == nil {
 		comparison := *question
@@ -304,6 +316,43 @@ func createHumanRequest(ctx context.Context, tx *sql.Tx, scope service.HumanRunt
 	}
 	if !isMissing(err) {
 		return out, err
+	}
+	var card cardBinding
+	if scope.CorrectionRequestID != "" && question.TaskID != "" {
+		var previous string
+		if err = tx.QueryRowContext(ctx, `SELECT COALESCE(card_task_id::text,'') FROM manager_human_requests WHERE id=$1`, scope.CorrectionRequestID).Scan(&previous); err != nil {
+			return out, err
+		}
+		if previous != question.TaskID {
+			return out, cardConflict()
+		}
+	}
+
+	if question.TaskID != "" {
+		card, err = boundCard(ctx, tx, workSource{input: scope.InputID, session: scope.Identity.SessionID, role: scope.Mode}, question.TaskID)
+		if err != nil {
+			return out, err
+		}
+		if card.ID == "" {
+			return out, cardConflict()
+		}
+		if scope.CorrectionRequestID != "" {
+			result, releaseErr := tx.ExecContext(ctx, `UPDATE manager_human_requests SET card_gate_released_at=now()
+ WHERE id=$1 AND card_task_id=$2 AND card_edition=$3 AND state='revised' AND card_gate_released_at IS NULL`, scope.CorrectionRequestID, card.ID, card.Edition)
+			if releaseErr != nil {
+				return out, releaseErr
+			}
+			n, releaseErr := result.RowsAffected()
+			if releaseErr != nil {
+				return out, releaseErr
+			}
+			if n != 1 {
+				return out, cardConflict()
+			}
+		}
+		if err = ensureCardNotWaiting(ctx, tx, card.ID); err != nil {
+			return out, err
+		}
 	}
 	if err = question.ValidateNewMode(); err != nil {
 		return out, err
@@ -329,12 +378,15 @@ func createHumanRequest(ctx context.Context, tx *sql.Tx, scope service.HumanRunt
 	}
 	out = service.HumanRequest{ID: service.NewID(), Version: 1, State: "preparing", Question: *question}
 	session := scope.Identity.SessionID
-	_, err = tx.ExecContext(ctx, `INSERT INTO manager_human_requests(id,workspace_id,agent_id,session_id,turn_id,input_id,authority_input_id,recipient,rules_version,question,stop_revision)
- SELECT $1,s.workspace_id,s.agent_id,s.id,$3,i.id,COALESCE(prior.authority_input_id,i.id),$5,$6,$7,s.stop_revision
+	_, err = tx.ExecContext(ctx, `INSERT INTO manager_human_requests(id,workspace_id,agent_id,session_id,turn_id,input_id,authority_input_id,recipient,rules_version,question,stop_revision,card_task_id,card_edition)
+ SELECT $1,s.workspace_id,s.agent_id,s.id,$3,i.id,COALESCE(prior.authority_input_id,i.id),$5,$6,$7,s.stop_revision,NULLIF($8,'')::uuid,NULLIF($9,0)
  FROM manager_sessions s JOIN manager_inputs i ON i.id=$4 LEFT JOIN manager_human_requests prior ON prior.id=i.human_request_id WHERE s.id=$2`,
-		out.ID, session, scope.Turn, scope.InputID, recipient, rules.Version, encodedQuestion)
+		out.ID, session, scope.Turn, scope.InputID, recipient, rules.Version, encodedQuestion, card.ID, card.Edition)
 	if err != nil {
 		return out, err
+	}
+	if card.ID != "" {
+		return out, cardVersion(ctx, tx, card)
 	}
 	// Transfer only the gate belonging to this revision. Both the replacement
 	// and the new request commit together so queued work never sees an open gate.

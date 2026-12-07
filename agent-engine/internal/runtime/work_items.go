@@ -60,16 +60,13 @@ func boundaryError(promptErr, confirmationErr error) error {
 }
 
 func (w *Worker) fenceBoundary(ctx context.Context, work repository.Work, turn repository.Turn, client *pi.Client, steer *steering, humanEnabled, workEnabled bool) (executionBoundary, error) {
-	if work.Mode != "task" {
-		return executionBoundary{}, nil
-	}
 	if humanEnabled {
 		id, err := w.fenceHumanRequest(ctx, work, turn, client, steer)
 		if id != "" || err != nil {
 			return executionBoundary{id: id, name: humanBoundaryKind}, err
 		}
 	}
-	if workEnabled {
+	if work.Mode == "task" && workEnabled {
 		id, err := w.fenceWorkBoundary(ctx, work, turn, client, steer)
 		if id != "" || err != nil {
 			return executionBoundary{id: id, name: workBoundaryKind}, err

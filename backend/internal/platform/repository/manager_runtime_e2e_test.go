@@ -64,6 +64,11 @@ func TestManagerRuntimeHumanRequestsEndToEnd(t *testing.T) {
 	testManagerRuntime(t, "human")
 }
 
+func TestManagerRuntimeTaskCardConfirmationEndToEnd(t *testing.T) {
+	t.Run("inline", func(t *testing.T) { testManagerRuntime(t, "card-human") })
+	t.Run("background", func(t *testing.T) { testManagerRuntime(t, "card-human-background") })
+}
+
 func TestManagerRuntimeWorkItemsEndToEnd(t *testing.T) { testManagerRuntime(t, "work") }
 
 func TestManagerRuntimeWorkAmendmentsEndToEnd(t *testing.T) { testManagerRuntime(t, "work-amendment") }
@@ -171,6 +176,9 @@ func testManagerRuntime(t *testing.T, mode string) {
 				return
 			}
 		}
+		if strings.HasPrefix(mode, "card-human") && runtimeCardHumanReply(t, w, body) {
+			return
+		}
 		if mode == "human" && runtimeHumanReply(t, w, body, func() bool {
 			select {
 			case askReady <- struct{}{}:
@@ -211,8 +219,12 @@ func testManagerRuntime(t *testing.T, mode string) {
 		for _, tool := range body.Tools {
 			// These fixture Chat inputs come from their Web private-conversation
 			// owner. Manager allows the recipient-side confirmation
-			// tools here, not task-side confirmation tools or arbitrary MCPs.
+			// tools here and card-bound confirmation for an eligible Chat.
 			switch tool.Function.Name {
+			case "list_task_card_confirmation_candidates", "ask_human":
+				if !chat || reportToolCatalog(body)["mcp__task_cards__create_task"] == "" {
+					t.Errorf("card confirmation outside eligible chat: %s", tool.Function.Name)
+				}
 			case "mcp__task_cards__create_task", "mcp__task_cards__revise_task", "mcp__task_cards__get_task", "mcp__task_cards__list_tasks", "mcp__task_cards__read_task_artifact", "mcp__task_cards__submit_task_result", "mcp__task_progress__update_task_progress":
 				if !chat || reportToolCatalog(body)["mcp__task_delegation__start_sub_session"] == "" {
 					t.Errorf("card tool exposed outside eligible private chat: %s", tool.Function.Name)
@@ -504,7 +516,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 	}
 	if mode != "workspace-mcp" && mode != "debug" && mode != "events" && mode != "video" && !imageMode && !videoGenMode {
 		conversationPath := base + "/conversations"
-		if mode == "report" {
+		if mode == "report" || strings.HasPrefix(mode, "card-human") {
 			conversationPath += "/web-direct"
 			// Ordinary turns use the creator's default confirmation rule;
 			// the report advertises the same schemas without that credential.
@@ -553,7 +565,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 	stopSignal := os.Interrupt
 	host := "runtime-test"
 	idleTimeout := "2s"
-	if mode == "report" {
+	if mode == "report" || strings.HasPrefix(mode, "card-human") {
 		// Keep the source chat warm while its separate task produces the report.
 		idleTimeout = "30s"
 	}
@@ -614,7 +626,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 	wait := func(test func() bool) {
 		t.Helper()
 		timeout := 25 * time.Second
-		if workMode || liveEventModel || mode == "video" || mode == "workspace-mcp" {
+		if workMode || liveEventModel || mode == "video" || mode == "workspace-mcp" || strings.HasPrefix(mode, "card-human") {
 			timeout = 100 * time.Second
 		}
 		until := time.Now().Add(timeout)
@@ -729,6 +741,10 @@ func testManagerRuntime(t *testing.T, mode string) {
 	}
 	if mode == "work-amendment" {
 		testRuntimeWorkAmendments(t, ctx, db, sessionPath, call, wait, amendments)
+		return
+	}
+	if strings.HasPrefix(mode, "card-human") {
+		testRuntimeCardHuman(t, db, store, base, workspace, actor, agent.ID, sessionPath, mode == "card-human-background", call, wait, func() { stopEngine(); stopEngine = nil }, func() { host = "card-confirm-replacement"; stopEngine = startEngine() })
 		return
 	}
 	if mode == "human" {

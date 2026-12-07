@@ -26,7 +26,8 @@ const humanAnswerTarget = `r.workspace_id=$1 AND ($3='' OR r.agent_id::text=$3)
  AND manager_human_recipient_matches(r.workspace_id,r.agent_id,r.recipient,$2,$4) AND ` + humanRecipientStillConfigured
 
 const humanRequestActive = `s.lifecycle='active' AND COALESCE(c.lifecycle,p.lifecycle)='active'
- AND s.stop_revision=r.stop_revision AND manager_input_actor_allowed(r.authority_input_id)`
+ AND s.stop_revision=r.stop_revision AND manager_input_actor_allowed(r.authority_input_id)
+ AND (r.card_task_id IS NULL OR manager_task_card_confirmation_current(r,s))`
 
 type humanViewer struct {
 	workspace, actor, agent, input, inbox string
@@ -222,6 +223,10 @@ func recordHumanAnswerWithTarget(ctx context.Context, tx *sql.Tx, viewer humanVi
 	if err != nil {
 		return nil, visibleError(err)
 	}
+	// Serialize the answer with card cancellation, revision and adoption.
+	if _, err = tx.ExecContext(ctx, `SELECT k.id FROM manager_tasks k JOIN manager_human_requests r ON r.card_task_id=k.id WHERE r.id=$1 FOR UPDATE OF k`, id); err != nil {
+		return nil, err
+	}
 	var state string
 	var version int64
 	var available, scopeCurrent bool
@@ -229,7 +234,7 @@ func recordHumanAnswerWithTarget(ctx context.Context, tx *sql.Tx, viewer humanVi
 	var kind string
 	var rawQuestion []byte
 	err = tx.QueryRowContext(ctx, `SELECT r.state,r.version,r.question->>'answer_type',r.question,r.answer,
- s.active_turn_id IS NULL AND s.applied_stop_revision=s.stop_revision
+ (r.card_task_id IS NOT NULL OR s.active_turn_id IS NULL) AND s.applied_stop_revision=s.stop_revision
  AND (`+humanRequestActive+`) AND (`+target+`),
  COALESCE(r.continuation_context->'source'=manager_human_continuation_context(r,s,NULL)->'source',true)
  FROM manager_human_requests r JOIN manager_sessions s ON s.id=r.session_id
@@ -317,10 +322,16 @@ func recordFinalHumanAnswer(ctx context.Context, tx *sql.Tx, viewer humanViewer,
 	st := sessionTx{ctx: ctx, tx: tx, target: service.Target{Workspace: viewer.workspace, Session: session}}
 	state := "approved"
 	var resume any
+	var card string
+	if err = tx.QueryRowContext(ctx, `SELECT COALESCE(card_task_id::text,'') FROM manager_human_requests WHERE id=$1`, id).Scan(&card); err != nil {
+		return nil, err
+	}
 	if answer.Decision == "reject" {
 		state = "rejected"
-		if err = rejectHumanRequest(&st); err != nil {
-			return nil, err
+		if card == "" {
+			if err = rejectHumanRequest(&st); err != nil {
+				return nil, err
+			}
 		}
 	} else {
 		if answer.Decision == "revise" {
@@ -336,6 +347,11 @@ func recordFinalHumanAnswer(ctx context.Context, tx *sql.Tx, viewer humanViewer,
  FROM manager_sessions s WHERE r.id=$1 AND s.id=r.session_id`, id, state, answerJSON, viewer.input, resume, viewer.inbox)
 	if err != nil {
 		return nil, err
+	}
+	if card != "" {
+		if err = cardVersion(ctx, tx, cardBinding{ID: card}); err != nil {
+			return nil, err
+		}
 	}
 	if state == "rejected" && answer.Text != "" {
 		if err = queueHumanRejectionNotice(ctx, tx, id, answer.Version); err != nil {
@@ -355,11 +371,14 @@ func enqueueHumanResume(st *sessionTx, request string) (string, error) {
 		return "", err
 	}
 	_, err = st.tx.ExecContext(st.ctx, `INSERT INTO manager_inputs(id,workspace_id,session_id,seq,text,submitted_by,admission_epoch,
- channel_principal_id,channel_generation,trigger_event_id,status,delivery_mode,source_kind,human_request_id,work_assignment_id)
+ channel_principal_id,channel_generation,trigger_event_id,status,delivery_mode,source_kind,human_request_id,work_assignment_id,focus_task_id)
  SELECT $1,i.workspace_id,i.session_id,$2,'已收到人工答复',i.submitted_by,i.admission_epoch,i.channel_principal_id,i.channel_generation,
- i.trigger_event_id,'queued','queue','human_confirmation',r.id,i.work_assignment_id FROM manager_human_requests r JOIN manager_inputs i ON i.id=r.authority_input_id WHERE r.id=$3`,
+ i.trigger_event_id,'queued','queue','human_confirmation',r.id,i.work_assignment_id,r.card_task_id FROM manager_human_requests r JOIN manager_inputs i ON i.id=r.authority_input_id WHERE r.id=$3`,
 		id, seq, request)
 	if err != nil {
+		return "", err
+	}
+	if _, err = st.tx.ExecContext(st.ctx, `INSERT INTO manager_task_card_inputs (input_id,task_id,edition) SELECT $2,card_task_id,card_edition FROM manager_human_requests WHERE id=$1 AND card_task_id IS NOT NULL`, request, id); err != nil {
 		return "", err
 	}
 	input, err := st.Input(id)

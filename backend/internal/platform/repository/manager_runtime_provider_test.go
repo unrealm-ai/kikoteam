@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
-
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 )
 
@@ -151,6 +149,13 @@ func runtimeTaskReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 	delta := map[string]any{"role": "assistant", "content": fmt.Sprintf("task done;shared=%v;secret=%v", shared, secret)}
 	reason := "stop"
 	checkBackground := strings.Contains(text, taskBFollowup)
+	if results == 1 && strings.Contains(text, "task-delegated") {
+		const submit = "mcp__task_cards__submit_task_result"
+		if match := cardFieldID.FindStringSubmatch(text); match != nil && reportToolCatalog(body)[submit] != "" {
+			humanToolStream(t, w, []string{submit}, []any{map[string]string{"task_id": match[1], "result": "联调任务已交付"}})
+			return
+		}
+	}
 	if results == 0 || (checkBackground && results < 3) {
 		suffix := "__bash_start"
 		arguments := map[string]any{"command": "sleep 120", "yield_time_ms": 1000}
@@ -212,35 +217,17 @@ func runtimeTaskReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 
 func runtimeDelegationReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) bool {
 	t.Helper()
-	text := ""
-	results := 0
-	target := ""
+	text, target := "", ""
 	retainRestriction := false
 	for _, m := range body.Messages {
+		raw := fmt.Sprint(m.Content)
 		if m.Role == "user" {
-			text = fmt.Sprint(m.Content)
+			text = raw
 			retainRestriction = retainRestriction || strings.Contains(text, "不回滚")
-			results = 0
 		}
 		if m.Role == "tool" {
-			results++
-			raw := fmt.Sprint(m.Content)
-			var out map[string]any
-			if json.Unmarshal([]byte(raw), &out) == nil {
-				if results == 1 && strings.Contains(text, "delegate-create") &&
-					(len(out) != 3 || out["accepted"] != true || !manager.ValidID(fmt.Sprint(out["task_id"])) ||
-						out["session_id"] != nil || !manager.ValidID(fmt.Sprint(out["input_id"]))) {
-					t.Errorf("provider received non-acceptance create tool text: %q", raw)
-				}
-				if results == 1 && strings.Contains(text, "delegate-query") &&
-					(out["execution"] == nil || out["summary"] == nil || out["accepted"] != nil) {
-					t.Errorf("provider did not receive a detailed progress tool result: %q", raw)
-				}
-				if id, ok := out["task_id"].(string); ok {
-					target = id
-				}
-			} else if results == 1 && (strings.Contains(text, "delegate-create") || strings.Contains(text, "delegate-query")) {
-				t.Errorf("provider tool text is not a JSON receipt: %q", raw)
+			if id := childFieldID.FindStringSubmatch(strings.ReplaceAll(raw, `\"`, `"`)); id != nil {
+				target = id[1]
 			}
 		}
 	}
@@ -251,64 +238,38 @@ func runtimeDelegationReply(t *testing.T, w http.ResponseWriter, body runtimeReq
 	if !strings.Contains(text, "delegate-") {
 		return false
 	}
-	delta := map[string]any{"role": "assistant", "content": "delegation query completed"}
-	reason := "stop"
-	if results == 0 {
-		suffix := "task_delegation_create_session"
-		args := map[string]any{"user_requirements": "task-delegated execute a command"}
+	if strings.Contains(text, "delegate-create") {
+		instruction := "task-delegated execute a command"
 		if retainRestriction {
-			args["user_requirements"] = "task-delegated 处理启智，不回滚"
+			instruction = "task-delegated 处理启智，不回滚"
 		}
-		switch {
-		case strings.Contains(text, "delegate-list"):
-			suffix = "task_delegation_list_sessions"
-			args = map[string]any{}
-		case strings.Contains(text, "delegate-query"):
-			suffix = "task_delegation_get_session"
-			args = map[string]any{"task_id": target}
-		case strings.Contains(text, "delegate-send"):
-			suffix = "task_delegation_supplement_task"
-			args = map[string]any{"task_id": target, "user_requirements": "启智改蓝色"}
-		case strings.Contains(text, "delegate-stop"):
-			suffix = "task_delegation_stop_session"
-			args = map[string]any{"task_id": target}
-		}
-		name := ""
-		for _, v := range body.Tools {
-			if strings.HasSuffix(v.Function.Name, "__"+suffix) {
-				name = v.Function.Name
-			}
-		}
-		if name == "" {
-			t.Errorf("delegation tool %s missing", suffix)
-			w.WriteHeader(500)
-			return true
-		}
-		data, err := json.Marshal(args)
-		if err != nil {
-			t.Error(err)
-			return true
-		}
-		delta = map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": "delegate-call", "type": "function", "function": map[string]any{"name": name, "arguments": string(data)}}}}
-		reason = "tool_calls"
-	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	for _, v := range []map[string]any{delta, {}} {
-		var finish any
-		if len(v) == 0 {
-			finish = reason
-		}
-		data, err := json.Marshal(map[string]any{"id": "delegate", "object": "chat.completion.chunk", "choices": []any{map[string]any{"index": 0, "delta": v, "finish_reason": finish}}})
-		if err != nil {
-			t.Error(err)
-			return true
-		}
-		if _, err = fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
-			return true
-		}
-	}
-	if _, err := fmt.Fprint(w, "data: [DONE]\n\n"); err != nil {
+		fixtureHandoff(t, w, body, "处理启智", instruction, nil)
 		return true
 	}
+	last := body.Messages[len(body.Messages)-1]
+	if last.Role == "tool" {
+		humanTextStream(t, w, "delegation query completed")
+		return true
+	}
+	var suffix string
+	var args map[string]any
+	switch {
+	case strings.Contains(text, "delegate-list"):
+		suffix, args = "list_tasks", map[string]any{}
+	case strings.Contains(text, "delegate-query"):
+		suffix, args = "inspect_sub_session", map[string]any{"sub_session_id": target}
+	case strings.Contains(text, "delegate-send"):
+		suffix, args = "send_to_sub_session", map[string]any{"sub_session_id": target, "message": "启智改蓝色"}
+	case strings.Contains(text, "delegate-stop"):
+		suffix, args = "stop_sub_session", map[string]any{"sub_session_id": target}
+	}
+	for _, tool := range body.Tools {
+		if strings.HasSuffix(tool.Function.Name, "__"+suffix) {
+			humanToolStream(t, w, []string{tool.Function.Name}, []any{args})
+			return true
+		}
+	}
+	t.Errorf("delegation tool %s missing", suffix)
+	w.WriteHeader(500)
 	return true
 }

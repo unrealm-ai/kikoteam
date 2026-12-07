@@ -25,7 +25,7 @@ type delegationToolArgs struct {
 }
 
 type chatAudience struct {
-	channel, group, taskDetail bool
+	channel, group, taskDetail, taskCards bool
 }
 
 type toolAccess struct {
@@ -50,7 +50,9 @@ func (a chatAudience) listsTool(name string) bool {
 	case "send_task_detail_link":
 		return a.taskDetail
 	case "start_sub_session", "send_to_sub_session", "inspect_sub_session", "stop_sub_session":
-		return !a.channel && !a.group
+		return a.taskCards || !a.channel && !a.group
+	case "create_session", "list_sessions", "get_session", "supplement_task", "stop_session":
+		return !a.taskCards
 	default:
 		return true
 	}
@@ -64,6 +66,10 @@ func Handler(d *manager.Delegation, log *slog.Logger) (http.Handler, error) {
 	catalogs := make(map[chatAudience]*sdk.Server)
 	for _, audience := range []chatAudience{{}, {channel: true}, {group: true}, {channel: true, group: true}, {channel: true, taskDetail: true}, {channel: true, group: true, taskDetail: true}} {
 		catalogs[audience] = sdk.NewServer(&sdk.Implementation{Name: "task_delegation", Version: "1.0.0"}, nil)
+		if audience.channel || !audience.group {
+			audience.taskCards = true
+			catalogs[audience] = sdk.NewServer(&sdk.Implementation{Name: "task_delegation", Version: "1.0.0"}, nil)
+		}
 	}
 	report := sdk.NewServer(&sdk.Implementation{Name: "task_report", Version: "1.0.0"}, nil)
 	empty := sdk.NewServer(&sdk.Implementation{Name: "task_report", Version: "1.0.0"}, nil)
@@ -168,6 +174,7 @@ func authorizeToolAccess(ctx context.Context, r *http.Request, d *manager.Delega
 		a.report = a.report || a.scope.ReportOnly
 		a.chatAudience = chatAudience{channel: a.scope.Channel != nil, group: a.scope.Group}
 		a.taskDetail = a.channel && a.stable && r.URL.Query().Get("task_detail") == "enabled" && a.scope.InputID != ""
+		a.taskCards = err == nil && !a.report && (a.channel || !a.group) && r.URL.Query().Get("task_cards") == "enabled"
 		return a, err
 	}
 	if !a.stable {

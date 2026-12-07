@@ -1004,3 +1004,26 @@ test('assistant missing a model in an existing conversation preserves text and g
   assert.equal(input.value,'');
  }finally{await m.cleanup()}
 });
+
+test('card separates completed evidence from an optional execution plan', async () => {
+ const id='business-task1';
+ const progress={turn_id:'turn',seq:'1',occurred_at:'2026-10-01T00:00:00Z',plan_version:'2',summary:'已核对原始报表',
+   steps:[{id:'a',label:'核对原始报表',status:'done'},{id:'b',label:'准备导出报表',status:'pending'}],metric:null};
+ const card={title:'核对销售报表',edition:1,version:'2',state:'working',requirements:'只核对上周报表',required_files:[],files:[],progress};
+ const m=await mount({override:url=>{
+   if(url.includes('/tasks?')) return Response.json({items:[{...taskDetail(id),card,reported_progress:progress}],next_cursor:null});
+   if(url.includes('/chat/events?')) return Response.json({items:[{type:'task.card_created',seq:'10',session_id:'chat',task_id:id,title:card.title}],next_cursor:null,resume_cursor:'H'});
+ }});
+ try {
+   button('查看任务 · 核对销售报表').click();await pause();
+   const el=m.host.querySelector('[data-task-card]');
+   const area=el.querySelector('.card-progress');
+   assert.match(area.querySelector('.facts').textContent,/已核对原始报表/);
+   assert.doesNotMatch(area.querySelector('.record').textContent,/准备导出报表/);
+   const plan=area.querySelector('details');
+   assert.equal(plan.open,false);
+   assert.match(plan.querySelector('summary').textContent,/执行计划/);
+   assert.match(plan.querySelector('.timeline').textContent,/准备导出报表/);
+   assert.match(el.textContent,/用户要求.*只核对上周报表/s);
+ } finally {await m.cleanup()}
+});

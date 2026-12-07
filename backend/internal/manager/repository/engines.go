@@ -171,6 +171,13 @@ func (s *Store) Assignments(ctx context.Context, engine string) ([]service.Assig
 
 const ordinaryChatInput = `manager_ordinary_chat_input(i.id)`
 
+// A card continuation has a separate trusted admission from ordinary user
+// chat; do not grant it unrelated delegation or channel-message authority.
+const cardChatExecutionInput = `(` + ordinaryChatInput + ` OR EXISTS(SELECT FROM manager_human_requests hr
+ WHERE hr.id=i.human_request_id AND hr.resume_input_id=i.id AND hr.state='approved'
+ AND hr.card_task_id=i.focus_task_id AND manager_task_card_confirmation_current(hr,s)
+ AND s.stop_revision=hr.stop_revision AND manager_input_actor_allowed(i.id)))`
+
 func (s *Store) HarnessConfig(ctx context.Context, engine, session, assignment string, generation int64, input string) (service.HarnessConfig, string, error) {
 	var cfg service.HarnessConfig
 	var file service.WebhookFile
@@ -184,7 +191,7 @@ func (s *Store) HarnessConfig(ctx context.Context, engine, session, assignment s
  AND NOT EXISTS(SELECT FROM manager_tasks k JOIN manager_inputs orig ON orig.id=k.source_chat_input_id
    WHERE k.id=s.task_id AND orig.source_kind<>'user' AND i.seq=1),false),
  EXISTS(SELECT FROM platform_workspaces w WHERE w.id=s.workspace_id AND w.assistant_agent_id=s.agent_id),
- `+ordinaryChatInput+`,
+ `+cardChatExecutionInput+`,
  s.mode='chat' AND c.channel_binding_id IS NOT NULL,
  s.mode='chat' AND COALESCE(c.web_user_id IS NOT NULL OR (c.channel_chat_type='direct' AND c.channel_thread_id='' AND c.channel_created_by IS NOT NULL),false),
  s.mode='chat' AND `+chatIsGroup+`,
@@ -221,7 +228,7 @@ func (s *Store) HarnessConfig(ctx context.Context, engine, session, assignment s
 		err = s.workHarness(ctx, &cfg)
 	}
 	if err == nil && !cfg.ReportOnly && !cfg.ConfirmationOnly {
-		cfg.CardEnabled = cfg.ChatExecution && cfg.ChatCatalogPrivate && !cfg.ChatCatalogChannel
+		cfg.CardEnabled = cfg.ChatExecution && (cfg.ChatCatalogPrivate || cfg.ChatCatalogChannel)
 		if cfg.Mode == "task" && cfg.WorkRole == "ordinary" {
 			err = s.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM manager_tasks WHERE id=$1 AND card_title IS NOT NULL)", cfg.TaskID).Scan(&cfg.CardEnabled)
 		}

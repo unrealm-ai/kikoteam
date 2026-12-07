@@ -83,7 +83,7 @@ func verifyRuntimeReportReminder(t *testing.T, ctx context.Context, db *sql.DB, 
 		return db.QueryRowContext(ctx, `SELECT i.id,i.text FROM manager_task_reports r JOIN manager_inputs i ON i.id=r.target_input_id
  WHERE r.target_session_id=$1 AND i.status='processed' AND i.context_state='committed' AND i.source_kind='task_report'`, session).Scan(&reportID, &persisted) == nil
 	})
-	if !strings.HasPrefix(persisted, reportLabel+"\n") || strings.Contains(persisted, "<system-reminder>") {
+	if !strings.HasPrefix(persisted, reportLabel+"\n") || strings.Contains(persisted, "<system-reminder>") || !strings.Contains(persisted, "联调任务已交付") {
 		t.Fatalf("persisted report was changed: %q", persisted)
 	}
 

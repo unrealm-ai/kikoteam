@@ -129,7 +129,7 @@ func cardRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 		case 0:
 			call("task_cards__create_task", map[string]any{"goal": "交付一张海报，供用户验收。", "title": "海报交付", "request_key": "poster", "deliverables": []map[string]string{{"media_type": "image/png", "criteria": "图像可读"}}, "needs_acceptance": true})
 		case 1:
-			step("1", "pending", "原图已经核对")
+			step("0", "pending", "原图已经核对")
 		case 2:
 			call("artifacts__artifact_publish", map[string]string{"task_id": id, "path": path})
 		default:
@@ -174,7 +174,7 @@ func cardRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 	case "CARD-DELIVER":
 		switch n {
 		case 0:
-			step("2", "done", "已核对本版交付")
+			step("1", "done", "已核对本版交付")
 		case 1:
 			call("task_cards__submit_task_result", map[string]string{"task_id": id, "result": "原图已发布，可验收。"})
 		default:

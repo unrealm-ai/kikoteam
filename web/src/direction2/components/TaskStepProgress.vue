@@ -16,14 +16,14 @@ const summaryStep = computed(() => activeSteps.value.length === 1 ? activeSteps.
       <strong>{{ submitted ? '提交时的步骤' : progress.steps.length ? '执行步骤' : previous ? '上一轮进展' : '当前进展' }}</strong>
       <span v-if="progress.steps.length">{{ completed }} / {{ progress.steps.length }} {{ submitted ? '已记录完成' : '已完成' }}</span>
     </header>
-    <p v-if="(!submitted || completed === progress.steps.length) && !summaryStep && !(hasResultPreview && progress.steps.length)" class="summary">{{ progress.summary }}</p>
+    <p v-if="progress.summary && (!submitted || completed === progress.steps.length) && !summaryStep && !(hasResultPreview && progress.steps.length)" class="summary">{{ progress.summary }}</p>
     <ol v-if="progress.steps.length" class="timeline">
       <li v-for="step in progress.steps" :key="step.id" :class="step.status">
         <span class="marker" aria-hidden="true">{{ step.status === 'done' ? '✓' : step.status === 'skipped' ? '−' : '' }}</span>
         <div class="step-copy">
           <span class="step-label">{{ step.label }}</span>
           <small :class="{ 'visually-hidden': step.status !== 'skipped' && !(submitted && step.status !== 'done') }">{{ submitted && (step.status === 'pending' || step.status === 'in_progress') ? '未回报完成' : labels[step.status] }}</small>
-          <p v-if="!submitted && summaryStep === step.id && progress.summary !== step.label">{{ progress.summary }}</p>
+          <p v-if="!submitted && summaryStep === step.id && progress.summary && progress.summary !== step.label">{{ progress.summary }}</p>
           <div v-if="progress.metric?.step_id === step.id" class="metric">
             <progress :value="progress.metric.done" :max="progress.metric.total" :aria-label="step.label + '进度'" />
             <span>{{ progress.metric.done }} / {{ progress.metric.total }} {{ progress.metric.unit }}</span>

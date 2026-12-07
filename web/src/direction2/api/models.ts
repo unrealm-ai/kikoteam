@@ -5,6 +5,13 @@ export type EmployeeHarness = 'pi' | 'codex';
 export const harnessOptions = [{label:"Pi",value:"pi"},{label:"Codex",value:"codex"}];
 export const harnessLabel = (h?: EmployeeHarness) => h === "codex" ? "Codex" : "Pi";
 
+export interface CodexReasoning {options: string[]; default: string; configured_default?: string}
+export const effectiveCodexDefault = (catalog: CodexReasoning) => catalog.configured_default || catalog.default;
+export const codexEffortOptions = (catalog: CodexReasoning) => [
+  {label: `模型默认（${effectiveCodexDefault(catalog)}）`, value:''},
+  ...catalog.options.map(value => ({label:value,value}))
+];
+
 export interface ModelPrices {
   input: string; output: string; cache_read: string | null; cache_write: string | null;
 }
@@ -12,7 +19,7 @@ export interface ModelProfile {
   id: string; name: string; description: string; protocol: ModelProtocol; harness?: EmployeeHarness;
   base_url: string; model_id: string; version: number; has_key: boolean;
   vision_status: 'passed' | 'unsupported' | 'unknown'; enabled: boolean;
-  is_default: boolean; tested_at: string; validated?: boolean;
+  is_default: boolean; tested_at: string; validated?: boolean; codex_reasoning?: CodexReasoning;
 }
 export type ModelChoice = (ModelProfile & {source?: 'workspace'; prices?: undefined}) | {
   id: string; name: string; protocol: ModelProtocol; source: 'platform';
@@ -55,7 +62,7 @@ export interface ModelCaseResult {
   output: string; issue?: string; duration_ms: number; http_status?: number;
 }
 export interface ModelTestResult {
-  receipt: string; expires_at: string; text: ModelCaseResult; image: ModelCaseResult;
+  receipt: string; expires_at: string; text: ModelCaseResult; image: ModelCaseResult; codex_reasoning?: CodexReasoning;
 }
 const base = (workspace: string) => `/workspaces/${encodeURIComponent(workspace)}/model-profiles`;
 const resource = (workspace: string, id: string) => `${base(workspace)}/${encodeURIComponent(id)}`;
@@ -68,8 +75,8 @@ export const modelProfilesApi = {
     ...post({ ...config, ...(existing ? { model_profile_id: existing.id, version: existing.version } : {}) }),
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(50000)]) : AbortSignal.timeout(50000)
   }),
-  save: (workspace: string, config: ModelConfiguration, receipt: string, existing?: { id: string; version: number }) => platformRequest<ModelProfile>(existing ? resource(workspace, existing.id) : base(workspace), {
-    method: existing ? 'PATCH' : 'POST', body: JSON.stringify({ ...config, test_receipt: receipt, ...(existing ? { version: existing.version } : {}) })
+  save: (workspace: string, config: ModelConfiguration, receipt: string, existing?: { id: string; version: number }, codexDefaultEffort?: string) => platformRequest<ModelProfile>(existing ? resource(workspace, existing.id) : base(workspace), {
+    method: existing ? 'PATCH' : 'POST', body: JSON.stringify({ ...config, test_receipt: receipt, ...(codexDefaultEffort ? {codex_default_effort:codexDefaultEffort} : {}), ...(existing ? { version: existing.version } : {}) })
   }),
   status: (workspace: string, profile: ModelProfile) => platformRequest<ModelProfile>(resource(workspace, profile.id), { method: 'PATCH', body: JSON.stringify({ version: profile.version, enabled: !profile.enabled }) }),
   setDefault: (workspace: string, profile: ModelProfile) => platformRequest<ModelProfile>(`${resource(workspace, profile.id)}/set-default`, post({ version: profile.version })),

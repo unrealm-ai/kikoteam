@@ -21,21 +21,16 @@ const receipt = ref<{token:string; stamp:string; expires:string}>();
 let listRequest: AbortController | undefined;
 let editRequest: AbortController | undefined;
 
-const localCodex = computed(() => form.value.protocol === 'codex_local');
-const allowedProtocols = computed(() => existing.value
-  ? modelProtocols.filter(p => (p.value === 'codex_local') === (existing.value?.protocol === 'codex_local'))
-  : modelProtocols);
+const allowedProtocols = modelProtocols.filter(p => p.value !== 'codex_local');
 const fields = computed(() => ({
   name: form.value.name, protocol: form.value.protocol, harness: selectedModelHarness(form.value.protocol,form.value.harness), upstream_model_id: form.value.upstream_model_id,
-  ...(!localCodex.value ? {
-    base_url: form.value.base_url,
-    ...(form.value.omitKey ? {api_key: ''} : form.value.api_key ? {api_key: form.value.api_key} : {}),
-  } : {}),
+  base_url: form.value.base_url,
+  ...(form.value.omitKey ? {api_key: ''} : form.value.api_key ? {api_key: form.value.api_key} : {}),
   ...(existing.value ? {version: existing.value.version} : {})
 }));
 const stamp = computed(() => JSON.stringify(fields.value));
 const validReceipt = computed(() => receipt.value?.stamp === stamp.value && Date.parse(receipt.value.expires) > now.value);
-const canSave = computed(() => !busy.value && (!localCodex.value || validReceipt.value));
+const canSave = computed(() => !busy.value);
 
 async function load() {
   listRequest?.abort();
@@ -66,26 +61,20 @@ function open(model?: OfficialModel) {
 }
 async function test() {
   if (busy.value) return;
-  if (localCodex.value && (!form.value.name.trim() || !form.value.upstream_model_id.trim())) {
-    formError.value = '请填写模型名称和上游模型 ID。';
-    return;
-  }
   const request = editRequest = new AbortController();
   const tested = stamp.value;
   busy.value = testing.value = true;
   formError.value = probe.value = '';
   receipt.value = undefined;
   try {
-    const result = await platformRequest<{connected:boolean; usage_available:boolean; receipt?:string; expires_at?:string; issue?:string}>(
+    const result = await platformRequest<{connected:boolean; usage_available:boolean; receipt?:string; expires_at?:string}>(
       '/platform-models/test', {...post({...fields.value, ...(existing.value ? {id:existing.value.id} : {})}), signal:request.signal});
     if (request.signal.aborted || tested !== stamp.value) return;
     if (result.receipt && result.expires_at) {
       now.value = Date.now();
       receipt.value = {token:result.receipt, stamp:tested, expires:result.expires_at};
-      probe.value = localCodex.value ? '本地 Codex 连通性测试通过，可保存配置。' : '连接正常，已收到流式计费用量。';
-    } else formError.value = localCodex.value
-      ? (result.issue || '本地 Codex 连通性测试失败，请检查部署连接和模型 ID。')
-      : result.connected ? '连接成功，但未取得可计费的流式用量。' : '连接测试失败，请检查地址、模型和凭据。';
+      probe.value = '连接正常，已收到流式计费用量。';
+    } else formError.value = result.connected ? '连接成功，但未取得可计费的流式用量。' : '连接测试失败，请检查地址、模型和凭据。';
   } catch (e) {
     if (!request.signal.aborted) formError.value = e instanceof Error ? e.message : '测试失败';
   } finally { if (!request.signal.aborted) busy.value = testing.value = false; }
@@ -165,7 +154,7 @@ onUnmounted(() => {listRequest?.abort(); editRequest?.abort(); clearInterval(clo
             <td>
               <div class="model-name-cell">
                 <span class="protocol-micro-pill">{{modelProtocolLabel(m.protocol)}}</span>
-                <code v-if="m.protocol !== 'codex_local'" class="mono-text model-sub-code" :title="m.base_url">{{m.base_url}}</code>
+                <code class="mono-text model-sub-code" :title="m.base_url">{{m.base_url}}</code>
               </div>
             </td>
             <td>
@@ -180,9 +169,9 @@ onUnmounted(() => {listRequest?.abort(); editRequest?.abort(); clearInterval(clo
               <div class="model-status-cell">
                 <span class="status-pill" :class="m.enabled ? 'status-pill--success' : 'status-pill--muted'">
                   <span class="status-dot" :class="m.enabled ? 'dot--success' : 'dot--muted'"></span>
-                  <span>{{m.enabled ? (m.protocol === 'codex_local' ? (m.validated ? '已验证 · 本机登录' : '待连接测试') : m.is_default ? '默认 · 已启用' : '已启用') : '已停用'}}</span>
+                  <span>{{m.enabled ? (m.is_default ? '默认 · 已启用' : '已启用') : '已停用'}}</span>
                 </span>
-                <span v-if="m.protocol !== 'codex_local'" class="neutral-pill">{{ m.has_key ? '已配凭据' : '免认证' }}</span>
+                <span class="neutral-pill">{{ m.has_key ? '已配凭据' : '免认证' }}</span>
               </div>
             </td>
             <td class="col-actions">
@@ -211,14 +200,13 @@ onUnmounted(() => {listRequest?.abort(); editRequest?.abort(); clearInterval(clo
               <NFormItem label="模型名称" label-for="official-model-name"><NInput :input-props="{ id: 'official-model-name' }" v-model:value="form.name" placeholder="例如：DeepSeek-V3 官方托管" /></NFormItem>
               <div class="prices">
                 <NFormItem label="执行引擎"><NSelect v-if="!existing && form.protocol==='openai_responses'" :value="fields.harness" @update:value="v=>form.harness=v" :options="harnessOptions"/><span v-else>{{harnessLabel(fields.harness)}}</span></NFormItem>
-                <NFormItem label="接入方式"><NSelect aria-label="接入方式" v-model:value="form.protocol" :options="allowedProtocols" :virtual-scroll="false" :disabled="existing?.protocol === 'codex_local'"/></NFormItem>
-                <NFormItem label="上游模型 ID" label-for="official-model-id"><NInput :input-props="{ id: 'official-model-id' }" v-model:value="form.upstream_model_id" :disabled="existing?.protocol==='codex_local'" :placeholder="localCodex ? '例如：gpt-6-sol' : '例如：deepseek-chat'" /></NFormItem>
+                <NFormItem label="接入方式"><NSelect aria-label="接入方式" v-model:value="form.protocol" :options="allowedProtocols" :virtual-scroll="false"/></NFormItem>
+                <NFormItem label="上游模型 ID" label-for="official-model-id"><NInput :input-props="{ id: 'official-model-id' }" v-model:value="form.upstream_model_id" placeholder="例如：deepseek-chat" /></NFormItem>
               </div>
-              <NFormItem v-if="!localCodex" label="服务地址"><NInput v-model:value="form.base_url" placeholder="https://provider.example/v1"/></NFormItem>
+              <NFormItem label="服务地址"><NInput v-model:value="form.base_url" placeholder="https://provider.example/v1"/></NFormItem>
             </div>
 
-            <NAlert v-if="localCodex" type="info">使用部署环境中已连接的 Codex，无需填写 API 地址和密钥。可供 Codex 员工使用，不扣平台模型积分。</NAlert>
-            <div v-else class="drawer-section">
+            <div class="drawer-section">
               <h3 class="drawer-section-title">认证凭据</h3>
               <NFormItem label="供应商 API Key">
                 <NInput v-model:value="form.api_key" type="password" show-password-on="click" autocomplete="new-password"
@@ -246,7 +234,7 @@ onUnmounted(() => {listRequest?.abort(); editRequest?.abort(); clearInterval(clo
                   <NCheckbox v-model:checked="form.enabled">启用</NCheckbox>
                   <NCheckbox v-model:checked="form.is_default" :disabled="fields.harness==='codex' || !form.enabled">设为默认</NCheckbox>
                 </div>
-                <p class="setting-toggle-help">{{localCodex ? '保存前先通过本地 Codex 连通性测试。积分单价单独配置。' : '保存前需先点击「测试连接」并取得有效的流式用量回执。'}}</p>
+                <p class="setting-toggle-help">保存前需先点击「测试连接」并取得有效的流式用量回执。</p>
               </div>
             </div>
           </NForm>

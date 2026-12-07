@@ -1,4 +1,5 @@
 import type { SelectionCandidate, SelectionRef } from './selectors';
+import type { CodexReasoning } from './models';
 import type { PlatformType } from '../types';
 import { platformRequest, post } from './platform';
 export interface AgentConfiguration {
@@ -7,6 +8,8 @@ export interface AgentConfiguration {
 export interface Agent extends AgentConfiguration {
   is_assistant?: boolean;
   model_locked?: boolean;
+  reasoning_effort?: string;
+  codex_reasoning?: CodexReasoning;
   model_profile_id: string;
   can_manage?: boolean;
   can_chat?: boolean;
@@ -38,6 +41,6 @@ export const agentsApi = {
   },
   get: (workspace: string, id: string, signal?: AbortSignal) => platformRequest<Agent>(path(workspace, id), { ...(signal ? { signal } : {}) }),
   create: (workspace: string, config: AgentConfiguration) => platformRequest<Agent>(base(workspace), post(config)),
-  update: (workspace: string, agent: Agent, config: Partial<AgentConfiguration> & { confirm_platform_billing?: boolean }) => platformRequest<Agent>(path(workspace, agent.id), { method: 'PATCH', body: JSON.stringify({ ...config, version: agent.version }) }),
+  update: (workspace: string, agent: Agent, config: Partial<AgentConfiguration> & { confirm_platform_billing?: boolean; reasoning_effort?: string }) => platformRequest<Agent>(path(workspace, agent.id), { method: 'PATCH', body: JSON.stringify({ ...config, version: agent.version }) }),
   setEnabled: (workspace: string, agent: Agent) => platformRequest<Agent>(path(workspace, agent.id), { method: 'PATCH', body: JSON.stringify({ enabled: !agent.enabled, version: agent.version }) })
 };

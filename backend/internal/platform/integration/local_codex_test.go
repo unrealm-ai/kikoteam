@@ -54,7 +54,7 @@ func TestLocalCodexAuthenticatedEphemeralTurn(t *testing.T) {
 						if req.Params["cursor"] == nil {
 							value = map[string]any{"data": []any{}, "nextCursor": "next"}
 						} else {
-							value = map[string]any{"data": []map[string]any{{"id": "test-sol"}}}
+							value = map[string]any{"data": []map[string]any{{"id": "test-sol", "defaultReasoningEffort": "medium", "supportedReasoningEfforts": []map[string]string{{"reasoningEffort": "medium"}, {"reasoningEffort": "ultra"}}}}}
 						}
 					case "thread/start":
 						if req.Params["model"] != "test-sol" || req.Params["ephemeral"] != true || req.Params["approvalPolicy"] != "never" {
@@ -62,6 +62,9 @@ func TestLocalCodexAuthenticatedEphemeralTurn(t *testing.T) {
 						}
 						value = map[string]any{"thread": map[string]any{"id": "t"}}
 					case "turn/start":
+						if req.Params["effort"] != "medium" {
+							t.Error("probe did not use the advertised default")
+						}
 						value = map[string]any{"turn": map[string]any{"id": "r"}}
 					default:
 						t.Errorf("unexpected method: %s", req.Method)
@@ -86,7 +89,10 @@ func TestLocalCodexAuthenticatedEphemeralTurn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = p.Verify(context.Background(), tc.model)
+			catalog, err := p.Verify(context.Background(), tc.model)
+			if err == nil && (catalog == nil || catalog.Default != "medium" || len(catalog.Options) != 2 || catalog.Options[1] != "ultra") {
+				t.Fatalf("unexpected reasoning catalog: %+v", catalog)
+			}
 			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 				t.Fatalf("got %v; expected %q", err, tc.want)
 			}

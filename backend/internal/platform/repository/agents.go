@@ -44,7 +44,7 @@ func (t *agentTx) Model(ctx context.Context, id string) (service.ModelProfile, e
 }
 
 func (t *agentTx) OfficialModel(ctx context.Context, id string) (m service.ModelProfile, e error) {
-	e = t.model.tx.QueryRowContext(ctx, `SELECT name,enabled,validated,protocol,harness FROM platform_proxy_models WHERE id=$1 FOR SHARE`, id).Scan(&m.Name, &m.Enabled, &m.Validated, &m.Protocol, &m.Harness)
+	e = t.model.tx.QueryRowContext(ctx, `SELECT name,enabled,validated,protocol,harness FROM platform_proxy_models WHERE id=$1 AND protocol<>'codex_local' FOR SHARE`, id).Scan(&m.Name, &m.Enabled, &m.Validated, &m.Protocol, &m.Harness)
 	return m, workspaceDBError(e)
 }
 func (t *agentTx) EnsureModelKey(ctx context.Context, id string) error {
@@ -72,16 +72,19 @@ const agentModelJoins = ` LEFT JOIN LATERAL platform_assistant_default_model(a.w
  LEFT JOIN platform_accounts p ON p.id=k.payer_account_id`
 
 func agentColumns() string {
-	return `a.id,a.name,a.role,a.avatar,a.instruction,coalesce(a.model_profile_id::text,''),coalesce(a.platform_model_id::text,''),coalesce(m.name,o.name,''),coalesce(m.enabled AND m.validated,o.enabled AND o.validated,false),a.enabled,a.version,a.config_version,a.admission_epoch,a.created_at,a.updated_at,a.web_access,COALESCE(a.source_agent_template_version_id::text,''),a.template_parameters,COALESCE((SELECT template_id::text FROM platform_agent_template_versions WHERE id=a.source_agent_template_version_id),''),coalesce(p.id::text,''),coalesce(p.name,''),EXISTS(SELECT 1 FROM platform_workspaces w WHERE w.id=a.workspace_id AND w.assistant_agent_id=a.id),a.harness,COALESCE(m.protocol,o.protocol,''),COALESCE(m.harness,o.harness,'')`
+	return `a.id,a.name,a.role,a.avatar,a.instruction,coalesce(a.model_profile_id::text,''),coalesce(a.platform_model_id::text,''),coalesce(m.name,o.name,''),coalesce(m.enabled AND m.validated,o.enabled AND o.validated,false),a.enabled,a.version,a.config_version,a.admission_epoch,a.created_at,a.updated_at,a.web_access,COALESCE(a.source_agent_template_version_id::text,''),a.template_parameters,COALESCE((SELECT template_id::text FROM platform_agent_template_versions WHERE id=a.source_agent_template_version_id),''),coalesce(p.id::text,''),coalesce(p.name,''),EXISTS(SELECT 1 FROM platform_workspaces w WHERE w.id=a.workspace_id AND w.assistant_agent_id=a.id),a.harness,COALESCE(m.protocol,o.protocol,''),COALESCE(m.harness,o.harness,''),a.reasoning_effort,m.codex_reasoning`
 }
 
 func scanAgent(row scanner, extra ...any) (service.Agent, error) {
 	var a service.Agent
-	var access, params []byte
+	var access, params, reasoning []byte
 	var source, template, protocol, modelHarness string
 	var payer service.AgentPayer
-	columns := []any{&a.ID, &a.Name, &a.Role, &a.Avatar, &a.Instruction, &a.ModelProfileID, &a.PlatformModelID, &a.ModelName, &a.ModelAvailable, &a.Enabled, &a.Version, &a.ConfigVersion, &a.AdmissionEpoch, &a.CreatedAt, &a.UpdatedAt, &access, &source, &params, &template, &payer.ID, &payer.Name, &a.IsAssistant, &a.Harness, &protocol, &modelHarness}
+	columns := []any{&a.ID, &a.Name, &a.Role, &a.Avatar, &a.Instruction, &a.ModelProfileID, &a.PlatformModelID, &a.ModelName, &a.ModelAvailable, &a.Enabled, &a.Version, &a.ConfigVersion, &a.AdmissionEpoch, &a.CreatedAt, &a.UpdatedAt, &access, &source, &params, &template, &payer.ID, &payer.Name, &a.IsAssistant, &a.Harness, &protocol, &modelHarness, &a.ReasoningEffort, &reasoning}
 	e := row.Scan(append(columns, extra...)...)
+	if e == nil && len(reasoning) > 0 {
+		e = json.Unmarshal(reasoning, &a.CodexReasoning)
+	}
 	a.ModelLocked = protocol == service.LocalCodexProtocol
 	a.ModelAvailable = a.ModelAvailable && a.Harness == modelHarness && service.HarnessSupportsModel(a.Harness, protocol)
 	if payer.ID != "" {
@@ -202,8 +205,8 @@ func (t *agentTx) createDefaultHumanRecipient(ctx context.Context, agent, creato
 }
 
 func (t *agentTx) Update(ctx context.Context, a service.Agent, config bool) error {
-	result, err := t.model.tx.ExecContext(ctx, `UPDATE platform_agents SET name=$3,role=$4,avatar=$5,instruction=$6,model_profile_id=NULLIF($7,'')::uuid,platform_model_id=NULLIF($12,'')::uuid,enabled=$8,version=$9,config_version=$10,admission_epoch=$11,follows_default_model=$13,updated_at=now() WHERE id=$1 AND workspace_id=$2 AND version=$9-1`,
-		a.ID, t.model.workspace, a.Name, a.Role, a.Avatar, a.Instruction, a.ModelProfileID, a.Enabled, a.Version, a.ConfigVersion, a.AdmissionEpoch, a.PlatformModelID, followsDefaultModel(a))
+	result, err := t.model.tx.ExecContext(ctx, `UPDATE platform_agents SET name=$3,role=$4,avatar=$5,instruction=$6,model_profile_id=NULLIF($7,'')::uuid,platform_model_id=NULLIF($12,'')::uuid,enabled=$8,version=$9,config_version=$10,admission_epoch=$11,follows_default_model=$13,reasoning_effort=$14,updated_at=now() WHERE id=$1 AND workspace_id=$2 AND version=$9-1`,
+		a.ID, t.model.workspace, a.Name, a.Role, a.Avatar, a.Instruction, a.ModelProfileID, a.Enabled, a.Version, a.ConfigVersion, a.AdmissionEpoch, a.PlatformModelID, followsDefaultModel(a), a.ReasoningEffort)
 	if err != nil {
 		return err
 	}

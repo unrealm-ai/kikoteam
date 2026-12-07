@@ -2,6 +2,11 @@ package codexlab
 
 import (
 	"context"
+	"github.com/gorilla/websocket"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -28,5 +33,69 @@ func TestProjectMCPItem(t *testing.T) {
 	item["status"] = "failed"
 	if got := projectItem("item/completed", item); got["isError"] != true {
 		t.Fatalf("failed native result not visible: %#v", got)
+	}
+}
+
+func TestConfiguredEffortSentOnEveryTurn(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upgrader := websocket.Upgrader{}
+		socket, e := upgrader.Upgrade(w, r, nil)
+		if e != nil {
+			t.Error(e)
+			return
+		}
+		defer socket.Close()
+		for {
+			var req struct {
+				ID     int
+				Method string
+				Params map[string]any
+			}
+			if socket.ReadJSON(&req) != nil {
+				return
+			}
+			result := map[string]any{}
+			switch req.Method {
+			case "initialized":
+				continue
+			case "initialize", "mcpServerStatus/list":
+			case "account/read":
+				result["account"] = map[string]string{"type": "chatgpt"}
+			case "thread/start", "thread/resume":
+				result["thread"] = map[string]string{"id": "local-thread"}
+			case "turn/start":
+				if req.Params["effort"] != "ultra" || req.Params["threadId"] != "local-thread" {
+					t.Errorf("wrong call: %v", req.Params)
+				}
+				result["turn"] = map[string]string{"id": "selected-turn"}
+			default:
+				t.Errorf("unexpected method: %s", req.Method)
+				return
+			}
+			if socket.WriteJSON(map[string]any{"id": req.ID, "result": result}) != nil {
+				return
+			}
+			if req.Method == "turn/start" {
+				if socket.WriteJSON(map[string]any{"method": "turn/completed", "params": map[string]any{
+					"threadId": "local-thread", "turn": map[string]string{"id": "selected-turn", "status": "completed"},
+				}}) != nil {
+					return
+				}
+			}
+		}
+	}))
+	defer server.Close()
+	t.Setenv("KIKO_LOCAL_CODEX_WS_URL", "ws"+strings.TrimPrefix(server.URL, "http"))
+	t.Setenv("KIKO_LOCAL_CODEX_WS_TOKEN", "fixture-token")
+	for _, native := range []string{"", "local-thread"} {
+		c, err := Start(t.Context(), "fixture-sol", t.TempDir(), "", native, nil, Provider{Protocol: "codex_local", Effort: "ultra"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.Prompt(t.Context(), "synthetic", nil, func(pi.Update) {})
+		_ = c.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }

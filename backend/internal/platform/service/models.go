@@ -12,6 +12,7 @@ import (
 	"errors"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -252,9 +253,11 @@ func (s *ModelService) Test(ctx context.Context, workspace, actor string, req Mo
 		}
 		start := time.Now()
 		result.Image = ProbeCase{Status: "unsupported", Issue: "此连接仅验证文字模型"}
-		if err := s.LocalCodex.Verify(ctx, c.ModelID); err != nil {
+		reasoning, err := s.LocalCodex.Verify(ctx, c.ModelID)
+		if err != nil {
 			result.Text = ProbeCase{Status: "failed", Issue: err.Error(), DurationMS: time.Since(start).Milliseconds()}
 		} else {
+			result.CodexReasoning = reasoning
 			result.Text = ProbeCase{Status: "passed", Output: "本地 Codex 已完成文字测试", DurationMS: time.Since(start).Milliseconds()}
 		}
 	} else {
@@ -314,7 +317,7 @@ func (s *ModelService) Save(ctx context.Context, workspace, actor, id string, re
 		if e != nil {
 			return e
 		}
-		if rec.Actor != actor || rec.ProfileID != id || rec.Version != req.Version || !s.now().Before(rec.ExpiresAt) || rec.Result.Text.Status != "passed" {
+		if rec.Actor != actor || rec.ProfileID != id || rec.Version != req.Version || !s.now().Before(rec.ExpiresAt) || rec.Result.Text.Status != "passed" || c.Protocol == LocalCodexProtocol && rec.Result.CodexReasoning == nil {
 			return Fail("model_test_required", 409, "测试回执不适用于当前配置，请重新测试")
 		}
 		var p ModelProfile
@@ -331,12 +334,16 @@ func (s *ModelService) Save(ctx context.Context, workspace, actor, id string, re
 		if !hmac.Equal([]byte(rec.Fingerprint), []byte(s.fingerprint(workspace, actor, id, req.Version, c, key))) {
 			return Fail("model_test_required", 409, "配置或凭据已修改，请重新测试")
 		}
+		reasoning, err := configureModelReasoning(c.Protocol, req.CodexDefaultEffort, rec.Result.CodexReasoning)
+		if err != nil {
+			return err
+		}
 		if rec.UsedProfileID != "" {
 			saved, e := t.Get(ctx, rec.UsedProfileID)
 			if e != nil {
 				return e
 			}
-			if saved.Version != req.Version+1 {
+			if saved.Version != req.Version+1 || reasoning != nil && (saved.CodexReasoning == nil || saved.CodexReasoning.ConfiguredDefault != reasoning.ConfiguredDefault) {
 				return Fail("model_version_conflict", 409, "模型已有后续修改，请刷新")
 			}
 			saved.Replayed = true
@@ -369,6 +376,7 @@ func (s *ModelService) Save(ctx context.Context, workspace, actor, id string, re
 		p.Credential = ciphertext
 		p.HasKey = key != ""
 		p.VisionStatus = rec.Result.Image.Status
+		p.CodexReasoning = reasoning
 		p.TestedAt = rec.TestedAt
 		p.Validated = true
 		if e = t.Save(ctx, p, id == ""); e != nil {
@@ -382,6 +390,21 @@ func (s *ModelService) Save(ctx context.Context, workspace, actor, id string, re
 	})
 	return out, e
 }
+func configureModelReasoning(protocol, selected string, tested *CodexReasoning) (*CodexReasoning, error) {
+	if protocol != LocalCodexProtocol {
+		if selected != "" {
+			return nil, Fail("reasoning_effort_not_supported", 400, "只有本地 Codex 模型可以配置默认推理强度")
+		}
+		return nil, nil
+	}
+	if tested == nil || selected != "" && !slices.Contains(tested.Options, selected) {
+		return nil, Fail("reasoning_effort_unavailable", 409, "请选择本次测试返回的推理档位")
+	}
+	result := *tested
+	result.ConfiguredDefault = selected
+	return &result, nil
+}
+
 func (s *ModelService) Change(ctx context.Context, workspace, actor, id, action string, version int64, enabled bool) (ModelProfile, error) {
 	var out ModelProfile
 	e := s.Store.WithWorkspace(ctx, workspace, func(t ModelTx) error {

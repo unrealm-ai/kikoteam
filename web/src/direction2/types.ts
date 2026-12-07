@@ -301,7 +301,8 @@ export interface DigitalEmployee {
   executionEngine: ExecutionEngine;
   modelId: string;
   modelName: string;
-  thinkingLevel: 'none' | 'low' | 'medium' | 'high' | null;
+  thinkingLevel: string | null;
+  codexReasoning?: {options: string[]; default: string; configured_default?: string};
   prompt: string;
   unifiedAccess: UnifiedAccessPolicy;
   channels: EmployeeChannelBinding[];

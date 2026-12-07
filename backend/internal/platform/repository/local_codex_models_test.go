@@ -3,6 +3,8 @@ package repository
 import (
 	"context"
 	"errors"
+	managerrepo "github.com/unrealm-ai/kikoteam/backend/internal/manager/repository"
+	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 	"testing"
 
 	proxy "github.com/unrealm-ai/kikoteam/backend/internal/platform/modelproxy"
@@ -13,11 +15,11 @@ import (
 
 type localCodexFixture struct{}
 
-func (localCodexFixture) Verify(_ context.Context, id string) error {
+func (localCodexFixture) Verify(_ context.Context, id string) (*service.CodexReasoning, error) {
 	if id != "gpt-test-sol" {
-		return errors.New("model not offered")
+		return nil, errors.New("model not offered")
 	}
-	return nil
+	return &service.CodexReasoning{Options: []string{"low", "medium", "high", "ultra"}, Default: "medium"}, nil
 }
 
 func TestPostgresLocalCodexModelsRequireProofAndDoNotExecuteViaPi(t *testing.T) {
@@ -48,47 +50,74 @@ func TestPostgresLocalCodexModelsRequireProofAndDoNotExecuteViaPi(t *testing.T) 
 	if _, err = db.Exec(`UPDATE platform_accounts SET is_platform_admin=true WHERE id=$1`, actor); err != nil {
 		t.Fatal(err)
 	}
-	official := mpservice.Models{Store: mprepo.Store{DB: db}, Secrets: mpservice.Secrets{Root: models.Secret}, LocalCodex: localCodexFixture{}}
-	prices := proxy.Price{Input: proxy.Amount(2500000), Output: proxy.Amount(5000000)}
-	active := true
-	p := proxy.ModelPatch{Name: &c.Name, Protocol: &c.Protocol, UpstreamID: &c.ModelID, Enabled: &active, Prices: &prices}
-	if _, err = official.Save(ctx, actor, "", p); err == nil {
-		t.Fatal("platform save accepted missing probe receipt")
-	}
-	result, err := official.Test(ctx, actor, "", p)
-	if err != nil || result["connected"] != true || result["usage_available"] != false {
-		t.Fatalf("platform probe: %+v, %v", result, err)
-	}
-	p.Receipt, _ = result["receipt"].(string)
-	record, err := official.Save(ctx, actor, "", p)
-	if err != nil || p.Receipt == "" || record.Prices.Input != prices.Input || record.Prices.Output != prices.Output || record.HasKey || !record.Validated {
-		t.Fatalf("platform save: %+v, %v", record, err)
+	official := mpservice.Models{Store: mprepo.Store{DB: db}, Secrets: mpservice.Secrets{Root: models.Secret}}
+	p := proxy.ModelPatch{Name: &c.Name, Protocol: &c.Protocol, UpstreamID: &c.ModelID, Receipt: receipt.Receipt}
+	for _, run := range []func() error{
+		func() error { _, e := official.Test(ctx, actor, "", p); return e },
+		func() error { _, e := official.Save(ctx, actor, "", p); return e },
+	} {
+		var fail *service.Error
+		if e := run(); !errors.As(e, &fail) || fail.Code != "local_codex_workspace_only" {
+			t.Fatalf("platform did not reject local login: %v", e)
+		}
 	}
 	secrets := mpservice.Secrets{Root: models.Secret}
 	agents.Store = &AgentStore{DB: db, EnsureKey: secrets.EnsureKey}
 	selection, err := models.Selection(ctx, workspace, actor, 1, 20)
-	if err != nil || selection.Total != 2 {
-		t.Fatalf("lab model selection: %+v, %v", selection, err)
+	if err != nil || selection.Total != 1 {
+		t.Fatalf("model selection: %+v, %v", selection, err)
 	}
-	in := service.AgentCreate{Name: "Codex platform", PlatformModelID: record.ID}
-	employee, err := agents.Create(ctx, workspace, actor, in)
-	if err != nil || employee.Harness != "codex" || !employee.ModelAvailable || employee.Payer != nil || employee.PlatformModelID != record.ID {
-		t.Fatalf("platform lab employee: %+v, %v", employee, err)
-	}
-	var keyed bool
-	if err = db.QueryRow(`SELECT EXISTS(SELECT FROM platform_agent_model_keys WHERE agent_id=$1)`, employee.ID).Scan(&keyed); err != nil || keyed {
-		t.Fatalf("lab employee obtained a proxy key: %v, %v", keyed, err)
-	}
-	in = service.AgentCreate{Name: "Codex workspace", ModelProfileID: saved.ID}
+	in := service.AgentCreate{Name: "Codex workspace", ModelProfileID: saved.ID}
 	other, err := agents.Create(ctx, workspace, actor, in)
-	if err != nil || other.Harness != "codex" || !other.ModelAvailable || other.Payer != nil {
-		t.Fatalf("workspace lab employee: %+v, %v", other, err)
+	if err != nil || other.Harness != "codex" || !other.ModelAvailable || other.Payer != nil || !other.ModelLocked {
+		t.Fatalf("workspace Codex employee: %+v, %v", other, err)
 	}
-	if !employee.ModelLocked || !other.ModelLocked {
-		t.Fatal("native login model must be locked")
+	ws := &service.WorkspaceService{Store: NewWorkspaceStore(db)}
+	w2, err := ws.Create(ctx, actor, "Second workspace", "")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err = agents.Update(ctx, workspace, actor, other.ID, service.AgentPatch{PlatformModelID: &record.ID, Version: other.Version}); err == nil {
-		t.Fatal("local model changed to another local profile")
+	if _, err := models.Save(ctx, w2.ID, actor, "", service.ModelSaveRequest{ModelConfig: c, TestReceipt: receipt.Receipt}); err == nil {
+		t.Fatal("workspace test receipt was reusable across workspaces")
+	}
+	if _, err := agents.Create(ctx, w2.ID, actor, in); err == nil {
+		t.Fatal("employee used the other workspace's model profile")
+	}
+	if _, err := models.RuntimeModelKey(ctx, w2.ID, actor, saved.ID, c.Protocol, "", c.ModelID); err == nil {
+		t.Fatal("runtime resolved the other workspace's model profile")
+	}
+	r, err := models.Test(ctx, w2.ID, actor, service.ModelTestRequest{ModelConfig: c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local2, err := models.Save(ctx, w2.ID, actor, "", service.ModelSaveRequest{ModelConfig: c, TestReceipt: r.Receipt})
+	if err != nil || local2.ID == saved.ID {
+		t.Fatalf("second workspace reuse: %+v, %v", local2, err)
+	}
+	e2, err := agents.Create(ctx, w2.ID, actor, service.AgentCreate{Name: "Other Codex", ModelProfileID: local2.ID})
+	if err != nil || !e2.ModelAvailable || !e2.ModelLocked || e2.Payer != nil {
+		t.Fatalf("second employee: %+v, %v", e2, err)
+	}
+	if saved.CodexReasoning == nil || saved.CodexReasoning.Default != "medium" || other.CodexReasoning == nil {
+		t.Fatalf("catalog was not persisted or returned: %+v %+v", saved, other)
+	}
+	effort := "ultra"
+	other, err = agents.Update(ctx, workspace, actor, other.ID, service.AgentPatch{Version: other.Version, ReasoningEffort: &effort})
+	if err != nil || other.ReasoningEffort != "ultra" || other.ModelProfileID != saved.ID {
+		t.Fatalf("employee effort was not saved independently: %+v %v", other, err)
+	}
+	sibling, err := agents.Create(ctx, workspace, actor, service.AgentCreate{Name: "Shared profile", ModelProfileID: saved.ID})
+	if err != nil || sibling.ReasoningEffort != "" {
+		t.Fatalf("employee preference leaked to another employee: %+v %v", sibling, err)
+	}
+	invalid := "unlisted"
+	if _, err = agents.Update(ctx, workspace, actor, other.ID, service.AgentPatch{Version: other.Version, ReasoningEffort: &invalid}); err == nil {
+		t.Fatal("unlisted effort accepted")
+	}
+	reset := ""
+	other, err = agents.Update(ctx, workspace, actor, other.ID, service.AgentPatch{Version: other.Version, ReasoningEffort: &reset})
+	if err != nil || other.ReasoningEffort != "" {
+		t.Fatalf("reset: %+v %v", other, err)
 	}
 	c.Name = "Renamed local"
 	rename, err := models.Test(ctx, workspace, actor, service.ModelTestRequest{ModelConfig: c, ProfileID: saved.ID, Version: saved.Version})
@@ -144,6 +173,9 @@ func TestPostgresLocalCodexModelsRequireProofAndDoNotExecuteViaPi(t *testing.T) 
 	if _, err = agents.Update(ctx, workspace, actor, legacy.ID, service.AgentPatch{ModelProfileID: &response.ID, Version: legacy.Version}); err == nil {
 		t.Fatal("Pi switched to a CX Responses model")
 	}
+	if _, err = agents.Update(ctx, workspace, actor, legacy.ID, service.AgentPatch{Version: legacy.Version, ReasoningEffort: &effort}); err == nil {
+		t.Fatal("Pi accepted Codex effort")
+	}
 	if _, err = db.Exec(`UPDATE platform_agents SET harness='codex' WHERE id=$1`, legacy.ID); err == nil {
 		t.Fatal("direct employee harness mutation succeeded")
 	}
@@ -155,7 +187,6 @@ func TestPostgresEmployeeHarnessBackfill(t *testing.T) {
 	db, _, workspace, actor := modelFixtureThrough(t, cutoff)
 	for _, row := range []struct{ protocol, base, harness string }{
 		{"openai_responses", "https://models.example.test/v1", "pi"},
-		{"codex_local", "", "codex"},
 	} {
 		model, agent := service.NewID(), service.NewID()
 		if _, err := db.ExecContext(ctx, `INSERT INTO platform_model_profiles(id,workspace_id,name,protocol,base_url,model_id,version,has_key,validated,credential,credential_revision,vision_status,tested_at)
@@ -167,11 +198,78 @@ func TestPostgresEmployeeHarnessBackfill(t *testing.T) {
 		}
 	}
 	applyTestMigrations(t, ctx, db, cutoff, "000133_employee_harness.sql")
-	for _, row := range []struct{ protocol, harness string }{{"openai_responses", "pi"}, {"codex_local", "codex"}} {
+	for _, row := range []struct{ protocol, harness string }{{"openai_responses", "pi"}} {
 		var model, agent string
 		err := db.QueryRowContext(ctx, `SELECT m.harness,a.harness FROM platform_agents a JOIN platform_model_profiles m ON m.id=a.model_profile_id WHERE a.workspace_id=$1 AND m.protocol=$2`, workspace, row.protocol).Scan(&model, &agent)
 		if err != nil || model != row.harness || agent != row.harness {
 			t.Fatalf("%s backfill: model=%s agent=%s err=%v", row.protocol, model, agent, err)
 		}
+	}
+}
+
+func TestPostgresLocalCodexEffortResolvedPerTurn(t *testing.T) {
+	ctx := t.Context()
+	db, models, w, actor := modelFixture(t)
+	models.LocalCodex = localCodexFixture{}
+	c := service.ModelConfig{Protocol: service.LocalCodexProtocol, Name: "Local runtime", ModelID: "gpt-test-sol"}
+	receipt, err := models.Test(ctx, w, actor, service.ModelTestRequest{ModelConfig: c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := models.Save(ctx, w, actor, "", service.ModelSaveRequest{ModelConfig: c, TestReceipt: receipt.Receipt, CodexDefaultEffort: "unlisted"}); err == nil {
+		t.Fatal("unlisted model default accepted")
+	}
+	model, err := models.Save(ctx, w, actor, "", service.ModelSaveRequest{ModelConfig: c, TestReceipt: receipt.Receipt, CodexDefaultEffort: "high"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if model.CodexReasoning == nil || model.CodexReasoning.Default != "medium" || model.CodexReasoning.ConfiguredDefault != "high" {
+		t.Fatalf("model defaults: %+v", model.CodexReasoning)
+	}
+	if _, err := models.Save(ctx, w, actor, "", service.ModelSaveRequest{ModelConfig: c, TestReceipt: receipt.Receipt, CodexDefaultEffort: "low"}); err == nil {
+		t.Fatal("different default treated as replay")
+	}
+	agents := service.AgentService{Store: NewAgentStore(db)}
+	employee, err := agents.Create(ctx, w, actor, service.AgentCreate{Name: "Runtime", ModelProfileID: model.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &managerrepo.Store{DB: db}
+	m := &manager.Service{Store: store}
+	conversation, err := m.CreateConversation(ctx, w, actor, manager.CreateConversation{AgentID: employee.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, _, err := m.CreateSession(ctx, w, actor, "", manager.CreateSession{ConversationID: conversation.ID, Mode: "chat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := manager.NewID()
+	if err := store.RegisterEngine(ctx, manager.Engine{ID: engine, HostID: "reasoning-test", Endpoint: "http://127.0.0.1:1", Capacity: 4}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ effort, want string }{{"", "high"}, {"ultra", "ultra"}, {"", "high"}} {
+		employee, err = agents.Update(ctx, w, actor, employee.ID, service.AgentPatch{Version: employee.Version, ReasoningEffort: &tt.effort})
+		if err != nil {
+			t.Fatal(err)
+		}
+		input, _, err := m.SubmitInput(ctx, w, actor, session.ID, manager.NewID(), "Synthetic turn")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = store.Dispatch(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var assignment string
+		var generation int64
+		if err = db.QueryRow(`SELECT assignment_id,generation FROM manager_sessions WHERE id=$1`, session.ID).Scan(&assignment, &generation); err != nil {
+			t.Fatal(err)
+		}
+		turn := reviewStartTurn(t, db, w, session.ID, input.ID, assignment, generation)
+		run, _, err := store.HarnessConfig(ctx, engine, session.ID, assignment, generation, input.ID)
+		if err != nil || run.ReasoningEffort != tt.want || run.Configuration.ModelProfileID != model.ID {
+			t.Fatalf("effort=%q want=%q model=%q err=%v", run.ReasoningEffort, tt.want, run.Configuration.ModelProfileID, err)
+		}
+		reviewFinishTurn(t, db, session.ID, input.ID, turn)
 	}
 }

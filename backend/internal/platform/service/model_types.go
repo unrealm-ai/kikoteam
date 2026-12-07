@@ -16,14 +16,22 @@ type ProbeCase struct {
 	HTTPStatus int    `json:"http_status"`
 }
 type ProbeResult struct {
-	Text  ProbeCase `json:"text"`
-	Image ProbeCase `json:"image"`
+	Text           ProbeCase       `json:"text"`
+	Image          ProbeCase       `json:"image"`
+	CodexReasoning *CodexReasoning `json:"codex_reasoning,omitempty"`
 }
 
 const LocalCodexProtocol = "codex_local"
 
+// CodexReasoning is the catalog for the verified upstream model, not user input.
+type CodexReasoning struct {
+	Options           []string `json:"options"`
+	Default           string   `json:"default"`
+	ConfiguredDefault string   `json:"configured_default,omitempty"`
+}
+
 type LocalCodexVerifier interface {
-	Verify(context.Context, string) error
+	Verify(context.Context, string) (*CodexReasoning, error)
 }
 
 type ModelProbe interface {
@@ -45,29 +53,31 @@ type ModelTestRequest struct {
 }
 type ModelSaveRequest struct {
 	ModelConfig
-	Version     int64  `json:"version,omitempty"`
-	TestReceipt string `json:"test_receipt"`
+	Version            int64  `json:"version,omitempty"`
+	TestReceipt        string `json:"test_receipt"`
+	CodexDefaultEffort string `json:"codex_default_effort,omitempty"`
 }
 type ModelProfile struct {
-	Harness            string       `json:"harness"`
-	Source             string       `json:"source,omitempty"`
-	Prices             *proxy.Price `json:"prices,omitempty"`
-	Replayed           bool         `json:"-"`
-	ID                 string       `json:"id"`
-	Name               string       `json:"name"`
-	Description        string       `json:"description"`
-	Protocol           string       `json:"protocol"`
-	BaseURL            string       `json:"base_url"`
-	ModelID            string       `json:"model_id"`
-	Version            int64        `json:"version"`
-	Validated          bool         `json:"validated"`
-	HasKey             bool         `json:"has_key"`
-	VisionStatus       string       `json:"vision_status"`
-	Enabled            bool         `json:"enabled"`
-	IsDefault          bool         `json:"is_default"`
-	TestedAt           time.Time    `json:"tested_at"`
-	Credential         []byte       `json:"-"`
-	CredentialRevision int64        `json:"-"`
+	CodexReasoning     *CodexReasoning `json:"codex_reasoning,omitempty"`
+	Harness            string          `json:"harness"`
+	Source             string          `json:"source,omitempty"`
+	Prices             *proxy.Price    `json:"prices,omitempty"`
+	Replayed           bool            `json:"-"`
+	ID                 string          `json:"id"`
+	Name               string          `json:"name"`
+	Description        string          `json:"description"`
+	Protocol           string          `json:"protocol"`
+	BaseURL            string          `json:"base_url"`
+	ModelID            string          `json:"model_id"`
+	Version            int64           `json:"version"`
+	Validated          bool            `json:"validated"`
+	HasKey             bool            `json:"has_key"`
+	VisionStatus       string          `json:"vision_status"`
+	Enabled            bool            `json:"enabled"`
+	IsDefault          bool            `json:"is_default"`
+	TestedAt           time.Time       `json:"tested_at"`
+	Credential         []byte          `json:"-"`
+	CredentialRevision int64           `json:"-"`
 }
 type ModelPage struct {
 	Items    []ModelProfile `json:"items"`

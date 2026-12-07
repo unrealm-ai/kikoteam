@@ -109,7 +109,7 @@ func Run(stderr io.Writer, version string) int {
 		log.Error("Invalid local Codex configuration", "event", "startup.invalid_config", "error_code", "local_codex_config")
 		return 1
 	}
-	official := &mpservice.Models{Store: proxyStore, Secrets: proxySecrets, Upstream: proxyUpstream, LocalCodex: localCodex}
+	official := &mpservice.Models{Store: proxyStore, Secrets: proxySecrets, Upstream: proxyUpstream}
 	auth := &service.AuthService{Store: authStore, Mailer: mailer, Secret: []byte(secret), ReadMailPolicy: mailSettings.Policy}
 	ws := &service.WorkspaceService{Store: repository.NewWorkspaceStore(db), PublicURL: origin, ReadMailPolicy: mailSettings.Policy, MailSecret: []byte(secret)}
 	models := &service.ModelService{OnReleaseError: func() {
@@ -204,17 +204,7 @@ func Run(stderr io.Writer, version string) int {
 			return "", err
 		}
 		if c.Protocol == service.LocalCodexProtocol {
-			var valid bool
-			err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM platform_proxy_models WHERE id=$1
- AND protocol='codex_local' AND enabled AND validated AND version=$2 AND upstream_model_id=$3)`,
-				c.PlatformModelID, c.ModelVersion, c.ModelID).Scan(&valid)
-			if err != nil {
-				return "", err
-			}
-			if !valid {
-				return "", service.Fail("configuration_unusable", 422, "原会话模型目标已变更、停用或撤销")
-			}
-			return "", nil
+			return "", service.Fail("configuration_unusable", 422, "本地 Codex 仅支持在工作区配置")
 		}
 		c.BaseURL = proxyOrigin + "/model-proxy"
 		if c.Protocol != "anthropic_messages" {

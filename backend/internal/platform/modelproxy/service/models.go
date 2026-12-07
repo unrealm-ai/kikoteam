@@ -25,7 +25,6 @@ type Models struct {
 	Store             repo.Store
 	Secrets           Secrets
 	Upstream          upstream.Upstream
-	LocalCodex        platform.LocalCodexVerifier
 	AllowLoopbackHTTP bool
 }
 
@@ -64,8 +63,8 @@ func (s Models) candidate(ctx context.Context, actor, id string, p proxy.ModelPa
 	if p.Enabled != nil && !*p.Enabled && p.Default == nil {
 		m.Default = false
 	}
-	if id != "" && (old.Protocol == platform.LocalCodexProtocol) != (m.Protocol == platform.LocalCodexProtocol) {
-		e = platform.Fail("model_target_immutable", 409, "本地 Codex 和 API 模型不能互相转换，请新建模型")
+	if old.Protocol == platform.LocalCodexProtocol || m.Protocol == platform.LocalCodexProtocol {
+		e = platform.Fail("local_codex_workspace_only", 400, "本地 Codex 仅支持在工作区配置")
 		return
 	}
 	m.Harness, e = platform.NormalizeModelHarness(m.Harness, m.Protocol)
@@ -78,14 +77,6 @@ func (s Models) candidate(ctx context.Context, actor, id string, p proxy.ModelPa
 	}
 	if m.Default && m.Harness != "pi" {
 		e = platform.Fail("model_default_requires_pi", 409, "Codex 模型不能设为平台默认，请手动指定员工模型")
-		return
-	}
-	if id != "" && old.Protocol == platform.LocalCodexProtocol && old.UpstreamID != m.UpstreamID {
-		e = platform.Fail("model_target_immutable", 409, "本地 Codex 的 Model ID 不可修改，请新建模型")
-		return
-	}
-	if m.Protocol == platform.LocalCodexProtocol {
-		e = validLocalCodexCandidate(m, p.APIKey)
 		return
 	}
 	m.BaseURL, e = existing.NormalizeModelEndpoint(m.Protocol, m.BaseURL)
@@ -110,13 +101,6 @@ func (s Models) candidate(ctx context.Context, actor, id string, p proxy.ModelPa
 	}
 	return
 }
-func validLocalCodexCandidate(m proxy.Model, key *string) error {
-	if m.BaseURL != "" || key != nil || m.Name == "" || m.UpstreamID == "" ||
-		utf8.RuneCountInString(m.Name) > 100 || len(m.UpstreamID) > 255 || strings.ContainsAny(m.Name+m.UpstreamID, "\x00\r\n") {
-		return platform.Fail("invalid_model", 400, "本地 Codex 需要名称和模型标识，不接受模型地址或 API Key")
-	}
-	return nil
-}
 func (s Models) allowedURL(u *url.URL) bool {
 	return u.Scheme == "https" || s.AllowLoopbackHTTP && u.Scheme == "http" && loopback(u.Hostname())
 }
@@ -139,15 +123,6 @@ func (s Models) Test(ctx context.Context, actor, id string, p proxy.ModelPatch) 
 	if e != nil {
 		return nil, e
 	}
-	if m.Protocol == platform.LocalCodexProtocol {
-		if s.LocalCodex == nil {
-			return nil, platform.Fail("local_codex_unavailable", 503, "部署尚未配置本地 Codex 连接")
-		}
-		if err := s.LocalCodex.Verify(ctx, m.UpstreamID); err != nil {
-			return map[string]any{"connected": false, "usage_available": false, "issue": err.Error()}, nil
-		}
-		return s.testReceipt(ctx, actor, id, m, key, false)
-	}
 	call, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	resp, e := s.Upstream.Request(call, m, key, upstream.ProbeBody(m.Protocol), nil)
@@ -163,10 +138,10 @@ func (s Models) Test(ctx context.Context, actor, id string, p proxy.ModelPatch) 
 	if !stream || e != nil || usage == nil || usage.Output <= 0 {
 		return map[string]any{"connected": true, "usage_available": false}, nil
 	}
-	return s.testReceipt(ctx, actor, id, m, key, true)
+	return s.testReceipt(ctx, actor, id, m, key)
 }
 
-func (s Models) testReceipt(ctx context.Context, actor, id string, m proxy.Model, key string, usage bool) (map[string]any, error) {
+func (s Models) testReceipt(ctx context.Context, actor, id string, m proxy.Model, key string) (map[string]any, error) {
 	if e := repo.Admin(ctx, s.Store.DB, actor, false); e != nil {
 		return nil, e
 	}
@@ -181,7 +156,7 @@ func (s Models) testReceipt(ctx context.Context, actor, id string, m proxy.Model
 	}
 	now := time.Now().UTC()
 	stamp := strconv.FormatInt(now.Unix(), 10)
-	return map[string]any{"connected": true, "usage_available": usage, "receipt": stamp + "." + s.signature(actor, id, m, key, stamp), "expires_at": now.Add(10 * time.Minute)}, nil
+	return map[string]any{"connected": true, "usage_available": true, "receipt": stamp + "." + s.signature(actor, id, m, key, stamp), "expires_at": now.Add(10 * time.Minute)}, nil
 }
 
 func (s Models) Save(ctx context.Context, actor, id string, p proxy.ModelPatch) (proxy.Model, error) {
@@ -205,7 +180,7 @@ func (s Models) Save(ctx context.Context, actor, id string, p proxy.ModelPatch) 
 		}
 		m.Validated, m.TestedAt = true, &tested
 	}
-	if m.Enabled && !m.Validated || m.Default && !m.Enabled || m.Protocol == platform.LocalCodexProtocol && !m.Validated {
+	if m.Enabled && !m.Validated || m.Default && !m.Enabled {
 		return m, platform.Fail("model_test_required", 409, "请验证并启用模型后再设为默认")
 	}
 	if id == "" {

@@ -415,6 +415,7 @@ paths:
                   task_id: {type: string, format: uuid}
                   mode: {enum: [chat, task]}
                   api_key: {type: string, description: Sensitive runtime value.}
+                  reasoning_effort: {type: string, description: Effective verified catalog option for this local Codex turn. Omitted for other runtimes.}
                   chat_turn_instruction: {type: string, description: Optional chat-only guidance for the authorized started Input; excluded from Pi startup and native message history. Without negotiation the chat instruction is returned as one field.}
                   chat_execution: {type: boolean, description: Ordinary authorized user chat Input eligible for project tools and employee resources.}
                   confirmation_only: {type: boolean, description: Only recipient-side confirmation tools may be used.}

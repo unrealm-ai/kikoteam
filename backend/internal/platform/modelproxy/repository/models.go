@@ -53,10 +53,10 @@ func (s Store) Models(ctx context.Context, actor string, p, n int) (out ModelPag
 	if e = Admin(ctx, s.DB, actor, false); e != nil {
 		return out, e
 	}
-	if e = s.DB.QueryRowContext(ctx, `SELECT count(*) FROM platform_proxy_models`).Scan(&out.Total); e != nil {
+	if e = s.DB.QueryRowContext(ctx, `SELECT count(*) FROM platform_proxy_models WHERE protocol<>'codex_local'`).Scan(&out.Total); e != nil {
 		return out, e
 	}
-	rows, e := s.DB.QueryContext(ctx, `SELECT `+columns+` FROM platform_proxy_models ORDER BY created_at DESC,id DESC LIMIT $1 OFFSET $2`, n, (p-1)*n)
+	rows, e := s.DB.QueryContext(ctx, `SELECT `+columns+` FROM platform_proxy_models WHERE protocol<>'codex_local' ORDER BY created_at DESC,id DESC LIMIT $1 OFFSET $2`, n, (p-1)*n)
 	if e != nil {
 		return out, e
 	}

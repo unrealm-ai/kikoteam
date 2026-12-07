@@ -285,6 +285,9 @@ func TestOfficialModelsAndCreditsEndToEnd(t *testing.T) {
 	checkBalance(admin, rollingAccount, "1.000000")
 	f.api(t, user, "GET", "/accounts/"+adminID+"/credit-wallet", nil, "", 403)
 	f.api(t, user, "GET", "/platform-models", nil, "", 403)
+	local := map[string]any{"name": "Workspace login only", "protocol": "codex_local", "upstream_model_id": "fixture"}
+	f.api(t, admin, "POST", "/platform-models/test", local, "", 400)
+	f.api(t, admin, "POST", "/platform-models", local, "", 400)
 	chat := f.createModel(t, admin, "chat_completions", true)
 	messages := f.createModel(t, admin, "anthropic_messages", false)
 	responses := f.createModel(t, admin, "openai_responses", false)

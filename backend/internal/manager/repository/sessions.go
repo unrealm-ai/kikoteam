@@ -342,12 +342,9 @@ func (t *sessionTx) Configuration(mode string) (service.Configuration, error) {
 	return v, nil
 }
 func (t *sessionTx) officialConfiguration(v service.Configuration, id string, autoBind bool) (service.Configuration, error) {
-	q := `SELECT id,version,protocol,upstream_model_id FROM platform_proxy_models WHERE enabled AND validated AND protocol=ANY($2::text[]) AND harness=$3 AND id=NULLIF($1,'')::uuid FOR SHARE`
+	q := `SELECT id,version,protocol,upstream_model_id FROM platform_proxy_models WHERE enabled AND validated AND protocol<>'codex_local' AND protocol=ANY($2::text[]) AND harness=$3 AND id=NULLIF($1,'')::uuid FOR SHARE`
 	if e := t.tx.QueryRowContext(t.ctx, q, id, platform.HarnessProtocols(v.Harness), v.Harness).Scan(&v.PlatformModelID, &v.ModelVersion, &v.Protocol, &v.ModelID); e != nil {
 		return v, e
-	}
-	if v.Protocol == platform.LocalCodexProtocol {
-		return v, nil
 	}
 	var bound bool
 	if e := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT 1 FROM platform_agent_model_keys WHERE agent_id=$1)`, t.state.AgentID).Scan(&bound); e != nil {

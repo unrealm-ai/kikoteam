@@ -12,17 +12,7 @@ ALTER TABLE platform_model_profile_versions
  DROP CONSTRAINT platform_model_profile_versions_protocol_check,
  ADD CONSTRAINT platform_model_profile_versions_protocol_check CHECK (protocol IN ('chat_completions','openai_responses','anthropic_messages','codex_local')),
  ADD CONSTRAINT platform_model_profile_versions_codex_check CHECK (protocol<>'codex_local' OR base_url='');
-ALTER TABLE platform_proxy_models
- DROP CONSTRAINT platform_proxy_models_protocol_check,
- ADD CONSTRAINT platform_proxy_models_protocol_check CHECK (protocol IN ('chat_completions','openai_responses','anthropic_messages','codex_local')),
- ADD CONSTRAINT platform_proxy_models_codex_check CHECK (protocol<>'codex_local' OR (base_url='' AND credential_ciphertext IS NULL AND NOT is_default));
-
 -- +goose Down
--- Existing Codex records make rollback fail rather than deleting configuration.
-ALTER TABLE platform_proxy_models
- DROP CONSTRAINT platform_proxy_models_protocol_check,
- DROP CONSTRAINT platform_proxy_models_codex_check,
- ADD CONSTRAINT platform_proxy_models_protocol_check CHECK (protocol IN ('chat_completions','openai_responses','anthropic_messages'));
 ALTER TABLE platform_model_profile_versions
  DROP CONSTRAINT platform_model_profile_versions_protocol_check,
  DROP CONSTRAINT platform_model_profile_versions_codex_check,

@@ -6,7 +6,7 @@ import {
 } from 'naive-ui';
 import { activeWorkspaceId } from '../api/client';
 import { platformRequest } from '../api/platform';
-import { modelProfilesApi, modelProtocolLabel, modelProtocols, modelHarness, selectedModelHarness, harnessLabel, harnessOptions, type ModelProfile, type ModelConfiguration, type ModelTestResult, type ModelCaseResult } from '../api/models';
+import { modelProfilesApi, modelProtocolLabel, modelProtocols, effectiveCodexDefault, modelHarness, selectedModelHarness, harnessLabel, harnessOptions, type ModelProfile, type ModelConfiguration, type ModelTestResult, type ModelCaseResult } from '../api/models';
 
 const message = useMessage();
 const profiles = ref<ModelProfile[]>([]);
@@ -25,6 +25,7 @@ const testing = ref(false);
 const saving = ref(false);
 const actionBusy = ref(false);
 const result = ref<ModelTestResult>();
+const defaultEffort = ref('');
 const testError = ref('');
 const now = ref(Date.now());
 let epoch = 0;
@@ -58,6 +59,7 @@ watch(show, value => { if (!value) { invalidate(); key.value = ''; } });
 function open(profile?: ModelProfile) {
   invalidate();
   existing.value = profile;
+  defaultEffort.value = profile?.codex_reasoning?.configured_default || '';
   form.value = profile ? { name: profile.name, description: profile.description || '', protocol: profile.protocol, harness: modelHarness(profile), base_url: profile.base_url, model_id: profile.model_id } : fresh();
   key.value = '';
   show.value = true;
@@ -103,6 +105,7 @@ async function runTest() {
   try {
     const response = await modelProfilesApi.test(workspace, config(), existing.value, testController.signal);
     if (current !== testEpoch || workspace !== activeWorkspaceId.value || !show.value) return;
+    if (!response.codex_reasoning?.options.includes(defaultEffort.value)) defaultEffort.value = '';
     result.value = response; now.value = Date.now();
   } catch (err) {
     if (current === testEpoch) testError.value = err instanceof Error && err.name === 'TimeoutError' ? '测试请求超时，请重试。未取得有效结果，不能保存。' : err instanceof Error ? err.message : '模型测试失败';
@@ -115,7 +118,7 @@ async function save() {
   const current = epoch;
   saving.value = true;
   try {
-    await modelProfilesApi.save(workspace, config(), result.value.receipt, existing.value);
+    await modelProfilesApi.save(workspace, config(), result.value.receipt, existing.value, localCodex.value ? defaultEffort.value : undefined);
     if (workspace !== activeWorkspaceId.value || current !== epoch) return;
     show.value = false; message.success('模型配置已保存');
     await load(); // load has its own error state; never turn a successful save into failure.
@@ -197,6 +200,10 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
             <div class="m-row">
               <span class="m-lbl">Model ID</span>
               <code class="m-code" :title="m.model_id">{{ m.model_id }}</code>
+            </div>
+            <div v-if="m.codex_reasoning" class="m-row">
+              <span class="m-lbl">推理强度</span>
+              <span class="m-txt">{{ m.codex_reasoning.options.join(' / ') }}（默认 {{ effectiveCodexDefault(m.codex_reasoning) }}）</span>
             </div>
             <template v-if="m.protocol !== 'codex_local'">
             <div class="m-row">
@@ -286,6 +293,11 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
                 <p v-else>未返回文本输出。</p>
                 <p v-if="item.result.issue" style="color: var(--id-status-warning);">{{ item.result.issue }}</p>
               </article>
+              <NFormItem v-if="localCodex && result.codex_reasoning && result.text.status === 'passed'" label="模型默认推理强度">
+                <NSelect data-testid="codex-model-default-effort" aria-label="模型默认推理强度" v-model:value="defaultEffort" :virtual-scroll="false" :disabled="saving || expiry <= now"
+                  :options="[{ label: `跟随 Codex 默认（${result.codex_reasoning.default}）`, value: '' }, ...result.codex_reasoning.options.map(value => ({label:value,value}))]"/>
+                <template #feedback>未单独配置强度的员工会使用这个档位。</template>
+              </NFormItem>
               <NAlert v-if="result.text.status !== 'passed'" type="error">{{ localCodex ? '本地 Codex 连通性测试未通过，不能保存。' : '文字测试未通过，不能保存。请检查模型配置后重试。' }}</NAlert>
               <NAlert v-else-if="expiry <= now" type="warning">测试结果已过期，请重新测试后保存。</NAlert>
               <NAlert v-else type="success">{{ localCodex ? '本地 Codex 连通性测试通过，可保存配置。' : '文字测试通过，可保存配置。' }}修改配置后需要重新测试。</NAlert>

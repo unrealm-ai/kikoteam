@@ -38,6 +38,7 @@ type Client struct {
 	done      chan struct{}
 	closeOnce sync.Once
 	thread    string
+	effort    string
 	turn      string
 }
 
@@ -53,6 +54,7 @@ type Provider struct {
 	Protocol string
 	BaseURL  string
 	APIKey   string
+	Effort   string
 }
 
 // EndpointForProtocol never falls back between login and API deployments.
@@ -106,7 +108,7 @@ func Start(ctx context.Context, model, cwd, instructions, native string, servers
 		return nil, errors.New("Codex lab App Server connection failed")
 	}
 	conn.SetReadLimit(4 << 20)
-	c := &Client{conn: conn, pending: map[string]chan message{}, events: make(chan message, 512), done: make(chan struct{})}
+	c := &Client{conn: conn, effort: provider.Effort, pending: map[string]chan message{}, events: make(chan message, 512), done: make(chan struct{})}
 	go c.read()
 	good := false
 	defer func() {
@@ -330,7 +332,11 @@ func (c *Client) Prompt(ctx context.Context, text string, accepted func(), updat
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
-	if e := c.call(startup, "turn/start", map[string]any{"threadId": c.thread, "effort": "low", "input": textInput(text)}, &started); e != nil {
+	effort := c.effort
+	if effort == "" {
+		effort = "low"
+	} // Non-local Codex API behavior is unchanged.
+	if e := c.call(startup, "turn/start", map[string]any{"threadId": c.thread, "effort": effort, "input": textInput(text)}, &started); e != nil {
 		return "", e
 	}
 	id := started.Turn.ID

@@ -290,7 +290,7 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 			if prepared.HumanTools.ChatClock != "" {
 				instruction += "\n" + prepared.HumanTools.ChatClock
 			}
-			signature = labSignature(cfg.Configuration.Protocol+"\x00"+cfg.Configuration.BaseURL+"\x00"+cfg.Configuration.ModelID+"\x00"+cfg.APIKey, instruction, servers)
+			signature = labSignature(cfg.Configuration.Protocol+"\x00"+cfg.Configuration.BaseURL+"\x00"+cfg.Configuration.ModelID+"\x00"+cfg.APIKey+"\x00"+cfg.ReasoningEffort, instruction, servers)
 		}
 	}
 	starting := err == nil && (client == nil || !client.Alive() || prior != signature)

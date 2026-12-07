@@ -7,6 +7,10 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
+	"slices"
+
+	platform "github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 	"strings"
 	"time"
 
@@ -92,7 +96,12 @@ func (r *codexRPC) call(method string, params, dst any) error {
 // Verify proves the authenticated desktop app server advertises the exact
 // model, then waits for a real, disposable fixed-text turn to complete. No
 // application tools or user content are passed to the probe.
-func (p *LocalCodexProbe) Verify(parent context.Context, modelID string) error {
+var reasoningValue = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
+func (p *LocalCodexProbe) Verify(parent context.Context, modelID string) (*platform.CodexReasoning, error) {
+	if p == nil {
+		return nil, errors.New("部署尚未配置本地 Codex 连接")
+	}
 	ctx, cancel := context.WithTimeout(parent, 25*time.Second)
 	defer cancel()
 	dialer := websocket.Dialer{HandshakeTimeout: 4 * time.Second}
@@ -101,7 +110,7 @@ func (p *LocalCodexProbe) Verify(parent context.Context, modelID string) error {
 		if resp != nil {
 			_ = resp.Body.Close() //nolint:errcheck // A failed handshake already supplies the outcome.
 		}
-		return errors.New("无法连接本机 Codex，请检查 App Server 和服务端凭据")
+		return nil, errors.New("无法连接本机 Codex，请检查 App Server 和服务端凭据")
 	}
 	closeConn := func() {
 		_ = conn.Close() //nolint:errcheck // Best effort on deadline or probe completion.
@@ -112,45 +121,58 @@ func (p *LocalCodexProbe) Verify(parent context.Context, modelID string) error {
 	conn.SetReadLimit(2 << 20)
 	deadline, _ := ctx.Deadline()
 	if conn.SetReadDeadline(deadline) != nil || conn.SetWriteDeadline(deadline) != nil {
-		return errors.New("无法设置 Codex 响应时限")
+		return nil, errors.New("无法设置 Codex 响应时限")
 	}
 	rpc := codexRPC{c: conn}
 	var init map[string]any
 	if rpc.call("initialize", map[string]any{"clientInfo": map[string]string{"name": "kiko-model-probe", "version": "1"}}, &init) != nil ||
 		rpc.send("initialized", nil, 0) != nil {
-		return errors.New("本机 Codex 握手失败")
+		return nil, errors.New("本机 Codex 握手失败")
 	}
-	var account struct{ Account json.RawMessage }
+	var account struct{ Account struct{ Type string } }
 	if rpc.call("account/read", map[string]bool{"refreshToken": false}, &account) != nil ||
-		len(account.Account) == 0 || string(account.Account) == "null" {
-		return errors.New("请先在本机 Codex 登录或配置凭据")
+		account.Account.Type != "chatgpt" {
+		return nil, errors.New("请先在本机 Codex 登录 ChatGPT")
 	}
-	cursor, found := "", false
+	cursor := ""
+	var reasoning *platform.CodexReasoning
 	for range 10 {
 		params := map[string]any{"limit": 100, "includeHidden": false}
 		if cursor != "" {
 			params["cursor"] = cursor
 		}
 		var page struct {
-			Data       []struct{ ID, Model string }
+			Data []struct {
+				ID, Model, DefaultReasoningEffort string
+				SupportedReasoningEfforts         []struct{ ReasoningEffort string }
+			}
 			NextCursor string
 		}
 		if rpc.call("model/list", params, &page) != nil {
-			return errors.New("无法读取本机 Codex 模型目录")
+			return nil, errors.New("无法读取本机 Codex 模型目录")
 		}
 		for _, item := range page.Data {
 			if item.ID == modelID || item.Model == modelID {
-				found = true
+				opts := make([]string, 0, len(item.SupportedReasoningEfforts))
+				for _, option := range item.SupportedReasoningEfforts {
+					if reasoningValue.MatchString(option.ReasoningEffort) && !slices.Contains(opts, option.ReasoningEffort) {
+						opts = append(opts, option.ReasoningEffort)
+					}
+				}
+				if !slices.Contains(opts, item.DefaultReasoningEffort) {
+					return nil, errors.New("本机 Codex 未提供有效的推理强度目录")
+				}
+				reasoning = &platform.CodexReasoning{Options: opts, Default: item.DefaultReasoningEffort}
 				break
 			}
 		}
-		if found || page.NextCursor == "" || page.NextCursor == cursor {
+		if reasoning != nil || page.NextCursor == "" || page.NextCursor == cursor {
 			break
 		}
 		cursor = page.NextCursor
 	}
-	if !found {
-		return errors.New("当前本机 Codex 账号的模型目录中没有该模型 ID")
+	if reasoning == nil {
+		return nil, errors.New("当前本机 Codex 账号的模型目录中没有该模型 ID")
 	}
 	var created struct{ Thread struct{ ID string } }
 	if rpc.call("thread/start", map[string]any{
@@ -161,17 +183,20 @@ func (p *LocalCodexProbe) Verify(parent context.Context, modelID string) error {
 			"features":    map[string]bool{"shell_tool": false, "apps": false, "plugins": false},
 		},
 	}, &created) != nil || created.Thread.ID == "" {
-		return errors.New("本机 Codex 无法启动测试会话")
+		return nil, errors.New("本机 Codex 无法启动测试会话")
 	}
 	rpc.captureEvents = true
 	var submitted struct{ Turn struct{ ID string } }
 	if rpc.call("turn/start", map[string]any{
-		"threadId": created.Thread.ID, "effort": "low",
+		"threadId": created.Thread.ID, "effort": reasoning.Default,
 		"input": []map[string]any{{"type": "text", "text": "Reply exactly KIKO_CODEX_OK."}},
 	}, &submitted) != nil || submitted.Turn.ID == "" {
-		return errors.New("本机 Codex 未接受测试请求")
+		return nil, errors.New("本机 Codex 未接受测试请求")
 	}
-	return verifyCodexTurn(rpc, created.Thread.ID, submitted.Turn.ID)
+	if err := verifyCodexTurn(rpc, created.Thread.ID, submitted.Turn.ID); err != nil {
+		return nil, err
+	}
+	return reasoning, nil
 }
 
 func verifyCodexTurn(rpc codexRPC, threadID, turnID string) error {

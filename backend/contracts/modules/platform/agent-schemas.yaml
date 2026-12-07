@@ -34,6 +34,8 @@ Agent:
       properties:
         id: {type: string, format: uuid}
         name: {type: string}
+    codex_reasoning: {$ref: ./model-schemas.yaml#/CodexReasoning}
+    reasoning_effort: {type: string, description: Employee override; omitted means follow default.}
     model_locked: {type: boolean, description: Native Codex login employees cannot replace their model.}
     model_name:
       type: string
@@ -129,6 +131,7 @@ AgentPatch:
       type: string
       format: uuid
     platform_model_id: {type: string, format: uuid}
+    reasoning_effort: {type: string, pattern: '^([a-z][a-z0-9_-]{0,31})?$', description: Stored catalog option for a local Codex employee; empty resets to model default.}
     confirm_platform_billing: {type: boolean, description: Explicitly confirm first binding for an existing employee using the official chat default.}
     version:
       type: integer

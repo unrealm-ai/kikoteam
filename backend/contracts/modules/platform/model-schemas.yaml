@@ -1,9 +1,18 @@
+CodexReasoning:
+  type: object
+  additionalProperties: false
+  required: [options, default]
+  properties:
+    options: {type: array, minItems: 1, uniqueItems: true, items: {type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$'}}
+    default: {type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$', description: Default advertised by Codex.}
+    configured_default: {type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$', description: Optional workspace model default selected after testing.}
 ModelProfile:
   type: object
   additionalProperties: false
   properties:
     harness: &harness {type: string, enum: [pi, codex], description: Execution engine fixed by this model configuration.}
     source: {type: string, const: workspace}
+    codex_reasoning: {$ref: ./model-schemas.yaml#/CodexReasoning}
     name: &id001
       type: string
       minLength: 1
@@ -94,7 +103,7 @@ OfficialChoice:
     name: {type: string}
     source: {type: string, const: platform}
     harness: *harness
-    protocol: *id003
+    protocol: {type: string, enum: [chat_completions, openai_responses, anthropic_messages]}
     enabled: {type: boolean, const: true}
     validated: {type: boolean, const: true}
     is_default: {type: boolean}
@@ -135,6 +144,10 @@ ModelSaveRequest:
     model_id: *id005
     api_key: *id007
     version: *id006
+    codex_default_effort:
+      type: string
+      pattern: '^([a-z][a-z0-9_-]{0,31})?$'
+      description: For native Codex only, one option from the test receipt. Omitted or empty follows the Codex default.
     test_receipt:
       type: string
       minLength: 64
@@ -184,6 +197,7 @@ ModelTestReceipt:
       - duration_ms
       - http_status
     image: *id008
+    codex_reasoning: {$ref: ./model-schemas.yaml#/CodexReasoning}
   required:
   - receipt
   - expires_at

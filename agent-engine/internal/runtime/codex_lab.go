@@ -120,7 +120,7 @@ func (w *Worker) startCodex(ctx context.Context, current repository.Work, cfg in
 			return nil, err
 		}
 	}
-	c, err := codexlab.Start(ctx, cfg.Configuration.ModelID, cwd, instruction, nativeID, servers, codexlab.Provider{Protocol: protocol, BaseURL: cfg.Configuration.BaseURL, APIKey: cfg.APIKey})
+	c, err := codexlab.Start(ctx, cfg.Configuration.ModelID, cwd, instruction, nativeID, servers, codexlab.Provider{Protocol: protocol, BaseURL: cfg.Configuration.BaseURL, APIKey: cfg.APIKey, Effort: cfg.ReasoningEffort})
 	if err != nil {
 		cleanup()
 		return nil, err

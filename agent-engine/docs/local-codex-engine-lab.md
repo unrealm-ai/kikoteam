@@ -8,7 +8,7 @@ Pi 仍是默认执行引擎。同一个 Engine 可以同时运行 Pi 和 Codex �
 | Codex | Responses API、本地 Codex 登录（无需模型 API Key） | 需连接经过隔离的本机 App Server |
 | Claude Code | Anthropic Messages | 预留，不开放 |
 
-兼容矩阵由 Backend 的 `harness_config.go` 维护。Event Hub 启动迁移 133 给现有模型和员工补上字段：普通数据默认 Pi，明确标记过本机 Codex 的记录保留 Codex。迁移只执行一次，重启不覆盖。系统默认模型仍只从 Pi 选择。工作区 Responses 使用已授权 API 凭据，平台 Responses 经现有平台模型代理计费；本机登录不走积分代理。Responses 配置页的测试验证模型 API，不能替代 Codex 完整业务端到端测试。
+兼容矩阵由 Backend 的 `harness_config.go` 维护。Event Hub 启动迁移 133 给现有模型和员工补上字段：已有正式模型和员工默认 Pi。迁移只执行一次，重启不覆盖。系统默认模型仍只从 Pi 选择。工作区 Responses 使用已授权 API 凭据，平台 Responses 经现有平台模型代理计费。本机登录仅能由工作区单独配置，不走积分代理；可以由多个工作区共用一个已登录的宿主 App Server，各自保留模型记录、原生 thread、Runner 项目及 MCP 授权。旧实验数据不作兼容，用新测试库。Codex 首版允许异步压缩与工具搜索降级，Pi 不变，不能降低工具授权。Responses 配置页的测试验证模型 API，不能替代 Codex 完整业务端到端测试。
 
 ## 本机复现
 
@@ -38,7 +38,7 @@ Pi 仍是默认执行引擎。同一个 Engine 可以同时运行 Pi 和 Codex �
 
 | 场景 | 实测结论 |
 | --- | --- |
-| 工作区／平台 Codex 模型 | 两类配置走既有测试和保存流程，均绑定员工并触发真实回复；不存模型 Key，Codex 驱动核验 ChatGPT 账号类型，没有走 HTTP 模型代理 |
+| 工作区／平台 Codex 模型 | 早期实验曾支持两类配置并触发真实回复；平台本机登录现已移除。该次实验不存模型 Key，Codex 驱动核验 ChatGPT 账号类型，没有走 HTTP 模型代理 |
 | Web 主对话、续聊 | 完成真实首轮、A/B 两个 Session，以及同一 Session 记住标记；Engine 进程 PID 更换后继续读取同一 Codex thread |
 | Runner MCP 和文件边界 | 两个项目同名文件返回各自唯一内容，KIKO 记录真实 read 工具回执。首次未设专用 Codex MCP 审批方式时，工具可见但不能执行；在限定的本机 KIKO 网关目录配置批准后通过 |
 | 直接后台任务、主聊委派和回报 | 实际任务 Session 产生答案。另用获明确委派范围的模拟员工，主聊调用 task_delegation_create_session，创建真实任务，任务按原文回复，原主对话观察到结果；明确要求“只允许读”的初始员工正常拒绝启动 |
@@ -46,3 +46,5 @@ Pi 仍是默认执行引擎。同一个 Engine 可以同时运行 Pi 和 Codex �
 | 活动轮 steer / stop | steer 补充的 KIKO 状态为 processed / committed，原同一个 Turn 按补充请求输出新标记；在真实 MCP 活动事件后发 stop，KIKO 终态 canceled，App Server rollout 记录 turn_aborted |
 | 冷启动 stop | 实验首次复跑时 stop 落在 Runner 开窗阶段，记录 configuration_unusable，不能据此承诺启动/断线窗口与 Pi 等价 |
 | 其它 | 未完成飞书、企微、钉钉真实渠道、历史 Pi Session 迁移、人工确认发起、跨员工事项写入/复核、终态同批副作用屏障、专用 Skill 目录、Bash 后台平台工具、压缩/缓存对照、积分计费。不能把这些算通过，也不据此断言 Codex 永远不支持 |
+
+本地模型连通性测试从已登录 App Server 的模型目录读取可选推理强度和默认值，测试回执保存目录。工作区模型可从已验证目录设置默认档位，未设置则跟随 Codex 默认值。员工创建后可单独选择已验证的强度；未选或重测后原档位不再可用时使用该模型默认，从下一轮生效，原会话保留。Pi 与 Responses API 仍用原有内部档位，不显示可调入口。

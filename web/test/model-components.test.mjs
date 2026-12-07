@@ -106,7 +106,7 @@ async function inputValue(id,value){
 }
 
 test('Workspace local Codex uses manual ID without endpoint or key, and requires a current probe', async()=>{
- const m=await mount({items:[],testResponse:result('passed','unsupported')});
+ const m=await mount({items:[],testResponse:{...result('passed','unsupported'),codex_reasoning:{options:['low','high','ultra'],default:'high'}}});
  try {
   button('+ 添加模型配置').click(); await pause();
   // Values from another transport in the same form must never reach the Codex probe.
@@ -118,27 +118,35 @@ test('Workspace local Codex uses manual ID without endpoint or key, and requires
   await inputValue('workspace-model-id','gpt-6-sol');
   button('测试连接').click(); await pause();
   assert.match(document.body.textContent,/本地 Codex 连通性 · 通过/);
+  assert.match(document.body.textContent,/模型默认推理强度/);
   assert.doesNotMatch(document.body.textContent,/图片测试 ·/);
   assert.equal(button('保存配置').disabled,false);
   const probe=m.calls.find(c=>c.url.endsWith('/test'));
-  assert.deepEqual(probe.body,{name:'Mac Codex',description:'',protocol:'codex_local',model_id:'gpt-6-sol'});
+  assert.deepEqual(probe.body,{name:'Mac Codex',description:'',protocol:'codex_local',harness:'codex',model_id:'gpt-6-sol'});
   await inputValue('workspace-model-id','gpt-6-astra');
   assert.equal(button('保存配置').disabled,true);
   button('测试连接').click(); await pause();
+  const effort=document.querySelector('[data-testid="codex-model-default-effort"] .n-base-selection');
+  assert.ok(effort);
+  effort.dispatchEvent(new window.MouseEvent('click',{bubbles:true})); await pause();
+  const ultra=[...document.querySelectorAll('.n-base-select-option')].find(n=>n.textContent.trim()==='ultra');
+  assert.ok(ultra,'model supports ultra; options: '+[...document.querySelectorAll('.n-base-select-option')].map(n=>n.textContent.trim()).join(','));ultra.click();await pause();
+  assert.equal(button('保存配置').disabled,false,'selecting a verified option does not invalidate receipt');
   button('保存配置').click(); await pause();
   const save=m.calls.find(c=>c.init.method==='POST'&&!c.url.endsWith('/test'));
   assert.equal(save.body.model_id,'gpt-6-astra');
+  assert.equal(save.body.codex_default_effort,'ultra');
   assert.equal(save.body.test_receipt,'receipt');
   assert.equal('base_url' in save.body,false);
   assert.equal('api_key' in save.body,false);
  } finally { await m.cleanup(); }
 });
 
-test('Platform local Codex saves admin prices after connectivity without claiming token usage or runtime support',async()=>{
+test('Official models offer API protocols only and keep usage receipt and prices',async()=>{
  const calls=[];
  globalThis.fetch=async(url,init={})=>{
   calls.push({url,method:init.method,body:init.body?JSON.parse(init.body):null});
-  if(url.endsWith('/test'))return Response.json({connected:true,usage_available:false,receipt:'codex-verified',expires_at:new Date(Date.now()+60000).toISOString()});
+  if(url.endsWith('/test'))return Response.json({connected:true,usage_available:true,receipt:'api-verified',expires_at:new Date(Date.now()+60000).toISOString()});
   if(init.method==='POST')return Response.json({});
   return Response.json({items:[],total:0});
  };
@@ -148,27 +156,27 @@ test('Platform local Codex saves admin prices after connectivity without claimin
  try {
   await pause();
   button('添加官方模型').click(); await pause();
-  await chooseLocalCodex();
-  assert.equal(button('保存').disabled,true);
-  assert.equal(document.querySelector('input[type=password]'),null);
-  await inputValue('official-model-name','平台 Mac Codex');
-  await inputValue('official-model-id','gpt-6-sol');
+  const selection=document.querySelector('.n-base-selection');
+  assert.ok(selection);
+  selection.dispatchEvent(new window.MouseEvent('click',{bubbles:true})); await pause();
+  const options=[...document.querySelectorAll('.n-base-select-option')];
+  assert.equal(options.length,3);
+  assert.ok(!options.some(n=>n.textContent.includes('本地 Codex')));
+  const responses=options.find(n=>n.textContent.includes('Responses'));
+  assert.ok(responses);
+  responses.click(); await pause();
+  assert.ok(document.querySelector('input[type=password]'));
+  await inputValue('official-model-name','Hosted Responses');
+  await inputValue('official-model-id','gpt-model');
   await inputValue('official-model-input-price','120');
   await inputValue('official-model-output-price','450');
-  await inputValue('official-model-cache-read-price','10');
-  await inputValue('official-model-cache-write-price','15');
   button('测试连接').click(); await pause();
-  assert.match(document.body.textContent,/本地 Codex 连通性测试通过/);
-  assert.doesNotMatch(document.body.textContent,/已收到流式计费用量/);
-  assert.equal(button('保存').disabled,false);
-  assert.deepEqual(calls.find(c=>c.url.endsWith('/test')).body,{name:'平台 Mac Codex',protocol:'codex_local',upstream_model_id:'gpt-6-sol'});
+  assert.match(document.body.textContent,/已收到流式计费用量/);
+  assert.equal(calls.find(c=>c.url.endsWith('/test')).body.protocol,'openai_responses');
   button('保存').click(); await pause();
   const save=calls.find(c=>c.method==='POST'&&c.url.endsWith('/platform-models'));
-  assert.deepEqual(save.body.prices,{input:'120',output:'450',cache_read:'10',cache_write:'15'});
-  assert.equal(save.body.test_receipt,'codex-verified');
-  assert.equal(save.body.is_default,false);
-  assert.equal('api_key' in save.body,false);
-  assert.equal('base_url' in save.body,false);
-  assert.equal(modelOptions([{...profile,protocol:'codex_local',validated:true}])[0].children[0].disabled,true);
+  assert.equal(save.body.test_receipt,'api-verified');
+  assert.equal(save.body.prices.input,'120');
+  assert.equal(save.body.prices.output,'450');
  } finally { app.unmount(); host.remove(); await pause(); }
 });

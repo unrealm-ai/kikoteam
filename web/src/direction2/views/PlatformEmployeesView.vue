@@ -17,7 +17,7 @@ import { PORTRAIT_AVATAR_PRESETS } from '../types';
 import { activeWorkspaceId } from '../api/client';
 import { platformRequest } from '../api/platform';
 import { agentsApi, type Agent, type AgentConfiguration } from '../api/agents';
-import { modelProfilesApi, modelOptions, modelSelection, choiceValue, canRunModel, harnessLabel, modelHarness, type ModelChoice } from '../api/models';
+import { modelProfilesApi, modelOptions, modelSelection, codexEffortOptions, choiceValue, canRunModel, harnessLabel, modelHarness, type ModelChoice } from '../api/models';
 
 const props = defineProps<{ selectedEmployeeId?: string | undefined }>();
 const emit = defineEmits<{ navigate: [target: string, param?: string, targetId?: string] }>();
@@ -76,8 +76,8 @@ const page = ref(1);
 const total = ref(0);
 const show = ref(false);
 const selected = ref<Agent>();
-const fresh = (): AgentConfiguration & { model_profile_id: string } => ({
-  name: '', role: '', avatar: 'cn-v2-01', instruction: '', model_profile_id: ''
+const fresh = (): AgentConfiguration & { model_profile_id: string; reasoning_effort: string } => ({
+  name: '', role: '', avatar: 'cn-v2-01', instruction: '', model_profile_id: '', reasoning_effort: ''
 });
 const form = ref(fresh());
 const baseline = ref('');
@@ -106,7 +106,7 @@ function reset(agent?: Agent) {
   selected.value = agent;
   confirmBilling.value = false;
   const preferred = models.value.find(m => canRunModel(m) && m.is_default) || models.value.find(m => canRunModel(m));
-  form.value = agent ? { name: agent.name, role: agent.role, avatar: agent.avatar, instruction: agent.instruction, model_profile_id: initialChoice(agent) } : { ...fresh(), model_profile_id: preferred ? choiceValue(preferred) : '' };
+  form.value = agent ? { name: agent.name, role: agent.role, avatar: agent.avatar, instruction: agent.instruction, model_profile_id: initialChoice(agent), reasoning_effort: agent.reasoning_effort ?? '' } : { ...fresh(), model_profile_id: preferred ? choiceValue(preferred) : '' };
   baseline.value = JSON.stringify(form.value);
   detailError.value = ''; avatarPicker.value = false;
 }
@@ -158,12 +158,12 @@ async function save(): Promise<boolean> {
   if (setupDirty.value || setupBusy.value) { detailError.value = '请先保存接入或使用范围设置，再保存并离开。'; return false; }
   if (!canSave.value) return false;
   const workspace = activeWorkspaceId.value; const current = detailGeneration;
-  const { model_profile_id: choice, ...fields } = form.value;
+  const { model_profile_id: choice, reasoning_effort, ...fields } = form.value;
   const include = !selected.value || choice.startsWith('workspace:') || choice !== initialChoice(selected.value) || confirmBilling.value;
   const config = { ...fields, name: fields.name.trim(), role: fields.role.trim(), ...(include ? modelSelection(choice) : {}) };
   saving.value = true; detailError.value = '';
   try {
-    const saved = selected.value ? await agentsApi.update(workspace, selected.value, { ...config, ...(confirmBilling.value ? { confirm_platform_billing: true } : {}) }) : await agentsApi.create(workspace, config);
+    const saved = selected.value ? await agentsApi.update(workspace, selected.value, { ...config, ...(selected.value.codex_reasoning && reasoning_effort !== (selected.value.reasoning_effort ?? '') ? {reasoning_effort} : {}), ...(confirmBilling.value ? { confirm_platform_billing: true } : {}) }) : await agentsApi.create(workspace, config);
     if (workspace !== activeWorkspaceId.value || current !== detailGeneration) return false;
     reset(saved); message.success('员工配置已保存');
     await load(); // list errors never overwrite successful write.
@@ -441,6 +441,11 @@ onUnmounted(() => { ++generation; ++detailGeneration; controller?.abort(); guard
               <NFormItem label="员工模型（必填）">
                 <span v-if="selected?.model_locked">{{ selected.model_name || '本地 Codex' }}（创建后不可更换）</span>
                 <NSelect v-else v-model:value="form.model_profile_id" :options="options" placeholder="选择已通过测试且已启用的模型" />
+              </NFormItem>
+              <NFormItem v-if="selected?.codex_reasoning" label="推理强度">
+                <NSelect :value="selected.codex_reasoning.options.includes(form.reasoning_effort) ? form.reasoning_effort : ''"
+                  :disabled="!canManage" :options="codexEffortOptions(selected.codex_reasoning)"
+                  @update:value="v => form.reasoning_effort = v || ''"/>
               </NFormItem>
               <NAlert v-if="!selected?.model_locked && !modelError && !models.some(m => canRunModel(m,selected?.harness) && (!selected || m.protocol!=='codex_local'))" type="warning" style="margin-bottom: 8px;">
                 尚无可用模型，请先在资源库添加并测试模型。

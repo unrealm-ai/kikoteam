@@ -9,15 +9,48 @@ import (
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 )
 
+func ensureAdminStateRow(ctx context.Context, tx *sql.Tx) error {
+	var existingAdmin sql.NullString
+	err := tx.QueryRowContext(ctx, `SELECT id::text FROM platform_accounts WHERE mcp_workspace_id IS NULL AND is_platform_admin ORDER BY created_at ASC, id ASC LIMIT 1`).Scan(&existingAdmin)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if existingAdmin.Valid {
+		_, err = tx.ExecContext(ctx, `INSERT INTO platform_admin_state(singleton, initialized_by, initialized_at) VALUES(true, $1, now()) ON CONFLICT (singleton) DO NOTHING`, existingAdmin.String)
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO platform_admin_state(singleton) VALUES(true) ON CONFLICT (singleton) DO NOTHING`)
+	return err
+}
+
+func lockAdminStateRow(ctx context.Context, tx *sql.Tx) error {
+	var singleton bool
+	err := tx.QueryRowContext(ctx, `SELECT singleton FROM platform_admin_state WHERE singleton FOR UPDATE`).Scan(&singleton)
+	if errors.Is(err, sql.ErrNoRows) {
+		if err = ensureAdminStateRow(ctx, tx); err != nil {
+			return err
+		}
+		err = tx.QueryRowContext(ctx, `SELECT singleton FROM platform_admin_state WHERE singleton FOR UPDATE`).Scan(&singleton)
+	}
+	return err
+}
+
 func lockAdminInitialization(ctx context.Context, tx *sql.Tx) error {
 	var done bool
-	if e := tx.QueryRowContext(ctx, `SELECT initialized_at IS NOT NULL FROM platform_admin_state WHERE singleton`).Scan(&done); e != nil {
+	e := tx.QueryRowContext(ctx, `SELECT initialized_at IS NOT NULL FROM platform_admin_state WHERE singleton`).Scan(&done)
+	if errors.Is(e, sql.ErrNoRows) {
+		if e = ensureAdminStateRow(ctx, tx); e != nil {
+			return e
+		}
+		e = tx.QueryRowContext(ctx, `SELECT initialized_at IS NOT NULL FROM platform_admin_state WHERE singleton`).Scan(&done)
+	}
+	if e != nil {
 		return e
 	}
 	if done {
 		return nil
 	}
-	_, e := tx.ExecContext(ctx, `SELECT singleton FROM platform_admin_state WHERE singleton FOR UPDATE`)
+	_, e = tx.ExecContext(ctx, `SELECT singleton FROM platform_admin_state WHERE singleton FOR UPDATE`)
 	return e
 }
 
@@ -73,7 +106,7 @@ func (s *AdminStore) Set(ctx context.Context, actor, id string, r service.AdminP
 		return out, e
 	}
 	defer tx.Rollback() //nolint:errcheck // Best-effort rollback after commit or the original error.
-	if _, e = tx.ExecContext(ctx, `SELECT singleton FROM platform_admin_state WHERE singleton FOR UPDATE`); e != nil {
+	if e = lockAdminStateRow(ctx, tx); e != nil {
 		return out, e
 	}
 	rows, e := tx.QueryContext(ctx, `SELECT id,is_platform_admin,platform_admin_version FROM platform_accounts WHERE mcp_workspace_id IS NULL AND id IN ($1,$2) ORDER BY id FOR UPDATE`, actor, id)

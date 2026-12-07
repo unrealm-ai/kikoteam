@@ -457,3 +457,98 @@ test('registration code send shows only the countdown after success, while submi
     host.remove();
   }
 });
+
+test('Fresh deployment initial_admin_setup defaults to register, respects explicit login tab, and follows backend admin result', async () => {
+  const tick = async () => { await new Promise(r => setTimeout(r, 45)); await nextTick(); };
+
+  // 1. Default route (no explicit initialTab) with initial_admin_setup: true opens register tab with banner and confirms admin role only when server grants it.
+  for (const granted of [true, false]) {
+    const sessions = [];
+    globalThis.fetch = async (url, init) => {
+      if (url === '/api/v1/auth/options') {
+        return Response.json({
+          password_registration_enabled: true,
+          email_code_enabled: false,
+          registration_verification_required: false,
+          initial_admin_setup: true,
+        });
+      }
+      assert.equal(url, '/api/v1/auth/registrations');
+      assert.equal(init.method, 'POST');
+      return Response.json({
+        user: {
+          id: granted ? 'u-admin' : 'u-member',
+          name: 'Tester',
+          email: 'tester@example.test',
+          email_verified: false,
+          is_platform_admin: granted,
+          platform_admin_version: granted ? 2 : 1,
+        },
+      }, { status: 201 });
+    };
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const app = createApp({
+      render: () => h(NMessageProvider, null, {
+        default: () => h(AuthView, { onAuthenticated: session => sessions.push(session) }),
+      }),
+    });
+    app.mount(host);
+    try {
+      await tick(); await tick();
+      assert.match(host.textContent, /创建首个平台管理员账号/);
+      assert.match(host.textContent, /首个成功注册的账号将自动成为平台管理员/);
+      const form = [...host.querySelectorAll('form')].find(f => f.textContent.includes('创建账号并登录'));
+      assert.ok(form);
+      for (const input of form.querySelectorAll('input')) {
+        input.value = input.type === 'email' ? 'tester@example.test' : input.type === 'password' ? 'StrongPass1234' : 'Tester';
+        input.dispatchEvent(new window.Event('input', { bubbles: true }));
+      }
+      await nextTick();
+      form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+      await tick(); await tick();
+      assert.equal(sessions.length, 1);
+      assert.equal(sessions[0].user.isPlatformAdmin, granted);
+      if (granted) {
+        assert.match(document.body.textContent, /已自动成为平台管理员/);
+      } else {
+        assert.doesNotMatch(document.body.textContent, /已自动成为平台管理员/);
+      }
+    } finally {
+      app.unmount();
+      host.remove();
+      await tick();
+    }
+  }
+
+  // 2. Explicit initialTab='login' stays on login tab while still displaying the first-deploy info alert.
+  const explicitLogin = await renderAuth({
+    password_registration_enabled: true,
+    email_code_enabled: false,
+    registration_verification_required: false,
+    initial_admin_setup: true,
+  }, 'login');
+  assert.match(explicitLogin, /登录到工作区/);
+  assert.match(explicitLogin, /首个成功注册的账号将自动成为平台管理员/);
+
+  // 3. Initialized deployment stays on login tab without setup alert.
+  const normalHost = document.createElement('div');
+  document.body.appendChild(normalHost);
+  globalThis.fetch = async () => Response.json({
+    password_registration_enabled: true,
+    email_code_enabled: false,
+    registration_verification_required: false,
+    initial_admin_setup: false,
+  });
+  const normalApp = createApp({ render: () => h(NMessageProvider, null, { default: () => h(AuthView) }) });
+  normalApp.mount(normalHost);
+  try {
+    await tick();
+    assert.match(normalHost.textContent, /登录到工作区/);
+    assert.doesNotMatch(normalHost.textContent, /首次部署初始化/);
+  } finally {
+    normalApp.unmount();
+    normalHost.remove();
+    await tick();
+  }
+});

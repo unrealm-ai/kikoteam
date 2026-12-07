@@ -101,22 +101,58 @@ func TestPlatformAdminBootstrapConcurrentAndDelegation(t *testing.T) {
 	db := workspaceTestDB(t)
 	s := &service.AuthService{Store: &AuthStore{DB: db}}
 	ctx := context.Background()
+	pending, e := s.InitialAdminSetup(ctx)
+	if e != nil || !pending {
+		t.Fatalf("fresh deployment initial_admin_setup = (%v, %v), want (true, nil)", pending, e)
+	}
+	// A failed registration must not consume initial admin bootstrap.
+	if _, _, e = s.RegisterWithPassword(ctx, "invalid-email", "Bad", "long-test-password", "test"); e == nil {
+		t.Fatal("invalid email registration succeeded")
+	}
+	if _, _, e = s.RegisterWithPassword(ctx, "short@example.test", "Short", "tiny", "test"); e == nil {
+		t.Fatal("short password registration succeeded")
+	}
+	if pending, e = s.InitialAdminSetup(ctx); e != nil || !pending {
+		t.Fatalf("failed registration consumed bootstrap: (%v, %v)", pending, e)
+	}
 	var wg sync.WaitGroup
-	errs := make(chan error, 2)
+	type regResult struct {
+		account service.Account
+		err     error
+	}
+	results := make(chan regResult, 2)
 	for _, email := range []string{"first@example.test", "second@example.test"} {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, _, e := s.RegisterWithPassword(ctx, email, "User", "long-test-password", "test")
-			errs <- e
+			acct, _, err := s.RegisterWithPassword(ctx, email, "User", "long-test-password", "test")
+			results <- regResult{account: acct, err: err}
 		}()
 	}
 	wg.Wait()
-	close(errs)
-	for e := range errs {
-		if e != nil {
-			t.Fatal(e)
+	close(results)
+	returnedAdmins := 0
+	for res := range results {
+		if res.err != nil {
+			t.Fatal(res.err)
 		}
+		if res.account.CreatedAt.IsZero() {
+			t.Fatalf("missing created_at in returned account: %+v", res.account)
+		}
+		if res.account.IsPlatformAdmin {
+			returnedAdmins++
+			if res.account.PlatformAdminVersion != 2 {
+				t.Fatalf("initial admin version = %d, want 2", res.account.PlatformAdminVersion)
+			}
+		} else if res.account.PlatformAdminVersion != 1 {
+			t.Fatalf("second account version = %d, want 1", res.account.PlatformAdminVersion)
+		}
+	}
+	if returnedAdmins != 1 {
+		t.Fatalf("returned initial admins = %d, want 1", returnedAdmins)
+	}
+	if pending, e = s.InitialAdminSetup(ctx); e != nil || pending {
+		t.Fatalf("initialized deployment initial_admin_setup = (%v, %v), want (false, nil)", pending, e)
 	}
 	var count int
 	var actor, target string
@@ -145,6 +181,110 @@ func TestPlatformAdminBootstrapConcurrentAndDelegation(t *testing.T) {
 	}
 	if _, e = admins.Set(ctx, actor, target, service.AdminPatch{Version: promoted.Version, IsPlatformAdmin: false}); e == nil {
 		t.Fatal("revoked admin reused privilege")
+	}
+	// Revoking the original initial admin must never re-open bootstrap for subsequent registrations.
+	if pending, e = s.InitialAdminSetup(ctx); e != nil || pending {
+		t.Fatalf("after delegation initial_admin_setup = (%v, %v), want (false, nil)", pending, e)
+	}
+	third, _, e := s.RegisterWithPassword(ctx, "third@example.test", "Third", "long-test-password", "test")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if third.IsPlatformAdmin || third.PlatformAdminVersion != 1 {
+		t.Fatalf("third registered account unexpectedly elevated: %+v", third)
+	}
+}
+
+func TestPlatformAdminBootstrapRecoversMissingSingletonRow(t *testing.T) {
+	ctx := context.Background()
+
+	// Fresh schema-only DB with missing singleton row promotes first registered account.
+	freshDB := workspaceTestDB(t)
+	reviewExec(t, freshDB, `DELETE FROM platform_admin_state`)
+	freshAuth := &service.AuthService{Store: &AuthStore{DB: freshDB}}
+	if pending, err := freshAuth.InitialAdminSetup(ctx); err != nil || !pending {
+		t.Fatalf("missing singleton on empty DB: (%v, %v), want (true, nil)", pending, err)
+	}
+	first, _, err := freshAuth.RegisterWithPassword(ctx, "first-fresh@example.test", "First", "long-test-password", "test")
+	if err != nil {
+		t.Fatalf("register with missing singleton failed: %v", err)
+	}
+	if !first.IsPlatformAdmin || first.PlatformAdminVersion != 2 {
+		t.Fatalf("first account = %+v, want admin version 2", first)
+	}
+	if pending, err := freshAuth.InitialAdminSetup(ctx); err != nil || pending {
+		t.Fatalf("after first register: (%v, %v), want (false, nil)", pending, err)
+	}
+	second, _, err := freshAuth.RegisterWithPassword(ctx, "second-fresh@example.test", "Second", "long-test-password", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.IsPlatformAdmin || second.PlatformAdminVersion != 1 {
+		t.Fatalf("second account = %+v, want non-admin version 1", second)
+	}
+
+	// Existing DB that already has an admin but lost its singleton row must NOT promote the next registrant.
+	existingDB := workspaceTestDB(t)
+	existingAdminID := service.NewID()
+	reviewExec(t, existingDB, `DELETE FROM platform_admin_state`)
+	reviewExec(t, existingDB, `INSERT INTO platform_accounts(id,email,name,is_platform_admin,platform_admin_version) VALUES($1,'existing-admin@example.test','Admin',true,2)`, existingAdminID)
+	existingAuth := &service.AuthService{Store: &AuthStore{DB: existingDB}}
+	if pending, err := existingAuth.InitialAdminSetup(ctx); err != nil || pending {
+		t.Fatalf("existing account DB initial_admin_setup = (%v, %v), want (false, nil)", pending, err)
+	}
+	next, _, err := existingAuth.RegisterWithPassword(ctx, "next-user@example.test", "Next", "long-test-password", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.IsPlatformAdmin || next.PlatformAdminVersion != 1 {
+		t.Fatalf("new registrant on existing admin DB unexpectedly elevated: %+v", next)
+	}
+	var recorded string
+	if err := existingDB.QueryRow(`SELECT initialized_by::text FROM platform_admin_state WHERE singleton`).Scan(&recorded); err != nil || recorded != existingAdminID {
+		t.Fatalf("initialized_by = %q (err=%v), want %q", recorded, err, existingAdminID)
+	}
+}
+
+func TestPlatformAdminBootstrapEmailCodeRegistrationReturnsAdmin(t *testing.T) {
+	db := workspaceTestDB(t)
+	sink := &codeSink{}
+	enableMailFixture(t, db, "")
+	reviewExec(t, db, `DELETE FROM platform_mail_settings`)
+	// Insert settings with an MCP-excluded fixture? Re-create with mail enabled via first human registration flow:
+	reviewExec(t, db, `DELETE FROM platform_accounts`)
+	mcpWS := service.NewID()
+	mcpActor := service.NewID()
+	reviewExec(t, db, `INSERT INTO platform_workspaces(id,name) VALUES($1,'Bootstrap Mail Fixture')`, mcpWS)
+	reviewExec(t, db, `INSERT INTO platform_accounts(id,email,name,mcp_workspace_id) VALUES($1,'mcp:'||$1::uuid::text,'工作区 MCP',$2)`, mcpActor, mcpWS)
+	reviewExec(t, db, `INSERT INTO platform_mail_settings(singleton,version,enabled,verification_required,address,host,username,sender,implicit_tls,updated_by) VALUES(true,1,true,true,'','','','',false,$1)`, mcpActor)
+
+	auth := &service.AuthService{Store: &AuthStore{DB: db}, Mailer: sink, Secret: []byte("test-only-secret-test-only-secret")}
+	ctx := context.Background()
+	// Service account alone must NOT suppress fresh initial_admin_setup.
+	if pending, err := auth.InitialAdminSetup(ctx); err != nil || !pending {
+		t.Fatalf("initial_admin_setup with only MCP account = (%v, %v), want (true, nil)", pending, err)
+	}
+	receipt, err := auth.RequestCode(ctx, "otp-first@example.test", "register", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _, err := auth.Register(ctx, "otp-first@example.test", "OTP Admin", "long-test-password", sink.code, receipt.ID, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !first.IsPlatformAdmin || first.PlatformAdminVersion != 2 || !first.EmailVerified {
+		t.Fatalf("first OTP registrant = %+v, want verified admin v2", first)
+	}
+	receipt2, err := auth.RequestCode(ctx, "otp-second@example.test", "register", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _, err := auth.Register(ctx, "otp-second@example.test", "OTP Member", "long-test-password", sink.code, receipt2.ID, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.IsPlatformAdmin || second.PlatformAdminVersion != 1 {
+		t.Fatalf("second OTP registrant = %+v, want non-admin v1", second)
 	}
 }
 func TestTemplateHTTPRejectsSelectionAndUsesPublishedVersion(t *testing.T) {

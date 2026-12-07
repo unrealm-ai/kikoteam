@@ -124,7 +124,7 @@ func TestHTTPPasswordRegistrationWithoutSMTP(t *testing.T) {
 	db := workspaceTestDB(t)
 	auth := &service.AuthService{Store: &AuthStore{DB: db}, Mailer: &integration.SMTP{}, Secret: []byte("test-only-secret-test-only-secret")}
 	ws := &service.WorkspaceService{EmailInvitationsEnabled: true, MailSecret: []byte("test-only-secret-test-only-secret"), Store: NewWorkspaceStore(db)}
-	server := &controller.Server{Auth: auth, Workspaces: ws, Origin: "https://kiko.example"}
+	server := &controller.Server{Auth: auth, Workspaces: ws, Admin: &service.AdminService{Store: &AdminStore{DB: db}}, Origin: "https://kiko.example"}
 	h := server.Handler()
 	req := func(method, path, body, cookie string) (*httptest.ResponseRecorder, map[string]any) {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -140,17 +140,42 @@ func TestHTTPPasswordRegistrationWithoutSMTP(t *testing.T) {
 		return w, out
 	}
 	options, cfg := req("GET", "/api/v1/auth/options", "", "")
-	if options.Code != 200 || cfg["password_registration_enabled"] != true || cfg["email_code_enabled"] != false || cfg["registration_verification_required"] != false {
+	if options.Code != 200 || cfg["password_registration_enabled"] != true || cfg["email_code_enabled"] != false || cfg["registration_verification_required"] != false || cfg["initial_admin_setup"] != true {
 		t.Fatal(cfg)
 	}
 	reg, body := req("POST", "/api/v1/auth/registrations", `{"method":"password","email":"local@example.test","name":"Local","password":"local-password"}`, "")
 	if reg.Code != 201 {
 		t.Fatalf("password registration %d %+v", reg.Code, body)
 	}
-	if body["user"].(map[string]any)["email_verified"] != false {
+	regUser := body["user"].(map[string]any)
+	if regUser["email_verified"] != false {
 		t.Fatal("unverified email trusted")
 	}
+	if regUser["is_platform_admin"] != true || regUser["platform_admin_version"] != float64(2) {
+		t.Fatalf("first registered account should be platform admin v2: %+v", regUser)
+	}
+	afterOptions, afterCfg := req("GET", "/api/v1/auth/options", "", "")
+	if afterOptions.Code != 200 || afterCfg["initial_admin_setup"] != false {
+		t.Fatalf("initial_admin_setup should turn false after first registration: %+v", afterCfg)
+	}
+	secondReg, secondBody := req("POST", "/api/v1/auth/registrations", `{"method":"password","email":"second@example.test","name":"Second","password":"second-password"}`, "")
+	if secondReg.Code != 201 {
+		t.Fatalf("second password registration %d %+v", secondReg.Code, secondBody)
+	}
+	secondUser := secondBody["user"].(map[string]any)
+	if secondUser["is_platform_admin"] != false || secondUser["platform_admin_version"] != float64(1) {
+		t.Fatalf("second registered account should not be platform admin: %+v", secondUser)
+	}
+	secondCookie := secondReg.Result().Cookies()[0].String()
+	deniedAccounts, _ := req("GET", "/api/v1/accounts", "", secondCookie)
+	if deniedAccounts.Code != 403 {
+		t.Fatalf("non-admin GET /api/v1/accounts = %d, want 403", deniedAccounts.Code)
+	}
 	cookie := reg.Result().Cookies()[0].String()
+	allowedAccounts, _ := req("GET", "/api/v1/accounts", "", cookie)
+	if allowedAccounts.Code != 200 {
+		t.Fatalf("first admin GET /api/v1/accounts = %d, want 200", allowedAccounts.Code)
+	}
 	me, body := req("GET", "/api/v1/me", "", cookie)
 	if me.Code != 200 || body["user"].(map[string]any)["email_verified"] != false {
 		t.Fatal(body)
@@ -180,7 +205,7 @@ func TestHTTPPasswordRegistrationWithoutSMTP(t *testing.T) {
 		t.Fatal(body)
 	}
 	login, body := req("POST", "/api/v1/auth/sessions", `{"method":"password","email":"local@example.test","password":"local-password"}`, "")
-	if login.Code != 200 {
+	if login.Code != 200 || body["user"].(map[string]any)["is_platform_admin"] != true {
 		t.Fatal(body)
 	}
 	auth.VerificationRequired = true

@@ -95,6 +95,7 @@ const currentView = ref<RailView>(defaultView);
 const referralEntry = ref(realPlatform && window.location.pathname.startsWith('/r/'));
 const referralCode = computed(() => referralEntry.value ? referralCodeFromPath(window.location.pathname) : '');
 const registerEntry = ref(realPlatform && /^\/register\/?$/.test(window.location.pathname));
+const loginEntry = ref(realPlatform && /^\/login\/?$/.test(window.location.pathname));
 const invitationToken = ref(referralEntry.value ? '' : readInvitationToken());
 function leaveReferralEntry() {
   if (!referralEntry.value) return;
@@ -105,6 +106,7 @@ function leaveAuthEntryPath() {
   if (!/^\/(login|register)\/?$/.test(window.location.pathname)) return;
   window.history.replaceState(null, '', '/' + window.location.search + window.location.hash);
   registerEntry.value = false;
+  loginEntry.value = false;
 }
 const showCreateWorkspace = ref(false);
 const newWorkspaceName = ref('');
@@ -359,6 +361,7 @@ async function performLogout() {
     if (realPlatform && !window.location.pathname.startsWith('/invite/') && !window.location.pathname.startsWith('/r/')) {
       window.history.replaceState(null, '', '/login');
       registerEntry.value = false;
+      loginEntry.value = true;
     }
     isLoggingOut.value = false;
   }
@@ -800,7 +803,7 @@ function openApproval(id: string) {
       <InvitationView v-if="realPlatform && invitationToken" :token="invitationToken" :user="currentUser" @authenticated="handleAuthenticated" @session-invalidated="invalidateLocalSession" @completed="invitationCompleted" @signout="performLogout" />
       <AuthView
         v-else-if="shellStatus === 'unauthenticated'"
-        :initial-tab="referralEntry || registerEntry ? 'register' : 'login'"
+        :initial-tab="referralEntry || registerEntry ? 'register' : (loginEntry ? 'login' : undefined)"
         :referral-code="referralCode"
         @authenticated="handleAuthenticated"
       />

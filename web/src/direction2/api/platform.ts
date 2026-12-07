@@ -42,7 +42,12 @@ function sessionFromWire(s: SessionWire): AuthSessionResponse { return { user: u
 const challenges = new Map<string, string>();
 const key = (email: string, purpose: string) => `${purpose}:${email.trim().toLowerCase()}`;
 export const post = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) });
-export type AuthConfig = { password_registration_enabled: boolean; email_code_enabled: boolean; registration_verification_required: boolean };
+export type AuthConfig = {
+  password_registration_enabled: boolean;
+  email_code_enabled: boolean;
+  registration_verification_required: boolean;
+  initial_admin_setup?: boolean;
+};
 export const platformAuth = {
   getConfig: () => platformRequest<AuthConfig>('/auth/options'),
   getMe: async () => userFromWire((await platformRequest<SessionWire>('/me')).user),

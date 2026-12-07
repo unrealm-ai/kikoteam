@@ -359,9 +359,6 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) (any, int, error)
 		return nil, 0, e
 	}
 	s.cookie(w, t)
-	if fresh, err := s.Auth.Me(r.Context(), t); err == nil {
-		a = fresh
-	}
 	return map[string]any{"user": a}, 200, nil
 }
 func (s *Server) register(w http.ResponseWriter, r *http.Request) (any, int, error) {
@@ -396,8 +393,8 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) (any, int, err
 		return nil, 0, e
 	}
 	s.cookie(w, t)
-	if fresh, err := s.Auth.Me(r.Context(), t); err == nil {
-		a = fresh
+	if a.IsPlatformAdmin && s.Logger != nil {
+		s.Logger.InfoContext(r.Context(), "Initial platform administrator initialized on first registration", "event", "account.platform_admin_bootstrapped", "trace_id", w.Header().Get("X-Request-ID"), "account_id", a.ID)
 	}
 	return map[string]any{"user": a}, 201, nil
 }
@@ -628,7 +625,20 @@ func (s *Server) authConfig(_ http.ResponseWriter, r *http.Request) (any, int, e
 			return nil, 0, err
 		}
 	}
-	return map[string]bool{"password_registration_enabled": !policy.VerificationRequired, "email_code_enabled": policy.Enabled, "registration_verification_required": policy.VerificationRequired}, 200, nil
+	initialAdminSetup := false
+	if s.Auth != nil {
+		var err error
+		initialAdminSetup, err = s.Auth.InitialAdminSetup(r.Context())
+		if err != nil {
+			return nil, 0, err
+		}
+	}
+	return map[string]bool{
+		"password_registration_enabled":      !policy.VerificationRequired,
+		"email_code_enabled":                 policy.Enabled,
+		"registration_verification_required": policy.VerificationRequired,
+		"initial_admin_setup":                initialAdminSetup,
+	}, 200, nil
 }
 
 func (s *Server) inviteRetry(_ http.ResponseWriter, r *http.Request) (any, int, error) {

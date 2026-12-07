@@ -77,17 +77,18 @@ type AuthTx interface {
 	VerifyEmail(context.Context, string) error
 	FindAccount(context.Context, string) (Account, error)
 	SetPassword(context.Context, string, string) error
-	CreateSession(context.Context, string, string, time.Time) error
+	CreateSession(context.Context, string, string, time.Time) (Account, error)
 	RevokeSessions(context.Context, string) error
 }
 type AuthStore interface {
-	RegisterPassword(context.Context, Account, Workspace, string, time.Time) error
+	InitialAdminSetup(context.Context) (bool, error)
+	RegisterPassword(context.Context, Account, Workspace, string, time.Time) (Account, error)
 	Issue(context.Context, Challenge) error
 	FinishChallengeSend(context.Context, string, bool) error
 	Consume(context.Context, Challenge, func(AuthTx) error) error
 	CheckChallenge(context.Context, Challenge) error
 	FindAccount(context.Context, string) (Account, error)
-	PasswordSession(context.Context, string, string, string, time.Time) error
+	PasswordSession(context.Context, string, string, string, time.Time) (Account, error)
 	SessionAccount(context.Context, string) (Account, error)
 	DeleteSession(context.Context, string) error
 	Allow(context.Context, string, int, time.Duration) error
@@ -110,6 +111,14 @@ func (s *AuthService) MailPolicy(ctx context.Context) (MailPolicy, error) {
 		return s.ReadMailPolicy(ctx)
 	}
 	return MailPolicy{Enabled: !s.EmailCodeDisabled, VerificationRequired: s.VerificationRequired}, nil
+}
+
+// InitialAdminSetup reports whether this is a fresh deployment awaiting the first registered account.
+func (s *AuthService) InitialAdminSetup(ctx context.Context) (bool, error) {
+	if s.Store == nil {
+		return false, nil
+	}
+	return s.Store.InitialAdminSetup(ctx)
 }
 
 func NewID() string {
@@ -250,7 +259,12 @@ func (s *AuthService) Register(ctx context.Context, email, name, password, code,
 		if err := tx.CreatePersonalWorkspace(ctx, a.ID, personalWorkspace(a.Name)); err != nil {
 			return err
 		}
-		return tx.CreateSession(ctx, HashToken(token), a.ID, s.now().Add(30*24*time.Hour))
+		created, err := tx.CreateSession(ctx, HashToken(token), a.ID, s.now().Add(30*24*time.Hour))
+		if err != nil {
+			return err
+		}
+		a = created
+		return nil
 	})
 	return a, token, err
 }
@@ -286,7 +300,12 @@ func (s *AuthService) Login(ctx context.Context, email, method, password, code, 
 			if !a.EmailVerified {
 				return Fail("email_verification_required", 403, "请使用邮箱验证码重置密码，完成邮箱验证后再登录")
 			}
-			return tx.CreateSession(ctx, HashToken(token), a.ID, s.now().Add(30*24*time.Hour))
+			issued, e := tx.CreateSession(ctx, HashToken(token), a.ID, s.now().Add(30*24*time.Hour))
+			if e != nil {
+				return e
+			}
+			a = issued
+			return nil
 		})
 		return a, token, err
 	}
@@ -303,7 +322,11 @@ func (s *AuthService) Login(ctx context.Context, email, method, password, code, 
 		}
 		err = s.verifyPasswordLogin(ctx, &a, code, id, HashToken(token))
 	} else {
-		err = s.Store.PasswordSession(ctx, a.Email, a.PasswordHash, HashToken(token), s.now().Add(30*24*time.Hour))
+		var issued Account
+		issued, err = s.Store.PasswordSession(ctx, a.Email, a.PasswordHash, HashToken(token), s.now().Add(30*24*time.Hour))
+		if err == nil {
+			a = issued
+		}
 		var failure *Error
 		if errors.As(err, &failure) && failure.Code == "password_login_verification_required" {
 			receipt, sendErr := s.issueCode(ctx, email, verifyLoginPurpose, source, a.PasswordHash)
@@ -332,11 +355,11 @@ func (s *AuthService) verifyPasswordLogin(ctx context.Context, a *Account, code,
 		if err = tx.RevokeSessions(ctx, current.ID); err != nil {
 			return err
 		}
-		if err = tx.CreateSession(ctx, tokenHash, current.ID, s.now().Add(30*24*time.Hour)); err != nil {
+		issued, err := tx.CreateSession(ctx, tokenHash, current.ID, s.now().Add(30*24*time.Hour))
+		if err != nil {
 			return err
 		}
-		current.EmailVerified = true
-		*a = current
+		*a = issued
 		return nil
 	})
 }
@@ -432,8 +455,11 @@ func (s *AuthService) RegisterWithPassword(ctx context.Context, email, name, pas
 	if err != nil {
 		return Account{}, "", err
 	}
-	err = s.Store.RegisterPassword(ctx, a, personalWorkspace(a.Name), HashToken(token), s.now().Add(30*24*time.Hour))
-	return a, token, err
+	created, err := s.Store.RegisterPassword(ctx, a, personalWorkspace(a.Name), HashToken(token), s.now().Add(30*24*time.Hour))
+	if err != nil {
+		return Account{}, "", err
+	}
+	return created, token, nil
 }
 
 func personalWorkspace(name string) Workspace {

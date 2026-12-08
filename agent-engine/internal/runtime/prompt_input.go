@@ -10,21 +10,25 @@ import (
 	"github.com/unrealm-ai/kikoteam/contracts/prompts"
 )
 
-var taskResultReminder = prompts.Text("input/report-legacy")
-
-// Keep the report's source marker in native history without retaining
-// per-turn operating instructions in historical user messages.
-var taskResultSourceReminder = prompts.Text("input/report-marker")
-
-// Only the started root input's trusted configuration can add a fresh reminder.
-// The body remains unchanged, and native history is reopened without re-rendering it.
-func renderPromptInput(work repository.Work, cfg integration.HarnessConfig, text string) string {
-	if work.Mode == "chat" && cfg.ReportOnly {
-		reminder := taskResultReminder // Old Manager did not send scoped report policy.
-		if cfg.ChatTurnInstruction != nil {
-			reminder = taskResultSourceReminder
+// Report source is already labelled by the platform. Preserve the input
+// and any admitted history; the trusted report flag still controls tools.
+func renderPromptInput(work repository.Work, cfg integration.HarnessConfig, input repository.Input) string {
+	text := input.Text
+	// New trigger tasks already put their full event and instruction in the
+	// card. Suppress only an exact duplicate after input assembly, so supplements,
+	// admitted history, separate attachments and edited requirements survive.
+	if work.Mode == "task" && input.PrincipalType == "trigger" && input.Seq == 1 && work.TaskID != "" {
+		var card struct {
+			TaskID       string `json:"task_id"`
+			Requirements string `json:"requirements"`
 		}
-		return reminder + "\n\n" + text
+		if json.Unmarshal([]byte(cfg.CardContext), &card) == nil && card.TaskID == work.TaskID &&
+			card.Requirements != "" && text == "[系统消息]"+card.Requirements {
+			text = ""
+		}
+	}
+	if work.Mode == "chat" && cfg.ReportOnly {
+		return text
 	}
 	if cfg.CardContext != "" {
 		if cardBusinessSpace(cfg.CardContext) != "" {
@@ -55,7 +59,7 @@ func cardBusinessSpace(raw string) string {
 // Snapshot once for this root input. Tool continuations share the same
 // relative time anchor, and no user text or native history is modified.
 func chatScheduleClock(work repository.Work, cfg integration.HarnessConfig, now time.Time) string {
-	if work.Mode != "chat" || cfg.ReportOnly || cfg.DelegationToken == "" {
+	if work.Mode != "chat" || cfg.ReportOnly || cfg.ConfirmationOnly {
 		return ""
 	}
 	zone := cfg.ScheduleTimezone

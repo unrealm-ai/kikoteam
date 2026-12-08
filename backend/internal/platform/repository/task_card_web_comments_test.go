@@ -96,6 +96,11 @@ func TestWebCardCommentAuthorsAndFencing(t *testing.T) {
 	if allowed {
 		t.Fatal("a revoked commenter could still wake the agent")
 	}
+	var requirements string
+	check(db.QueryRow(`SELECT requirements FROM manager_task_card_editions WHERE task_id=$1 AND edition=1`, card.ID).Scan(&requirements))
+	if requirements != "核对周一账单" {
+		t.Fatalf("unadmitted comment changed the effective requirements: %s", requirements)
+	}
 	cs, err := m.WebCardComments(ctx, w, owner, card.ID)
 	check(err)
 	if len(cs.Items) != 1 || cs.Items[0].Author != "maintainer" {
@@ -158,12 +163,20 @@ func TestWebCardCommentAuthorsAndFencing(t *testing.T) {
 	code(err, "card_changed")
 	code(store.DecideCard(ctx, w, moderator, card.ID, 1, "stopped"), "card_changed")
 	var edition int
-	var requirements string
 	check(db.QueryRow(`SELECT k.card_edition,e.requirements,i.session_id,manager_input_admission_allowed(i.id)
     FROM manager_task_card_comments cm JOIN manager_tasks k ON k.id=cm.task_id
     JOIN manager_task_card_editions e ON e.task_id=k.id AND e.edition=k.card_edition
     JOIN manager_inputs i ON i.id=cm.queued_input_id WHERE cm.id=$1 AND cm.task_id=$2`, restarted.ID, card.ID).Scan(&edition, &requirements, &session, &allowed))
-	if edition != 2 || !strings.Contains(requirements, "核对周一账单") || !strings.Contains(requirements, "核对补录的数据") || session != original.ID || !allowed {
+	if edition != 2 || requirements != "核对周一账单" || session != original.ID || !allowed {
 		t.Fatalf("restart did not advance original card: %d %s %s %t", edition, requirements, session, allowed)
+	}
+	// Preserve the existing revision behavior for review cards, without losing
+	// the prior requirements or applying the unadmitted Web comment as a goal.
+	reviewExec(t, db, `UPDATE manager_task_card_editions SET state='review' WHERE task_id=$1 AND edition=2`, card.ID)
+	_, err = m.AddWebCardComment(ctx, w, initiator, card.ID, "review-comment", "还需核对营业时间")
+	check(err)
+	check(db.QueryRow(`SELECT requirements FROM manager_task_card_editions WHERE task_id=$1 AND edition=3`, card.ID).Scan(&requirements))
+	if requirements != "核对周一账单" {
+		t.Fatalf("review comment discarded old requirements or took effect prematurely: %s", requirements)
 	}
 }

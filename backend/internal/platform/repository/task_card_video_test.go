@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -21,7 +23,7 @@ func cardVideoReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) bool 
 			results = append(results, fmt.Sprint(m.Content))
 		}
 	}
-	if strings.Contains(user, "平台内部任务回报") {
+	if strings.Contains(user, "[系统消息] 任务回告") {
 		humanTextStream(t, w, "已收到成片进度。")
 		return true
 	}
@@ -39,7 +41,7 @@ func cardVideoReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) bool 
 	switch {
 	case strings.Contains(user, "CLIP-REVISION"):
 		if n == 0 {
-			call("task_cards__task_card_revise", map[string]any{"task_id": id, "new_edition": true, "goal": "另做第二版短片"})
+			call("task_cards__task_card_supplement", map[string]any{"task_id": id, "changes": "另做第二版短片"})
 		} else {
 			text()
 		}
@@ -81,7 +83,11 @@ func verifyCardVideo(t *testing.T, call func(string, string, any, string) map[st
 	base := "/api/v1/workspaces/" + w
 	var chat string
 	if err := db.QueryRow("SELECT s.id FROM manager_sessions s JOIN manager_conversations c ON c.id=s.conversation_id WHERE s.agent_id=$1 AND s.mode='chat' AND c.web_user_id IS NOT NULL", agent).Scan(&chat); err != nil {
-		t.Fatal(err)
+		if !errors.Is(err, sql.ErrNoRows) {
+			t.Fatal(err)
+		}
+		conversation := call("POST", base+"/conversations/web-direct", map[string]any{"agent_id": agent}, "")["id"].(string)
+		chat = call("POST", base+"/sessions", map[string]any{"conversation_id": conversation, "mode": "chat"}, "card-video-chat")["id"].(string)
 	}
 	send := func(marker, id string) {
 		body := map[string]any{"text": marker, "delivery_mode": "queue"}

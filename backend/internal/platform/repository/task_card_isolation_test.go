@@ -98,14 +98,14 @@ func TestTaskCardsIndependentGoalsAndPrivateFiles(t *testing.T) {
 	if _, err = store.UpdateTaskProgress(ctx, scope, update); err != nil {
 		t.Fatal(err)
 	}
-	revision := manager.WorkArguments{TaskID: first.id, Goal: "补充印刷说明"}
+	revision := manager.WorkArguments{TaskID: first.id, Changes: "补充印刷说明"}
 	for range 2 {
-		if _, err = work("revise_task", revision); err != nil {
+		if _, err = work("supplement_card", revision); err != nil {
 			t.Fatal(err)
 		}
 	}
 	revised, err := m.GetTask(ctx, w, actor, first.id)
-	if err != nil || revised.Card.Edition != 1 || strings.Count(revised.Card.Requirements, revision.Goal) != 1 {
+	if err != nil || revised.Card.Edition != 1 || strings.Count(revised.Card.Requirements, revision.Changes) != 1 {
 		t.Fatal("revision after an existing progress binding was lost or duplicated", err)
 	}
 	snapshot, err := m.GetTask(ctx, w, actor, second.id)

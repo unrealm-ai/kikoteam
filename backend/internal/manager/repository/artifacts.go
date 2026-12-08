@@ -106,12 +106,31 @@ const artifactSelectionTurn = `SELECT t.id` + delegationFrom + ` AND i.channel_p
 
 // Use the same eligible set for selection and its recovery list. The active
 // source is resolved again in the same query snapshot as the candidate rows.
+// $8 enables an exact, explicitly requested historical chat artifact, never
+// enumeration from recovery. Its owner is attested by the original user turn.
 const artifactSelectionScope = `WITH active AS (` + artifactSelectionTurn + ` AND manager_input_actor_allowed($7)),
  eligible AS (
  SELECT f.id AS artifact_id,n.id AS inbox_id,NULL::uuid AS report_id
  FROM active JOIN manager_task_artifacts f ON f.turn_id=active.id
  JOIN manager_channel_inbox n ON n.input_id=$7 AND n.conversation_id=(SELECT conversation_id FROM manager_sessions WHERE id=$1)
  WHERE n.principal_id=$5 AND n.connection_generation=$6 AND manager_ordinary_chat_input(n.input_id)
+ UNION ALL SELECT f.id,n.id,NULL::uuid
+ FROM active JOIN manager_task_artifacts f ON f.id=$8::uuid
+ JOIN manager_turns src ON src.id=f.turn_id AND src.session_id=$1
+ JOIN manager_inputs owner ON owner.id=src.input_id
+ JOIN manager_channel_inbox original ON original.input_id=owner.id
+ JOIN manager_channel_inbox n ON n.input_id=$7 AND n.conversation_id=original.conversation_id
+ JOIN manager_sessions chat ON chat.id=$1 AND chat.conversation_id=n.conversation_id
+ WHERE src.status='completed' AND src.turn_no<(SELECT turn_no FROM manager_turns WHERE id=active.id)
+ AND owner.session_id=chat.id AND owner.channel_principal_id=$5 AND owner.channel_generation=$6
+ AND original.principal_id=$5 AND original.connection_generation=$6 AND original.status='accepted'
+ AND n.principal_id=$5 AND n.connection_generation=$6 AND n.status='accepted'
+ AND (n.binding_id,n.external_tenant_id,n.external_chat_id,n.chat_type,n.thread_id)
+     IS NOT DISTINCT FROM (original.binding_id,original.external_tenant_id,original.external_chat_id,original.chat_type,original.thread_id)
+ AND manager_ordinary_chat_input(owner.id) AND manager_ordinary_chat_input(n.input_id)
+ AND NOT EXISTS(SELECT FROM manager_inputs u WHERE u.turn_id=src.id AND u.context_state='committed'
+   AND u.source_kind='user' AND (u.channel_principal_id IS DISTINCT FROM owner.channel_principal_id
+     OR u.channel_generation IS DISTINCT FROM owner.channel_generation))
  UNION ALL SELECT ra.artifact_id,n.id AS inbox_id,r.id AS report_id
  FROM active JOIN manager_inputs received ON received.turn_id=active.id
  JOIN manager_task_reports r ON r.target_input_id=received.id JOIN manager_report_artifacts ra ON ra.report_id=r.id
@@ -146,7 +165,7 @@ func artifactSelectionScopeArgs(scope service.DelegationScope) []any {
 func artifactSelectionRecovery(ctx context.Context, tx *sql.Tx, args []any, original error) error {
 	rows, err := tx.QueryContext(ctx, artifactSelectionScope+`
  SELECT a.id,a.name FROM manager_task_artifacts a JOIN (SELECT DISTINCT artifact_id FROM eligible) x ON x.artifact_id=a.id
- ORDER BY a.created_at,a.id LIMIT 32`, args...)
+ ORDER BY a.created_at,a.id LIMIT 32`, append(args, nil)...)
 	if err != nil {
 		return original
 	}
@@ -222,10 +241,14 @@ func (s *Store) selectReplyFiles(ctx context.Context, scope service.DelegationSc
 		selected = append(selected, service.FileRef{Kind: service.FileArtifact, ID: a})
 		var inbox string
 		var report sql.NullString
+		var prior any
+		if !legacy && !scope.ReportOnly && f.Kind == service.FileArtifact {
+			prior = a
+		}
 		// Each report retains its own original inbox even when multiple reports steer the same chat Turn.
 		err = tx.QueryRowContext(ctx, artifactSelectionScope+`
- SELECT inbox_id,report_id FROM eligible WHERE artifact_id=$8 ORDER BY report_id NULLS FIRST LIMIT 1`,
-			append(args, a)...).Scan(&inbox, &report)
+ SELECT inbox_id,report_id FROM eligible WHERE artifact_id=$9 ORDER BY report_id NULLS FIRST LIMIT 1`,
+			append(args, prior, a)...).Scan(&inbox, &report)
 		if errors.Is(err, sql.ErrNoRows) {
 			err = service.Fail("artifact_forbidden", 403, "产物不属于这次回复的候选清单")
 			return nil, artifactSelectionRecovery(ctx, tx, args, err)

@@ -1,19 +1,23 @@
 import { createHash } from 'node:crypto';
 
 export const prefix = 'mcp__task_delegation__';
+export const cardPrefix = 'mcp__task_cards__';
+export const cardTools = new Set(['task_card_get','task_card_list','task_card_supplement','task_card_stop']);
+export const toolName = name => (cardTools.has(name) ? cardPrefix : prefix) + name;
+export const toolOperation = name => name.startsWith(cardPrefix) ? name.slice(cardPrefix.length) :
+  name.startsWith(prefix) ? name.slice(prefix.length) : name;
 export const names = Object.freeze({
   get: 'task_delegation_get_session',
   list: 'task_delegation_list_sessions',
   send: 'task_delegation_supplement_task',
   stop: 'task_delegation_stop_session',
-  cancel: 'task_delegation_cancel_todo',
+  cancel: 'task_card_todo_cancel',
   create: 'task_delegation_create_session',
   work: 'work_item_get_current',
-  artifact: 'select_artifacts_for_delivery',
-  startSub: 'start_sub_session',
-  inspectSub: 'inspect_sub_session',
-  sendSub: 'send_to_sub_session',
-  stopSub: 'stop_sub_session',
+  artifact: 'reply_attach_files',
+  startSub: 'task_card_start_sub_session',
+  cardGet: 'task_card_get', cardList: 'task_card_list',
+  cardSend: 'task_card_supplement', cardStop: 'task_card_stop',
 });
 // Fixtures use Manager's canonical instruction name; only these two tools
 // publish the renamed wire field. Keep fixture assertions independent of it.
@@ -23,8 +27,8 @@ export function modelToolArgs(name,args){
   return {...rest,user_requirements:instruction};
 }
 export const writeNames = new Set([
-  names.send, names.stop, names.cancel, names.create, names.artifact, names.startSub, names.sendSub, names.stopSub, 'send_task_detail_link',
-  'task_delegation_create_todo', 'task_delegation_start_todo', 'task_delegation_supplement_todo',
+  names.send, names.stop, names.cancel, names.create, names.artifact, 'reply_now', names.startSub, names.cardSend, names.cardStop, 'send_task_detail_link',
+  'task_card_todo_create', 'task_card_todo_start', 'task_card_todo_update',
   'work_item_amend_requirements',
 ]);
 export function idFor(c, tag) {

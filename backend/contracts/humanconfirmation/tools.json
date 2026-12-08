@@ -2,7 +2,7 @@
   "chat": [
     {
       "name": "task_card_confirmation_list",
-      "description": "分页查询当前发言人有权查看的确认单，按创建时间倒序。不带编号默认 pending（待确认）。提供 requestId 且不指定 status 时，跨待确认和已处理状态精确查询这张单；指定状态时只查指定状态。resolved 返回同意、拒绝、提交表单或退回结果，只查询不重新提交。referencedRequests 提供当前消息或可信上下文明确引用的确认单，独立于当前页。返回 cancelled 时只说明旧单已作废，不提交答复，也不得把对旧单的回复转填到新单。返回真实入站片段、可信引用及已送达的澄清焦点。根据当前回复判断归属，禁止按列表顺序猜。外部群中结果标有 groupTextOnly；返回字段和私聊相同，使用普通文字展示确认内容，不发送确认卡。",
+      "description": "只在当前真实用户消息涉及人工确认时，分页查询实际发言人有权查看的确认单；待确认项不影响普通聊天或独立请求。referencedRequests 包含当前可信引用，不受当页限制。用真实入站片段、可信引用或已证实送达的追问定位；能定位就不要求另报编号，不按列表顺序或最近请求猜。已处理只读；旧单 cancelled 时不提交答复，也不把答复转填新单。外部群 groupTextOnly：只用普通文字展示本人有权处理的单，不主动推送确认、不发互动卡片、不引用其他发言人的查询结果。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -14,7 +14,7 @@
           "status": {
             "type": "string",
             "enum": ["pending", "resolved"],
-            "description": "不传编号时默认 pending；传编号且省略此字段时跨状态精确查单。resolved 查询已处理结果。"
+            "description": "不传编号时默认 pending（待确认），按创建时间倒序；传编号且省略此字段时跨状态精确查单。resolved 只查询已处理结果。"
           },
           "page": {
             "type": "integer",
@@ -33,13 +33,14 @@
     },
     {
       "name": "task_card_confirmation_answer",
-      "description": "按当前用户真实消息，为一张确认单提交结构化答复。先查询题目和选项；题目不明直接询问，多张单分开提交。已定位但缺信息、有条件或意思不明确时，或回执提示缺必答项或明确批准（explicit_decision_required），登记 needs_more 后在最终答复原样发出追问。超时先用原标识查询回执，仍未知如实说明；如原样重试必须保持同一标识和内容。按实际回执告知用户结果。",
+      "description": "只按实际发言人的真实决定或信息提交一张有权处理的确认单，不代答。先查题目和选项；短答必须有唯一可信焦点和明确意图。对象不明先问，多张分开。已定位但缺必答项或明确批准（explicit_decision_required）时登记 needs_more。超时先用 task_card_confirmation_receipt 查原操作；未知如实说明，不换标识或内容盲猜重试。区分答复已记录、续跑已入队和实际执行结果。",
       "inputSchema": {
         "type": "object",
         "properties": {
           "request_id": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "description": "复制当前定位的确认单完整 UUID，不填 H- 短码或任务卡 ID。旧单被替换后，不自行改用新单提交原答复。"
           },
           "operationId": {
             "type": "string",
@@ -49,7 +50,8 @@
           "version": {
             "type": "string",
             "pattern": "^[1-9][0-9]*$",
-            "maxLength": 19
+            "maxLength": 19,
+            "description": "复制与 request_id 同一张确认单的当前版本。版本过期先重查，不只换版本再提交旧答复。"
           },
           "decision": {
             "description": "明确同意或拒绝填 approve 或 reject，不用选项 ID；收集信息填 information；提出修改填 revise；答案不完整、有条件或需澄清填 needs_more。提交信息不等于批准。",
@@ -69,7 +71,8 @@
           },
           "questionDigest": {
             "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "使用与 request_id 和 version 同一条查询结果返回的摘要，原样传入，不计算或猜测。"
           },
           "association": {
             "description": "本条明确关联填 current_message；承接唯一可信引用或已证实送达的追问填 clarification；关联不明填 unclear，不能当成明确批准。",
@@ -95,7 +98,7 @@
             }
           },
           "answers": {
-            "description": "每道小题传实际回答。选择题用选项 ID，单选或填空一项，多选按实际填写；无小题答案传空数组。明确同意或拒绝写在 decision 中。",
+            "description": "提交实际表单答案；无小题答案传空数组。同意或拒绝写在 decision，不填进表单。",
             "type": "array",
             "maxItems": 12,
             "items": {
@@ -103,7 +106,8 @@
               "additionalProperties": false,
               "properties": {
                 "questionId": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "复制查询返回的业务小题 ID，不使用题目序号。"
                 },
                 "values": {
                   "type": "array", "minItems": 1, "maxItems": 20, "uniqueItems": true,
@@ -129,12 +133,12 @@
     },
     {
       "name": "task_card_confirmation_receipt",
-      "description": "提交超时或结果未知时，在当前用户消息内按原确认单和 operationId 核对回执。unknown 表示暂未查到，不能推定成功或失败。已记录或已排队不代表任务完成。",
+      "description": "提交超时或结果未知时，仅在当前用户消息内查原提交的回执。unknown 不能推定成功或失败，不开新操作补发。已记录或已排队不代表任务完成。",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "request_id": {"type": "string", "format": "uuid"},
-          "operationId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"}
+          "request_id": {"type": "string", "format": "uuid", "description": "发生超时或结果未知的原确认单完整 UUID。"},
+          "operationId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$", "description": "原提交的标识，原样使用，不生成新的标识。"}
         },
         "required": ["request_id", "operationId"],
         "additionalProperties": false

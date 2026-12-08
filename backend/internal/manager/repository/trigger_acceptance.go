@@ -192,7 +192,7 @@ func (s *Store) updateTriggerTask(ctx context.Context, tx *sql.Tx, b service.Tri
 		}
 		out.SessionID = execution.target.Session
 		if q.Command.Action == "supplement_task" {
-			value, e := supplementCurrentCard(ctx, tx, execution, out.TaskID, edition, service.WorkArguments{Goal: q.Command.Description}, eid, nil)
+			value, e := supplementCurrentCard(ctx, tx, execution, out.TaskID, edition, service.WorkArguments{Goal: q.Command.Description}, eid, nil, false)
 			if e != nil {
 				return out, e
 			}

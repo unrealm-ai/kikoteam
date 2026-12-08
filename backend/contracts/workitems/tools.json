@@ -1,7 +1,7 @@
 {
   "task_card_create": {
     "name": "task_card_create",
-    "description": "把用户已明确交办、需要跟踪的工作记录为任务卡，返回稳定 task_id 和 plan_version；未提供步骤时为 \"0\"。建卡不等于启动后台；不必先拟执行计划或验收标准。",
+    "description": "把用户已明确交办、需要跟踪的工作记录为任务卡，返回稳定 task_id 和 plan_version；未提供步骤时为 \"0\"。建卡不等于启动后台；不必先拟执行计划或验收标准。多个明确独立、需要分别推进和回告的对象分开建卡；续办原任务不另建。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -23,7 +23,7 @@
         },
         "title": {
           "type": "string",
-          "description": "新目标必填"
+          "description": "用一句短话概括用户明确交办的事项；完整要求写在 goal。"
         },
         "goal": {
           "type": "string",
@@ -61,30 +61,59 @@
   },
   "task_card_supplement": {
     "name": "task_card_supplement",
-    "description": "按任务卡 ID 补充用户明确要求。只提交变化，当前经办会话由系统选择。仅确认范围未变时可保留原确认；记录不等于已应用。用户明确要求重新开始已停止的原任务时，使用 restart_edition 在同一张卡开启新一轮。",
+    "description": "按任务卡 ID 补充或修改主聊直办、后台执行中的同一件事。只提交本次变化，系统按卡片状态续当前版或开新版，并保留未变的要求。待确认不绕过原确认；受理不表示已执行。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
       "required": [
         "task_id"
       ],
+      "anyOf": [
+        {"required": ["changes"]},
+        {"required": ["files"]},
+        {"required": ["deliverables"]},
+        {"required": ["needs_acceptance"]}
+      ],
+      "dependentRequired": {"restart_edition": ["changes"]},
       "properties": {
         "task_id": {
           "type": "string",
           "format": "uuid"
         },
-        "goal": {
+        "changes": {
           "type": "string",
+          "minLength": 1,
+          "maxLength": 65536,
           "description": "仅记录用户本次明确新增、替换或撤销的要求和必要事实；点明受影响的原要求。保留未改的要求、限制和独立审批。不重写整单，不编新目标或验收。目标或被修改的要求不明时先查原卡，再澄清。"
         },
         "restart_edition": {
           "type": "integer",
           "minimum": 1,
-          "description": "仅用户明确要求重开且原卡已停稳时填写，取 task_card_get 返回的 edition；此时 goal 必填，不与 preserve_confirmation 同用。普通评论不得重开。"
+          "description": "仅用户明确要求重开且原卡已停稳时填写，取 task_card_get 返回的 edition；此时 changes 必填，不与 preserve_confirmation 同用。普通评论不得重开。"
         },
         "preserve_confirmation": {
           "type": "boolean",
           "description": "仅本次补充完全不影响待确认的动作、对象、范围和依据时设为 true；否则省略。保留等待状态，不继续执行。"
+        },
+        "deliverables": {
+          "type": "array",
+          "maxItems": 32,
+          "description": "仅用户明确修改必交文件时填写。传变更后的完整必交清单，不是只填增删项；省略保留原清单，空数组仅用于明确取消全部必交文件。这里不是用户补给任务的附件。",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "media_type": {"type":"string","description":"精确 MIME 类型，如 video/mp4。与 filename 二选一。"},
+              "filename": {"type":"string","description":"不含目录且带扩展名的完整文件名。与 media_type 二选一。"},
+              "criteria": {"type":"string","description":"仅记录用户明确提出或确认的核验条件；否则省略。"}
+            },
+            "oneOf": [{"required":["media_type"]},{"required":["filename"]}]
+          }
+        },
+        "needs_acceptance": {
+          "type": "boolean",
+          "const": true,
+          "description": "仅用户明确新增人工验收要求时设为 true；省略时保留原设置。不能用它替代对当前操作的人工确认。"
         },
         "files": {
           "type": "array",
@@ -172,26 +201,6 @@
       }
     }
   },
-  "task_card_revise": {
-    "name": "task_card_revise",
-    "description": "在主聊按用户的新要求续办原任务，已提交的版本会开启新版。已有子会话或已停止时使用 task_card_supplement；重开时填写 restart_edition。",
-    "inputSchema": {
-      "type": "object", "additionalProperties": false, "required": ["task_id", "goal"],
-      "properties": {
-        "task_id": {"type": "string", "format": "uuid"},
-        "goal": {"type": "string", "description": "仅记录用户本次明确新增、替换或撤销的要求和必要事实；点明受影响的原要求。保留未改的要求、限制和独立审批。不重写整单，不编新目标或验收。目标或被修改的要求不明时先查原卡，再澄清。"},
-        "steps": {"type":"array","minItems":1,"maxItems":12,"items":{"type":"string","minLength":1,"maxLength":80},"description":"可选。开新版时的执行计划，不是用户要求；办理中的版本通过 task_card_update_progress 更新实际步骤。"},
-        "new_edition": {"type": "boolean", "description": "未完成的旧版仍有异步产物、需要另起新版时使用"},
-        "needs_acceptance": {"type": "boolean"},
-        "deliverables": {
-          "type": "array", "maxItems": 32,
-          "items": {"type": "object", "additionalProperties": false, "properties": {
-            "media_type": {"type": "string"}, "filename": {"type": "string"}, "criteria": {"type": "string", "description": "仅记录用户明确提出或确认的核验条件；否则省略。"}
-          }, "description": "仅在用户变更明确的交付要求时填写，指定精确 MIME 类型或文件名其中一项；不编核验条件。"}
-        }
-      }
-    }
-  },
   "task_card_get": {
     "name": "task_card_get",
     "description": "读取原卡要求、步骤、产物和交付状态。当前经办执行还可看到本次明确授予的交接附件；待确认时返回 pending_confirmation 的编号和版本；已转后台返回 sub_session_id，未启动或取消的待办返回完整 instruction 和 planning_version。",
@@ -227,7 +236,7 @@
   },
   "task_card_submit_result": {
     "name": "task_card_submit_result",
-    "description": "交付可核实的工作结果。登记的必需文件要已发布；正在生成的最终视频可等待回执，文件仍需后续剪辑时请勿提前结案。",
+    "description": "把核实过的结果提交到任务卡，不负责向用户发送文件。登记的必需文件先发布；成片仍在生成或还要剪辑时不提前结案。按返回的卡状态区分已交付、待验收和待材料。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -243,14 +252,15 @@
         "result": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 4000
+          "maxLength": 4000,
+          "description": "只写可核实的业务结果、未完成部分或待核实事项。附件用发布工具登记，不把文件路径当成交付。"
         }
       }
     }
   },
   "file_materialize": {
     "name": "file_materialize",
-    "description": "将当前会话获准的用户附件、任务产物、本次交接附件或本卡补充材料取到当前项目。复制引用的 kind 和完整 id；交接附件必须给当前 task_id。有明确项目 path 时直接用项目工具读取。只在 ready 后读取返回的 path；downloading 或 failed 不猜路径，不反复查询。",
+    "description": "把获准的用户附件、产物、交接文件或卡上补充材料取到当前项目。已有项目相对路径时直接用项目工具读取。只在 ready 后读取返回的 path；downloading 时不轮询，failed 时按失败说明处理，不猜路径或声称已阅读。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -269,19 +279,20 @@
                 "artifact",
                 "handoff_file",
                 "card_material"
-              ]
+              ],
+              "description": "复制来源引用的 kind：input_attachment、artifact、handoff_file 或 card_material。"
             },
             "id": {
               "type": "string",
               "minLength": 1,
               "maxLength": 56,
-              "description": "使用回执返回的完整 ID。kind=project_file 时不传 id。"
+              "description": "填写来源引用的完整 ID，不填文件名、URL 或路径。"
             },
             "path": {
               "type": "string",
               "minLength": 1,
               "maxLength": 4096,
-              "description": "仅 kind=project_file 使用项目内相对路径；其他种类不传 path。"
+              "description": "不要传此字段。本工具只按引用 ID 取回文件，成功后从回执取项目路径。"
             }
           },
           "required": [
@@ -353,14 +364,14 @@
         "task_id": {
           "type": "string",
           "format": "uuid",
-          "description": "交接文件和补充材料必填。卡上产物传所属卡 ID；主对话中用户明确选中的产物可省略。原始用户附件不传 task_id。"
+          "description": "handoff_file 或 card_material 必须填当前任务卡 ID；artifact 用产物所属卡 ID，主对话中用户明确选中的产物可省略；input_attachment 省略。"
         }
       }
     }
   },
   "artifact_publish": {
     "name": "artifact_publish",
-    "description": "将当前项目文件固定为产物或任务卡补充材料，返回带类型的 file 引用。待确认时只能提交 supporting_material，不计入交付，也不修改已有确认单。任务交付时用对应 task_id，核验后再提交任务卡结果。发布不代表已发送给用户；要随当前渠道回复附送用 reply_attach_files。给下一位员工传素材时使用同卡交接的 files，而非发布。",
+    "description": "把当前项目文件固定为留档、Web 展示或任务卡交付的产物，返回文件引用；发布不会随消息发给用户。随回复发送用 reply_attach_files，给接手员工传素材用交接的 files。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -371,18 +382,18 @@
         "task_id": {
           "type": "string",
           "format": "uuid",
-          "description": "本轮办理多件任务时必须指定"
+          "description": "任务卡交付时填对应卡 ID；本轮涉及多卡或发布补充材料时必须指定。不要用其他任务的 ID。"
         },
         "purpose": {
           "type": "string",
           "enum": ["deliverable", "supporting_material"],
-          "description": "默认 deliverable。待确认时仅支持 supporting_material，必须指定 task_id。"
+          "description": "默认 deliverable（交付产物）。任务待确认时只能用 supporting_material（补充材料），不计入交付，也不改确认单。"
         },
         "path": {
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "当前会话的项目内要交付的文件的相对路径；不传附件 ID、产物 ID 或事项文件 ID。"
+          "description": "当前项目内文件的相对路径，不填用户附件、产物或交接文件的 ID。"
         }
       }
     }

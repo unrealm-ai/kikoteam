@@ -299,15 +299,21 @@ func (w *Worker) configureEmployeeResources(ctx context.Context, out *pi.Config,
 			return err
 		}
 		message := prompts.Fill("turn/capability-unavailable", map[string]string{"problems_json": string(data)})
-		appendBusinessInstruction(out, message)
+		if out.Chat {
+			appendChatReminder(out, message)
+		} else {
+			appendTaskInstruction(out, message)
+		}
 	}
 	return nil
 }
 
-func appendBusinessInstruction(out *pi.Config, message string) {
-	if out.ChatPromptManaged {
-		out.HumanTools.ChatTurnInstruction += message
-	} else {
+func appendChatReminder(out *pi.Config, message string) {
+	out.HumanTools.ChatTurnInstruction = strings.TrimSpace(out.HumanTools.ChatTurnInstruction + "\n\n" + message)
+}
+
+func appendTaskInstruction(out *pi.Config, message string) {
+	if !out.Chat {
 		out.Instruction += message
 	}
 }
@@ -362,7 +368,6 @@ func (w *Worker) configureBusinessTools(out *pi.Config, cfg integration.HarnessC
 	if cfg.Mode == "task" && cfg.TaskProgressToken != "" && !cfg.ReportOnly {
 		out.RelayServers["task_progress"] = pi.RelayServer{URL: w.Backend.URL + "/mcp/task-progress", ToolExposure: map[string]string{"task_card_update_progress": "direct"}}
 		out.RelayHeaders["task_progress"] = map[string]string{"Authorization": "Bearer " + cfg.TaskProgressToken, "X-Kiko-Progress-Input": out.HumanTools.Input}
-		out.Instruction += prompts.Text("turn/task-progress")
 	}
 	w.configureImageTool(out, cfg.ImageGenerationToken, cfg.ImageEditEnabled)
 	w.configureVideoTool(out, cfg.VideoGenerationToken)
@@ -377,12 +382,8 @@ func (w *Worker) configureBusinessTools(out *pi.Config, cfg integration.HarnessC
 }
 
 func (w *Worker) configureConversationFiles(out *pi.Config, current repository.Work, cfg integration.HarnessConfig) {
-	if current.ConversationID != "" {
-		message := prompts.Text("turn/project-file")
-		if !out.Model.Vision {
-			message += prompts.Text("turn/no-vision")
-		}
-		appendBusinessInstruction(out, message)
+	if current.ConversationID != "" && !out.Model.Vision {
+		appendTaskInstruction(out, prompts.Text("turn/no-vision"))
 	}
 	if cfg.ReportOnly || cfg.ConfirmationOnly {
 		return
@@ -398,7 +399,6 @@ func (w *Worker) configureConversationFiles(out *pi.Config, current repository.W
 	if !(cfg.FixedChatCatalog && cfg.ChatCatalogTaskCards || !cfg.FixedChatCatalog && cfg.CardToken != "") {
 		configureContextMCP(out, attachmentMCPServer, w.Backend.URL+"/mcp/input-attachments", cfg.AttachmentToken, "file_materialize")
 	}
-	appendBusinessInstruction(out, prompts.Text("turn/attachment-boundary"))
 }
 
 func configureContextMCP(out *pi.Config, name, url, token, tool string) {
@@ -433,10 +433,8 @@ func (w *Worker) configureImageTool(out *pi.Config, token string, edit bool) {
 	exposure := map[string]string{"generate_image": "direct"}
 	if edit {
 		exposure["edit_image"] = "direct"
-		appendBusinessInstruction(out, prompts.Text("turn/image-edit"))
 	}
 	configureBusinessRelay(out, "image_generation", w.Backend.URL+"/mcp/platform-plugins/image-generation", token, 340, exposure)
-	appendBusinessInstruction(out, prompts.Text("turn/image-generate"))
 }
 
 func (w *Worker) configureVideoTool(out *pi.Config, token string) {
@@ -445,7 +443,6 @@ func (w *Worker) configureVideoTool(out *pi.Config, token string) {
 	}
 	out.HumanToolsExtension = w.humanToolsExtension()
 	configureBusinessRelay(out, "video_generation", w.Backend.URL+"/mcp/platform-plugins/video-generation", token, 75, map[string]string{"generate_video": "direct"})
-	appendBusinessInstruction(out, prompts.Text("turn/video-generate"))
 }
 
 func (w *Worker) configureHumanTools(out *pi.Config, turn repository.Turn, cfg integration.HarnessConfig, recipientsMCP bool) {

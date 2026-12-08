@@ -53,6 +53,7 @@ type WorkArguments struct {
 	ExpectedVersion      int64  `json:"expected_version,string,omitempty"`
 	Title                string `json:"title,omitempty"`
 	Goal                 string `json:"goal,omitempty"`
+	Changes              string `json:"changes,omitempty"`
 	Criteria             string `json:"criteria,omitempty"`
 	Summary              string `json:"summary,omitempty"`
 	Result               string `json:"result,omitempty"`

@@ -20,7 +20,7 @@
     "public_tools": [
       {
         "name": "generate_video",
-        "description": "提交一条短片，返回生成记录。任务将在成片保存后收到项目路径。重复查询沿用原 request_key。",
+        "description": "提交一条短片，返回生成记录。主对话收到受理回执可先回复，平台处理成片回传；不要称视频已完成。任务将在成片保存后收到项目路径。待核对时不要重复创建，查询沿用原 request_key。",
         "input_schema": {
           "type": "object",
           "additionalProperties": false,
@@ -81,7 +81,7 @@
     "public_tools": [
       {
         "name": "generate_image",
-        "description": "根据提示生成一张 PNG 图片。相同请求重试沿用 request_key，用户要求另一版时使用新键。用 artifact_publish 发布返回的路径。接手其他员工转派的事项时，提交成果还要将该路径加入 work_item_submit_result 的 file_paths。",
+        "description": "根据提示生成一张 PNG 图片。相同请求重试沿用 request_key，用户要求另一版时使用新键。生成后返回项目路径。任务交付用 artifact_publish 后再用 task_card_submit_result；随主对话渠道回复附送用 reply_attach_files。结果待核对时不要重复生成。",
         "input_schema": {
           "type": "object",
           "additionalProperties": false,

@@ -231,13 +231,13 @@ func (s *Store) commitNextCardHandoff(ctx context.Context) (bool, error) {
 }
 
 func (s *Store) dispatchCardHandoff(ctx context.Context, tx *sql.Tx, h cardHandoff) error {
-	var mode, title, requirements, originSpace, handoffSpace, creator string
+	var mode, title, originSpace, handoffSpace, creator string
 	var okay bool
-	err := tx.QueryRowContext(ctx, `SELECT s.mode,k.card_title,e.requirements,COALESCE(k.task_space_id::text,''),COALESCE(k.handoff_task_space_id::text,''),
+	err := tx.QueryRowContext(ctx, `SELECT s.mode,k.card_title,COALESCE(k.task_space_id::text,''),COALESCE(k.handoff_task_space_id::text,''),
  COALESCE(s.created_by,(SELECT m.user_id FROM platform_members m WHERE m.workspace_id=s.workspace_id AND m.role='owner' AND m.status='active' LIMIT 1))::text,
  s.lifecycle='active' AND s.card_released_at IS NULL AND s.stop_revision=$5 AND s.applied_stop_revision=s.stop_revision
  AND s.background_process_count=0 AND s.block_reason IS NULL AND t.status='interrupted' AND t.error->>'code'='awaiting_work_commit'
- AND NOT t.has_unknown_tool_results AND e.state='working' AND a.admission_epoch=$6
+ AND NOT t.has_unknown_tool_results AND e.state IN ('working','awaiting_files') AND a.admission_epoch=$6
  AND NOT EXISTS(SELECT FROM manager_capability_calls active WHERE active.turn_id=t.id AND active.status='authorized')
  AND manager_input_actor_allowed(authority_input.id) AND manager_work_receiver_allows(a.id,s.agent_id) AND `+workReceiverReady+`
  FROM manager_sessions s JOIN manager_turns t ON t.id=$2 AND t.session_id=s.id
@@ -246,7 +246,7 @@ func (s *Store) dispatchCardHandoff(ctx context.Context, tx *sql.Tx, h cardHando
  JOIN platform_agents a ON a.id=$7 AND a.workspace_id=k.workspace_id
  WHERE s.id=$1 AND k.card_edition=$8
  AND (s.task_id=k.id OR (s.id=k.source_chat_session_id AND NOT EXISTS(SELECT FROM manager_sessions ex WHERE ex.task_id=k.id AND ex.card_released_at IS NULL)))
- FOR UPDATE OF s,k FOR SHARE OF a`, h.session, h.turn, h.input, h.task, h.stop, h.epoch, h.receiver, h.edition).Scan(&mode, &title, &requirements, &originSpace, &handoffSpace, &creator, &okay)
+ FOR UPDATE OF s,k FOR SHARE OF a`, h.session, h.turn, h.input, h.task, h.stop, h.epoch, h.receiver, h.edition).Scan(&mode, &title, &originSpace, &handoffSpace, &creator, &okay)
 	if err != nil {
 		return err
 	}
@@ -307,12 +307,13 @@ func (s *Store) dispatchCardHandoff(ctx context.Context, tx *sql.Tx, h cardHando
 	if err != nil {
 		return err
 	}
+	// The authorized task card snapshot supplies the requirements. Keep
+	// the handoff input focused on the handoff facts and selected files.
 	body, err := json.Marshal(struct {
-		Facts        string           `json:"handoff_facts"`
-		Requirements string           `json:"requirements"`
-		TaskID       string           `json:"task_id"`
-		Attachments  []cardHandoffRef `json:"handoff_attachments,omitempty"`
-	}{h.facts, requirements, h.task, attachments})
+		Facts       string           `json:"handoff_facts"`
+		TaskID      string           `json:"task_id"`
+		Attachments []cardHandoffRef `json:"handoff_attachments,omitempty"`
+	}{h.facts, h.task, attachments})
 	if err != nil {
 		return err
 	}

@@ -375,7 +375,7 @@ export default function humanTools(pi) {
       rules_version: { type: "string", description: "与选定候选来自同一次查询的 version。" },
       type: { type: "string", enum: reapproval_only ? ["approval"] : ["approval", "form"], description: reapproval_only ? approvalMode : approvalMode + informationMode },
       background: { type: "string", description: "独立的背景说明：交代与这次确认直接相关的用户或触发器原始需求，不用重复标题，不披露无关内容。" },
-      goal: { type: "string", description: "审批时填写确认人直接看到的简短问题（标题）；提交表单时填写收集信息的目标。" },
+      goal: { type: "string", description: "确认人实际需要回答的简短问题：审批写要决定什么，信息表单写需要补齐什么。" },
       knownFacts: { type: "array", description: "只列已完成或已核实的事实；明确哪些还没查实，不写猜测或新约束。没有事实就传空数组。", items: schema({ text: string, evidenceRefs: { type: "array", items: string } }, ["text"]) },
       ...(!reapproval_only ? { questions: { type: "array", description: "仅提交表单时必填，至少一道实际问题。审批不传。", minItems: 1, maxItems: 12, items: schema({
         id: string, text: string, required: { type: "boolean" }, answerType: { enum: ["text", "choice", "multi_choice", "boolean", "number"] },
@@ -383,7 +383,9 @@ export default function humanTools(pi) {
         options: { type: "array", minItems: 1, maxItems: 20, items: schema({ id: string, label: string }, ["id", "label"]) },
       }, ["id", "text", "required", "answerType"]) } } : {}),
       completionCriteria: { type: "array", description: "仅写用户明确提供的标准；任务卡没有约定时可以省略，非任务卡确认沿用原要求。", items: string },
-      proposedAction: string, impactScope: string, ifNotConfirmed: string,
+      proposedAction: { ...string, description: "获批后拟执行的具体动作；信息表单只写收到信息后的用途，不把填写表单视为操作授权。" },
+      impactScope: { ...string, description: "写这次确认涉及的对象和影响范围，不扩大到其他任务、渠道或后续动作。" },
+      ifNotConfirmed: string,
     };
     if (!reapproval_only) {
       const { candidateId: _candidate, rules_version: _rules, ...replacementFields } = questionFields;
@@ -460,8 +462,8 @@ export default function humanTools(pi) {
     const identifier = {type:"string", format:"uuid"};
     register(handoffList, "查指定任务卡可以交接的员工。只返回员工身份和职责；不派发任务。", schema({task_id:identifier,query:{type:"string",maxLength:100}}, ["task_id"]),
       async (_id,{task_id,query},signal)=>result(await call(credentials(),"card_handoff_candidates",{arguments:{task_id,q:query}},signal)));
-    register(handoffName, "单独调用。把指定任务卡交给另一员工继续，不另建卡，也不要求原员工验收。先查可接手员工。summary 只写本轮已做、仍未完成或不确定的事实；原始需求从卡片读取，不自行添加目标、约束、验收标准。仅在需要移交时填写 files，使用当前项目的 project_file 引用。不会自动转交前手的附件。",
-      schema({task_id:identifier,target_employee_id:identifier,summary:{type:"string",minLength:1,maxLength:4000},files:{type:"array",maxItems:8,uniqueItems:true,description:"只列本次显式选中的当前项目文件，最多 8 个，合计 32 MiB。收到的交接附件先用 file_materialize 取到自己的项目，再选返回的路径。",items:schema({kind:{type:"string",enum:["project_file"]},path:{type:"string",minLength:1,maxLength:4096}},["kind","path"])}},["task_id","target_employee_id","summary"]),
+    register(handoffName, "单独调用。把指定任务卡交给另一员工继续，不另建卡，也不要求原员工验收。原始需求从卡片读取，不自行添加目标、约束或验收标准。仅在需要移交时填写 files，使用当前项目的 project_file 引用。不会自动转交前手的附件。",
+      schema({task_id:identifier,target_employee_id:{...identifier,description:"从 task_card_list_eligible_employees 的返回中选择实际接手的员工 ID。"},summary:{type:"string",minLength:1,maxLength:4000,description:"只写已做且核实的事实、未完成的工作和未知结果；不重述任务卡的原始要求。"},files:{type:"array",maxItems:8,uniqueItems:true,description:"只列本次显式选中的当前项目文件，最多 8 个，合计 32 MiB。收到的交接附件先用 file_materialize 取到自己的项目，再选返回的路径。",items:schema({kind:{type:"string",enum:["project_file"]},path:{type:"string",minLength:1,maxLength:4096}},["kind","path"])}},["task_id","target_employee_id","summary"]),
       async (id,args,signal)=>{
         const auth = credentials();
         const body = {arguments:{...args,operation_id:id}};
@@ -569,8 +571,9 @@ export default function humanTools(pi) {
       const [system, ...rest] = messages;
       if ((!instruction && !clock) || system?.role !== "system") return;
       const sections = { ...system.sections };
-      if (instruction) sections.kiko_chat_turn = instruction;
-      if (clock) sections.kiko_chat_clock = clock;
+      const content = [clock, instruction].filter(Boolean).map((value) => value.trim()).filter(Boolean).join("\n\n");
+      if (!content || !current?.chat_reminder_template) return;
+      sections.kiko_chat_reminder = current.chat_reminder_template.replace("{{content}}", () => content);
       const projected = { ...system, sections };
       return { messages: [projected, ...rest] };
     });
@@ -591,7 +594,7 @@ export default function humanTools(pi) {
         association: { enum: ["current_message", "clarification", "unclear"] },
         decision: { enum: ["approve", "reject", "information", "needs_more", "revise"] },
         text: string, clarificationText: string, evidenceSegmentIds: { type: "array", items: string },
-        answers: { type: "array", maxItems: 12, description: "每道小题传实际回答。选择题用选项 ID，单选或填空一项，多选按实际填写；无小题答案传空数组。明确同意或拒绝写在 decision 中。", items: schema({ questionId: string, values: { type: "array", minItems: 1, maxItems: 20, uniqueItems: true, description: "单选和填空恰好一项；选择题传选项 ID，数字填空传数字字符串。", items: { type: "string", minLength: 1, maxLength: 2000 } } }, ["questionId", "values"]) },
+        answers: { type: "array", maxItems: 12, description: "提交实际表单答案；无小题答案传空数组。同意或拒绝写在 decision，不填进表单。", items: schema({ questionId: { ...string, description: "复制查询返回的业务小题 ID，不使用题目序号。" }, values: { type: "array", minItems: 1, maxItems: 20, uniqueItems: true, description: "单选和填空恰好一项；选择题传选项 ID，数字填空传数字字符串。", items: { type: "string", minLength: 1, maxLength: 2000 } } }, ["questionId", "values"]) },
       }, ["request_id", "operationId", "version", "questionDigest", "association", "decision", "answers"]),
       async (_id, { request_id, operationId, answers, ...answer }, signal) => result(await call(credentials(), "propose", { request_id, operationId, answer, modelAnswers: answers }, signal)));
     register("task_card_confirmation_receipt", "提交超时或结果未知时，按当前用户消息内的原提交标识和确认单 ID 查回执。unknown 表示暂未查到，已排队不代表任务完成。",

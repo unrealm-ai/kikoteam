@@ -416,7 +416,7 @@ paths:
                   task_id: {type: string, format: uuid}
                   mode: {enum: [chat, task]}
                   api_key: {type: string, description: Sensitive runtime value.}
-                  chat_turn_instruction: {type: string, description: Optional chat-only guidance for the authorized started Input; excluded from Pi startup and native message history. Without negotiation the chat instruction is returned as one field.}
+                  chat_turn_instruction: {type: string, description: Chat-only turn section negotiation marker. The current Backend returns an empty string; the Engine projects the clock and temporary exceptions without changing Pi startup or native message history.}
                   fixed_chat_catalog: {type: boolean, description: Enables stable core delegation and confirmation tool visibility without granting call authority.}
                   chat_catalog_task_cards: {type: boolean, description: This chat catalogue exposes the task card vocabulary. Not a grant to run the tools.}
                   chat_execution: {type: boolean, description: Ordinary authorized user chat Input eligible for project tools and employee resources.}

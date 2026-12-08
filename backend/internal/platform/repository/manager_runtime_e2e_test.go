@@ -225,7 +225,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 				if !chat || reportToolCatalog(body)["mcp__task_cards__task_card_create"] == "" {
 					t.Errorf("card confirmation outside eligible chat: %s", tool.Function.Name)
 				}
-			case "mcp__task_cards__task_card_create", "mcp__task_cards__task_card_revise", "mcp__task_cards__task_card_supplement", "mcp__task_cards__task_card_stop", "mcp__task_cards__task_card_get", "mcp__task_cards__task_card_list", "mcp__task_cards__file_materialize", "mcp__task_cards__task_card_submit_result", "mcp__task_progress__task_card_update_progress":
+			case "mcp__task_cards__task_card_create", "mcp__task_cards__task_card_supplement", "mcp__task_cards__task_card_stop", "mcp__task_cards__task_card_get", "mcp__task_cards__task_card_list", "mcp__task_cards__file_materialize", "mcp__task_cards__task_card_submit_result", "mcp__task_progress__task_card_update_progress":
 				if !chat || reportToolCatalog(body)["mcp__task_delegation__task_card_start_sub_session"] == "" {
 					t.Errorf("card tool exposed outside eligible private chat: %s", tool.Function.Name)
 				}

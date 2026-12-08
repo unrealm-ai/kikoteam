@@ -15,7 +15,7 @@ func TestRenderInputAttachmentsKeepsReferencesAndLegacyPathsSeparate(t *testing.
 		{"id":1,"status":"ready","path":"invalid item"},
 		null
 	]`
-	got, err := renderInputAttachments("请核对附件", []byte(data))
+	got, _, err := renderInputAttachments("请核对附件", []byte(data))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,11 +31,11 @@ func TestRenderInputAttachmentsKeepsReferencesAndLegacyPathsSeparate(t *testing.
 }
 
 func TestRenderInputAttachmentsAcceptsAttachmentOnly(t *testing.T) {
-	got, err := renderInputAttachments("", []byte(`[{"id":"file-1","name":"document.md","status":"downloading"}]`))
+	got, _, err := renderInputAttachments("", []byte(`[{"id":"file-1","name":"document.md","status":"downloading"}]`))
 	if err != nil || got != `[附件 名称="document.md" attachment_id=file-1]` {
 		t.Fatalf("missing attachment-only reference: %q %v", got, err)
 	}
-	got, err = renderInputAttachments("纯文本", []byte("[]"))
+	got, _, err = renderInputAttachments("纯文本", []byte("[]"))
 	if err != nil || got != "纯文本" {
 		t.Fatalf("unexpected empty attachments rendering: %q %v", got, err)
 	}
@@ -157,5 +157,23 @@ func TestDelegatedInputsRenderOnlyScopedBriefAndFiles(t *testing.T) {
 				t.Fatalf("lost original source for traceability: %q %v", raw, err)
 			}
 		})
+	}
+}
+
+func TestImageReminderUsesAttachmentMetadataNotText(t *testing.T) {
+	for _, tc := range []struct {
+		data string
+		want bool
+	}{
+		{`[]`, false},
+		{`[{"id":"file","name":"contract.pdf"}]`, false},
+		{`[{"id":"file","name":"receipt.JPG"}]`, true},
+		{`[{"name":"ignored.PNG"}]`, false},
+		{`[{"path":"uploads/capture.png"}]`, true},
+		{`[{"id":"file","name":"opaque","media_type":"image/png"}]`, true},
+	} {
+		if _, got, err := renderInputAttachments("user mentions a.png", []byte(tc.data)); err != nil || got != tc.want {
+			t.Fatalf("image signal for %s = %v, err=%v", tc.data, got, err)
+		}
 	}
 }

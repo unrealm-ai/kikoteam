@@ -169,7 +169,7 @@ async function showOrigin(taskID: string) {
 let pending: { paths:string[]; ids:string[]; text: string; key: string; focus?: CardFocus } | null = null;
 const sendLabel = computed(() => continuing.value ? '提交并重新开始' : actionError.value && pending ? '重试发送' : '发送');
 watch(() => props.sessionId, () => { text.value = ''; focus.value=null; pending = null; actionError.value = ''; notice.value = ''; });
-const cardOperations = new Set(['revise_task', 'submit_task_result', 'start_sub_session', 'send_to_sub_session', 'stop_sub_session']);
+const cardOperations = new Set(['task_card_supplement', 'revise_task', 'submit_task_result', 'start_sub_session', 'send_to_sub_session', 'stop_sub_session']);
 const cardQueries = new Set(['get_task', 'list_tasks', 'inspect_sub_session']);
 const handoffs = computed(() => {
   const receipts = new Map<string, { session: string; task: string }>();

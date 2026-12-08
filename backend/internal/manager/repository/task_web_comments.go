@@ -161,7 +161,7 @@ func (s *Store) AddWebCardComment(ctx context.Context, w, actor, id, key, body s
 	}
 	// A web comment records the submitting account independently of the existing
 	// execution authority. Neither a platform role nor the comment extends tool permissions.
-	out, err := applyCardInput(ctx, tx, current, id, edition, service.WorkArguments{Goal: body, PreserveConfirmation: restart == 0, RestartEdition: restart}, nil)
+	out, err := applyCardInput(ctx, tx, current, id, edition, service.WorkArguments{Goal: body, PreserveConfirmation: restart == 0, RestartEdition: restart}, nil, true)
 	if err != nil {
 		return v, err
 	}

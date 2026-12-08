@@ -39,6 +39,7 @@ type Input struct {
 	HumanRequestID        *string
 	ConfirmationRequestID *string
 	NeedsContextReceipt   bool
+	HasImageReference     bool
 	CorrectionOnly        bool
 	ID, Text, SubmittedBy string
 	ChannelPrincipalID    *string
@@ -289,7 +290,16 @@ func (s *Store) InterruptPreviousTurn(ctx context.Context, w Work) (bool, error)
 }
 
 func (s *Store) Complete(ctx context.Context, w Work, t Turn, status, code, summary string) error {
-	return s.transaction(ctx, w, func(tx *sql.Tx) error {
+	return retryTurnCompletion(ctx, func() error {
+		return s.completeTurn(ctx, w, t, status, code, summary)
+	})
+}
+
+func (s *Store) completeTurn(ctx context.Context, w Work, t Turn, status, code, summary string) error {
+	// Event writes also lock referenced parent rows through foreign keys.
+	// Match Claim's agent → trigger → owner → session order before writing
+	// so an intake transaction cannot deadlock with turn finalization.
+	return s.scopedTransaction(ctx, w, true, false, func(tx *sql.Tx) error {
 		var active *string
 		var stopSeq, stop, applied int64
 		if err := tx.QueryRowContext(ctx, `SELECT active_turn_id,stop_input_seq,stop_revision,applied_stop_revision FROM manager_sessions WHERE id=$1`, w.SessionID).Scan(&active, &stopSeq, &stop, &applied); err != nil {

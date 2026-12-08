@@ -154,8 +154,8 @@ func TestAttachmentToolUsesStableAssignmentCredentialForConversationTasks(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(first.Instruction, "没有实际读取文件，不要声称已看到内容") || strings.Contains(first.Instruction, "attachment_get") {
-		t.Fatal("keep truthful reporting in the prompt and attachment lookup guidance in the tool")
+	if !strings.Contains(first.Instruction, "本轮模型未验证视觉输入") || strings.Contains(first.Instruction, "没有实际读取文件") || strings.Contains(first.Instruction, "attachment_get") {
+		t.Fatal("keep the conditional vision warning, not duplicated attachment guidance")
 	}
 	server, ok := first.MCP[attachmentMCPServer].(map[string]any)
 	if !ok || server["url"] != "http://manager.invalid/mcp/input-attachments" || server["exposure"] != "direct" {

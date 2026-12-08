@@ -18,7 +18,7 @@
   },
   {
     "name": "task_card_start_sub_session",
-    "description": "将本次发起人在当前会话中的已有任务转给同一员工后台执行。原 task_id 保持不变，子会话自动看到原卡各版产物及步骤，可用 task_card_read_artifact 读取原稿。仅通过 files 明确选择本次需要携带的用户原始材料。返回 sub_session_id；重复交接不追加一轮。",
+    "description": "将当前会话中本次发起人的已有任务转给同一员工在后台处理，沿用原任务卡。子会话可用 task_card_get 查原卡附件，再用 file_materialize 读取有权访问的指定版本；来源文件只移交显式选中的项。返回 sub_session_id 仅表示已受理，不轮询等完成。同一请求不会重复下发；结果不明先查原卡，不另建任务。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -34,7 +34,7 @@
         "instructions": {
           "type": "string",
           "minLength": 1,
-          "description": "只交接已核实的进展、未知结果和剩余工作。沿用原卡的用户要求及限制，不另设目标，不添加用户未确认的做法、约束、验收或授权。"
+          "description": "只交接已核实的进展、未完成的工作和仍未知的结果。用户原始要求和限制以卡片为准，不重复填写，不添加未经确认的做法、约束、验收或授权。"
         },
         "source_files_unused": {
           "type": "boolean",
@@ -213,14 +213,14 @@
   },
   {
     "name": "send_task_detail_link",
-    "description": "向当前获准的渠道会话发送任务详情链接。使用建任务回执、任务查询或当前回报提供的准确 task_id。用户明确要求打开或重发详情，或确实有必要查看步骤或交付物时使用；不要用于简单查状态或指代不明的请求。除非用户再问，同一任务尽量只发一次。用户轮只能选本会话委派的任务；回报轮只选当前回报的任务，并将面向用户的结果写入 text，让带链接的消息替代普通文字回报。工具拒绝时照常回报。平台生成用户有权访问的链接并直接发送到当前会话，不返回网址；不要根据 task_id 拼接或猜测链接。调用成功由平台负责投递，别重复发链接或描述投递状态，只补充用户仍需要知道的信息。调用成功不代表已送达或已读。",
+    "description": "向当前获准的渠道会话发任务详情入口。用户明确要链接，或需要打开详情查看步骤、交付物时使用，不用于简单查状态。平台负责生成并投递，不返回网址，别自行拼接。成功后不重复发链接或已随链接附带的正文；明确失败时照常文字回告，结果不明不要重发。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
       "required": ["task_id"],
       "properties": {
-        "task_id": {"type": "string", "format": "uuid"},
-        "text": {"type": "string", "maxLength": 1000, "description": "可选，随详情链接发给用户的纯文字说明或结果。不要放任务网址、凭据或私有执行日志。"}
+        "task_id": {"type": "string", "format": "uuid", "description": "使用任务回执、任务查询或本轮回告给出的准确 task_id。普通对话只能选本会话委派的任务；回告只能选当前回告的卡。"},
+        "text": {"type": "string", "maxLength": 1000, "description": "可选，随链接发送的用户可见文字。用于回告时写完整结果正文。不要放任务网址、凭据或私有日志。"}
       }
     }
   },
@@ -669,7 +669,7 @@
   },
   {
     "name": "task_card_todo_update",
-    "description": "修改未启动待办。先用 task_card_get 读取同一待办的完整说明和 planning_version。仅没有 task_card_get 时使用旧 task_delegation_get_session；若分页，继续读取直至正文完整。将用户本次新增、替换或撤销合并进原说明，保留未改要求，不添加模型拟定的计划、约束、验收标准或进展，用当前版本提交完整新正文，服务端全量覆盖。只补附件时省略 instruction，原正文不变。不启动待办。同一用户输入内相同参数由服务端去重。",
+    "description": "修改未启动待办，不启动执行。先用 task_card_todo_list 定位，再用 task_card_get 读取完整说明和 planning_version；有分页就读完整。相同输入同参数去重。结果不明先查原待办，不另建一条。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -682,12 +682,12 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 65536,
-          "description": "修改待办业务要求时填写更新后的完整说明，整体替换目前保存的正文。只交接本任务仍有效的已明确要求、已确认结论和必要事实：合并本次变化，删除已撤回或覆盖的旧要求，保留其他要求、限制、业务截止时间和独立审批前提。按用户给出的粒度自然表达，无固定栏目，不补造要求或授权；必要时可逐字引用相关原话作为「原文证据」。待办的保存和启动由状态记录，不写入正文。仅追加附件时省略本字段，已有正文不变。"
+          "description": "传更新后的完整说明，整体替换已保存正文。删除已撤回的要求，保留其他要求、限制、业务截止时间和审批前提。只写用户明确要求、已确认结论和必要事实；需要时逐字引用原话作为原文证据，不补造计划、进展或授权。仅追加附件时省略。"
         },
         "expected_version": {
           "type": "string",
           "pattern": "^[1-9][0-9]*$",
-          "description": "task_card_get 或旧 task_delegation_get_session 返回的准确 planning_version（十进制字符串）。版本冲突时重新读取最新完整正文，按用户要求重新合并；目标或变化有冲突时先澄清，不能只换版本号重发旧正文。"
+          "description": "使用 task_card_get 返回的 planning_version（十进制字符串）。遇到 version_conflict，重新读取最新版本和完整正文，合并后再提交；不只换版本号重发。变化有冲突时先澄清。"
         },
         "files": {
           "type": "array",
@@ -786,7 +786,7 @@
   },
   {
     "name": "reply_attach_files",
-    "description": "把文件附到当前渠道的这条回复。刚生成的项目文件传 project_file + path，系统固定版本并选入回复；已发布或后台回告的获准产物传 artifact + id。返回 queued_for_reply 仅表示待投递，不等于送达。不发送任务卡链接。回报轮只能选已发布产物。",
+    "description": "把文件附到当前渠道的这条回复，不发送任务卡链接。项目文件无需先发布；同一会话、同一发起人已完成的获准产物可重发。回报轮只能选已发布产物，没候选就不发。返回 queued_for_reply 仅表示待投递；直接说业务结果，不编下载链接，不因结果不明重复发送。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -808,19 +808,20 @@
                 "enum": [
                   "project_file",
                   "artifact"
-                ]
+                ],
+                "description": "本轮项目文件用 project_file；已发布、获准附送的产物用 artifact。"
               },
               "id": {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 56,
-                "description": "使用回执返回的完整 ID。kind=project_file 时不传 id。"
+                "description": "kind=artifact 时填获准产物回执中的完整 ID；其他类型省略。"
               },
               "path": {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 4096,
-                "description": "仅 kind=project_file 使用项目内相对路径；其他种类不传 path。"
+                "description": "kind=project_file 时填项目内相对路径；不要把附件 ID 或产物 ID 当路径。"
               }
             },
             "required": [
@@ -1056,7 +1057,7 @@
   },
   {
     "name": "task_card_schedule_update",
-    "description": "修改本会话已有定时计划的未来执行，包括改时间、暂停、恢复或取消。先用 task_card_schedule_list 读取当前计划，确定准确的 schedule_id。只合并用户要求的修改；传入的 schedule 或 instruction 各自全量替换已保存的对应字段，字段内未改的内容要保留，不修改的字段省略。enabled=false 暂停，enabled=true 恢复且不补跑。取消须使用 task_card_schedule_cancel，不停止已生成的任务。保留其他仍有效的用户要求，不加入模型的计划、假设或拟定验收标准。",
+    "description": "修改、暂停或恢复本会话已有定时计划，只影响未来；取消用 task_card_schedule_cancel，不停止已生成的任务。先用 task_card_schedule_list 读取当前计划和准确的 schedule_id。结果不明先查计划，不盲目重试或新建。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -1070,7 +1071,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 65536,
-          "description": "按用户给出的粒度写清需求，让执行者不依赖原会话也能读懂。简单目标用短句。不重不漏地转述与本任务相关、获准转交且仍有效的信息，包括用户明确要求什么、禁止什么和设定的前提。以用户最近确认的决定为准，舍弃被替代或拒绝的方案，保留未改要求。形式按需求选择，简单工作直接写，无固定栏目。不要编造要求、验收标准或授权。从会话解析指代；仅缺关键信息时澄清。只交接用户已明确的需求、已确认的方案和必要事实；保持禁止事项的原有力度，只有用户已确定才转达做法、规格、交付或审批要求，其他细节由执行者自行选择。若原话影响执行，可在本字段直接逐字引用相关用户原话作为「原文证据」，无须单独分栏。助手的话、转述和推断不是原文证据，也不能把引用当成新授权。不写无关请求或未选文件。时间放在 schedule，不放在本说明里。若用户要求提醒，在说明里写清任务应向原会话回传的提醒内容；不要执行被提醒的活动，也不要使用外部通知工具。修改执行内容时，传完整的新说明，保留未变更的要求、限制和审批前提。本字段全量替换未来执行的已保存说明。业务内容不变时省略，例如只改时间。"
+          "description": "全量替换未来执行的已保存说明。按最新确认合并变化，删掉被替代或撤回的部分，其余要求、限制及审批前提保留。写清对象、用户明确要求和禁止的事；不编计划、进展、验收或授权，必要时逐字引用用户原话作为原文证据。时间放在 schedule；业务内容不变时省略。"
         },
         "title": {
           "type": "string",
@@ -1157,10 +1158,11 @@
               "minItems": 1
             }
           },
-          "description": "用本字段描述何时执行，不写在执行说明里。只有时间发生变化才传完整的新时间规则，否则省略。单次用带偏移的 at；每小时用 minute 或 interval；按日、周或月运行须给当地时间（HH:mm），按周还须给 weekdays，按月还须给 month_days。未用的字段省略，不猜缺失的必要时间。"
+          "description": "描述何时执行，不写在执行说明里。改时间才传完整的新规则，保留未改的时段和周期；只改执行内容时省略。单次用带偏移的 at；每小时用 minute 或 interval；按日、周或月用当地时间（HH:mm），按周还须给 weekdays，按月还须给 month_days。不猜缺失的必要时间。"
         },
         "enabled": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "false 暂停，true 恢复且不补跑。只改时间或执行内容、不改启停状态时省略。"
         }
       },
       "required": [
@@ -1170,7 +1172,7 @@
   },
   {
     "name": "task_card_schedule_cancel",
-    "description": "取消准确的定时规则，只影响未来触发，不停止已生成的任务卡。先用 task_card_schedule_list 确认规则。",
+    "description": "取消一条定时计划，只影响未来触发，不停止已生成的任务卡。先用 task_card_schedule_list 确认规则；结果不明先查看原计划，不重复取消或停止其他任务。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,

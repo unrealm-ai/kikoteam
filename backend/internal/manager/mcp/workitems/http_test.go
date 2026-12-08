@@ -50,7 +50,8 @@ func TestWorkMCPRejectsCredentialFromAnotherInput(t *testing.T) {
 type taskControlStub struct{}
 
 func (taskControlStub) WorkTool(_ context.Context, scope service.WorkScope, op string, args service.WorkArguments) (any, error) {
-	return map[string]string{"operation": op, "task_id": args.TaskID, "input_id": scope.InputID}, nil
+	return map[string]any{"operation": op, "task_id": args.TaskID, "input_id": scope.InputID, "changes": args.Changes,
+		"replace_deliverables": args.Deliverables != nil, "needs_acceptance": args.NeedsAcceptance}, nil
 }
 
 func TestUnifiedCardControlsMCP(t *testing.T) {
@@ -65,24 +66,43 @@ func TestUnifiedCardControlsMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	call := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/mcp/work-items/task-cards", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set(service.WorkInputHeader, input)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		res := httptest.NewRecorder()
+		mux.ServeHTTP(res, req)
+		return res
+	}
+	listed := call(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`).Body.String()
+	if !strings.Contains(listed, `"task_card_supplement"`) || strings.Contains(listed, `"task_card_revise"`) {
+		t.Fatalf("unexpected card tools: %s", listed)
+	}
 	for name, op := range map[string]string{"task_card_get": "get_card", "task_card_stop": "stop_card", "task_card_supplement": "supplement_card"} {
 		t.Run(name, func(t *testing.T) {
 			extra := ""
 			if name == "task_card_supplement" {
-				extra = `,"files":[{"kind":"input_attachment","id":"` + service.NewID() + `"}]`
+				extra = `,"changes":"revised length","files":[{"kind":"input_attachment","id":"` + service.NewID() + `"}]`
 			}
 			body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + name + `","arguments":{"task_id":"` + task + `"` + extra + `}}}`
-			req := httptest.NewRequest(http.MethodPost, "/mcp/work-items/task-cards", strings.NewReader(body))
-			req.Header.Set("Authorization", "Bearer "+token)
-			req.Header.Set(service.WorkInputHeader, input)
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("Accept", "application/json, text/event-stream")
-			res := httptest.NewRecorder()
-			mux.ServeHTTP(res, req)
+			res := call(body)
 			if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), op) || !strings.Contains(res.Body.String(), task) || !strings.Contains(res.Body.String(), input) {
 				t.Fatalf("control not dispatched: %d %s", res.Code, res.Body.String())
 			}
+			if name == "task_card_supplement" && !strings.Contains(res.Body.String(), `"changes":"revised length"`) {
+				t.Fatalf("changes not passed to Manager: %s", res.Body.String())
+			}
 		})
+	}
+	old := call(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_card_supplement","arguments":{"task_id":"` + task + `","goal":"old field"}}}`)
+	if strings.Contains(old.Body.String(), `"operation":"supplement_card"`) {
+		t.Fatalf("obsolete field still routed: %s", old.Body.String())
+	}
+	metadata := call(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_card_supplement","arguments":{"task_id":"` + task + `","deliverables":[],"needs_acceptance":true}}}`)
+	if body := metadata.Body.String(); !strings.Contains(body, `"replace_deliverables":true`) || !strings.Contains(body, `"needs_acceptance":true`) {
+		t.Fatalf("metadata-only supplement not routed: %s", body)
 	}
 }
 

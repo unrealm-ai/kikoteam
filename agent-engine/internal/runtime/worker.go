@@ -417,6 +417,9 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 		prepared, signature, err = w.prepareConfiguration(ctx, current, turn, cfg, endpoint)
 		localMS = time.Since(at).Milliseconds()
 		prepared.HumanTools.ChatClock = chatScheduleClock(current, cfg, time.Now())
+		if err == nil && current.Mode == "chat" && !cfg.ReportOnly && !cfg.ConfirmationOnly && turn.Input.HasImageReference {
+			appendChatReminder(&prepared, prompts.Text("turn/chat-image-reference-only"))
+		}
 		if restricted && err == nil {
 			restrictedDir = filepath.Dir(prepared.RuntimeDirectory)
 		}
@@ -494,7 +497,7 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 		w.logPromptFailure(ctx, current, turn, promptFailure(setupStage, err), nil)
 	}
 	if err == nil {
-		status, code, summary = w.prompt(ctx, current, turn, client, runner, phase, renderPromptInput(current, cfg, turn.Input.Text), prepared.HumanTools.Token != "" || prepared.HumanTools.CardConfirmationToken != "", prepared.HumanTools.WorkToken != "" || prepared.HumanTools.CardConfirmationToken != "", cfg.ConfirmationOnly)
+		status, code, summary = w.prompt(ctx, current, turn, client, runner, phase, renderPromptInput(current, cfg, turn.Input), prepared.HumanTools.Token != "" || prepared.HumanTools.CardConfirmationToken != "", prepared.HumanTools.WorkToken != "" || prepared.HumanTools.CardConfirmationToken != "", cfg.ConfirmationOnly)
 	}
 	if ctx.Err() != nil {
 		status = "interrupted"
@@ -524,7 +527,12 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 		}
 	}
 	if err = w.Store.Complete(finish, current, turn, status, code, summary); err != nil {
-		w.Log.Error("Turn result commit failed", "event", "turn.commit_failed", "session_id", current.SessionID, "turn_id", turn.ID)
+		var sqlFailure interface{ SQLState() string }
+		state := ""
+		if errors.As(err, &sqlFailure) {
+			state = sqlFailure.SQLState()
+		}
+		w.Log.Error("Turn result commit failed", "event", "turn.commit_failed", "session_id", current.SessionID, "turn_id", turn.ID, "sqlstate", state)
 		return client, prior, harness, false
 	}
 	w.Log.Info("Turn finished", "event", "turn.finished", "session_id", current.SessionID, "turn_id", turn.ID, "input_id", turn.Input.ID, "status", status, "error_code", code)

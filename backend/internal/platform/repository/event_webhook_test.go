@@ -203,6 +203,9 @@ func TestNativeWebhookAdmission(t *testing.T) {
 	if err := db.QueryRow(`SELECT p.body,p.as_file,i.text FROM manager_webhook_payloads p JOIN manager_inputs i ON i.trigger_event_id=p.event_id WHERE i.id=$1`, first.InputID).Scan(&body, &file, &text); err != nil || !file || string(body) != binary || !strings.Contains(text, manager.EventBodyPath(first.EventID)) || strings.Contains(text, generic.secret) {
 		t.Fatal("incomplete binary attachment", err)
 	}
+	headers.Set("Content-Type", "application/json")
+	inline := sendEventRequest(t, server, generic.id, headers, `{"message":"当次单独的内联事件"}`, 202)
+	headers.Set("Content-Type", "application/octet-stream")
 	engine := manager.Engine{ID: manager.NewID(), HostID: "event-test", Endpoint: "http://localhost:9000", Capacity: 8}
 	if err := st.RegisterEngine(ctx, engine); err != nil {
 		t.Fatal(err)
@@ -210,15 +213,49 @@ func TestNativeWebhookAdmission(t *testing.T) {
 	if err := st.Dispatch(ctx); err != nil {
 		t.Fatal(err)
 	}
-	var assignment string
-	var generation int64
-	if err := db.QueryRow(`SELECT assignment_id,generation FROM manager_sessions WHERE id=$1`, first.SessionID).Scan(&assignment, &generation); err != nil {
-		t.Fatal(err)
+	openWebhook := func(r manager.TriggerReceipt) (manager.HarnessConfig, string, int64) {
+		t.Helper()
+		var assignment string
+		var generation int64
+		if err := db.QueryRow(`SELECT assignment_id,generation FROM manager_sessions WHERE id=$1`, r.SessionID).Scan(&assignment, &generation); err != nil {
+			t.Fatal(err)
+		}
+		reviewStartTurn(t, db, w, r.SessionID, r.InputID, assignment, generation)
+		cfg, _, err := st.HarnessConfig(ctx, engine.ID, r.SessionID, assignment, generation, r.InputID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var snapshot map[string]json.RawMessage
+		if err = json.Unmarshal([]byte(cfg.CardContext), &snapshot); err != nil || len(snapshot["task_id"]) == 0 || len(snapshot["requirements"]) == 0 {
+			t.Fatalf("first webhook snapshot must have its requirements: %s (%v)", cfg.CardContext, err)
+		}
+		var saved, original string
+		if err = db.QueryRow(`SELECT i.text,e.requirements FROM manager_inputs i JOIN manager_tasks k ON k.id=$2
+ JOIN manager_task_card_editions e ON (e.task_id,e.edition)=(k.id,k.card_edition) WHERE i.id=$1`,
+			r.InputID, r.TaskID).Scan(&original, &saved); err != nil || saved != strings.TrimPrefix(original, "[系统消息]") || !strings.Contains(saved, "逐字核对通知内容") {
+			t.Fatalf("model projection must not edit the durable input or requirements: %v", err)
+		}
+		var requirements string
+		if err = json.Unmarshal(snapshot["requirements"], &requirements); err != nil || requirements != saved {
+			t.Fatalf("snapshot requirements must match the durable requirements: %s (%v)", snapshot["requirements"], err)
+		}
+		return cfg, assignment, generation
 	}
-	reviewStartTurn(t, db, w, first.SessionID, first.InputID, assignment, generation)
-	cfg, _, err := st.HarnessConfig(ctx, engine.ID, first.SessionID, assignment, generation, first.InputID)
-	if err != nil || cfg.WebhookFile == nil || cfg.WebhookFile.EventID != first.EventID || !bytes.Equal(cfg.WebhookFile.Body, body) {
-		t.Fatal("assigned input lost its attachment", err)
+	inlineCfg, inlineAssignment, inlineGeneration := openWebhook(inline)
+	if inlineCfg.WebhookFile != nil {
+		t.Fatal("small inline payload became a file")
+	}
+	// A card may already have different requirements by the time the agent runs.
+	// In that case the duplicate-only projection must keep the newer card copy.
+	const revised = "最新任务要求另需核对负责人"
+	reviewExec(t, db, `UPDATE manager_task_card_editions SET requirements=$2 WHERE task_id=$1 AND edition=1`, inline.TaskID, revised)
+	changedCfg, _, err := st.HarnessConfig(ctx, engine.ID, inline.SessionID, inlineAssignment, inlineGeneration, inline.InputID)
+	if err != nil || !strings.Contains(changedCfg.CardContext, revised) {
+		t.Fatalf("distinct card requirements must survive projection: %s (%v)", changedCfg.CardContext, err)
+	}
+	cfg, assignment, generation := openWebhook(first)
+	if cfg.WebhookFile == nil || cfg.WebhookFile.EventID != first.EventID || !bytes.Equal(cfg.WebhookFile.Body, body) {
+		t.Fatal("assigned input lost its attachment")
 	}
 	if _, _, err = st.HarnessConfig(ctx, engine.ID, first.SessionID, assignment, generation, second.InputID); err == nil {
 		t.Fatal("assignment could read another task's input")

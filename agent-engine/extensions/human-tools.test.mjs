@@ -187,7 +187,9 @@ test("task_card_confirmation_request rejects a duplicate approval choice without
     assert.equal(tool.parameters.properties.questionScope, undefined);
     assert.match(tool.description, /同意／拒绝是确认决定，不得作为一道题/);
     assert.match(tool.description, /type=form，questions 至少一道/);
-    assert.match(tool.parameters.properties.goal.description, /简短问题（标题）/);
+    assert.match(tool.parameters.properties.goal.description, /审批写要决定什么/);
+    assert.match(tool.parameters.properties.proposedAction.description, /获批后拟执行的具体动作/);
+    assert.match(tool.parameters.properties.impactScope.description, /涉及的对象和影响范围/);
     assert.match(tool.parameters.properties.background.description, /独立的背景说明/);
     const calls = [];
     globalThis.fetch = async (_url, request) => {
@@ -303,7 +305,8 @@ test("chat refresh removes revoked or failed turn grants before the model runs",
   const name = "task_delegation";
   const tool = "task_delegation_create_session";
   const write = (input, expected = [tool], extra = {}) => writeFileSync(path, JSON.stringify({
-    mode: "chat", input, chat_clock: "clock for " + input, relay_unavailable_notice: "业务工具本轮连接不可用", chat_mcp: { [name]: {
+    mode: "chat", input, chat_clock: "clock for " + input,
+    chat_reminder_template: "<system-reminder>\n{{content}}\n</system-reminder>", relay_unavailable_notice: "业务工具本轮连接不可用", chat_mcp: { [name]: {
       url: "https://example.test/mcp", headers: { Authorization: "Bearer " + input }, required_tools: expected,
     }, ...extra },
   }), { mode: 0o600 });
@@ -329,9 +332,12 @@ test("chat refresh removes revoked or failed turn grants before the model runs",
     await start({}, { abort });
     assert.equal(active.size, 1);
     assert.deepEqual(project({ messages }).messages, [
-      { role: "system", sections: { preamble: "stable", kiko_chat_clock: "clock for first" } }, user,
+      { role: "system", sections: { preamble: "stable", kiko_chat_reminder: "<system-reminder>\nclock for first\n</system-reminder>" } }, user,
     ]);
     assert.deepEqual(system.sections, { preamble: "stable" });
+    // A continuation or steer uses the same clock and does not mutate history.
+    const steer = { role: "user", content: "steer" };
+    assert.deepEqual(project({ messages: [...messages, steer] }).messages, [...project({ messages }).messages, steer]);
     write("failed");
     await assert.rejects(start({}, { signal: AbortSignal.abort(), abort }), /kiko_chat_mcp_unavailable/);
     assert.equal(active.size, 0);
@@ -341,7 +347,7 @@ test("chat refresh removes revoked or failed turn grants before the model runs",
     write("recovered");
     await start({}, { abort });
     provider({}, { abort });
-    assert.equal(project({ messages }).messages[0].sections.kiko_chat_clock, "clock for recovered");
+    assert.equal(project({ messages }).messages[0].sections.kiko_chat_reminder, "<system-reminder>\nclock for recovered\n</system-reminder>");
     assert.equal(aborted, 2);
     assert.deepEqual(requests, ["Bearer first", "Bearer recovered"]);
     write("missing-plugin", [tool], { plugin_offline: {
@@ -349,7 +355,8 @@ test("chat refresh removes revoked or failed turn grants before the model runs",
     } });
     await start({}, { abort });
     assert.deepEqual([...active.keys()], [name]);
-    assert.match(project({ messages: [system] }).messages[0].sections.kiko_chat_turn, /业务工具本轮连接不可用/);
+    assert.equal(project({ messages: [system] }).messages[0].sections.kiko_chat_reminder,
+      "<system-reminder>\nclock for missing-plugin\n\n业务工具本轮连接不可用\n</system-reminder>");
     writeFileSync(path, JSON.stringify({ mode: "chat", input: "revoked" }));
     await start({}, { abort });
     assert.equal(active.size, 0);
@@ -465,7 +472,10 @@ test("task-card handoff fences one turn without parking the next input", async (
     await tools.get("task_card_list_eligible_employees").execute("lookup",{task_id:"same-card",query:"复核员工"});
     assert.equal(hooks.get("tool_call")({toolName:"another_tool"},branch(["another_tool","task_card_handoff"])).block,true);
     assert.equal(hooks.get("tool_call")({toolName:"task_card_handoff"},branch(["task_card_handoff","task_card_confirmation_request"])).block,true);
-    const receipt = await tools.get("task_card_handoff").execute("tool-invocation",{task_id:"same-card",target_employee_id:"employee-b",summary:"已核对原值",files:[{kind:"project_file",path:"inputs/check.csv"}]});
+    const handoff = tools.get("task_card_handoff");
+    assert.match(handoff.parameters.properties.target_employee_id.description, /task_card_list_eligible_employees/);
+    assert.match(handoff.parameters.properties.summary.description, /已做且核实的事实、未完成的工作和未知结果/);
+    const receipt = await handoff.execute("tool-invocation",{task_id:"same-card",target_employee_id:"employee-b",summary:"已核对原值",files:[{kind:"project_file",path:"inputs/check.csv"}]});
     assert.equal(receipt.terminate,undefined);
     hooks.get("before_provider_request")({}, {abort(){assert.fail("successful handoff must allow a final answer");}});
     assert.equal(hooks.get("tool_call")({toolName:"another_tool"},branch(["another_tool"])).block,true);

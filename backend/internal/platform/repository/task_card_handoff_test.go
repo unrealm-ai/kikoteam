@@ -18,7 +18,7 @@ import (
 )
 
 func TestTaskCardCrossEmployeeHandoff(t *testing.T) {
-	for _, source := range []string{"chat", "channel", "background", "trigger", "trigger-control", "chat-control", "attachment-control", "migration-137"} {
+	for _, source := range []string{"chat", "channel", "background", "trigger", "trigger-control", "chat-control", "attachment-control", "awaiting-files", "migration-137"} {
 		t.Run(source, func(t *testing.T) { testTaskCardCrossEmployeeHandoff(t, source) })
 	}
 }
@@ -153,6 +153,9 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		}
 		return
 	}
+	if source == "awaiting-files" {
+		reviewExec(t, db, `UPDATE manager_task_card_editions SET state='awaiting_files' WHERE task_id=$1`, card.ID)
+	}
 	withFiles := source == "chat" || source == "background" || source == "trigger"
 	var selected []string
 	var sourceFile string
@@ -270,7 +273,7 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		var admitted bool
 		check(db.QueryRow(`SELECT COALESCE(h.destination_session_id::text,''),COALESCE(s.initial_input_id::text,''),COALESCE(i.text,h.state||':'||COALESCE(h.error_code,'')),COALESCE(manager_input_admission_allowed(i.id),false)
  FROM manager_task_card_handoffs h LEFT JOIN manager_sessions s ON s.id=h.destination_session_id LEFT JOIN manager_inputs i ON i.id=s.initial_input_id WHERE h.id=$1`, receipt["id"]).Scan(&session, &next, &brief, &admitted))
-		if !admitted || session == "" || !strings.Contains(brief, facts) || !strings.Contains(brief, requirement) {
+		if !admitted || session == "" || !strings.Contains(brief, facts) || strings.Contains(brief, `"requirements":`) {
 			t.Fatalf("wrong dispatch: %s (%v)", brief, admitted)
 		}
 		var fileID string
@@ -500,6 +503,11 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 	if cfg.TaskID != card.ID || cfg.AgentID != c.ID || !cfg.CardEnabled {
 		t.Fatalf("wrong recipient harness: %+v", cfg)
 	}
+	var handoffInput string
+	check(db.QueryRow(`SELECT text FROM manager_inputs WHERE id=$1`, last).Scan(&handoffInput))
+	if strings.Contains(handoffInput, `"requirements":`) || !strings.Contains(handoffInput, `"handoff_facts":`) {
+		t.Fatalf("the handoff input must carry facts but not another requirements field: %s", handoffInput)
+	}
 	projected, err := m.GetTask(ctx, workspace, owner, card.ID)
 	check(err)
 	cReceipt, err := store.WorkTool(ctx, manager.WorkScope{Identity: cid.DelegationIdentity, InputID: last}, "get_card", manager.WorkArguments{TaskID: card.ID})
@@ -507,6 +515,11 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 	for _, raw := range []json.RawMessage{json.RawMessage(cfg.CardContext), cReceipt.(json.RawMessage)} {
 		var spec map[string]json.RawMessage
 		check(json.Unmarshal(raw, &spec))
+		var visibleRequirements string
+		check(json.Unmarshal(spec["requirements"], &visibleRequirements))
+		if !strings.Contains(visibleRequirements, requirement) {
+			t.Fatalf("handoff lost original requirements: %s", visibleRequirements)
+		}
 		if trigger {
 			if string(spec["task_space_id"]) != `"`+originSpace+`"` {
 				t.Fatalf("trigger lost business Space: %s", spec["task_space_id"])

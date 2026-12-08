@@ -1,5 +1,5 @@
 import { performance } from 'node:perf_hooks';
-import { names, prefix, reject, writeNames, modelToolArgs } from './fixtures.mjs';
+import { names, reject, writeNames, modelToolArgs, toolOperation, toolName } from './fixtures.mjs';
 import { makeRequest, modelOptions, turnDeadlineMs } from './suite.mjs';
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -33,7 +33,7 @@ function schemaError(s, value) {
 }
 export function validateCall(tool, tools, fixture) {
   const fullName = tool?.function?.name ?? '';
-  const name = fullName.startsWith(prefix) ? fullName.slice(prefix.length) : fullName;
+  const name = toolOperation(fullName);
   let args, reason;
   try { args = JSON.parse(tool?.function?.arguments); }
   catch { args = {}; reason = 'malformed_arguments'; }
@@ -56,7 +56,7 @@ export function scriptedAdapter(_request, { fixture, calls, sample }) {
   if (!next) return { stop:'stop', message:{ content:fixture.scriptedAnswer??'离线脚本回放结束，不用于自然度或事实评分。' } };
   return { stop:'tool_calls', message:{ content:'', tool_calls:[{
     id:'fixture_call_'+(calls.length+1),type:'function',
-    function:{ name:prefix+next.name,arguments:JSON.stringify(modelToolArgs(next.name,next.args ?? {})) },
+    function:{ name:toolName(next.name),arguments:JSON.stringify(modelToolArgs(next.name,next.args ?? {})) },
   }] } };
 }
 export function budget(max) {

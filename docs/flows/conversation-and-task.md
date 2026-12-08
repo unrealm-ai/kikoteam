@@ -16,7 +16,7 @@
 | 2. 识别委派 | 业务层 → Backend | 核验 Conversation 和父级准入，原子建立 Task、唯一 task Session、配置快照及首条 Input；具体渠道材料另行设计，不建 Run。 |
 | 3. 开始执行 | Backend → Engine | 首次任务由 Backend 登记唯一共享环境和管理 Engine；后续同会话任务复用该放置，容量不足排队。指定 Engine 准备环境，Runner 获取配置/启动 MCP，Pi 留在 Engine。 |
 | 4. 生成报告 | Pi、builtin MCP | 任务通过[沙箱工具](../../sandbox-runner/docs/builtin-mcp.md)在所属项目生成报告。项目保留可编辑文件，后续输入沿用原会话队列。 |
-| 5. 确认结果 | Pi、Engine、Backend | Pi 保存原生历史，Engine 提交执行结果。任务调用 `artifact_publish` 固定文件版本并关联任务卡；渠道主对话用 `reply_attach_files` 附送本轮候选产物，或者一次性将项目文件固定版本并选入当前回复。 |
+| 5. 确认结果 | Pi、Engine、Backend | Pi 保存原生历史，Engine 提交执行结果。任务调用 `artifact_publish` 固定文件版本并关联任务卡；渠道主对话用 `reply_attach_files` 附送当前候选产物，或者一次性将项目文件固定版本并选入当前回复。同一会话、同一发起人在原渠道权限仍有效时，可明确用原 ID 重发之前已完成的主聊产物；其他人、对话、话题和代次不继承。 |
 | 6. 返回原群 | event-hub → 企微 → backend | event-hub 按绑定身份及目标权限使用原机器人连接发送，向 backend 回报渠道结果。Web 可按事件游标续读进度，按当前权限下载产物。 |
 
 ## 渠道边界

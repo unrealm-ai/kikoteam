@@ -402,8 +402,8 @@ $_$;
 CREATE FUNCTION public.manager_input_actor_allowed(input_id uuid) RETURNS boolean
     LANGUAGE sql STABLE
     AS $$
- SELECT CASE WHEN NOT EXISTS(SELECT FROM manager_task_card_comments cc WHERE cc.queued_input_id=input_id)
- THEN manager_input_actor_before_web_card_comment(input_id)
+ SELECT CASE WHEN NOT EXISTS(SELECT FROM manager_task_card_comments cc WHERE cc.queued_input_id=$1)
+ THEN manager_input_actor_before_web_card_comment($1)
  ELSE EXISTS(
   SELECT FROM manager_task_card_comments cc JOIN manager_inputs i ON i.id=cc.queued_input_id
   JOIN manager_sessions s ON s.id=i.session_id JOIN manager_tasks k ON k.id=cc.task_id
@@ -411,7 +411,7 @@ CREATE FUNCTION public.manager_input_actor_allowed(input_id uuid) RETURNS boolea
   JOIN manager_task_card_editions ed ON ed.task_id=k.id AND ed.edition=f.edition
   JOIN platform_agents a ON a.id=s.agent_id AND a.enabled AND i.admission_epoch=a.admission_epoch
   JOIN manager_inputs authority ON authority.id=CASE WHEN s.mode='chat' THEN k.source_chat_input_id ELSE s.initial_input_id END
-  WHERE i.id=input_id AND i.workspace_id=k.workspace_id AND s.workspace_id=k.workspace_id AND s.lifecycle='active'
+  WHERE i.id=$1 AND i.workspace_id=k.workspace_id AND s.workspace_id=k.workspace_id AND s.lifecycle='active'
    AND i.card_control_supplement AND i.focus_task_id=k.id
    AND (i.status<>'queued' OR ed.state IN ('working','awaiting_files','review'))
    AND manager_web_task_card_can_comment(k.id,cc.actor_id)

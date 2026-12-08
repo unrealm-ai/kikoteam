@@ -222,10 +222,20 @@ func testCardConfirmation(t *testing.T, mode string) {
 		reviewExec(t, db, `UPDATE manager_inputs SET status='started',turn_id=$2 WHERE id=$1`, next.ID, nextTurn)
 		nextScope := manager.WorkScope{Identity: nextID.DelegationIdentity, InputID: next.ID}
 
-		if _, err = store.WorkTool(ctx, nextScope, "supplement_card", manager.WorkArguments{TaskID: target, Goal: "另发给其他人"}); err == nil || !strings.Contains(err.Error(), "确认范围") {
+		if _, err = store.WorkTool(ctx, nextScope, "supplement_card", manager.WorkArguments{TaskID: target, Changes: "另发给其他人"}); err == nil || !strings.Contains(err.Error(), "确认范围") {
 			t.Fatalf("approval-changing supplement should be rejected before mutation: %v", err)
 		}
-		note, err := store.WorkTool(ctx, nextScope, "supplement_card", manager.WorkArguments{TaskID: target, Goal: "备注：原始报表归档名为日报", PreserveConfirmation: true})
+		for _, patch := range []manager.WorkArguments{
+			{TaskID: target, Deliverables: []manager.Deliverable{{Filename: "changed.pdf"}}, PreserveConfirmation: true},
+			{TaskID: target, NeedsAcceptance: true, PreserveConfirmation: true},
+		} {
+			_, err = store.WorkTool(ctx, nextScope, "supplement_card", patch)
+			var denied *manager.Error
+			if !errors.As(err, &denied) || denied.Code != "task_confirmation_scope_changed" {
+				t.Fatalf("delivery change bypassed the pending confirmation: %v", err)
+			}
+		}
+		note, err := store.WorkTool(ctx, nextScope, "supplement_card", manager.WorkArguments{TaskID: target, Changes: "备注：原始报表归档名为日报", PreserveConfirmation: true})
 		if err != nil || note.(map[string]any)["status"] != "recorded" || note.(map[string]any)["waiting_confirmation"] != true {
 			t.Fatalf("unrelated supplement must preserve existing gate: %+v %v", note, err)
 		}

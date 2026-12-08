@@ -30,7 +30,7 @@ func RegisterWithLogger(mux *http.ServeMux, store service.WorkToolStore, secret 
 	mux.Handle("/mcp/work-items/chat-artifacts", stableChatWorkCatalog(handler(artifacts, secret, "chat-artifacts"), artifacts, secret, false))
 	cards := sdk.NewServer(&sdk.Implementation{Name: "task_cards", Version: "1.0.0"}, nil)
 	for name, op := range map[string]string{
-		"task_card_create": "create_task", "task_card_revise": "revise_task", "task_card_get": "get_card", "task_card_supplement": "supplement_card", "task_card_stop": "stop_card", "task_card_list": "list_task_cards",
+		"task_card_create": "create_task", "task_card_get": "get_card", "task_card_supplement": "supplement_card", "task_card_stop": "stop_card", "task_card_list": "list_task_cards",
 		"task_card_submit_result": "finish_task", "file_materialize": "file_materialize", "artifact_publish": "artifact_publish",
 	} {
 		addCardTool(cards, specs[name], store, op, log, cardBusinessBudget)

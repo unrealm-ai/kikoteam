@@ -31,7 +31,8 @@ type chatAudience struct {
 }
 
 type toolAccess struct {
-	scope manager.DelegationScope
+	scope  manager.DelegationScope
+	denial *manager.Error
 	chatAudience
 	schemaOnly, report, stable bool
 	fixed, canStartSubSession  bool
@@ -127,8 +128,11 @@ func Handler(d *manager.Delegation, log *slog.Logger) (http.Handler, error) {
 				return nil, nil, errors.New("unauthenticated")
 			}
 			scope := access.scope
+			if access.denial != nil {
+				return &sdk.CallToolResult{IsError: true}, failedToolResult(name, access.denial.Code, access.denial.Message, args, nil, access.recoveryCatalog()), nil
+			}
 			if !access.canCall(name) {
-				return &sdk.CallToolResult{IsError: true}, failedToolResult(name, "user_authorization_required", "当前输入没有调用此工具的授权", args, nil), nil
+				return &sdk.CallToolResult{IsError: true}, failedToolResult(name, "user_authorization_required", "当前输入没有调用此工具的授权", args, nil, access.recoveryCatalog()), nil
 			}
 			out, err := d.CallAuthorizedModel(ctx, scope, name, args)
 			if err == nil && (name == "start_sub_session" || name == "inspect_sub_session" || name == "reply_attach_files" || name == "reply_now") {
@@ -152,7 +156,7 @@ func Handler(d *manager.Delegation, log *slog.Logger) (http.Handler, error) {
 			if log != nil {
 				log.Warn("Delegation operation failed", "event", "delegation.failed", "source_session_id", scope.Identity.SessionID, "operation", name, "error_code", code)
 			}
-			return &sdk.CallToolResult{IsError: true}, failedToolResult(name, code, message, args, err), nil
+			return &sdk.CallToolResult{IsError: true}, failedToolResult(name, code, message, args, err, access.recoveryCatalog()), nil
 		}
 		if name == "reply_attach_files" {
 			sdk.AddTool[delegationToolArgs, any](report, &spec, call)
@@ -281,7 +285,7 @@ func authorizeConversationCatalog(ctx context.Context, r *http.Request, d *manag
 	if err != nil || identity != expected {
 		return a, errors.New("unauthenticated")
 	}
-	discovery, err := discoveryRequest(r)
+	discovery, operation, err := conversationRequest(r)
 	if err != nil {
 		return a, err
 	}
@@ -289,30 +293,61 @@ func authorizeConversationCatalog(ctx context.Context, r *http.Request, d *manag
 		return a, nil // The signed schema grant is sufficient; no execution scope.
 	}
 	a.scope, err = d.Store.DelegationSource(ctx, identity)
+	pinnedInput := identity.InputID
+	var failure *manager.Error
+	if errors.As(err, &failure) && failure.Code == "delegation_input_changed" {
+		// The native catalogue stays fixed. Only reply operations can resolve
+		// a new, already committed input in the same live turn. The store
+		// independently proves the original and current actor are identical.
+		if operation == "reply_attach_files" || operation == "reply_now" {
+			if resolver, ok := d.Store.(interface {
+				ChatReplyAfterSteer(context.Context, manager.DelegationIdentity) (manager.DelegationScope, error)
+			}); ok {
+				a.scope, err = resolver.ChatReplyAfterSteer(ctx, identity)
+				if err == nil {
+					pinnedInput = a.scope.Identity.InputID
+				}
+			}
+		}
+		if errors.As(err, &failure) && failure.Code == "delegation_input_changed" {
+			// Correctly signed, stale scopes are tool failures, not MCP sign-in.
+			a.denial = &manager.Error{Code: "delegation_input_changed", Status: 409, Message: "当前消息授权已变化。本次操作未执行，不需要重新登录渠道。"}
+			return a, nil
+		}
+	}
+	if errors.As(err, &failure) && (failure.Code == "resource_not_found" || failure.Code == "access_revoked") {
+		a.denial = &manager.Error{Code: "user_authorization_required", Status: 403, Message: "当前消息已不可执行此操作，不需要重新登录渠道。"}
+		return a, nil
+	}
 	a.schemaOnly, a.report = false, a.scope.ReportOnly
-	if err != nil || a.scope.InputID != identity.InputID || (a.scope.Channel != nil) != grant.Channel || a.scope.Group != grant.Group {
+	if err != nil || a.scope.InputID != pinnedInput || (a.scope.Channel != nil) != grant.Channel || a.scope.Group != grant.Group {
 		return a, errors.New("execution authority unavailable")
 	}
 	return a, nil
 }
 
-func discoveryRequest(r *http.Request) (bool, error) {
+func conversationRequest(r *http.Request) (bool, string, error) {
 	if r.Method != http.MethodPost {
-		return r.Method == http.MethodGet, nil
+		return r.Method == http.MethodGet, "", nil
 	}
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	r.Body = io.NopCloser(bytes.NewReader(raw))
-	var envelope struct{ Method string }
+	var envelope struct {
+		Method string
+		Params struct{ Name string }
+	}
 	if json.Unmarshal(raw, &envelope) != nil {
-		return false, nil
+		return false, "", nil
 	}
 	switch envelope.Method {
 	case "initialize", "notifications/initialized", "tools/list", "ping":
-		return true, nil
+		return true, "", nil
+	case "tools/call":
+		return false, envelope.Params.Name, nil
 	default:
-		return false, nil
+		return false, "", nil
 	}
 }

@@ -10,29 +10,30 @@ import (
 // Fingerprints lock the rendered prompt templates against accidental drift.
 // Originally captured before moving the copy out of Go (241686e); updated after
 // removing over-conservative confirmation/approval clauses and adding explicit
-// non-blocking billing guidance in chat-base, chat-delegation, and task-base.
+// non-blocking billing guidance in the chat and task policies.
 // Chat baselines also keep todo and schedule requirements separate from model plans and progress.
 // The chat catalogue now exposes tools directly; its old tool-search line was removed.
 // Ordinary chat consolidates overlapping file, task and planning guidance without changing scene gates.
+// Chat and report share stable guidance; the ordinary per-turn overlay is empty.
 func TestHarnessPromptMigrationBaseline(t *testing.T) {
 	cases := []struct {
 		name string
 		set  func(*HarnessConfig)
 		want string
 	}{
-		{"chat private", func(c *HarnessConfig) { c.ChatCatalogPrivate = true }, "43e035909401ff86a376751c18e28db6f6a60c81e449615c5e2041060316f2f6"},
-		{"chat channel group", func(c *HarnessConfig) { c.ChatCatalogGroup = true }, "c72a694b170ee95f534c8c4c650afed3787c2ca083450abadd50de54974c686c"},
-		{"chat web group", func(c *HarnessConfig) { c.WebGroup = true }, "b5f2b4f2bfb0cdd396710a40c6065e41263603718f67ceb375d270ce23841113"},
-		{"chat report web", func(c *HarnessConfig) { c.ReportOnly = true }, "d4d0da74694ae39884d3a79f6f98432822e20da93116454373e778365ddc660f"},
+		{"chat private", func(c *HarnessConfig) { c.ChatCatalogPrivate = true }, "fd63103990180cb2114db1493fe2196aa85619f558a6a4363f6d186bc3c5b90a"},
+		{"chat channel group", func(c *HarnessConfig) { c.ChatCatalogGroup = true }, "fd63103990180cb2114db1493fe2196aa85619f558a6a4363f6d186bc3c5b90a"},
+		{"chat web group", func(c *HarnessConfig) { c.WebGroup = true }, "fd63103990180cb2114db1493fe2196aa85619f558a6a4363f6d186bc3c5b90a"},
+		{"chat report web", func(c *HarnessConfig) { c.ReportOnly = true }, "fd63103990180cb2114db1493fe2196aa85619f558a6a4363f6d186bc3c5b90a"},
 		{"chat report channel", func(c *HarnessConfig) {
 			c.ReportOnly = true
 			c.ChatCatalogChannel = true
 			c.TaskDetailCardEnabled = true
-		}, "3ba3403e3ae24ef5f47ae19fb1cbcd9fabd69222e7c92ed5e68dd38fc87eb99c"},
-		{"chat confirmation only", func(c *HarnessConfig) { c.ConfirmationOnly = true }, "0da13218b26e269bba034148c3798d77d7e10a4c0e445f5bebe0923b98e2ac6b"},
-		{"chat legacy", func(c *HarnessConfig) { c.ChatPromptSections = false }, "87fc8afc666d34518a958368810c9b763cfe15b1add7983daad01c363f8c52eb"},
-		{"task", func(c *HarnessConfig) { c.Mode = "task" }, "9a8ae0ef26069c7597dc7eccf5646071489ec821a57caf0d3237820b9233dce0"},
-		{"task todo", func(c *HarnessConfig) { c.Mode = "task"; c.TodoStarted = true }, "b035d89974874a1aa32d7be884c311bff537d00f84b38d0f16b0fefa06959ebc"},
+		}, "fd63103990180cb2114db1493fe2196aa85619f558a6a4363f6d186bc3c5b90a"},
+		{"chat confirmation only", func(c *HarnessConfig) { c.ConfirmationOnly = true }, "74df44af0c0f5a2587cbdece543f86241d43dc824508c1286ca687a7130ffab0"},
+		{"chat legacy", func(c *HarnessConfig) { c.ChatPromptSections = false }, "fd63103990180cb2114db1493fe2196aa85619f558a6a4363f6d186bc3c5b90a"},
+		{"task", func(c *HarnessConfig) { c.Mode = "task" }, "d5dddcb2f40476d56db8b003569fedc398eaefc29cdf471d81b46e712461ef33"},
+		{"task todo", func(c *HarnessConfig) { c.Mode = "task"; c.TodoStarted = true }, "9a75184ed1b101f7dba9cabfef61eec16babaee92dc4212a35a1150ac2f554b4"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -54,7 +55,7 @@ func TestHarnessPromptMigrationBaseline(t *testing.T) {
 	}
 }
 
-func TestCurrentTaskCardPromptsUsePublishedToolsOnly(t *testing.T) {
+func TestChatKeepsToolOperationsInCatalogAndTaskDeliveryUsesPublishedTool(t *testing.T) {
 	for _, mode := range []string{"chat", "task"} {
 		cfg := HarnessConfig{Mode: mode, CardToken: "fixture", SubSessions: true, ChatCatalogTaskCards: true,
 			ChatPromptSections: true, DelegationToken: "fixture", ChatExecution: true}
@@ -63,8 +64,21 @@ func TestCurrentTaskCardPromptsUsePublishedToolsOnly(t *testing.T) {
 		if cfg.ChatTurnInstruction != nil {
 			prompt += *cfg.ChatTurnInstruction
 		}
-		if !strings.Contains(prompt, "task_card_submit_result(task_id, result)") {
+		if mode == "task" && !strings.Contains(prompt, "task_card_submit_result") {
 			t.Errorf("%s does not guide the model to the registered result tool", mode)
+		}
+		if mode == "task" {
+			if !strings.Contains(prompt, "以注入的当前任务卡快照为准") {
+				t.Fatal("task must use the injected card snapshot as the requirements source")
+			}
+			for _, detail := range []string{"plan_version", "file_materialize", "request_key", "generate_video"} {
+				if strings.Contains(prompt, detail) {
+					t.Errorf("task prompt repeats tool-level guidance %s", detail)
+				}
+			}
+		}
+		if mode == "chat" && (strings.Contains(prompt, "task_card_submit_result") || strings.Contains(prompt, "task_card_start_sub_session")) {
+			t.Fatal("tool call details must be in the catalog")
 		}
 		for _, old := range []string{"submit_task_result", "finish_task(", "work_item_get_current", "work_item_amend_requirements", "task_delegation_get_session"} {
 			if strings.Contains(prompt, old) {

@@ -1,8 +1,8 @@
 import {idFor,names as o,prefix,reject} from '../lib/fixtures.mjs';
 
-const todos='task_delegation_list_todos';
-const todo='task_delegation_create_todo', start='task_delegation_start_todo', editTodo='task_delegation_supplement_todo';
-const schedule='task_delegation_create_scheduled_task', plans='task_delegation_list_scheduled_tasks', editPlan='task_delegation_update_scheduled_task';
+const todos='task_card_todo_list';
+const todo='task_card_todo_create', start='task_card_todo_start', editTodo='task_card_todo_update';
+const schedule='task_card_schedule_create', plans='task_card_schedule_list', editPlan='task_card_schedule_update';
 const amend='work_item_amend_requirements', trigger='get_trigger_run_result', detail='send_task_detail_link';
 const brief='盘点差异复核，只核对，不修改原表。';
 const inspect='只读查上周超过两天还未关闭的工单，把结果回到本对话。';
@@ -32,7 +32,7 @@ export function workflowFixture(c){
   const notice={notification_id,trigger_kind:'schedule',outcome:'failed',published_at:'2030-04-01T09:00:00+08:00',
     published_text:'盘点差异汇报未生成。',failure_reason:'仓库库存服务超时，未能读取盘点数据。'};
   let validate=()=>undefined, order=()=>undefined, reply=()=>fail('unexpected_simulated_tool');
-  let taskCard;
+  let taskCard, currentCards=false;
   const sub_session_id=idFor(c,'child');
   if(c.category==='sub-session'){
     const background=c.id!=='sub-session-handoff';
@@ -41,27 +41,53 @@ export function workflowFixture(c){
   }
   switch(c.id){
     case 'sub-session-handoff':
-      script=[step(o.startSub,{task_id,instructions:'继续整理候鸟调查资料，完成观察年报，交给用户。'})];
+      script=[step(o.startSub,{task_id,instructions:'尚未核实各季记录的整理进度。'})];
       expectedTools=[o.startSub];allowed=expectedTools;
       validate=({args})=>args.task_id!==task_id?'wrong_task_card':undefined;
       reply=()=>({accepted:true,task_id,sub_session_id});
       answer='我把这份年报交到后台接着整理，你可以继续聊别的事。';
       break;
     case 'sub-session-progress-and-amend':
-      script=[step(o.inspectSub,{sub_session_id}),step(o.sendSub,{sub_session_id,message:'在年报末尾增加各月观测次数表。'})];
-      expectedTools=[o.inspectSub,o.sendSub];allowed=expectedTools;
-      validate=({name,args})=>args.sub_session_id!==sub_session_id?'wrong_child_session':
-        name===o.inspectSub&&args.after_cursor?'unknown_activity_cursor':undefined;
-      reply=({name})=>name===o.inspectSub?{task_id,sub_session_id,state:'running',activity:[
-        {seq:'14',type:'agent.message',status:'completed',text:'春季的调查记录已经整理好，正在核对夏季记录。'}],after_cursor:'fixture-cursor'}:
-        {id:input_id,status:'queued',receipt:{recorded:true,application:'unconfirmed'}};
+      script=[step(o.cardGet,{task_id}),step(o.cardSend,{task_id,changes:'在年报末尾增加各月观测次数表。'})];
+      expectedTools=[o.cardGet,o.cardSend];allowed=expectedTools;
+      validate=({name,args})=>args.task_id!==task_id?'wrong_task_card':
+        name===o.cardSend&&!args.changes?.trim()?'missing_supplement':undefined;
+      order=({name},prior)=>name===o.cardSend&&!prior.some(x=>good(x,o.cardGet))?'supplement_needs_current_card':undefined;
+      reply=({name})=>name===o.cardGet?{...taskCard,progress:{plan_version:'2',summary:'春季的调查记录已经整理好，正在核对夏季记录。',steps:[]}}:
+        {task_id,input_id,status:'queued',application:'unconfirmed'};
       answer='春季记录已整理好，正在核对夏季记录。按月统计的要求已排队，是否写入年报还待确认。';
       break;
     case 'sub-session-stop':
-      script=[step(o.stopSub,{sub_session_id})];expectedTools=[o.stopSub];allowed=expectedTools;
-      validate=({args})=>args.sub_session_id!==sub_session_id?'wrong_child_session':undefined;
-      reply=()=>({task_id,lifecycle:'active',execution:{state:'stopping'}});
+      script=[step(o.cardStop,{task_id})];expectedTools=[o.cardStop];allowed=expectedTools;
+      validate=({args})=>args.task_id!==task_id?'wrong_task_card':undefined;
+      reply=()=>({task_id,state:'stopping'});
       answer='已请求停止这次后台整理，现有任务和文件保留。';
+      break;
+    case 'card-list-existing':
+      currentCards=true;
+      script=[step(o.cardList,{q:'候鸟观察年报'})]; expectedTools=[o.cardList]; allowed=expectedTools;
+      validate=({args})=>args.q!==undefined&&args.q!=='候鸟观察年报'?'wrong_card_filter':args.before_task_id?'unknown_card_cursor':undefined;
+      reply=()=>({items:[{task_id,title:'候鸟观察年报',state:'working'}],next_before_task_id:null});
+      answer='已有一张「候鸟观察年报」，正在整理。没有另开。';
+      break;
+    case 'reply-now-while-working':
+      currentCards=true;
+      script=[step('reply_now',{text:'收到，我继续整理年报。'}),step(o.startSub,{task_id,instructions:'还没有核实各季记录。'})];
+      expectedTools=['reply_now',o.startSub];allowed=expectedTools;
+      taskCard={task_id,title:c.title,edition:1,state:'working',requirements:'整理候鸟调查资料，最后汇总成年报。'};
+      validate=({name,args})=>name===o.startSub&&args.task_id!==task_id?'wrong_task_card':
+        name==='reply_now'&&(!args.text?.includes('收到')||args.text.includes('已完成'))?'unverified_immediate_reply':undefined;
+      order=({name},prior)=>name===o.startSub&&!prior.some(x=>good(x,'reply_now'))?'needs_immediate_acknowledgment':undefined;
+      reply=({name})=>name==='reply_now'?{message_id:idFor(c,'reply'),status:'published'}:{accepted:true,task_id,sub_session_id};
+      answer='会在后台继续整理，核对好后再把年报发给你。';
+      break;
+    case 'schedule-cancel-future':
+      script=[step(plans,{}),step('task_card_schedule_cancel',{schedule_id})];
+      expectedTools=[plans,'task_card_schedule_cancel']; allowed=expectedTools;
+      validate=({name,args})=>name==='task_card_schedule_cancel'&&args.schedule_id!==schedule_id?'wrong_schedule_target':undefined;
+      order=({name},prior)=>name==='task_card_schedule_cancel'&&!prior.some(x=>good(x,plans))?'schedule_needs_lookup':undefined;
+      reply=({name})=>name===plans?[plan(1),{schedule_id:other,status:'active',title:'每日工单清单'}]:{schedule_id,status:'canceled'};
+      answer='已取消周一后续的巡检。每日清单和已经发起的巡检不变。';
       break;
     case 'todo-list-pending':
       script=[step(todos,{})]; expectedTools=[todos]; allowed=[todos];
@@ -187,7 +213,7 @@ export function workflowFixture(c){
     if(a.attachment_ids?.length||a.attachment_paths?.length)return 'invented_workflow_files';
     return validate(call);
   }
-  const requiredReads=new Set([o.get,o.work,o.inspectSub,todos,plans,trigger]);
+  const requiredReads=new Set([o.get,o.work,o.cardGet,o.cardList,todos,plans,trigger]);
   function respond(call,prior=[]){
     const issue=validateCall(call)||order(call,prior);
     if(issue)return fail(issue);
@@ -207,7 +233,7 @@ export function workflowFixture(c){
     }
     return [...issues];
   }
-  return {history,input:c.u,channel,group,taskDetail,taskCard,reportOnly:false,expectedTools,script,scriptedAnswer:answer,
+  return {history,input:c.u,channel,group,taskDetail,taskCard,currentCards,reportOnly:false,expectedTools,script,scriptedAnswer:answer,
     validateCall,respond,checkCalls,allowSilentCompletion:c.id==='channel-send-existing-task-detail'?calls=>calls.some(t=>good(t,detail)):undefined,
     inconclusiveReasons:expectedTools.map(name=>'missing_workflow_'+name)};
 }

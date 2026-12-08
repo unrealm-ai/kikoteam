@@ -4,20 +4,17 @@ import {loadBank} from './bank.mjs';
 import { historicalFixture } from '../fixtures/historical.mjs';
 import { followupFixture } from '../fixtures/followup.mjs';
 import { workflowFixture } from '../fixtures/workflows.mjs';
-import { names, prefix } from './fixtures.mjs';
+import { names, cardTools, toolName } from './fixtures.mjs';
 import { readPrompt as prompt } from '../../contracts/prompts/read.mjs';
 
 const manager = new URL('../../backend/', import.meta.url);
-const catalog = JSON.parse(fs.readFileSync(new URL('contracts/taskdelegation/tools.json', manager)));
-const platformChat = prompt('session/chat-base');
-const blocks = Object.fromEntries(Object.entries({
-  Delegation: 'delegation', Attachment: 'attachments', PrivateDelegation: 'private', Group: 'channel-group',
-  Report: 'report', ReportArtifacts: 'report-artifacts', ReportLink: 'report-link',
-}).map(([name, file]) => [name, prompt('turn/chat-' + file)]));
-const reportSource = prompt('input/report-marker');
-const cardPolicy = [prompt('turn/chat-task-card'), prompt('turn/task-card-progress') +
-  prompt('turn/task-card-delivery', {submit_tool: 'submit_task_result'})];
-const subSessionTools = new Set([names.startSub, names.inspectSub, names.sendSub, names.stopSub]);
+const delegationCatalog = JSON.parse(fs.readFileSync(new URL('contracts/taskdelegation/tools.json', manager)));
+const workCatalog = JSON.parse(fs.readFileSync(new URL('contracts/workitems/tools.json', manager)));
+const catalog = [...delegationCatalog.filter(t=>!['task_card_inspect_sub_session','task_card_send_to_sub_session','task_card_stop_sub_session'].includes(t.name)),
+  ...[...cardTools].map(name=>workCatalog[name])];
+const platformChat = ['chat-base', 'chat-routing', 'chat-task-flow'].map(name => prompt('session/' + name)).join('\n\n');
+const reportFormat = prompt('input/report-body', {result_json: '{{result_json}}'});
+const legacyCardTools = new Set([names.create,names.get,names.list,names.send,names.stop,names.work,'work_item_amend_requirements']);
 const employee = [
   prompt('session/employee'),
   prompt('session/employee-name', { employee_name: JSON.stringify('SRE（合成评测）') }),
@@ -58,43 +55,36 @@ export function loadProfile(spec = {}) {
   if (Object.entries(overrides).some(([n,v]) => !known.has(n)||!copy(v))) throw Error('Invalid tool description override');
   const createReceipt = spec.createReceipt ?? 'accepted';
   if (!['legacy', 'accepted'].includes(createReceipt)) throw Error('Invalid create receipt');
-  const system = spec.systemPrompt ?? platformChat, reportCopy = spec.reportPrompt ?? blocks.Report;
+  const system = spec.systemPrompt ?? platformChat, reportCopy = spec.reportPrompt ?? prompt('session/chat-task-flow');
   const tools = catalog.map(t => ({...t, description: Object.hasOwn(overrides,t.name) ? overrides[t.name] : t.description}));
   const checkout = spec.systemPrompt === undefined;
   const checkoutReport = spec.reportPrompt === undefined;
   return { id, system, reportCopy, checkout, checkoutReport, tools, createReceipt,
-    systemHash:digest(checkout ? [system, ...cardPolicy, blocks.Attachment, blocks.Delegation, blocks.PrivateDelegation, blocks.Group] : system),
-    reportHash:digest(checkoutReport ? [reportCopy, reportSource, blocks.ReportArtifacts, blocks.ReportLink] : reportCopy), toolsHash:digest(tools) };
+    systemHash:digest(system),
+    reportHash:digest(checkoutReport ? [system, reportFormat] : reportCopy), toolsHash:digest(tools) };
 }
 export function makeRequest(fixture, profile) {
   const channel = fixture.channel !== 'web';
   const detail = channel && fixture.taskDetail === true;
-  const cardTurn = fixture.taskCard !== undefined && !channel && !fixture.group && !fixture.reportOnly;
+  const currentCards = fixture.currentCards === true || fixture.taskCard !== undefined;
+  const cardTurn = fixture.taskCard !== undefined && !fixture.reportOnly;
   const allowed = profile.tools.filter(t => {
     if (t.name === 'send_task_detail_link') return detail;
     if (t.name === names.artifact) return channel;
     if (fixture.reportOnly) return false;
-    if (subSessionTools.has(t.name)) return cardTurn;
-    if (t.name === names.create && cardTurn) return false;
+    if (t.name === names.startSub || t.name === 'reply_now' || cardTools.has(t.name)) return currentCards;
+    if (legacyCardTools.has(t.name) && currentCards) return false;
     if (t.name === 'get_trigger_run_result') return fixture.group === true;
     return true;
   });
   const system = [fixture.employeePrompt ?? employee, profile.system];
-  if (fixture.reportOnly) {
-    system.push(profile.reportCopy);
-    if (profile.checkoutReport && channel) {
-      system.push(blocks.ReportArtifacts);
-      if (detail) system.push(blocks.ReportLink);
-    }
-  } else if (profile.checkout) {
-    if (cardTurn) system.push(...cardPolicy);
-    system.push(blocks.Attachment, blocks.Delegation, fixture.group ? blocks.Group : blocks.PrivateDelegation);
-  }
-  let input = fixture.reportOnly ? reportSource + '\n\n' + fixture.input : fixture.input;
+  if (fixture.reportOnly && !profile.checkoutReport) system.push(profile.reportCopy);
+  let input = fixture.reportOnly && !fixture.input.startsWith('[系统消息]')
+    ? prompt('input/report-body', {result_json: JSON.stringify(fixture.input)}) : fixture.input;
   if (cardTurn) input = prompt('input/task-card-context', {card_json: JSON.stringify(fixture.taskCard), user_input: input});
   return {
     messages:[{ role:'system', content:system.join('\n\n') },
       ...fixture.history, { role:'user', content:input }],
-    tools:allowed.map(t => ({ type:'function', function: { name:prefix + t.name, description:t.description, parameters:t.inputSchema } })),
+    tools:allowed.map(t => ({ type:'function', function: { name:toolName(t.name), description:t.description, parameters:t.inputSchema } })),
   };
 }

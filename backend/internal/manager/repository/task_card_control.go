@@ -70,8 +70,8 @@ func (s *Store) controlChatCard(ctx context.Context, tx *sql.Tx, src workSource,
 	if err != nil {
 		return nil, err
 	}
-	if arg.Goal != "" && !cardHandoffText(arg.Goal, 65536) || arg.Goal == "" && len(files) == 0 {
-		return nil, service.Fail("invalid_card", 400, "请填写本次需求变化或选择附件")
+	if arg.Goal != "" && !cardHandoffText(arg.Goal, 65536) || arg.Goal == "" && len(files) == 0 && !cardDeliveryChanged(arg) {
+		return nil, service.Fail("invalid_card", 400, "请填写本次变化、选择附件或修改交付要求")
 	}
 	replay, err := revisionReplay(ctx, tx, src, actor, arg)
 	if err != nil {
@@ -80,7 +80,7 @@ func (s *Store) controlChatCard(ctx context.Context, tx *sql.Tx, src workSource,
 	if replay {
 		return readCardReceipt(ctx, tx, arg.TaskID)
 	}
-	out, err := applyCardInput(ctx, tx, t, arg.TaskID, edition, arg, files)
+	out, err := applyCardInput(ctx, tx, t, arg.TaskID, edition, arg, files, false)
 	if err != nil || t != nil {
 		return out, err
 	}
@@ -108,15 +108,15 @@ func cardStopSettled(ctx context.Context, tx *sql.Tx, id string, edition int) (b
 	return settled, err
 }
 
-func applyCardInput(ctx context.Context, tx *sql.Tx, t *sessionTx, id string, edition int, arg service.WorkArguments, files []service.Attachment) (any, error) {
+func applyCardInput(ctx context.Context, tx *sql.Tx, t *sessionTx, id string, edition int, arg service.WorkArguments, files []service.Attachment, deferWebComment bool) (any, error) {
 	if arg.RestartEdition == 0 {
-		return supplementCurrentCard(ctx, tx, t, id, edition, arg, "", files)
+		return supplementCurrentCard(ctx, tx, t, id, edition, arg, "", files, deferWebComment)
 	}
 	if arg.RestartEdition != edition || arg.Goal == "" || arg.PreserveConfirmation {
 		return nil, cardConflict()
 	}
-	var state, previous string
-	if err := tx.QueryRowContext(ctx, `SELECT state,requirements FROM manager_task_card_editions WHERE task_id=$1 AND edition=$2`, id, edition).Scan(&state, &previous); err != nil {
+	var state string
+	if err := tx.QueryRowContext(ctx, `SELECT state FROM manager_task_card_editions WHERE task_id=$1 AND edition=$2`, id, edition).Scan(&state); err != nil {
 		return nil, err
 	}
 	if state != "stopped" {
@@ -130,8 +130,8 @@ func applyCardInput(ctx context.Context, tx *sql.Tx, t *sessionTx, id string, ed
 		return nil, service.Fail("task_continue_unavailable", 409, "任务尚未停稳，或还需核对上轮执行结果")
 	}
 	next := arg
-	if previous != "" && previous != arg.Goal {
-		next.Goal = previous + "\n" + arg.Goal
+	if deferWebComment {
+		next.Goal = ""
 	}
 	edition, err = startCardEdition(ctx, tx, id, edition, next, false)
 	if err != nil {
@@ -141,13 +141,13 @@ func applyCardInput(ctx context.Context, tx *sql.Tx, t *sessionTx, id string, ed
 		return nil, err
 	}
 	if t == nil {
-		return map[string]any{"task_id": id, "status": "recorded", "recorded": true}, nil
+		return map[string]any{"task_id": id, "edition": edition, "status": "recorded", "recorded": true}, nil
 	}
-	input, err := queueCardSupplement(t, id, edition, arg.Goal, "", files)
+	input, err := queueCardSupplement(t, id, edition, arg.Goal, "", files, cardDeliveryChanged(arg))
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"task_id": id, "status": "queued", "recorded": true, "input_id": input}, nil
+	return map[string]any{"task_id": id, "edition": edition, "status": "queued", "recorded": true, "input_id": input}, nil
 }
 
 func stopCurrentCard(ctx context.Context, tx *sql.Tx, t *sessionTx, id string, edition int) (any, error) {
@@ -189,11 +189,9 @@ func stopCurrentCard(ctx context.Context, tx *sql.Tx, t *sessionTx, id string, e
 			return nil, err
 		}
 	}
-	settled := true
-	if t != nil {
-		if err := tx.QueryRowContext(ctx, `SELECT stop_revision=applied_stop_revision AND active_turn_id IS NULL AND COALESCE(background_process_count,0)=0 FROM manager_sessions WHERE id=$1`, t.target.Session).Scan(&settled); err != nil {
-			return nil, err
-		}
+	settled, err := cardStopSettled(ctx, tx, id, edition)
+	if err != nil {
+		return nil, err
 	}
 	status := "stopped"
 	if !settled {
@@ -225,7 +223,7 @@ func invalidateCardConfirmation(ctx context.Context, tx *sql.Tx, id string) erro
 	return err
 }
 
-func supplementCurrentCard(ctx context.Context, tx *sql.Tx, t *sessionTx, id string, edition int, arg service.WorkArguments, event string, files []service.Attachment) (any, error) {
+func supplementCurrentCard(ctx context.Context, tx *sql.Tx, t *sessionTx, id string, edition int, arg service.WorkArguments, event string, files []service.Attachment, deferWebComment bool) (any, error) {
 	var state string
 	if err := tx.QueryRowContext(ctx, `SELECT state FROM manager_task_card_editions WHERE task_id=$1 AND edition=$2`, id, edition).Scan(&state); err != nil {
 		return nil, err
@@ -243,7 +241,8 @@ func supplementCurrentCard(ctx context.Context, tx *sql.Tx, t *sessionTx, id str
  EXISTS(SELECT FROM manager_inputs i WHERE i.id=r.resume_input_id AND i.status IN ('queued','started')))))`, id).Scan(&pending); err != nil {
 		return nil, err
 	}
-	if pending && (!arg.PreserveConfirmation || len(files) > 0) {
+	deliveryChanged := cardDeliveryChanged(arg)
+	if pending && (!arg.PreserveConfirmation || len(files) > 0 || deliveryChanged) {
 		// Do not create unrestricted work while a previous action still requires
 		// approval. Reapproval-only continuation needs a separate trusted input.
 		return nil, service.Fail("task_confirmation_scope_changed", 409, "任务有未结束的确认，无法直接修改确认范围；请先停止原任务或处理确认")
@@ -255,7 +254,23 @@ func supplementCurrentCard(ctx context.Context, tx *sql.Tx, t *sessionTx, id str
 		}
 	} else {
 		var err error
-		edition, err = startCardEdition(ctx, tx, id, edition, arg, false)
+		next := arg
+		if deferWebComment {
+			// The Web input is re-authorized at admission. Do not make its
+			// content effective before it reaches an authorized turn.
+			next.Goal = ""
+		}
+		if !deferWebComment && (arg.Goal != "" || len(files) > 0 || arg.Deliverables != nil) {
+			// Do not let a previous in-flight generation satisfy the changed brief.
+			next.NewEdition = state == "awaiting_files"
+			if state == "working" {
+				if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM platform_video_generations
+ WHERE card_task_id=$1 AND card_edition=$2 AND status IN ('queued','in_progress','submitting','saving','pending_review'))`, id, edition).Scan(&next.NewEdition); err != nil {
+					return nil, err
+				}
+			}
+		}
+		edition, err = startCardEdition(ctx, tx, id, edition, next, false)
 		if err != nil {
 			return nil, err
 		}
@@ -263,17 +278,31 @@ func supplementCurrentCard(ctx context.Context, tx *sql.Tx, t *sessionTx, id str
 	if err := cardVersion(ctx, tx, cardBinding{id, edition}); err != nil {
 		return nil, err
 	}
-	receipt := map[string]any{"task_id": id, "recorded": true, "status": "recorded", "waiting_confirmation": held}
+	receipt := map[string]any{"task_id": id, "edition": edition, "recorded": true, "status": "recorded", "waiting_confirmation": held}
 	if t == nil || held {
 		return receipt, nil
 	}
-	input, err := queueCardSupplement(t, id, edition, arg.Goal, event, files)
+	input, err := queueCardSupplement(t, id, edition, arg.Goal, event, files, deliveryChanged)
 	if err != nil {
 		return nil, err
 	}
 	receipt["input_id"] = input
 	receipt["status"] = "queued"
 	return receipt, nil
+}
+
+func cardDeliveryChanged(arg service.WorkArguments) bool {
+	return arg.Deliverables != nil || arg.NeedsAcceptance
+}
+
+func appendCardRequirements(previous, change string) string {
+	if previous == "" {
+		return change
+	}
+	if change == "" || change == previous {
+		return previous
+	}
+	return previous + "\n" + change
 }
 
 func ensureCardNoPendingHandoff(ctx context.Context, tx *sql.Tx, id string) error {
@@ -287,7 +316,7 @@ func ensureCardNoPendingHandoff(ctx context.Context, tx *sql.Tx, id string) erro
 	return nil
 }
 
-func queueCardSupplement(t *sessionTx, id string, edition int, message, event string, files []service.Attachment) (string, error) {
+func queueCardSupplement(t *sessionTx, id string, edition int, message, event string, files []service.Attachment, deliveryChanged bool) (string, error) {
 	ctx, tx := t.ctx, t.tx
 	if t.state.Session.Execution.QueuedInputCount >= 100 {
 		return "", service.Fail("session_queue_full", 429, "待执行输入达到上限")
@@ -299,7 +328,11 @@ func queueCardSupplement(t *sessionTx, id string, edition int, message, event st
 	input := service.NewID()
 	text := prompts.Fill("input/task-card-control-supplement", map[string]string{"changes": strings.TrimSpace(message)})
 	if message == "" {
-		text = prompts.Text("input/task-card-control-attachments")
+		if deliveryChanged {
+			text = prompts.Text("input/task-card-control-delivery")
+		} else {
+			text = prompts.Text("input/task-card-control-attachments")
+		}
 	}
 	if files == nil {
 		files = []service.Attachment{}

@@ -22,16 +22,16 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 	}
 	expected := map[string][]string{
 		"reply_now":                     {"当前消息所在对话", "不结束执行", "最终回复仍会发送", "不表示已送达"},
-		"task_card_start_sub_session":   {"已有任务", "sub_session_id", "重复交接"},
+		"task_card_start_sub_session":   {"已有任务", "sub_session_id", "仅表示已受理", "同一请求不会重复下发", "结果不明先查原卡"},
 		"task_card_inspect_sub_session": {"执行事实", "无需子会话上报", "after_cursor"},
 		"task_card_send_to_sub_session": {"新增要求", "输入回执"},
 		"task_card_stop_sub_session":    {"请求停止", "保留原任务及产物"},
 		"task_card_schedule_create":     {"当前会话沙箱", "不立即启动任务", "每次运行重新核验权限"},
 		"task_card_schedule_list":       {"当前发起人在本会话", "最近运行回执"},
-		"task_card_schedule_update":     {"准确的 schedule_id", "读取当前计划", "全量替换", "不停止已生成的任务"},
+		"task_card_schedule_update":     {"准确的 schedule_id", "读取当前计划", "取消用 task_card_schedule_cancel", "不停止已生成的任务", "结果不明先查计划"},
 		"task_card_schedule_cancel":     {"只影响未来触发", "不停止已生成的任务卡"},
-		"send_task_detail_link":         {"当前获准的渠道会话", "准确 task_id", "用户明确要求", "同一任务尽量只发一次", "回报轮只选当前回报的任务", "不返回网址", "不要根据 task_id 拼接或猜测链接", "别重复发链接", "不代表已送达或已读"},
-		"reply_attach_files":            {"project_file", "artifact", "仅表示待投递", "回报轮只能选已发布产物"},
+		"send_task_detail_link":         {"当前获准的渠道会话", "用户明确要链接", "不返回网址", "别自行拼接", "成功后不重复", "明确失败时照常文字回告", "结果不明不要重发"},
+		"reply_attach_files":            {"不发送任务卡链接", "无需先发布", "仅表示待投递", "回报轮只能选已发布产物"},
 		"task_card_todo_update":         {"未启动待办", "planning_version"},
 		"work_item_get_current":         {"只读", "当前经办员工"},
 		"get_trigger_run_result":        {"只读", "当前目标群", "指代不明则问是哪一次", "确切执行"},
@@ -71,6 +71,33 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 		}
 		if name == "reply_now" && (len(tool.Schema.Properties) != 1 || !slices.Equal(tool.Schema.Required, []string{"text"})) {
 			t.Errorf("reply_now must only accept text, never a recipient: %v", tool.Schema)
+		}
+		switch name {
+		case "task_card_schedule_update":
+			if strings.Contains(tool.Description, "恢复或取消") || strings.Contains(tool.Description, "全量替换") ||
+				!strings.Contains(string(tool.Schema.Properties["schedule"]), "完整的新规则") ||
+				!strings.Contains(string(tool.Schema.Properties["enabled"]), "恢复且不补跑") {
+				t.Error("schedule update explains the operation once and puts replacement and pause/resume rules in fields")
+			}
+		case "task_card_todo_update":
+			version := string(tool.Schema.Properties["expected_version"])
+			if strings.Contains(version, "task_delegation_") || !strings.Contains(version, "重新读取最新版本和完整正文") {
+				t.Error("todo conflict must reread the current card, not a hidden legacy tool")
+			}
+		case "send_task_detail_link":
+			if !strings.Contains(string(tool.Schema.Properties["task_id"]), "回告只能选当前回告的卡") ||
+				!strings.Contains(string(tool.Schema.Properties["text"]), "随链接发送") ||
+				strings.Contains(tool.Description, "送达或已读") {
+				t.Error("task detail tool must identify the current report, avoid duplicate text and delegate delivery")
+			}
+		}
+		if name == "reply_attach_files" {
+			file := string(tool.Schema.Properties["files"])
+			for _, required := range []string{"project_file", "artifact", "项目内相对路径", "获准产物回执中的完整 ID"} {
+				if !strings.Contains(file, required) {
+					t.Errorf("attachment field guidance missing %q", required)
+				}
+			}
 		}
 		if name == "send_task_detail_link" && (len(tool.Schema.Properties) != 2 || len(tool.Schema.Properties["text"]) == 0 || len(tool.Schema.Required) != 1 || tool.Schema.Required[0] != "task_id") {
 			t.Errorf("task detail card must take only the exact task_id: %v", tool.Schema)

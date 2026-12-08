@@ -152,7 +152,7 @@ const imageProgressSummary = "已发布翠鸟水彩原图。"
 func imageRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) {
 	for i := len(body.Messages) - 1; i >= 0; i-- {
 		if body.Messages[i].Role == "user" {
-			if strings.Contains(fmt.Sprint(body.Messages[i].Content), "平台内部任务回报") {
+			if strings.Contains(fmt.Sprint(body.Messages[i].Content), "[系统消息] 任务回告") {
 				humanTextStream(t, w, "已收到任务回报。")
 				return
 			}

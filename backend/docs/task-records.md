@@ -30,7 +30,7 @@
 
 Web 私聊用 `task_id` 标识一项可独立验收的工作。主会话用 `task_card_create` 建卡，`goal` 保存用户明确交办的工作、限制和已确认前提；`steps` 是可选的执行计划，不属于用户需求。不传步骤时不自动补步骤、不产生进展记录，回执的 `plan_version` 为 `"0"`；显式提交的初始计划不算执行进展。回执包含已有步骤 ID 和 `plan_version`。更新时使用回执或 `task_card_get` 返回的版本。执行者按实际进展更新步骤，已发布文件和提交状态由平台按任务和交付版本记录。卡面分「用户要求」「已记录进展／执行记录」和默认收起的「执行计划」。待办未启动不展示执行进展；定时规则的原指令和每次触发卡的事实分别记录。旧卡不回填，原有计划仍能展开。
 
-用 `task_card_list` 和 `task_card_get` 找回已有工作。主聊用 `task_card_revise` 修改原卡，已转交的任务在原子会话中续办。
+用 `task_card_list` 和 `task_card_get` 找回已有工作。主聊直办与已转后台的任务都用 `task_card_supplement` 补充同一张卡，`changes` 只写本次变化，系统保留原要求并路由给当前经办。`files` 是补充资料，`deliverables` 是明确修改后的必交文件清单，两者不互相替代。更新未启动待办或未来定时规则仍使用各自的工具。
 
 `task_card_start_sub_session(task_id, instructions)` 在同一任务上启动执行会话，返回 `sub_session_id`。重复交接返回已有会话。主会话用 `task_card_inspect_sub_session` 读取子会话自己的执行状态及最近的公开活动，用返回的 `after_cursor` 续读。查询不占用子会话轮次，也无需子会话汇报步骤。新增要求通过 `task_card_send_to_sub_session` 提交，`task_card_stop_sub_session` 只请求停止执行。已发布的文件和任务验收状态归原卡管理。
 

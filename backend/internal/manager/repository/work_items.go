@@ -119,6 +119,25 @@ func (s *Store) WorkTool(ctx context.Context, scope service.WorkScope, op string
 		arg.FileID = arg.File.ID
 		op = "read_task_artifact"
 	}
+	if op == "supplement_card" && arg.Changes != "" {
+		if arg.Goal != "" {
+			return nil, service.Fail("invalid_card", 400, "本次变化只填 changes")
+		}
+		arg.Goal, arg.Changes = arg.Changes, ""
+	}
+	if op == "supplement_card" && arg.Deliverables != nil {
+		if arg.RestartEdition > 0 && strings.TrimSpace(arg.Goal) == "" {
+			return nil, service.Fail("invalid_card", 400, "重开任务需要填写本次变化")
+		}
+		if err := arg.PrepareDeliverables(); err != nil {
+			return nil, err
+		}
+		for _, selector := range arg.RequiredFiles {
+			if !cardHandoffText(selector, 240) {
+				return nil, service.Fail("invalid_deliverable", 400, "交付文件名称或媒体类型无效")
+			}
+		}
+	}
 	if op == "supplement_card" && arg.Files != nil {
 		if len(arg.AttachmentIDs)+len(arg.AttachmentPaths) != 0 {
 			return nil, service.Fail("invalid_file_ref", 400, "不要同时使用新旧文件字段")

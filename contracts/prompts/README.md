@@ -21,3 +21,4 @@
 - 用户消息、真实岗位规范、调用回执、第三方工具、Skill 正文与用户数据不存入这里。上游 Pi 自带系统规则、协议标签、持久化历史、管理界面提示仍按原契约处理。
 - Backend 和 Agent Engine 的 Go 二进制编译时嵌入文本；离线评测等 JS 调用方可用这里的加载器。Pi 适配器从 Engine 接收已经渲染的模型文本。不要在运行时取远程模板或提供部署覆盖。
 - 等价迁移验收以 `241686e` 为基线。公开 dry-run 只能验证离线评测输入；真实模型请求使用 Backend + Engine + Pi 的确定性模型夹具核对。后续有意改措辞时再更新对应基线和评测。
+- 本目录及门禁配置（`.github/CODEOWNERS`、`.github/workflows/prompts-review.yml`、`.github/scripts/check-prompts-review*.mjs`）由 [CODEOWNERS](../../.github/CODEOWNERS) 保护。修改后须经至少一位非 PR 作者的 CODEOWNER 人工 `APPROVED` 最新提交，并通过 `Prompts CODEOWNERS review` CI 检查（强拦截需在仓库 `main` 分支 Ruleset 中开启对应规则）。

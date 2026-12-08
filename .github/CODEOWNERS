@@ -1,0 +1,7 @@
+# Platform prompt contracts and the review-gate files themselves require manual
+# review approval from a designated code owner before merging into main.
+/contracts/prompts/ @harryharrygo @youzaiAGI @EricTaoAI @litetaotao
+/.github/CODEOWNERS @harryharrygo @youzaiAGI @EricTaoAI @litetaotao
+/.github/workflows/prompts-review.yml @harryharrygo @youzaiAGI @EricTaoAI @litetaotao
+/.github/scripts/check-prompts-review.mjs @harryharrygo @youzaiAGI @EricTaoAI @litetaotao
+/.github/scripts/check-prompts-review.test.mjs @harryharrygo @youzaiAGI @EricTaoAI @litetaotao

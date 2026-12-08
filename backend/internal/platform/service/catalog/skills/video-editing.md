@@ -17,4 +17,4 @@ ffmpeg -hide_banner -loglevel error -nostdin -n \
   -map "[v]" -map "[a]" -t 3 -c:v libx264 -c:a aac -movflags +faststart "$output"
 ```
 
-等待命令退出，使用 ffprobe 核对成片的时长、尺寸及预期音视频流，再用 `ffmpeg -v error -xerror -i "$output" -f null -` 完整解码。将通过验证的 MP4 保存在项目的 `outputs/` 下，用户要求发回当前主对话时，用 `reply_with_files` 传项目相对路径；需要把成片交付到任务卡时，用 `save_artifact`，保存不会发送。按实际结果回报文件名和时长。Web 素材上传及单份任务产物发布上限均为 32 MiB；若成片超限，可按用户的质量要求调整码率，或保留原画质并告知用户从「项目文件」下载。
+等待命令退出，使用 ffprobe 核对成片的时长、尺寸及预期音视频流，再用 `ffmpeg -v error -xerror -i "$output" -f null -` 完整解码。将通过验证的 MP4 保存在项目的 `outputs/` 下，用户要求发回当前主对话时，用 `reply_with_files` 传项目相对路径；需要把成片交付到任务卡时，用 `save_artifact_to_task_card`，保存不会发送。按实际结果回报文件名和时长。Web 素材上传及单份任务产物发布上限均为 32 MiB；若成片超限，可按用户的质量要求调整码率，或保留原画质并告知用户从「项目文件」下载。

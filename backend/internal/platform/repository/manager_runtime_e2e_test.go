@@ -229,7 +229,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 				if !chat || reportToolCatalog(body)["mcp__task_delegation__task_card_start_sub_session"] == "" {
 					t.Errorf("card tool exposed outside eligible private chat: %s", tool.Function.Name)
 				}
-			case "mcp__employee_management__get_employee", "mcp__employee_management__list_employee_resources", "mcp__employee_management__update_employee", "mcp__group_history__group_history_get_query", "mcp__group_history__group_history_list_contexts", "mcp__group_history__group_history_read_messages", "mcp__artifacts__save_artifact", "mcp__input_attachments__file_materialize", "tool_search", "mcp__human_confirmation__task_card_confirmation_list", "mcp__human_confirmation__task_card_confirmation_answer", "mcp__human_confirmation__task_card_confirmation_receipt":
+			case "mcp__employee_management__get_employee", "mcp__employee_management__list_employee_resources", "mcp__employee_management__update_employee", "mcp__group_history__group_history_get_query", "mcp__group_history__group_history_list_contexts", "mcp__group_history__group_history_read_messages", "mcp__artifacts__save_artifact_to_task_card", "mcp__input_attachments__file_materialize", "tool_search", "mcp__human_confirmation__task_card_confirmation_list", "mcp__human_confirmation__task_card_confirmation_answer", "mcp__human_confirmation__task_card_confirmation_receipt":
 			default:
 				if chat && strings.HasPrefix(tool.Function.Name, "mcp__builtin__") {
 					continue

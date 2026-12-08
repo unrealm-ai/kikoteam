@@ -125,8 +125,9 @@ func TestChatWorkCatalogueGrantIsDiscoveryOnly(t *testing.T) {
 	}
 	for _, tc := range []struct{ path, name, audience, inputHeader string }{
 		{"/mcp/work-items/task-cards", "task_card_get", "mcp-task-cards", service.WorkInputHeader},
+		{"/mcp/work-items/task-cards", saveToolName, "mcp-task-cards", service.WorkInputHeader},
 		{"/mcp/task-progress", "task_card_update_progress", service.ProgressAudience, service.ProgressInputHeader},
-		{"/mcp/work-items/chat-artifacts", "save_artifact", "mcp-chat-artifacts", service.WorkInputHeader},
+		{"/mcp/work-items/chat-artifacts", "save_artifact_to_task_card", "mcp-chat-artifacts", service.WorkInputHeader},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bearer, e := service.SignWorkTool(secret, tc.audience, input, id)
@@ -158,6 +159,64 @@ func TestChatWorkCatalogueGrantIsDiscoveryOnly(t *testing.T) {
 			}
 			if got := query(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"`+tc.name+`","arguments":{}}}`, "", input); got.Code != http.StatusForbidden {
 				t.Fatalf("schema-only credential could dispatch a call: %d %s", got.Code, got.Body)
+			}
+		})
+	}
+}
+
+type artifactSaveStub struct{ id string }
+
+func (s artifactSaveStub) WorkTool(_ context.Context, _ service.WorkScope, op string, args service.WorkArguments) (any, error) {
+	if op != "artifact_publish" || args.Path != "outputs/report.txt" {
+		return nil, &service.Error{Code: "bad_fixture", Message: "unexpected operation or path"}
+	}
+	return service.Artifact{ID: s.id, Name: "report.txt"}, nil
+}
+
+func TestSaveArtifactUsesOnePublishedToolNameAcrossScopes(t *testing.T) {
+	mux := http.NewServeMux()
+	secret := strings.Repeat("s", 40)
+	artifact := service.NewID()
+	if err := Register(mux, artifactSaveStub{artifact}, secret); err != nil {
+		t.Fatal(err)
+	}
+	identity := service.DelegationIdentity{SessionID: service.NewID(), EngineID: service.NewID(), AssignmentID: service.NewID(), Generation: 1}
+	input, card := service.NewID(), service.NewID()
+
+	for _, role := range []string{"chat-artifacts", "task-cards", "ordinary"} {
+		t.Run(role, func(t *testing.T) {
+			token, err := service.SignWorkTool(secret, "mcp-"+role, input, identity)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := func(method, params, inputHeader string) *httptest.ResponseRecorder {
+				body := `{"jsonrpc":"2.0","id":1,"method":"` + method + `","params":` + params + `}`
+				req := httptest.NewRequest(http.MethodPost, "/mcp/work-items/"+role, strings.NewReader(body))
+				req.Header.Set("Authorization", "Bearer "+token)
+				req.Header.Set(service.WorkInputHeader, inputHeader)
+				req.Header.Set("Accept", "application/json, text/event-stream")
+				req.Header.Set("Content-Type", "application/json")
+				res := httptest.NewRecorder()
+				mux.ServeHTTP(res, req)
+				return res
+			}
+			list := request("tools/list", "{}", input)
+			if body := list.Body.String(); list.Code != http.StatusOK || !strings.Contains(body, `"name":"`+saveToolName+`"`) || strings.Contains(body, `"name":"`+oldSaveToolName+`"`) {
+				t.Fatalf("unexpected tools/list: %d %s", list.Code, body)
+			}
+			for _, name := range []string{saveToolName, oldSaveToolName} {
+				args := `{"name":"` + name + `","arguments":{"task_id":"` + card + `","path":"outputs/report.txt"}}`
+				ok := request("tools/call", args, input)
+				if body := ok.Body.String(); ok.Code != http.StatusOK || !strings.Contains(body, `"file":{"kind":"artifact","id":"`+artifact+`"}`) {
+					t.Fatalf("save via %s: %d %s", name, ok.Code, body)
+				}
+				if got := request("tools/call", args, service.NewID()); got.Code != http.StatusUnauthorized {
+					t.Fatalf("save via %s bypassed input authorization: %d", name, got.Code)
+				}
+				invalid := `{"name":"` + name + `","arguments":{"path":"outputs/report.txt","unexpected":true}}`
+				if got := request("tools/call", invalid, input); strings.Contains(got.Body.String(), artifact) {
+					t.Fatalf("save via %s bypassed argument validation: %s", name, got.Body)
+				}
 			}
 		})
 	}

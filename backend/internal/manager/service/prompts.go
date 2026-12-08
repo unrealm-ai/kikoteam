@@ -35,7 +35,7 @@ func ApplyHarnessPrompt(cfg *HarnessConfig) {
 		if cfg.ConfirmationOnly {
 			instruction = platformChatBaseInstruction + "\n\n" + prompts.Text("turn/chat-confirmation-only")
 		}
-		cfg.Configuration.Instruction = employeePrompt(cfg.Employee) + "\n\n" + instruction
+		cfg.Configuration.Instruction = employeeSection("session/chat-identity-heading", cfg.Employee) + "\n\n" + instruction
 		if cfg.ChatPromptSections {
 			// Negotiate the dedicated system reminder section without
 			// forwarding another copy of the stable chat policy.
@@ -45,7 +45,7 @@ func ApplyHarnessPrompt(cfg *HarnessConfig) {
 	case "task":
 		employee := cfg.Employee
 		employee.Instruction = cfg.Configuration.Instruction
-		sections := []string{employeePrompt(employee), platformTaskInstruction}
+		sections := []string{employeeSection("session/employee", employee), platformTaskInstruction}
 		if cfg.CardToken != "" {
 			sections = append(sections, prompts.Text("turn/task-card-delivery"))
 		}
@@ -63,8 +63,8 @@ func ApplyHarnessPrompt(cfg *HarnessConfig) {
 	}
 }
 
-func employeePrompt(employee EmployeePrompt) string {
-	lines := []string{prompts.Text("session/employee")}
+func employeeSection(heading string, employee EmployeePrompt) string {
+	lines := []string{prompts.Text(heading)}
 	if employee.Name != "" {
 		lines = append(lines, prompts.Fill("session/employee-name", map[string]string{"employee_name": strconv.Quote(employee.Name)}))
 	}

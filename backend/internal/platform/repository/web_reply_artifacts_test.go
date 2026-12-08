@@ -58,7 +58,7 @@ func TestWebPrivateSeparatesSavedArtifactFromReplyAttachment(t *testing.T) {
 	}
 	work := manager.WorkScope{Identity: id, InputID: input}
 	if _, err := store.WorkTool(ctx, work, "artifact_publish", manager.WorkArguments{Path: "internal-draft.txt"}); err == nil {
-		t.Fatal("save_artifact accepted a chat save without an associated card")
+		t.Fatal("save_artifact_to_task_card accepted a chat save without an associated card")
 	}
 	if _, err := store.WorkTool(ctx, work, "create_task", manager.WorkArguments{Title: "draft", Goal: "Keep an internal draft", RequestKey: "qa"}); err != nil {
 		t.Fatal(err)

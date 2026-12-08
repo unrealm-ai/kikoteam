@@ -16,25 +16,26 @@ import (
 // Ordinary chat consolidates overlapping file, task and planning guidance without changing scene gates.
 // Chat and report share stable guidance; the ordinary per-turn overlay is empty.
 // Native intermediate chat replies add one instruction not to repeat already sent text.
+// Employee fields share the chat identity heading; tasks have a separate heading.
 func TestHarnessPromptMigrationBaseline(t *testing.T) {
 	cases := []struct {
 		name string
 		set  func(*HarnessConfig)
 		want string
 	}{
-		{"chat private", func(c *HarnessConfig) { c.ChatCatalogPrivate = true }, "fd68e1a89e046e185b2b0f5c5ded7945b015caf13a54b5d2ad2e5a34ddefce15"},
-		{"chat channel group", func(c *HarnessConfig) { c.ChatCatalogGroup = true }, "fd68e1a89e046e185b2b0f5c5ded7945b015caf13a54b5d2ad2e5a34ddefce15"},
-		{"chat web group", func(c *HarnessConfig) { c.WebGroup = true }, "fd68e1a89e046e185b2b0f5c5ded7945b015caf13a54b5d2ad2e5a34ddefce15"},
-		{"chat report web", func(c *HarnessConfig) { c.ReportOnly = true }, "fd68e1a89e046e185b2b0f5c5ded7945b015caf13a54b5d2ad2e5a34ddefce15"},
+		{"chat private", func(c *HarnessConfig) { c.ChatCatalogPrivate = true }, "927e84bf80ce4c5b58a05e92e3086188de219cd4a00f074067933a917f9f3c4a"},
+		{"chat channel group", func(c *HarnessConfig) { c.ChatCatalogGroup = true }, "927e84bf80ce4c5b58a05e92e3086188de219cd4a00f074067933a917f9f3c4a"},
+		{"chat web group", func(c *HarnessConfig) { c.WebGroup = true }, "927e84bf80ce4c5b58a05e92e3086188de219cd4a00f074067933a917f9f3c4a"},
+		{"chat report web", func(c *HarnessConfig) { c.ReportOnly = true }, "927e84bf80ce4c5b58a05e92e3086188de219cd4a00f074067933a917f9f3c4a"},
 		{"chat report channel", func(c *HarnessConfig) {
 			c.ReportOnly = true
 			c.ChatCatalogChannel = true
 			c.TaskDetailCardEnabled = true
-		}, "fd68e1a89e046e185b2b0f5c5ded7945b015caf13a54b5d2ad2e5a34ddefce15"},
-		{"chat confirmation only", func(c *HarnessConfig) { c.ConfirmationOnly = true }, "a690db94b9f7953c06bf1a02b65be5662c06568670d627fad4651d2aa9c15547"},
-		{"chat legacy", func(c *HarnessConfig) { c.ChatPromptSections = false }, "fd68e1a89e046e185b2b0f5c5ded7945b015caf13a54b5d2ad2e5a34ddefce15"},
-		{"task", func(c *HarnessConfig) { c.Mode = "task" }, "d5dddcb2f40476d56db8b003569fedc398eaefc29cdf471d81b46e712461ef33"},
-		{"task todo", func(c *HarnessConfig) { c.Mode = "task"; c.TodoStarted = true }, "9a75184ed1b101f7dba9cabfef61eec16babaee92dc4212a35a1150ac2f554b4"},
+		}, "927e84bf80ce4c5b58a05e92e3086188de219cd4a00f074067933a917f9f3c4a"},
+		{"chat confirmation only", func(c *HarnessConfig) { c.ConfirmationOnly = true }, "d4b810580203ac0bd4a03dbdb3ac646c8f9ee126cd7117ae650c78cf55928d85"},
+		{"chat legacy", func(c *HarnessConfig) { c.ChatPromptSections = false }, "927e84bf80ce4c5b58a05e92e3086188de219cd4a00f074067933a917f9f3c4a"},
+		{"task", func(c *HarnessConfig) { c.Mode = "task" }, "f4a91a89c4a4beaace343581c00f6b014e3be73faf5cfa3ee245b8d0345e3546"},
+		{"task todo", func(c *HarnessConfig) { c.Mode = "task"; c.TodoStarted = true }, "c0e2381a1a9d89c9abcf3d85cfacf7109d197c8924b2bb631a0f8673693694b4"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

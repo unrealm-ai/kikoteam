@@ -1,7 +1,7 @@
 [
   {
     "name": "task_card_start_sub_session",
-    "description": "将当前会话中本次发起人的已有任务转给同一员工在后台处理，沿用原任务卡。子会话可用 task_card_get 查原卡附件，再用 file_materialize 读取有权访问的指定版本；来源文件只移交显式选中的项。返回 sub_session_id 仅表示已受理，不轮询等完成。同一请求不会重复下发；结果不明先查原卡，不另建任务。",
+    "description": "将当前会话中本次发起人的已有任务转给同一员工在后台处理，沿用原任务卡。子会话可用 task_card_get 查原卡附件，再用 file_materialize 读取有权访问的指定版本；files 只带明确选中的附件或项目文件，无需先保存到任务卡。返回 sub_session_id 仅表示已受理，不轮询等完成。同一请求不会重复下发；结果不明先查原卡，不另建任务。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -769,7 +769,7 @@
   },
   {
     "name": "reply_with_files",
-    "description": "用户要把文件发回当前对话时，用本工具附到本轮的回复。项目文件直接传路径，无需先调用 save_artifact。也可附上本会话、本发起人获准的已保存产物；任务回报只能从给出的产物候选中选。只保存到任务卡用 save_artifact，发任务卡链接不用本工具。",
+    "description": "用户要把文件发回当前对话时，用本工具附到本轮的回复。项目文件直接传路径，无需先调用 save_artifact_to_task_card。也可附上本会话、本发起人获准的已保存产物；任务回报只能从给出的产物候选中选。只保存到任务卡用 save_artifact_to_task_card，发任务卡链接不用本工具。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,

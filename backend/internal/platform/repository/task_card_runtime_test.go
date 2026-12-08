@@ -131,7 +131,7 @@ func cardRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 		case 1:
 			step("0", "pending", "原图已经核对")
 		case 2:
-			call("artifacts__save_artifact", map[string]string{"task_id": id, "path": path})
+			call("artifacts__save_artifact_to_task_card", map[string]string{"task_id": id, "path": path})
 		default:
 			write()
 		}
@@ -205,9 +205,9 @@ func cardRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 			}
 			call("builtin__bash_start", map[string]any{"command": "ffmpeg -loglevel error -y -i " + p + " -frames:v 1 outputs/poster-revised.jpg", "yield_time_ms": 20000})
 		case 2:
-			call("work_items__save_artifact", map[string]string{"task_id": id, "path": "outputs/poster-revised.jpg"})
+			call("work_items__save_artifact_to_task_card", map[string]string{"task_id": id, "path": "outputs/poster-revised.jpg"})
 		case 3:
-			call("work_items__save_artifact", map[string]string{"task_id": id, "path": pinnedPath.FindString(results[0])})
+			call("work_items__save_artifact_to_task_card", map[string]string{"task_id": id, "path": pinnedPath.FindString(results[0])})
 		case 4:
 			step("0", "done", "已导出第二版")
 		case 5:

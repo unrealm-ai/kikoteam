@@ -87,7 +87,7 @@ export async function refreshWorkMCP(pi, credentials, role, signal, transport) {
     throw new Error(workUnavailable);
   }
   await refreshTurnMCP(pi, workServer, url, { Authorization: "Bearer " + token, "X-Kiko-Work-Input": input },
-    ["save_artifact", ...roleTools[role]], signal, workUnavailable, undefined, undefined, transport);
+    ["save_artifact_to_task_card", ...roleTools[role]], signal, workUnavailable, undefined, undefined, transport);
 }
 
 async function refreshTurnMCP(pi, server, url, headers, expected, signal, unavailable, toolExposure, timeout, transport, revision, tools) {
@@ -462,7 +462,7 @@ export default function humanTools(pi) {
     const identifier = {type:"string", format:"uuid"};
     register(handoffList, "查指定任务卡可以交接的员工。只返回员工身份和职责；不派发任务。", schema({task_id:identifier,query:{type:"string",maxLength:100}}, ["task_id"]),
       async (_id,{task_id,query},signal)=>result(await call(credentials(),"card_handoff_candidates",{arguments:{task_id,q:query}},signal)));
-    register(handoffName, "单独调用。把指定任务卡交给另一员工继续，不另建卡，也不要求原员工验收。原始需求从卡片读取，不自行添加目标、约束或验收标准。仅在需要移交时填写 files，使用当前项目的 project_file 引用。不会自动转交前手的附件。",
+    register(handoffName, "单独调用。把指定任务卡交给另一员工继续，不另建卡，也不要求原员工验收。原始需求从卡片读取，不自行添加目标、约束或验收标准。需要移交时，在 files 中填选中的项目文件路径，无需先保存到任务卡。不会自动转交前手的附件。",
       schema({task_id:identifier,target_employee_id:{...identifier,description:"从 task_card_list_eligible_employees 的返回中选择实际接手的员工 ID。"},summary:{type:"string",minLength:1,maxLength:4000,description:"只写已做且核实的事实、未完成的工作和未知结果；不重述任务卡的原始要求。"},files:{type:"array",maxItems:8,uniqueItems:true,description:"只列本次显式选中的当前项目文件，最多 8 个，合计 32 MiB。收到的交接附件先用 file_materialize 取到自己的项目，再选返回的路径。",items:schema({kind:{type:"string",enum:["project_file"]},path:{type:"string",minLength:1,maxLength:4096}},["kind","path"])}},["task_id","target_employee_id","summary"]),
       async (id,args,signal)=>{
         const auth = credentials();
@@ -488,7 +488,7 @@ export default function humanTools(pi) {
   // Unscoped Runner and remote tools do not yet carry a trusted card ID.
   // Allow only Manager operations that re-authorize an explicit card scope.
   const cardScopedTool = (event) =>
-    /^(?:mcp__task_cards__(?:task_card_(?:get|list|create|submit_result|supplement|stop)|save_artifact|file_materialize)|mcp__task_progress__task_card_update_progress|mcp__artifacts__save_artifact)$/.test(event.toolName) ||
+    /^(?:mcp__task_cards__(?:task_card_(?:get|list|create|submit_result|supplement|stop)|save_artifact_to_task_card|file_materialize)|mcp__task_progress__task_card_update_progress|mcp__artifacts__save_artifact_to_task_card)$/.test(event.toolName) ||
     [replaceAskName, "task_card_confirmation_list_candidates"].includes(event.toolName);
   const cardBoundaryReason = "未绑定任务卡的操作暂不可用。可回复用户，或用明确的任务卡工具继续其他工作。";
   if (mode === "chat") {

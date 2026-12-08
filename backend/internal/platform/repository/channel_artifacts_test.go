@@ -180,7 +180,7 @@ func TestChannelMediaOnlyAppendAndMergedReportTargets(t *testing.T) {
 		must(workitems.Register(mux, store, d.Secret))
 		publishToken, e := manager.SignWorkTool(d.Secret, "mcp-ordinary", scopeP.InputID, tid)
 		must(e)
-		body, e := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "save_artifact", "arguments": map[string]string{"path": p}}})
+		body, e := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "save_artifact_to_task_card", "arguments": map[string]string{"path": p}}})
 		must(e)
 		req := httptest.NewRequest("POST", "/mcp/work-items/ordinary", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")

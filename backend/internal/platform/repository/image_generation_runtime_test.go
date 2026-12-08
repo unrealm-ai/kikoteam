@@ -179,7 +179,7 @@ func imageRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest)
 
 	const (
 		generate = "mcp__image_generation__generate_image"
-		save     = "mcp__task_cards__save_artifact"
+		save     = "mcp__task_cards__save_artifact_to_task_card"
 		reply    = "mcp__task_delegation__reply_with_files"
 		progress = "mcp__task_progress__task_card_update_progress"
 		submit   = "mcp__task_cards__task_card_submit_result"

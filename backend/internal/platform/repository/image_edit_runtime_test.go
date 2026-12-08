@@ -144,7 +144,7 @@ func replyDesignerEdit(t *testing.T, w http.ResponseWriter, results []string, ca
 			humanTextStream(t, w, "改色失败")
 			return
 		}
-		call("save_artifact", map[string]string{"path": p})
+		call("save_artifact_to_task_card", map[string]string{"path": p})
 	case 4:
 		call("update_task_progress", map[string]string{"base_plan_version": "0", "summary": editProgressSummary})
 	case 5:

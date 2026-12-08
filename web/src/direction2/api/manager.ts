@@ -43,8 +43,14 @@ export function projectEvents(events: SessionEvent[]): SessionEvent[] {
       continue;
     }
     const key = e.type === 'task.card_created' && e.task_id ? 'card:'+e.task_id : e.message_id ? `message:${e.message_id}` : e.tool_use_id ? `tool:${e.tool_use_id}` : e.type === 'turn.updated' ? `turn:${e.turn_id}` : e.type === 'session.error' ? `error:${e.seq}` : '';
-    if (key) map.set(key, e);
+    if (!key) continue;
+    // A turn status normally keeps its initial position, but a private reply's
+    // files first become visible at the terminal event, after earlier text.
+    if (e.type === 'turn.updated' && e.published_artifacts?.length && !map.get(key)?.published_artifacts?.length) {
+      map.delete(key);
+    }
+    map.set(key, e);
   }
-  // Map retains initial message position while snapshots replace its content.
+  // Message and tool snapshots retain their original position.
   return [...map.values()];
 }

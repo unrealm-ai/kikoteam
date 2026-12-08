@@ -64,6 +64,37 @@ test('conversation shows text without per-message processing labels',async()=>{
   assert.doesNotMatch(m.host.textContent,/待引导|已中断|输入已受理/);
  }finally{await m.cleanup()}
 });
+test('private reply files appear after earlier text, both live and after loading history',async()=>{
+ const turnEvent=(seq,turn,status,files)=>({type:'turn.updated',seq:String(seq),session_id:'chat',turn_id:turn,status,...(files?{published_artifacts:files}:{})});
+ const file=(name)=>({artifact_id:name,session_id:'chat',version:'v1',name,size_bytes:34,media_type:'text/plain'});
+ const opening=[turnEvent(10,'turn1','running'),{...event(11,'chat','我先准备资料。'),turn_id:'turn1',source_kind:'chat_intermediate'}];
+ const terminal=turnEvent(13,'turn1','completed',[file('一号.txt'),file('二号.txt')]);
+ const tail=[{...event(12,'chat','资料已经整理好。'),turn_id:'turn1'},terminal,turnEvent(14,'turn2','running'),
+   turnEvent(15,'turn2','completed',[file('仅附件.txt')]),event(16,'chat','下一条回复。')];
+ let history=opening;
+ const override=url=>url.includes('/chat/events?')?Response.json({items:history,next_cursor:null,resume_cursor:'reply-cursor'}):null;
+ function displayOrder(host) {
+   return [...host.querySelectorAll('.chat-column .event')].flatMap(row =>
+     [...row.querySelectorAll('.body, .session-markdown, .published-artifacts strong')]
+       .map(el=>el.textContent.trim())
+       .filter(text=>['我先准备资料。','资料已经整理好。','一号.txt','二号.txt','仅附件.txt','下一条回复。'].includes(text)));
+ }
+ const expected=['我先准备资料。','资料已经整理好。','一号.txt','二号.txt','仅附件.txt','下一条回复。'];
+ let m=await mount({override});
+ try{
+   assert.equal(m.host.querySelectorAll('.published-artifacts').length,0);
+   const stream=FakeSource.all[0];
+   for(const item of tail){
+     stream.emit(item,'reply-'+item.seq);
+     if(item===terminal)stream.emit(item,'reply-'+item.seq);
+   }
+   await pause();
+   assert.deepEqual(displayOrder(m.host),expected);
+ }finally{await m.cleanup()}
+ history=[...opening,...tail];
+ m=await mount({override});
+ try{ assert.deepEqual(displayOrder(m.host),expected); }finally{await m.cleanup()}
+});
 test('returning to a source Conversation reads its exact identity without creating a fixed replacement',async()=>{
  const m=await mount({props:{selectedEmployeeId:'a',selectedConversationId:'source-conversation'},override:url=>url.endsWith('/conversations/source-conversation')?Response.json({id:'source-conversation',agent_id:'a',chat_session_id:'original-chat',lifecycle:'active'}):null});
  try{assert.ok(m.calls.some(c=>c.url.endsWith('/conversations/source-conversation')));assert.ok(m.calls.some(c=>c.url.includes('/original-chat/events?')));assert.ok(!m.calls.some(c=>c.url.endsWith('/web-direct')));}finally{await m.cleanup()}

@@ -236,7 +236,7 @@
   },
   "task_card_submit_result": {
     "name": "task_card_submit_result",
-    "description": "把核实过的结果提交到任务卡，不负责向用户发送文件。登记的必需文件先发布；成片仍在生成或还要剪辑时不提前结案。按返回的卡状态区分已交付、待验收和待材料。",
+    "description": "把核实过的结果提交到任务卡，不负责向用户发送文件。必需文件先用 save_artifact_to_task_card 保存；成片仍在生成或还要剪辑时不提前结案。按返回的卡状态区分已交付、待验收和待材料。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -253,7 +253,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4000,
-          "description": "只写可核实的业务结果、未完成部分或待核实事项。附件用发布工具登记，不把文件路径当成交付。"
+          "description": "只写可核实的业务结果、未完成部分或待核实事项。文件路径不算交付。"
         }
       }
     }
@@ -369,8 +369,8 @@
       }
     }
   },
-  "save_artifact": {
-    "name": "save_artifact",
+  "save_artifact_to_task_card": {
+    "name": "save_artifact_to_task_card",
     "description": "把当前项目文件的固定版本保存到任务卡，返回产物引用。不向用户发消息或附件。仅转交接手员工的素材用交接工具的 files。",
     "inputSchema": {
       "type": "object",

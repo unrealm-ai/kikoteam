@@ -11,7 +11,7 @@ const config = (input = "first", role = "ordinary") => ({
   input, work_role: role, work_mcp_url: "https://example.test/mcp/work-items/" + role, work_mcp_token: "fixture-" + input,
 });
 
-function fixture(names = ["mcp__work_items__save_artifact"]) {
+function fixture(names = ["mcp__work_items__save_artifact_to_task_card"]) {
   let active = [...names];
   const calls = [];
   const pi = {

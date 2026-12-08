@@ -97,7 +97,7 @@ func videoEditingReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) {
 			humanTextStream(t, w, "编码未完成")
 			return
 		}
-		tool("mcp__work_items__save_artifact", map[string]string{"path": "outputs/final.mp4"})
+		tool("mcp__work_items__save_artifact_to_task_card", map[string]string{"path": "outputs/final.mp4"})
 	default:
 		humanTextStream(t, w, "成片 final.mp4 已完成")
 	}

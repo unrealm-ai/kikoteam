@@ -433,6 +433,10 @@ test('ordinary scenes and trusted reports share a stable policy with no report o
   for (const request of [groupRequest,webReport,imReport]) {
     assert.equal(request.messages[0].content,ordinaryRequest.messages[0].content);
   }
+  const text=ordinaryRequest.messages[0].content;
+  assert.match(text,/^## 身份与表达\n名称 "[^"]+"\n职责 "[^"]+"\n\n你负责与用户沟通/);
+  assert.equal((text.match(/^## 身份与表达$/gm) ?? []).length,1);
+  assert.doesNotMatch(text,/^## 岗位配置$/m);
   assert.match(ordinaryRequest.messages[0].content,/不当成用户的新请求/);
   assert.doesNotMatch(ordinaryRequest.messages[0].content,/原通知群用户追问|只从本轮候选|<system-reminder>/);
   assert.equal(makeRequest(copied,profile).messages.at(-1).content,copied.input);

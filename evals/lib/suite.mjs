@@ -16,7 +16,7 @@ const platformChat = ['chat-base', 'chat-routing', 'chat-task-flow'].map(name =>
 const reportFormat = prompt('input/report-body', {result_json: '{{result_json}}'});
 const legacyCardTools = new Set([names.create,names.get,names.list,names.send,names.stop,names.work,'work_item_amend_requirements']);
 const employee = [
-  prompt('session/employee'),
+  prompt('session/chat-identity-heading'),
   prompt('session/employee-name', { employee_name: JSON.stringify('SRE（合成评测）') }),
   prompt('session/employee-role', { employee_role: JSON.stringify('协助查询和总结内部运维任务') }),
 ].join('\n');

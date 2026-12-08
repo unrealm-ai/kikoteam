@@ -30,7 +30,7 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 		"task_card_schedule_update":     {"准确的 schedule_id", "读取当前计划", "取消用 task_card_schedule_cancel", "不停止已生成的任务", "结果不明先查计划"},
 		"task_card_schedule_cancel":     {"只影响未来触发", "不停止已生成的任务卡"},
 		"send_task_detail_link":         {"当前获准的渠道会话", "用户明确要链接", "不返回网址", "别自行拼接", "成功后不重复", "明确失败时照常文字回告", "结果不明不要重发"},
-		"reply_with_files":              {"发回当前对话", "无需先调用 save_artifact", "任务回报只能从给出的产物候选中选", "发任务卡链接不用本工具"},
+		"reply_with_files":              {"发回当前对话", "无需先调用 save_artifact_to_task_card", "任务回报只能从给出的产物候选中选", "发任务卡链接不用本工具"},
 		"task_card_todo_update":         {"未启动待办", "planning_version"},
 		"work_item_get_current":         {"只读", "当前经办员工"},
 		"get_trigger_run_result":        {"只读", "当前目标群", "指代不明则问是哪一次", "确切执行"},

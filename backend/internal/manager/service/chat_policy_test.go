@@ -19,7 +19,15 @@ func TestHarnessPromptUsesModeSpecificConfiguration(t *testing.T) {
 			before := cfg.Configuration
 			ApplyHarnessPrompt(&cfg)
 			prompt := cfg.Configuration.Instruction
-			want := []string{"你是下方岗位配置中的 AI 员工", `名称 "Employee"`, `职责 "Reports"`}
+			heading, otherHeading := "## 岗位配置", "## 身份与表达"
+			if mode == "chat" {
+				heading, otherHeading = otherHeading, heading
+			}
+			if !strings.HasPrefix(prompt, heading+"\n名称 \"Employee\"\n职责 \"Reports\"\n") ||
+				strings.Count(prompt, heading) != 1 || strings.Contains(prompt, otherHeading) {
+				t.Error("employee fields must follow the only heading for this mode")
+			}
+			var want []string
 			var excluded []string
 			if mode == "chat" {
 				want = append(want, PlatformChatInstruction, "live instruction")
@@ -100,7 +108,7 @@ func TestChatKeepsOneStablePolicyAndNoSceneBoilerplate(t *testing.T) {
 				!strings.Contains(cfg.Configuration.Instruction, "本轮仅处理此用户被指派的人工确认") {
 				t.Fatal("isolated confirmation retains only its policy")
 			}
-		} else if cfg.Configuration.Instruction != employeePrompt(cfg.Employee)+"\n\n"+PlatformChatInstruction ||
+		} else if cfg.Configuration.Instruction != employeeSection("session/chat-identity-heading", cfg.Employee)+"\n\n"+PlatformChatInstruction ||
 			strings.Count(cfg.Configuration.Instruction, "## 任务记录与回执") != 1 ||
 			!strings.Contains(cfg.Configuration.Instruction, "不当成用户的新请求") {
 			t.Fatal("ordinary chat and reports must share exactly one stable policy")
@@ -120,7 +128,7 @@ func TestChatKeepsOneStablePolicyAndNoSceneBoilerplate(t *testing.T) {
 func TestChatPromptLeavesToolFieldGuidanceToTheCatalog(t *testing.T) {
 	cfg := HarnessConfig{Mode: "chat", DelegationToken: "call", HumanMCPToken: "call", ChatCatalogPrivate: true}
 	ApplyHarnessPrompt(&cfg)
-	for _, detail := range []string{"attachment_ids", "attachment_paths", "时间填 schedule", "amendment_basis", "version_conflict", "另列「原文证据」", "needs_more", "clarificationText", "operationId", "reply_with_files", "project_file", "save_artifact", "file_materialize"} {
+	for _, detail := range []string{"attachment_ids", "attachment_paths", "时间填 schedule", "amendment_basis", "version_conflict", "另列「原文证据」", "needs_more", "clarificationText", "operationId", "reply_with_files", "project_file", "save_artifact_to_task_card", "file_materialize"} {
 		if strings.Contains(cfg.Configuration.Instruction, detail) {
 			t.Errorf("tool-specific detail belongs to the catalog: %q", detail)
 		}

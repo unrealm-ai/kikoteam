@@ -16,22 +16,37 @@ import (
 
 type scopeKey struct{}
 
+const saveToolName = "save_artifact_to_task_card"
+const oldSaveToolName = "save_artifact"
+
+// Calls from a cached catalogue can still use the old name. Discovery
+// only shows the new name, and both spellings run the same scoped tool.
+func acceptOldSaveToolName(next sdk.MethodHandler) sdk.MethodHandler {
+	return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+		if call, ok := req.(*sdk.CallToolRequest); ok && method == "tools/call" && call.Params != nil && call.Params.Name == oldSaveToolName {
+			call.Params.Name = saveToolName
+		}
+		return next(ctx, method, req)
+	}
+}
+
 func Register(mux *http.ServeMux, store service.WorkToolStore, secret string) error {
 	return RegisterWithLogger(mux, store, secret, nil)
 }
 
 func RegisterWithLogger(mux *http.ServeMux, store service.WorkToolStore, secret string, log *slog.Logger) error {
-	const saveToolName = "save_artifact"
 	var specs map[string]*sdk.Tool
 	if err := json.Unmarshal(contract.Tools, &specs); err != nil {
 		return err
 	}
 	artifacts := sdk.NewServer(&sdk.Implementation{Name: "artifacts", Version: "1.0.0"}, nil)
+	artifacts.AddReceivingMiddleware(acceptOldSaveToolName)
 	chatSave := *specs[saveToolName]
 	chatSave.Description = "只把文件保存到任务卡，返回产物引用。不把文件发进对话。用户要发文件到当前对话时，直接用 reply_with_files，无需先保存。若同时要求保存到任务卡和发到对话，可把返回的产物引用交给 reply_with_files。"
 	addTool(artifacts, &chatSave, store, "artifact_publish")
 	mux.Handle("/mcp/work-items/chat-artifacts", stableChatWorkCatalog(handler(artifacts, secret, "chat-artifacts"), artifacts, secret, false))
 	cards := sdk.NewServer(&sdk.Implementation{Name: "task_cards", Version: "1.0.0"}, nil)
+	cards.AddReceivingMiddleware(acceptOldSaveToolName)
 	for name, op := range map[string]string{
 		"task_card_create": "create_task", "task_card_get": "get_card", "task_card_supplement": "supplement_card", "task_card_stop": "stop_card", "task_card_list": "list_task_cards",
 		"task_card_submit_result": "finish_task", "file_materialize": "file_materialize", saveToolName: "artifact_publish",
@@ -41,6 +56,7 @@ func RegisterWithLogger(mux *http.ServeMux, store service.WorkToolStore, secret 
 	mux.Handle("/mcp/work-items/task-cards", stableChatWorkCatalog(cardHandler(cards, secret, log, 5*time.Second), cards, secret, true))
 	for _, role := range []string{"ordinary", "assignee", "review"} {
 		server := sdk.NewServer(&sdk.Implementation{Name: "work_items", Version: "1.0.0"}, nil)
+		server.AddReceivingMiddleware(acceptOldSaveToolName)
 		addTool(server, specs[saveToolName], store, "artifact_publish")
 		if role != "ordinary" {
 			addTool(server, specs["work_item_list_handoff_employees"], store, "employees")

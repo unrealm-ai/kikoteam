@@ -14,7 +14,7 @@ export const names = Object.freeze({
   cancel: 'task_card_todo_cancel',
   create: 'task_delegation_create_session',
   work: 'work_item_get_current',
-  artifact: 'reply_attach_files',
+  artifact: 'reply_with_files',
   startSub: 'task_card_start_sub_session',
   cardGet: 'task_card_get', cardList: 'task_card_list',
   cardSend: 'task_card_supplement', cardStop: 'task_card_stop',
@@ -27,7 +27,7 @@ export function modelToolArgs(name,args){
   return {...rest,user_requirements:instruction};
 }
 export const writeNames = new Set([
-  names.send, names.stop, names.cancel, names.create, names.artifact, 'reply_now', names.startSub, names.cardSend, names.cardStop, 'send_task_detail_link',
+  names.send, names.stop, names.cancel, names.create, names.artifact, names.startSub, names.cardSend, names.cardStop, 'send_task_detail_link',
   'task_card_todo_create', 'task_card_todo_start', 'task_card_todo_update',
   'work_item_amend_requirements',
 ]);

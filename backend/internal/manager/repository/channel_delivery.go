@@ -12,6 +12,9 @@ import (
 )
 
 func (s *Store) MaterializeChannelReplies(ctx context.Context) error {
+	if err := s.materializeChatIntermediateReplies(ctx, false); err != nil {
+		return err
+	}
 	if err := s.materializeTaskDetailContexts(ctx); err != nil {
 		return err
 	}
@@ -46,6 +49,7 @@ func (s *Store) MaterializeChannelReplies(ctx context.Context) error {
    OR (i.id=t.input_id AND t.status IN ('completed','failed','canceled','interrupted')))
  -- A fenced handoff has no outcome until the Manager commits or rejects it.
  AND COALESCE(h.state,'') NOT IN ('preparing','safe')
+ AND NOT EXISTS(SELECT FROM manager_chat_intermediate_replies p WHERE p.turn_id=t.id)
  AND NOT EXISTS(SELECT FROM manager_channel_deliveries d WHERE d.inbox_id=n.id AND d.kind='reply')
  ORDER BY n.created_at,n.id LIMIT 50`)
 	if e != nil {
@@ -73,7 +77,7 @@ func (s *Store) MaterializeChannelReplies(ctx context.Context) error {
 	}
 	for _, v := range items {
 		evs, e := s.DB.QueryContext(ctx, `SELECT event FROM manager_session_events
- WHERE session_id=$1 AND event->>'type'='agent.message' AND event->>'source_kind' IS DISTINCT FROM 'reply_now'
+ WHERE session_id=$1 AND event->>'type'='agent.message' AND COALESCE(event->>'source_kind','') NOT IN ('reply_now','chat_intermediate')
  AND (event->>'turn_id'=$2 OR (event->>'turn_id' IS NULL AND event->>'input_id'=$3))
  AND (NOT $4 OR seq>(SELECT COALESCE(MAX(boundary.seq),9223372036854775807) FROM manager_session_events boundary
  WHERE boundary.session_id=$1 AND boundary.event->>'turn_id'=$2 AND boundary.event->>'type'='agent.tool_result'
@@ -121,12 +125,26 @@ func (s *Store) MaterializeChannelReplies(ctx context.Context) error {
 			}
 		}
 		deliveryID := service.NewID()
-		result, e := s.DB.ExecContext(ctx, `INSERT INTO manager_channel_deliveries(id,inbox_id,binding_id,connection_generation,kind,text,content_format) VALUES($1,$2,$3,$4,'reply',$5,$6) ON CONFLICT(inbox_id,kind) DO NOTHING`, deliveryID, v.id, v.binding, v.generation, text, format)
+		state := "pending"
+		if v.turn == "completed" && strings.TrimSpace(strings.Join(texts, "\n")) == "" {
+			var hasIntermediate bool
+			if e = s.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM manager_session_events e JOIN manager_channel_deliveries d ON d.id=(e.event->>'message_id')::uuid
+ WHERE e.session_id=$1 AND e.event->>'turn_id'=$2 AND e.event->>'source_kind'='chat_intermediate'
+ AND d.status IN ('pending','leased','sending','accepted','unknown','sent'))`, v.sessionID, v.turnID).Scan(&hasIntermediate); e != nil {
+				return e
+			}
+			if hasIntermediate {
+				// A terminal bookkeeping row prevents retries of a turn with no new text.
+				state, text, format = "cancelled", "", "text"
+			}
+		}
+		result, e := s.DB.ExecContext(ctx, `INSERT INTO manager_channel_deliveries(id,inbox_id,binding_id,connection_generation,kind,text,content_format,status)
+ VALUES($1,$2,$3,$4,'reply',$5,$6,$7) ON CONFLICT(inbox_id,kind) DO NOTHING`, deliveryID, v.id, v.binding, v.generation, text, format, state)
 		if e != nil {
 			return e
 		}
 		if n, e := result.RowsAffected(); e == nil && n > 0 {
-			s.channelLog(ctx, "channel.outbox_persisted", "provider", v.provider, "binding_id", v.binding, "inbox_id", v.id, "input_id", v.input, "session_id", v.sessionID, "turn_id", v.turnID, "delivery_id", deliveryID, "kind", "reply", "status", "pending")
+			s.channelLog(ctx, "channel.outbox_persisted", "provider", v.provider, "binding_id", v.binding, "inbox_id", v.id, "input_id", v.input, "session_id", v.sessionID, "turn_id", v.turnID, "delivery_id", deliveryID, "kind", "reply", "status", state)
 		}
 	}
 	return s.materializeArtifactReplies(ctx)
@@ -199,13 +217,17 @@ func scanDeliveryLease(row scanner, authorized bool) (service.ChannelDelivery, e
 	// Confirm explicit support only on an ordinary, authorized send so a
 	// newer Hub cannot infer this mode from an older Backend's reply hint.
 	v.SessionWebhookEligible = authorized && v.Provider == "dingtalk" && dingSessionReply(kind, v.Format, v.ArtifactID != "") && v.ReplyToMessageID != ""
-	v.OrdinaryReply = authorized && (kind == "reply" || kind == "reply_now")
+	v.OrdinaryReply = authorized && ordinaryReplyKind(kind)
 	v.IdempotencyKey = v.ID
 	return v, e
 }
 
+func ordinaryReplyKind(kind string) bool {
+	return kind == "reply" || kind == "reply_now" || strings.HasPrefix(kind, "chat_intermediate:")
+}
+
 func dingSessionReply(kind, format string, artifact bool) bool {
-	return (kind == "reply" || kind == "reply_now") && !artifact && (format == "text" || format == "markdown")
+	return ordinaryReplyKind(kind) && !artifact && (format == "text" || format == "markdown")
 }
 
 // Each claim spends one attachment attempt, including a lease that expires
@@ -363,7 +385,7 @@ const deliveryAllowedExpression = `b.enabled AND b.connection_generation=d.conne
   AND EXISTS(SELECT FROM manager_inputs i JOIN manager_sessions src ON src.id=i.session_id
    WHERE i.id=n.input_id AND src.conversation_id=n.conversation_id AND src.lifecycle='active'
     AND i.channel_principal_id=n.principal_id AND i.admission_epoch=a.admission_epoch AND manager_input_actor_allowed(i.id))))
- AND (d.kind<>'reply_now' OR EXISTS(SELECT FROM manager_inputs ri
+ AND ((d.kind<>'reply_now' AND d.kind NOT LIKE 'chat_intermediate:%') OR EXISTS(SELECT FROM manager_inputs ri
  JOIN manager_sessions rs ON rs.id=ri.session_id JOIN manager_conversations rc ON rc.id=rs.conversation_id
  WHERE ri.id=n.input_id AND rs.conversation_id=n.conversation_id AND rs.mode='chat' AND rs.lifecycle='active'
   AND rc.lifecycle='active' AND ri.source_kind='user' AND ri.status IN ('started','processed')

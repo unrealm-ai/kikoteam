@@ -86,21 +86,20 @@ func TestFeishuReplyAfterSameActorSteerKeepsToolCatalogue(t *testing.T) {
 		}
 		return body
 	}
-	if body := call("reply_now", `{"text":"reply before steer is committed"}`); !strings.Contains(body, `"status":"queued"`) {
-		t.Fatal(body)
-	}
+	writePiIntermediate(t, db, w, session, turn, root, "reply before steer is committed")
 	reviewExec(t, db, `UPDATE manager_inputs SET context_state='committed',context_committed_at=now() WHERE id=$1`, next)
-	if body := call("reply_attach_files", `{"files":[{"kind":"artifact","id":"`+artifact+`"}]}`); !strings.Contains(body, `"status":"queued_for_reply"`) {
+	if body := call("reply_with_files", `{"files":[{"kind":"artifact","id":"`+artifact+`"}]}`); !strings.Contains(body, `"status":"queued_for_reply"`) {
 		t.Fatal(body)
 	}
-	if body := call("reply_now", `{"text":"reply to committed steer"}`); !strings.Contains(body, `"status":"queued"`) {
-		t.Fatal(body)
+	writePiIntermediate(t, db, w, session, turn, next, "reply to committed steer")
+	if err = s.MaterializeChannelReplies(ctx); err != nil {
+		t.Fatal(err)
 	}
 	if body := call("task_card_todo_list", `{}`); !strings.Contains(body, "delegation_input_changed") || strings.Contains(body, "sign-in") {
 		t.Fatal(body)
 	}
 	var immediate, attached int
-	if err := db.QueryRow(`SELECT count(*) FROM manager_channel_deliveries WHERE kind='reply_now' AND
+	if err := db.QueryRow(`SELECT count(*) FROM manager_channel_deliveries WHERE kind LIKE 'chat_intermediate:%' AND
 	  ((inbox_id=$1 AND text='reply before steer is committed') OR (inbox_id=$2 AND text='reply to committed steer'))`, firstInbox, nextInbox).Scan(&immediate); err != nil || immediate != 2 {
 		t.Fatal(immediate, err)
 	}
@@ -111,7 +110,14 @@ func TestFeishuReplyAfterSameActorSteerKeepsToolCatalogue(t *testing.T) {
 	// Defense in depth: the Engine won't admit a different sender as a steer.
 	// Even if such an input were committed, do not adopt that identity.
 	reviewExec(t, db, `UPDATE manager_inputs SET channel_principal_id=(SELECT channel_principal_id FROM manager_inputs WHERE id=$2) WHERE id=$1`, next, foreignInput)
-	if body := call("reply_now", `{"text":"do not send"}`); !strings.Contains(body, "delegation_input_changed") || strings.Contains(body, `"status":"queued"`) {
+	writePiIntermediate(t, db, w, session, turn, next, "never send for another speaker")
+	if err = s.MaterializeChannelReplies(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.QueryRow(`SELECT count(*) FROM manager_channel_deliveries WHERE text='never send for another speaker'`).Scan(&immediate); err != nil || immediate != 0 {
+		t.Fatal(immediate, err)
+	}
+	if body := call("reply_with_files", `{"files":[{"kind":"artifact","id":"`+artifact+`"}]}`); !strings.Contains(body, "delegation_input_changed") || strings.Contains(body, "queued_for_reply") {
 		t.Fatal(body)
 	}
 
@@ -119,7 +125,7 @@ func TestFeishuReplyAfterSameActorSteerKeepsToolCatalogue(t *testing.T) {
 	reviewFinishTurn(t, db, session, root, turn)
 	reviewExec(t, db, `UPDATE manager_inputs SET channel_principal_id=(SELECT channel_principal_id FROM manager_inputs WHERE id=$2) WHERE id=$1`, next, root)
 	reviewStartTurn(t, db, w, session, next, identity.AssignmentID, identity.Generation)
-	if body := call("reply_now", `{"text":"do not follow a later turn"}`); !strings.Contains(body, "delegation_input_changed") || strings.Contains(body, `"status":"queued"`) {
+	if body := call("reply_with_files", `{"files":[{"kind":"artifact","id":"`+artifact+`"}]}`); !strings.Contains(body, "delegation_input_changed") || strings.Contains(body, "queued_for_reply") {
 		t.Fatal(body)
 	}
 }

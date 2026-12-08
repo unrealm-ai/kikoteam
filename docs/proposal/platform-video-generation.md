@@ -12,7 +12,7 @@
 
 1. task 轮次通过内部 MCP 调用 `generate_video(prompt, seconds, aspect_ratio, request_key)`。Backend 校验当前任务主体、员工付款绑定、正余额、开关、并发及 UTC 受理日秒数。按工作区、任务及意图键查重并校验参数指纹，锁定配置、付款人、单价及秒数。
 2. Backend 使用 Bearer Key 调用 `POST /v1/videos`，保存上游 ID，按原 ID 轮询。创建结果未知进入待核对，禁止自动重复创建。查询和下载可恢复。排队、生成和保存期间显示实际进度。
-3. Backend 校验 MP4 的大小、H.264 视频轨、时长和画幅，保存固定原片并写入项目的 `outputs/videos/<generation_id>.mp4`。任务通过 `artifact_publish` 交付，读取需重新验证当前任务权限。项目副本丢失时，同键重放可以从固定原片恢复。
+3. Backend 校验 MP4 的大小、H.264 视频轨、时长和画幅，保存固定原片并写入项目的 `outputs/videos/<generation_id>.mp4`。任务通过 `save_artifact` 交付，读取需重新验证当前任务权限。项目副本丢失时，同键重放可以从固定原片恢复。
 4. 固定原片保存后，按受理单价乘请求秒数写一笔 `video_charge`。账单和余额同事务提交。明确失败记零，未知保留待核对。停止、撤权和停用阻止新生成，已提交的原请求按证据收尾，停止的任务不因完成通知重新启动。
 
 ## Nbility 接口

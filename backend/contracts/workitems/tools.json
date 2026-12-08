@@ -369,9 +369,9 @@
       }
     }
   },
-  "artifact_publish": {
-    "name": "artifact_publish",
-    "description": "把当前项目文件固定为留档、Web 展示或任务卡交付的产物，返回文件引用；发布不会随消息发给用户。随回复发送用 reply_attach_files，给接手员工传素材用交接的 files。",
+  "save_artifact": {
+    "name": "save_artifact",
+    "description": "把当前项目文件的固定版本保存到任务卡，返回产物引用。不向用户发消息或附件。仅转交接手员工的素材用交接工具的 files。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -382,7 +382,7 @@
         "task_id": {
           "type": "string",
           "format": "uuid",
-          "description": "任务卡交付时填对应卡 ID；本轮涉及多卡或发布补充材料时必须指定。不要用其他任务的 ID。"
+          "description": "任务卡交付时填对应卡 ID；本轮涉及多卡或保存补充材料时必须指定。不要用其他任务的 ID。"
         },
         "purpose": {
           "type": "string",

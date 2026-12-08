@@ -109,10 +109,14 @@ func readSessionEvents(ctx context.Context, tx *sql.Tx, w, session string, f ser
 	if !f.SharedDetail {
 		projection += ` || CASE WHEN event->>'type' IN ('turn.updated','agent.message') AND EXISTS(SELECT FROM manager_sessions cs JOIN manager_conversations c ON c.id=cs.conversation_id WHERE cs.id=$2 AND cs.mode='chat' AND c.web_user_id IS NOT NULL)
  AND (event->>'type'='turn.updated' AND event->>'status' IN ('completed','failed','canceled','interrupted') OR event->>'source_kind'='video_generation') THEN
- jsonb_strip_nulls(jsonb_build_object('published_artifacts',(SELECT jsonb_agg(` + fileFields + ` ORDER BY f.created_at,f.id)
- FROM manager_turns ft JOIN manager_task_artifacts f ON f.turn_id=ft.id LEFT JOIN platform_video_generations vg ON vg.session_id=ft.session_id AND f.path='outputs/videos/'||vg.id::text||'.mp4'
- WHERE ft.session_id=$2 AND (event->>'type'='turn.updated' AND ft.id::text=event->>'turn_id' AND vg.id IS NULL OR event->>'source_kind'='video_generation' AND vg.id::text=event->>'message_id')
- AND NOT EXISTS(SELECT FROM manager_task_card_artifacts ca WHERE ca.artifact_id=f.id)))) ELSE '{}'::jsonb END`
+ jsonb_strip_nulls(jsonb_build_object('published_artifacts', CASE WHEN event->>'type'='turn.updated' THEN
+ (SELECT jsonb_agg(` + fileFields + ` ORDER BY picked.position)
+ FROM manager_web_reply_artifacts picked JOIN manager_turns ft ON ft.id=picked.chat_turn_id
+ JOIN manager_task_artifacts f ON f.id=picked.artifact_id WHERE ft.session_id=$2 AND ft.id=CASE WHEN pg_input_is_valid(event->>'turn_id','uuid') THEN (event->>'turn_id')::uuid END)
+ ELSE (SELECT jsonb_agg(` + fileFields + ` ORDER BY f.created_at,f.id)
+ FROM manager_turns ft JOIN manager_task_artifacts f ON f.turn_id=ft.id JOIN platform_video_generations vg ON vg.session_id=ft.session_id AND f.path='outputs/videos/'||vg.id::text||'.mp4'
+ WHERE ft.session_id=$2 AND vg.id::text=event->>'message_id' AND NOT EXISTS(SELECT FROM manager_task_card_artifacts ca WHERE ca.artifact_id=f.id)) END))
+ ELSE '{}'::jsonb END`
 	}
 	query := "SELECT " + projection + ` FROM manager_session_events WHERE workspace_id=$1 AND session_id=$2 AND seq>$3 AND seq<=$4 AND ($5='' OR event->>'turn_id'=$5) AND ($6='' OR event->>'type'=ANY(string_to_array($6,','))) AND ($8=0 OR seq<$8)`
 	if f.SharedDetail {

@@ -171,7 +171,7 @@ func imageRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest)
 	}
 	var found, chat bool
 	for _, tool := range body.Tools {
-		if tool.Function.Name == "mcp__artifacts__artifact_publish" {
+		if tool.Function.Name == "mcp__artifacts__save_artifact" {
 			chat = true
 		}
 		if tool.Function.Name == generate {
@@ -201,11 +201,11 @@ func imageRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest)
 		if !strings.Contains(results[1], path) || !strings.Contains(results[1], "settled") {
 			t.Error("replay returned a different result")
 		}
-		publisher := "mcp__work_items__artifact_publish"
 		if chat {
-			publisher = "mcp__artifacts__artifact_publish"
+			humanToolStream(t, w, []string{"mcp__task_delegation__reply_with_files"}, []any{map[string]any{"files": []map[string]string{{"kind": "project_file", "path": path}}}})
+			return
 		}
-		humanToolStream(t, w, []string{publisher}, []any{map[string]string{"path": path}})
+		humanToolStream(t, w, []string{"mcp__work_items__save_artifact"}, []any{map[string]string{"path": path}})
 	case 3:
 		if chat {
 			humanTextStream(t, w, "翠鸟图已发布。")

@@ -180,7 +180,7 @@ func TestChannelMediaOnlyAppendAndMergedReportTargets(t *testing.T) {
 		must(workitems.Register(mux, store, d.Secret))
 		publishToken, e := manager.SignWorkTool(d.Secret, "mcp-ordinary", scopeP.InputID, tid)
 		must(e)
-		body, e := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "artifact_publish", "arguments": map[string]string{"path": p}}})
+		body, e := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "save_artifact", "arguments": map[string]string{"path": p}}})
 		must(e)
 		req := httptest.NewRequest("POST", "/mcp/work-items/ordinary", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -242,7 +242,7 @@ func TestChannelMediaOnlyAppendAndMergedReportTargets(t *testing.T) {
 		Result struct{ Tools []struct{ Name string } }
 	}
 	must(json.Unmarshal(rec.Body.Bytes(), &inventory))
-	if len(inventory.Result.Tools) != 1 || inventory.Result.Tools[0].Name != "reply_attach_files" {
+	if len(inventory.Result.Tools) != 1 || inventory.Result.Tools[0].Name != "reply_with_files" {
 		t.Fatal("unexpected report tools", rec.Body.String())
 	}
 	if _, e = d.Call(ctx, scope, "create_session", manager.DelegationArgs{Instruction: "invalid report write"}); e == nil {
@@ -374,7 +374,7 @@ func TestChannelMediaOnlyAppendAndMergedReportTargets(t *testing.T) {
 
 	var file manager.FileRef
 	for range 2 {
-		out, err := d.Call(ctx, resendScope, "reply_attach_files", manager.DelegationArgs{Files: []manager.FileRef{{Kind: manager.FileProject, Path: chatPath}}})
+		out, err := d.Call(ctx, resendScope, "reply_with_files", manager.DelegationArgs{Files: []manager.FileRef{{Kind: manager.FileProject, Path: chatPath}}})
 		must(err)
 		receipt := out.(map[string]any)
 		got := receipt["files"].([]manager.FileRef)[0]

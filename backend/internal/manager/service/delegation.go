@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"strings"
-	"unicode/utf8"
 )
 
 type DelegationIdentity struct {
@@ -78,12 +77,6 @@ type Delegation struct {
 	Manager *Service
 	Store   DelegationStore
 	Secret  string
-}
-
-// ImmediateReplyReceipt distinguishes an external outbox receipt from a published Web message.
-type ImmediateReplyReceipt struct {
-	MessageID string `json:"message_id"`
-	Status    string `json:"status"`
 }
 
 type DelegationArgs struct {
@@ -161,7 +154,7 @@ func (d *Delegation) CallAuthorizedModel(ctx context.Context, scope DelegationSc
 
 func (d *Delegation) callAuthorized(ctx context.Context, scope DelegationScope, name string, args DelegationArgs) (any, error) {
 	scope.SourceFilesUnused = args.SourceFilesUnused
-	if scope.ReportOnly && name != "reply_attach_files" && name != "select_artifacts_for_delivery" && name != "send_task_detail_link" {
+	if scope.ReportOnly && name != "reply_with_files" && name != "select_artifacts_for_delivery" && name != "send_task_detail_link" {
 		return nil, Fail("user_authorization_required", 403, "任务回报只能说明结果或询问用户，业务操作需要用户输入")
 	}
 	if scope.WebGroup != nil {
@@ -170,23 +163,7 @@ func (d *Delegation) callAuthorized(ctx context.Context, scope DelegationScope, 
 	if scope.Channel != nil {
 		ctx = WithChannelActor(ctx, *scope.Channel)
 	}
-	if name == "reply_now" {
-		text := strings.TrimSpace(args.Text)
-		if text == "" || utf8.RuneCountInString(text) > 1000 || strings.ContainsRune(text, 0) {
-			return nil, Fail("invalid_argument", 400, "即时回复须包含 1–1000 字符的文字")
-		}
-		if scope.Identity.InputID == "" || scope.Identity.InputID != scope.InputID {
-			return nil, Fail("user_authorization_required", 403, "即时回复需要当前来源消息")
-		}
-		sender, ok := d.Store.(interface {
-			ReplyNow(context.Context, DelegationScope, string) (ImmediateReplyReceipt, error)
-		})
-		if !ok {
-			return nil, Fail("dependency_unavailable", 503, "即时回复暂不可用")
-		}
-		return sender.ReplyNow(ctx, scope, text)
-	}
-	if name == "reply_attach_files" {
+	if name == "reply_with_files" {
 		artifacts, ok := d.Store.(interface {
 			AttachReplyFiles(context.Context, DelegationScope, []FileRef) (any, error)
 		})
@@ -300,7 +277,7 @@ func pinsDelegationInput(name string, args DelegationArgs) bool {
 	if name == "start_sub_session" || name == "send_to_sub_session" || name == "stop_sub_session" {
 		return true
 	}
-	return len(args.Files) > 0 || len(args.AttachmentIDs) > 0 || (strings.HasSuffix(name, "_todo") || strings.HasSuffix(name, "_scheduled_task")) || name == "create_session" || name == "supplement_task" || name == "reply_attach_files" || name == "select_artifacts_for_delivery" || name == "get_trigger_run_result" || name == "send_task_detail_link"
+	return len(args.Files) > 0 || len(args.AttachmentIDs) > 0 || (strings.HasSuffix(name, "_todo") || strings.HasSuffix(name, "_scheduled_task")) || name == "create_session" || name == "supplement_task" || name == "reply_with_files" || name == "select_artifacts_for_delivery" || name == "get_trigger_run_result" || name == "send_task_detail_link"
 }
 
 func (d *Delegation) supplementTask(ctx context.Context, scope DelegationScope, v Session, args DelegationArgs) (any, error) {

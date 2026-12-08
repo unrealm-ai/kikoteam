@@ -250,7 +250,7 @@ func (w *Worker) configureChatDelegation(out *pi.Config, input string, cfg integ
 		headers["Authorization"] = "Bearer " + cfg.DelegationToken
 	}
 	spec := pi.ChatMCPServer{URL: w.Backend.URL + "/mcp/task-delegation?profile=conversation", Headers: headers,
-		RequiredTools: []string{"task_card_schedule_list"}, Revision: "reply-now-v1"}
+		RequiredTools: []string{"task_card_schedule_list"}, Revision: "reply-with-files-v1"}
 	if cfg.TaskDetailCardEnabled {
 		spec.Revision += "+task-detail-enabled"
 	}
@@ -273,7 +273,7 @@ func configureChatDiscovery(spec *pi.ChatMCPServer) {
 		"task_card_schedule_update": "direct",
 		"task_card_schedule_cancel": "direct",
 		"get_trigger_run_result":    "direct", "send_task_detail_link": "direct",
-		"reply_attach_files": "direct", "reply_now": "direct",
+		"reply_with_files": "direct",
 	}
 }
 
@@ -325,7 +325,7 @@ func (w *Worker) configureCardTools(out *pi.Config, cfg integration.HarnessConfi
 	chatTools := []string{"task_card_create", "task_card_supplement", "task_card_stop", "task_card_get", "task_card_list"}
 	exposure := map[string]string{submit: "direct", "file_materialize": "direct", "task_card_get": "direct"}
 	if cfg.Mode == "task" {
-		exposure["artifact_publish"] = "direct"
+		exposure["save_artifact"] = "direct"
 		out.RelayServers["task_cards"] = pi.RelayServer{URL: url, ToolExposure: exposure}
 		out.RelayHeaders["task_cards"] = headers
 		return
@@ -346,7 +346,7 @@ func (w *Worker) configureFixedChatWorkCatalogue(out *pi.Config, cfg integration
 		return chatCatalogHeaders(cfg.ChatDelegationCatalogToken, input)
 	}
 	out.ChatMCP["artifacts"] = pi.ChatMCPServer{URL: w.Backend.URL + "/mcp/work-items/chat-artifacts?profile=conversation",
-		Headers: headers(cfg.WorkMCPToken, "X-Kiko-Work-Input"), RequiredTools: []string{"artifact_publish"}}
+		Headers: headers(cfg.WorkMCPToken, "X-Kiko-Work-Input"), RequiredTools: []string{"save_artifact"}}
 	if !cfg.ChatCatalogTaskCards {
 		return
 	}
@@ -389,7 +389,7 @@ func (w *Worker) configureConversationFiles(out *pi.Config, current repository.W
 		return
 	}
 	if current.Mode == "chat" && cfg.WorkMCPToken != "" && !cfg.FixedChatCatalog {
-		out.ChatMCP["artifacts"] = pi.ChatMCPServer{URL: w.Backend.URL + "/mcp/work-items/chat-artifacts", Headers: map[string]string{"Authorization": "Bearer " + cfg.WorkMCPToken, "X-Kiko-Work-Input": out.HumanTools.Input}, RequiredTools: []string{"artifact_publish"}}
+		out.ChatMCP["artifacts"] = pi.ChatMCPServer{URL: w.Backend.URL + "/mcp/work-items/chat-artifacts", Headers: map[string]string{"Authorization": "Bearer " + cfg.WorkMCPToken, "X-Kiko-Work-Input": out.HumanTools.Input}, RequiredTools: []string{"save_artifact"}}
 	}
 	if cfg.AttachmentToken == "" || current.ConversationID == "" {
 		return

@@ -39,21 +39,19 @@ type toolAccess struct {
 }
 
 func (a toolAccess) canCall(name string) bool {
-	if a.schemaOnly || name == "send_task_detail_link" && !a.taskDetail || name == "reply_now" && !a.fixed {
+	if a.schemaOnly || name == "send_task_detail_link" && !a.taskDetail {
 		return false
 	}
 	if a.fixed && name == "start_sub_session" && !a.canStartSubSession {
 		return false
 	}
-	return !a.report || a.channel && (name == "reply_attach_files" || name == "send_task_detail_link")
+	return !a.report || name == replyWithFilesTool && (a.channel || !a.group) || a.channel && name == "send_task_detail_link"
 }
 
 func (a chatAudience) listsTool(name string) bool {
 	switch name {
-	case "reply_now":
-		return a.current
-	case "reply_attach_files":
-		return a.channel
+	case replyWithFilesTool:
+		return a.channel || !a.group
 	case "get_trigger_run_result":
 		return a.group
 	case "send_task_detail_link":
@@ -135,7 +133,7 @@ func Handler(d *manager.Delegation, log *slog.Logger) (http.Handler, error) {
 				return &sdk.CallToolResult{IsError: true}, failedToolResult(name, "user_authorization_required", "当前输入没有调用此工具的授权", args, nil, access.recoveryCatalog()), nil
 			}
 			out, err := d.CallAuthorizedModel(ctx, scope, name, args)
-			if err == nil && (name == "start_sub_session" || name == "inspect_sub_session" || name == "reply_attach_files" || name == "reply_now") {
+			if err == nil && (name == "start_sub_session" || name == "inspect_sub_session" || name == replyWithFilesTool) {
 				return nil, out, nil
 			}
 			if err == nil && name == "create_session" {
@@ -158,7 +156,7 @@ func Handler(d *manager.Delegation, log *slog.Logger) (http.Handler, error) {
 			}
 			return &sdk.CallToolResult{IsError: true}, failedToolResult(name, code, message, args, err, access.recoveryCatalog()), nil
 		}
-		if name == "reply_attach_files" {
+		if name == replyWithFilesTool {
 			sdk.AddTool[delegationToolArgs, any](report, &spec, call)
 		}
 		for audience, server := range catalogs {
@@ -178,7 +176,7 @@ func Handler(d *manager.Delegation, log *slog.Logger) (http.Handler, error) {
 	transport := sdk.NewStreamableHTTPHandler(func(r *http.Request) *sdk.Server {
 		a, _ := r.Context().Value(scopeKey{}).(toolAccess)
 		if a.report && !a.stable {
-			if a.channel {
+			if a.channel || !a.group {
 				return report
 			}
 			return empty
@@ -299,7 +297,7 @@ func authorizeConversationCatalog(ctx context.Context, r *http.Request, d *manag
 		// The native catalogue stays fixed. Only reply operations can resolve
 		// a new, already committed input in the same live turn. The store
 		// independently proves the original and current actor are identical.
-		if operation == "reply_attach_files" || operation == "reply_now" {
+		if operation == replyWithFilesTool || operation == oldReplyWithFilesTool {
 			if resolver, ok := d.Store.(interface {
 				ChatReplyAfterSteer(context.Context, manager.DelegationIdentity) (manager.DelegationScope, error)
 			}); ok {

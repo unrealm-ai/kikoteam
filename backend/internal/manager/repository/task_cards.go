@@ -32,7 +32,7 @@ type cardBinding struct {
 
 func (s *Store) SessionArtifact(ctx context.Context, w, actor, session, id string) (service.Artifact, []byte, error) {
 	var a service.Artifact
-	query := `SELECT f.id,f.version,f.name,f.media_type,f.size_bytes` + sessionFrom + ` JOIN manager_turns ft ON ft.session_id=s.id JOIN manager_task_artifacts f ON f.turn_id=ft.id WHERE s.workspace_id=$1 AND ` + sessionRead(ctx, actor) + ` AND s.id=$3 AND f.id=$4 AND manager_web_chat_allowed(c,$2) AND (s.mode='chat' OR EXISTS(SELECT FROM manager_task_card_artifacts ca WHERE ca.artifact_id=f.id AND ca.task_id=s.task_id))`
+	query := `SELECT f.id,f.version,f.name,f.media_type,f.size_bytes` + sessionFrom + ` JOIN manager_task_artifacts f ON f.id=$4 WHERE s.workspace_id=$1 AND ` + sessionRead(ctx, actor) + ` AND s.id=$3 AND manager_web_chat_allowed(c,$2) AND ((s.mode='chat' AND ` + webReplyArtifactVisible + `) OR (s.mode='task' AND EXISTS(SELECT FROM manager_task_card_artifacts ca JOIN manager_turns origin ON origin.id=f.turn_id WHERE ca.artifact_id=f.id AND ca.task_id=s.task_id AND origin.session_id=s.id)))`
 	read := func() error {
 		return visibleError(s.DB.QueryRowContext(ctx, query, w, actor, session, id).Scan(&a.ID, &a.Version, &a.Name, &a.MediaType, &a.Size))
 	}
@@ -187,7 +187,7 @@ func (t *sessionTx) bindCardInput(v service.Input) error {
 	if f := t.target.Focus; f != nil {
 		var valid bool
 		if err := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT FROM manager_tasks k JOIN manager_sessions s ON s.id=k.source_chat_session_id JOIN manager_conversations c ON c.id=s.conversation_id WHERE k.id=NULLIF($1,'')::uuid AND s.id=$2 AND manager_web_chat_allowed(c,$3) AND k.card_title IS NOT NULL AND (NULLIF($4,'') IS NULL OR EXISTS(SELECT FROM manager_task_card_artifacts ca WHERE ca.task_id=k.id AND ca.artifact_id=NULLIF($4,'')::uuid)))
- OR ($1='' AND EXISTS(SELECT FROM manager_sessions s JOIN manager_conversations c ON c.id=s.conversation_id JOIN manager_turns ft ON ft.session_id=s.id JOIN manager_task_artifacts f ON f.turn_id=ft.id WHERE s.id=$2 AND s.mode='chat' AND manager_web_chat_allowed(c,$3) AND f.id=NULLIF($4,'')::uuid AND NOT EXISTS(SELECT FROM manager_task_card_artifacts ca WHERE ca.artifact_id=f.id)))`, f.TaskID, v.SessionID, v.SubmittedBy, f.ArtifactID).Scan(&valid); err != nil {
+ OR ($1='' AND EXISTS(SELECT FROM manager_sessions s JOIN manager_conversations c ON c.id=s.conversation_id JOIN manager_task_artifacts f ON f.id=NULLIF($4,'')::uuid WHERE s.id=$2 AND s.mode='chat' AND manager_web_chat_allowed(c,$3) AND `+webReplyArtifactVisible+`))`, f.TaskID, v.SessionID, v.SubmittedBy, f.ArtifactID).Scan(&valid); err != nil {
 			return err
 		}
 		if !valid {
@@ -303,7 +303,7 @@ func (s *Store) materializeCardFile(ctx context.Context, tx *sql.Tx, src workSou
 	var f service.Artifact
 	var err error
 	if a.TaskID == "" {
-		err = tx.QueryRowContext(ctx, `SELECT f.id,f.name,f.version,f.size_bytes,f.media_type FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id JOIN manager_turns ft ON ft.session_id=s.id JOIN manager_task_artifacts f ON f.turn_id=ft.id AND f.id=i.focus_artifact_id WHERE i.id=$1 AND f.id=$2 AND i.focus_task_id IS NULL AND s.mode='chat'`, src.input, a.FileID).Scan(&f.ID, &f.Name, &f.Version, &f.Size, &f.MediaType)
+		err = tx.QueryRowContext(ctx, `SELECT f.id,f.name,f.version,f.size_bytes,f.media_type FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id JOIN manager_task_artifacts f ON f.id=i.focus_artifact_id WHERE i.id=$1 AND f.id=$2 AND i.focus_task_id IS NULL AND s.mode='chat' AND `+webReplyArtifactVisible, src.input, a.FileID).Scan(&f.ID, &f.Name, &f.Version, &f.Size, &f.MediaType)
 	} else {
 		b, e := boundCard(ctx, tx, src, a.TaskID)
 		if e != nil {

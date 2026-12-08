@@ -141,7 +141,7 @@ export function isTaskDetailLinkTool(name: string | undefined): boolean { return
 export function taskAction(event: SessionEvent): string { return taskActions[event.name || ''] || ''; }
 export function toolName(event: SessionEvent): string {
   const name = event.name?.split('__').at(-1) || '';
-  return taskAction(event) || ({ read: '读取文件', write: '写入文件', edit: '编辑文件', ls: '浏览目录', find: '查找文件', grep: '搜索内容', bash_start: '执行命令', bash_poll: '查看命令输出', bash_write: '输入命令内容', bash_stop: '停止命令', bash_list: '查看后台进程', artifact_publish:'发布文件', read_task_artifact:'读取交付版本', submit_task_result:'提交交付', update_task_progress:'更新步骤', start_sub_session:'交接给子会话', inspect_sub_session:'查看执行实况' } as Record<string, string>)[name] || name || '工具调用';
+  return taskAction(event) || ({ read: '读取文件', write: '写入文件', edit: '编辑文件', ls: '浏览目录', find: '查找文件', grep: '搜索内容', bash_start: '执行命令', bash_poll: '查看命令输出', bash_write: '输入命令内容', bash_stop: '停止命令', bash_list: '查看后台进程', save_artifact:'保存产物', artifact_publish:'保存产物', reply_with_files:'附送文件', reply_attach_files:'附送文件', read_task_artifact:'读取交付版本', submit_task_result:'提交交付', update_task_progress:'更新步骤', start_sub_session:'交接给子会话', inspect_sub_session:'查看执行实况' } as Record<string, string>)[name] || name || '工具调用';
 }
 export function toolFailed(event: SessionEvent): boolean {
   if (event.output_state === 'available') {

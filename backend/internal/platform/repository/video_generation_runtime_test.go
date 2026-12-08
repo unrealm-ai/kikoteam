@@ -186,7 +186,7 @@ func videoGenerationReply(t *testing.T, w http.ResponseWriter, body runtimeReque
 	}
 	if path != "" {
 		if count == 0 {
-			humanToolStream(t, w, []string{"mcp__work_items__artifact_publish"}, []any{map[string]string{"path": path}})
+			humanToolStream(t, w, []string{"mcp__work_items__save_artifact"}, []any{map[string]string{"path": path}})
 		} else {
 			humanTextStream(t, w, "MP4 已发布。")
 		}

@@ -210,7 +210,7 @@ func TestChatBusinessToolsRotateAtTheTurnBoundary(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for server, tool := range map[string]string{"input_attachments": "file_materialize", "group_history": "group_history_list_contexts", "artifacts": "artifact_publish", "image_generation": "edit_image", "video_generation": "generate_video", "xiaohongshu": "publish_note"} {
+		for server, tool := range map[string]string{"input_attachments": "file_materialize", "group_history": "group_history_list_contexts", "artifacts": "save_artifact", "image_generation": "edit_image", "video_generation": "generate_video", "xiaohongshu": "publish_note"} {
 			spec, ok := out.ChatMCP[server]
 			if ok != (kind == "ordinary") || (ok && !slices.Contains(spec.RequiredTools, tool)) {
 				t.Errorf("%s %s: %+v", kind, server, spec)
@@ -309,7 +309,7 @@ func TestNegotiatedTaskVocabulary(t *testing.T) {
 			t.Fatalf("wrong card vocabulary for modern=%v: %+v", modern, cards)
 		}
 		delegation := out.ChatMCP["task_delegation"]
-		if delegation.Exposure != "hidden" || delegation.ToolExposure["reply_now"] != "direct" || delegation.ToolExposure["task_delegation_create_session"] == "direct" ||
+		if delegation.Exposure != "hidden" || delegation.ToolExposure["reply_now"] != "" || delegation.ToolExposure["task_delegation_create_session"] == "direct" ||
 			slices.Contains(delegation.RequiredTools, "task_card_start_sub_session") != modern {
 			t.Fatalf("wrong delegation vocabulary for modern=%v: %+v", modern, delegation)
 		}
@@ -318,7 +318,7 @@ func TestNegotiatedTaskVocabulary(t *testing.T) {
 		out.RelayHeaders = map[string]map[string]string{}
 		w.configureCardTools(&out, cfg)
 		tools := out.RelayServers["task_cards"].ToolExposure
-		if len(tools) != 4 || tools["artifact_publish"] != "direct" || tools["file_materialize"] != "direct" || tools["reply_now"] != "" || tools["task_card_get"] != "direct" || tools["task_card_supplement"] != "" || tools["task_card_stop"] != "" || tools["task_card_submit_result"] != "direct" || tools["finish_task"] != "" {
+		if len(tools) != 4 || tools["save_artifact"] != "direct" || tools["file_materialize"] != "direct" || tools["reply_now"] != "" || tools["task_card_get"] != "direct" || tools["task_card_supplement"] != "" || tools["task_card_stop"] != "" || tools["task_card_submit_result"] != "direct" || tools["finish_task"] != "" {
 			t.Fatalf("wrong worker vocabulary for modern=%v: %v", modern, tools)
 		}
 	}

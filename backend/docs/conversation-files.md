@@ -47,4 +47,6 @@
 
 续聊向 `POST /sessions/{chat_session_id}/inputs` 发送上例的 `input` 对象。主 chat 调用 `task_delegation_create_session` 时，将任务要求写入 `user_requirements`，两条路径按原顺序写入 `attachment_paths`。给已启动的同一 task 追加文件时，使用 `task_delegation_supplement_task`，携带 `task_id` 和本次有序的 `attachment_paths`。补充文字可省略，文字和附件至少提供一项。Manager 按来源用户 Input、目标任务、文字和附件顺序去重，在会话事务内检查输入版本。
 
-飞书、钉钉和企微收件经 Manager 鉴权后，按 Inbox 与附件序号复用项目上传回执。任务通过 `artifact_publish(path)` 发布固定版本；Manager 在任务回报里提供本轮 `artifact_candidates`。主对话可调用 `select_artifacts_for_delivery(artifact_ids)` 为本轮回复选择候选。每项选择绑定自身的来源 Inbox，回复完成后逐文件独立投递和记录回执。
+飞书、钉钉和企微收件经 Manager 鉴权后，按 Inbox 与附件序号复用项目上传回执。任务通过 `save_artifact(path)` 发布固定版本；Manager 在任务回报里提供本轮 `artifact_candidates`。主对话可调用 `select_artifacts_for_delivery(artifact_ids)` 为本轮回复选择候选。每项选择绑定自身的来源 Inbox，回复完成后逐文件独立投递和记录回执。
+
+主对话直接附上新文件时，传 `{kind: "project_file", path: "outputs/report.pdf"}`，无需先保存；附上已保存的获准产物时，传 `{kind: "artifact", id: "..."}`。正文由模型正常回复，工具不接收正文或收件人。Web 私聊使用同一 `reply_with_files` 在对话里显示可下载附件；`save_artifact` 只保存到任务卡。任务会话不直接发附件到对话。旧 Web 文件仍保持可用，内置异步视频自动送达路径不变。

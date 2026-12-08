@@ -401,7 +401,7 @@ $_$;
 
 CREATE FUNCTION public.manager_input_actor_allowed(input_id uuid) RETURNS boolean
     LANGUAGE sql STABLE
-    AS $$
+    AS $_$
  SELECT CASE WHEN NOT EXISTS(SELECT FROM manager_task_card_comments cc WHERE cc.queued_input_id=$1)
  THEN manager_input_actor_before_web_card_comment($1)
  ELSE EXISTS(
@@ -424,7 +424,7 @@ CREATE FUNCTION public.manager_input_actor_allowed(input_id uuid) RETURNS boolea
         SELECT FROM manager_inputs p WHERE p.id=r.resume_input_id AND p.status IN ('queued','started'))))))
    AND manager_input_actor_before_web_card_comment(authority.id))
  END;
-$$;
+$_$;
 
 
 --
@@ -881,6 +881,30 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: manager_queue_chat_intermediate(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_queue_chat_intermediate() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE via_group boolean;
+BEGIN
+ SELECT c.web_group_id IS NOT NULL INTO via_group
+ FROM manager_sessions s JOIN manager_conversations c ON c.id=s.conversation_id
+ WHERE s.id=NEW.session_id AND s.mode='chat'
+ AND (c.channel_binding_id IS NOT NULL OR c.web_group_id IS NOT NULL);
+ IF FOUND THEN
+  INSERT INTO manager_chat_intermediate_replies(message_id,session_id,event_seq,turn_id,web_group)
+  VALUES ((NEW.event->>'message_id')::uuid,NEW.session_id,NEW.seq,(NEW.event->>'turn_id')::uuid,via_group)
+  ON CONFLICT DO NOTHING;
+  IF NOT via_group THEN PERFORM pg_notify('kiko_channel_materialize_v1',''); END IF;
+ END IF;
+ RETURN NULL;
+END
+$$;
 
 
 --
@@ -2102,6 +2126,20 @@ CREATE TABLE public.manager_channel_speaker_aliases (
 
 
 --
+-- Name: manager_chat_intermediate_replies; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.manager_chat_intermediate_replies (
+    message_id uuid NOT NULL,
+    session_id uuid NOT NULL,
+    event_seq bigint NOT NULL,
+    turn_id uuid NOT NULL,
+    web_group boolean NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: manager_chat_schedule_operations; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3222,6 +3260,31 @@ CREATE TABLE public.manager_web_group_messages (
 CREATE TABLE public.manager_web_group_streams (
     group_id uuid NOT NULL,
     last_seq bigint DEFAULT 0 NOT NULL
+);
+
+
+--
+-- Name: manager_web_reply_artifacts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.manager_web_reply_artifacts (
+    chat_turn_id uuid NOT NULL,
+    artifact_id uuid NOT NULL,
+    "position" bigint NOT NULL
+);
+
+
+--
+-- Name: manager_web_reply_artifacts_position_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.manager_web_reply_artifacts ALTER COLUMN "position" ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.manager_web_reply_artifacts_position_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -5480,6 +5543,22 @@ ALTER TABLE ONLY public.manager_channel_speaker_aliases
 
 
 --
+-- Name: manager_chat_intermediate_replies manager_chat_intermediate_replies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_chat_intermediate_replies
+    ADD CONSTRAINT manager_chat_intermediate_replies_pkey PRIMARY KEY (message_id);
+
+
+--
+-- Name: manager_chat_intermediate_replies manager_chat_intermediate_replies_session_id_event_seq_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_chat_intermediate_replies
+    ADD CONSTRAINT manager_chat_intermediate_replies_session_id_event_seq_key UNIQUE (session_id, event_seq);
+
+
+--
 -- Name: manager_chat_schedule_operations manager_chat_schedule_operations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -6373,6 +6452,14 @@ ALTER TABLE ONLY public.manager_web_group_messages
 
 ALTER TABLE ONLY public.manager_web_group_streams
     ADD CONSTRAINT manager_web_group_streams_pkey PRIMARY KEY (group_id);
+
+
+--
+-- Name: manager_web_reply_artifacts manager_web_reply_artifacts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_web_reply_artifacts
+    ADD CONSTRAINT manager_web_reply_artifacts_pkey PRIMARY KEY (chat_turn_id, artifact_id);
 
 
 --
@@ -7741,6 +7828,20 @@ CREATE INDEX manager_channel_reaction_ready_idx ON public.manager_channel_inbox 
 
 
 --
+-- Name: manager_chat_intermediate_by_turn; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX manager_chat_intermediate_by_turn ON public.manager_chat_intermediate_replies USING btree (turn_id);
+
+
+--
+-- Name: manager_chat_intermediate_pending; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX manager_chat_intermediate_pending ON public.manager_chat_intermediate_replies USING btree (web_group, created_at, message_id);
+
+
+--
 -- Name: manager_chat_schedules_due; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -8095,6 +8196,13 @@ CREATE UNIQUE INDEX manager_web_group_agent_context ON public.manager_conversati
 --
 
 CREATE INDEX manager_web_group_pending ON public.manager_web_group_inbox USING btree (group_id, agent_id, message_seq) WHERE (status = 'pending'::text);
+
+
+--
+-- Name: manager_web_reply_artifacts_file; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX manager_web_reply_artifacts_file ON public.manager_web_reply_artifacts USING btree (artifact_id, chat_turn_id);
 
 
 --
@@ -8735,6 +8843,13 @@ CREATE TRIGGER manager_safe_card_handoff_wake AFTER UPDATE OF state ON public.ma
 
 
 --
+-- Name: manager_session_events manager_session_chat_intermediate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER manager_session_chat_intermediate AFTER INSERT ON public.manager_session_events FOR EACH ROW WHEN ((((new.event ->> 'type'::text) = 'agent.message'::text) AND ((new.event ->> 'source_kind'::text) = 'chat_intermediate'::text))) EXECUTE FUNCTION public.manager_queue_chat_intermediate();
+
+
+--
 -- Name: manager_tasks manager_task_agent_owner; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -9003,6 +9118,14 @@ ALTER TABLE ONLY public.manager_channel_principals
 
 ALTER TABLE ONLY public.manager_channel_speaker_aliases
     ADD CONSTRAINT manager_channel_speaker_aliases_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES public.manager_conversations(id);
+
+
+--
+-- Name: manager_chat_intermediate_replies manager_chat_intermediate_replies_session_id_event_seq_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_chat_intermediate_replies
+    ADD CONSTRAINT manager_chat_intermediate_replies_session_id_event_seq_fkey FOREIGN KEY (session_id, event_seq) REFERENCES public.manager_session_events(session_id, seq) ON DELETE CASCADE;
 
 
 --
@@ -10467,6 +10590,22 @@ ALTER TABLE ONLY public.manager_web_group_messages
 
 ALTER TABLE ONLY public.manager_web_group_streams
     ADD CONSTRAINT manager_web_group_streams_group_id_fkey FOREIGN KEY (group_id) REFERENCES public.platform_web_groups(id);
+
+
+--
+-- Name: manager_web_reply_artifacts manager_web_reply_artifacts_artifact_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_web_reply_artifacts
+    ADD CONSTRAINT manager_web_reply_artifacts_artifact_id_fkey FOREIGN KEY (artifact_id) REFERENCES public.manager_task_artifacts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: manager_web_reply_artifacts manager_web_reply_artifacts_chat_turn_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_web_reply_artifacts
+    ADD CONSTRAINT manager_web_reply_artifacts_chat_turn_id_fkey FOREIGN KEY (chat_turn_id) REFERENCES public.manager_turns(id) ON DELETE CASCADE;
 
 
 --

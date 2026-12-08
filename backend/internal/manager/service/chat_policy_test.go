@@ -120,7 +120,7 @@ func TestChatKeepsOneStablePolicyAndNoSceneBoilerplate(t *testing.T) {
 func TestChatPromptLeavesToolFieldGuidanceToTheCatalog(t *testing.T) {
 	cfg := HarnessConfig{Mode: "chat", DelegationToken: "call", HumanMCPToken: "call", ChatCatalogPrivate: true}
 	ApplyHarnessPrompt(&cfg)
-	for _, detail := range []string{"attachment_ids", "attachment_paths", "时间填 schedule", "amendment_basis", "version_conflict", "另列「原文证据」", "needs_more", "clarificationText", "operationId", "reply_attach_files", "project_file", "artifact_publish", "file_materialize"} {
+	for _, detail := range []string{"attachment_ids", "attachment_paths", "时间填 schedule", "amendment_basis", "version_conflict", "另列「原文证据」", "needs_more", "clarificationText", "operationId", "reply_with_files", "project_file", "save_artifact", "file_materialize"} {
 		if strings.Contains(cfg.Configuration.Instruction, detail) {
 			t.Errorf("tool-specific detail belongs to the catalog: %q", detail)
 		}

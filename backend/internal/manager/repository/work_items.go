@@ -264,6 +264,9 @@ func (s *Store) WorkTool(ctx context.Context, scope service.WorkScope, op string
 		if err != nil {
 			return nil, err
 		}
+		if src.role == "chat" && card.ID == "" {
+			return nil, service.Fail("card_required", 409, "保存产物需要任务卡；仅把文件发回当前对话时用 reply_with_files")
+		}
 		if arg.Purpose == "supporting_material" {
 			if !service.ValidID(arg.TaskID) || card.ID == "" {
 				return nil, service.Fail("card_required", 409, "补充材料需要指定任务卡")

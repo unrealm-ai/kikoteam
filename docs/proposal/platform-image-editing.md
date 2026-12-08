@@ -10,7 +10,7 @@
 
 `edit_image({source:{kind,id},prompt,aspect_ratio:"square",request_key})` 一次接收一个 PNG。支持当前输入可读的附件（`attachment`）、已发布的任务产物（`artifact`）及分配给当前承办事项的工作文件（`work_file`）。附件 ID、产物 ID、事项文件 ID 由平台工具或任务上下文返回。后端按当前工作区、任务和执行身份解析，验证图像类型、大小和尺寸，固定实际输入字节的摘要。模型无须搬运图片内容或提供下载地址。
 
-转派时交接方显式附上商品图文件路径。平台发布该版本并为承办事项创建文件授权。设计师通过当前事项取得文件 ID；编辑后调用 `artifact_publish` 发布 PNG，用 `work_item_submit_result` 的 `file_paths` 交回原图，用户通过现有受权文件下载接口获取结果。
+转派时交接方显式附上商品图文件路径。平台发布该版本并为承办事项创建文件授权。设计师通过当前事项取得文件 ID；编辑后调用 `save_artifact` 发布 PNG，用 `work_item_submit_result` 的 `file_paths` 交回原图，用户通过现有受权文件下载接口获取结果。
 
 ## 供应商与费用
 

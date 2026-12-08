@@ -193,6 +193,9 @@ func (s *Store) SelectArtifacts(ctx context.Context, scope service.DelegationSco
 }
 
 func (s *Store) AttachReplyFiles(ctx context.Context, scope service.DelegationScope, files []service.FileRef) (any, error) {
+	if scope.Channel == nil && !scope.Group && scope.WebGroup == nil {
+		return s.attachWebReplyFiles(ctx, scope, files)
+	}
 	return s.selectReplyFiles(ctx, scope, files, false)
 }
 
@@ -275,6 +278,7 @@ func (s *Store) materializeArtifactReplies(ctx context.Context) error {
  JOIN manager_channel_inbox n ON n.id=sel.inbox_id WHERE (reply.status='completed' OR (reply.status IN ('failed','interrupted') AND EXISTS (
  SELECT FROM platform_video_generations g JOIN manager_sessions s ON s.id=g.session_id WHERE g.input_id=reply.input_id AND g.task_id IS NULL AND g.status='ready' AND g.notified
  AND s.stop_revision=g.stop_revision AND a.turn_id=reply.id AND a.path='outputs/videos/'||g.id||'.mp4' AND a.version=g.asset_version)))
+ AND NOT EXISTS(SELECT FROM manager_chat_intermediate_replies p WHERE p.turn_id=reply.id)
  AND NOT EXISTS(SELECT FROM manager_channel_deliveries d WHERE d.inbox_id=n.id AND d.kind='artifact:'||sel.chat_turn_id||':'||a.id)
  ORDER BY sel.position ON CONFLICT(inbox_id,kind) DO NOTHING`)
 	return err

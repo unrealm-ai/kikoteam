@@ -102,7 +102,7 @@ Engine 从可信运行配置取得地址和专用凭据，按当前 Pi 的原生
 
 ## Web 私聊任务卡与文件交付
 
-私聊用 `create_task` 建立可追踪的业务任务。`task.card_created` 在聊天里留下入口，客户端按任务编号在右侧展示同一张卡。步骤、文件和状态变化由 `task.card_updated` 通知，重连后读取最新版本。普通文件仍可直接用 `artifact_publish` 发布。用户从卡片或文件选择续办时，下一条输入携带所选任务或产物引用。
+私聊用 `create_task` 建立可追踪的业务任务。`task.card_created` 在聊天里留下入口，客户端按任务编号在右侧展示同一张卡。步骤、文件和状态变化由 `task.card_updated` 通知，重连后读取最新版本。普通文件仍可直接用 `save_artifact` 发布。用户从卡片或文件选择续办时，下一条输入携带所选任务或产物引用。
 
 主聊可用 `list_tasks` 和 `get_task` 查询当前会话中的工作。`start_sub_session(task_id, instructions)` 在事务内将原任务交给子会话，返回其 `sub_session_id`。交接后由子会话继续写入这张卡。`inspect_sub_session(sub_session_id, after_cursor?)` 从执行事件读取近期活动与增量，游标绑定当前主体、主会话和子会话。右侧执行实况独立订阅该子会话的 SSE。新增要求用 `send_to_sub_session` 提交，停止执行用 `stop_sub_session`。历史文件可按版本预览或下载。
 
@@ -138,7 +138,7 @@ list_targets 已移除，主对话只能操作当前员工。list_sessions 只�
 | `get_trigger_run_result` | notification_id? 或 cursor? | [同一目的群已送达的定时任务和 Hook 执行记录](trigger-notifications.md#在群里追问一次执行) |
 | `task_delegation_supplement_task` | task_id、user_requirements?、attachment_ids?、attachment_paths?、source_files_unused?，文字和附件至少提供一项 | 原 Session 新 Input 的身份及当前状态 |
 | `send_task_detail_link` | task_id、可选 text | 平台生成授权链接并发往当前外部渠道；只返回投递状态。用户轮限本对话任务、不做业务去重，回告轮限本次任务、检查有效链接与待确认投递 |
-| `select_artifacts_for_delivery` | 有序 artifact_ids | 将获准版本绑定到本轮回复和各自原渠道目标 |
+| `reply_with_files` | 有序 files：`{kind, path}` 或 `{kind, id}` | 只把附件绑定到本轮回复，Web 私聊展示，外部渠道原路投递；正文单独回复 |
 | `task_delegation_supplement_todo` | task_id、expected_version、instruction?、attachment_ids?、attachment_paths?；正文或至少一项附件 | 修改未启动待办；正文全量覆盖，附件追加 |
 | `task_delegation_stop_session` | task_id | 目标 Session 当前执行概况，沿现有 stop 语义受理与收尾 |
 | `task_delegation_create_todo` | instruction、title? | 保存未启动待办，无执行Input |
@@ -277,4 +277,4 @@ MCP 的创建响应与异步执行结果是两次不同事实。create_session �
 对话中明确要求按时间自动执行的工作另见[主对话定时任务](chat-schedules.md)，不应保存为手动待办。
 
 
-`get_trigger_run_result` 与 `select_artifacts_for_delivery` 是当前 MCP 公布的名称。旧名称 `trigger_task_get_result` 和 `artifact_select` 不再列出，已有 MCP 调用仍映射到新名称，并应用同一参数校验和授权。
+`get_trigger_run_result` 与 `reply_with_files` 是当前 MCP 公布的名称。旧名称只在传输层兼容，不出现在模型工具目录，调用仍应用当前参数校验和授权。

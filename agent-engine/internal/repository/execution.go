@@ -264,12 +264,48 @@ func (s *Store) Event(ctx context.Context, w Work, t Turn, kind string, fields m
 				return err
 			}
 		}
-		if err := emit(ctx, tx, w, kind, &t.Input.ID, &t.ID, fields); err != nil || !reply {
+		input := t.Input.ID
+		if reply && fields["source_kind"] == "chat_intermediate" {
+			pinned, err := chatIntermediateInput(ctx, tx, w, t)
+			if err != nil {
+				return err
+			}
+			if pinned == "" {
+				delete(fields, "source_kind")
+			} else {
+				input = pinned
+			}
+		}
+		if err := emit(ctx, tx, w, kind, &input, &t.ID, fields); err != nil || !reply {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE manager_conversations SET last_message_at=GREATEST(last_message_at,now()) WHERE id=$1 AND workspace_id=$2`, w.ConversationID, w.WorkspaceID)
 		return err
 	})
+}
+
+// Fix the destination at the assistant-message boundary, using only an
+// ordinary input committed in this turn by the same authenticated speaker.
+// The conversation and channel binding are never selected by the model.
+func chatIntermediateInput(ctx context.Context, tx *sql.Tx, w Work, t Turn) (string, error) {
+	var id string
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE((
+ SELECT v.id::text FROM manager_inputs root
+ JOIN manager_sessions s ON s.id=root.session_id
+ JOIN manager_turns turn ON turn.id=root.turn_id AND turn.input_id=root.id
+ JOIN manager_inputs v ON v.session_id=root.session_id AND v.turn_id=turn.id
+ JOIN platform_agents a ON a.id=s.agent_id
+ WHERE root.id=$1 AND turn.id=$2 AND s.id=$3 AND turn.status='running'
+ AND s.lifecycle='active' AND s.stop_revision=s.applied_stop_revision AND a.enabled
+ AND root.status='started' AND root.seq>s.stop_input_seq AND root.admission_epoch=a.admission_epoch
+ AND v.status='started' AND v.seq>=root.seq AND v.admission_epoch=a.admission_epoch
+ AND (v.context_state='committed' OR (v.id=root.id AND v.context_state IS NULL))
+ AND v.submitted_by IS NOT DISTINCT FROM root.submitted_by
+ AND v.channel_principal_id IS NOT DISTINCT FROM root.channel_principal_id
+ AND v.channel_generation IS NOT DISTINCT FROM root.channel_generation
+ AND manager_ordinary_chat_input(root.id) AND manager_ordinary_chat_input(v.id)
+ ORDER BY v.seq DESC LIMIT 1),'')`, t.Input.ID, t.ID, w.SessionID).Scan(&id)
+	return id, err
 }
 
 // InterruptPreviousTurn settles an abandoned Turn under the replacement

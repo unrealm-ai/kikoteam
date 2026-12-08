@@ -70,7 +70,7 @@ func workspaceMCPReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) {
 		name = "builtin__bash_start"
 		args = map[string]any{"command": "mkdir -p outputs && printf 'workspace MCP verified' > outputs/mcp-report.txt", "yield_time_ms": 1000}
 	case 2:
-		name = "artifacts__artifact_publish"
+		name = "artifacts__save_artifact"
 		args = map[string]string{"task_id": id, "path": "outputs/mcp-report.txt"}
 	case 3:
 		name = "task_cards__task_card_submit_result"

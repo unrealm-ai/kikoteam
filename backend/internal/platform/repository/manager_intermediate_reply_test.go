@@ -3,7 +3,6 @@ package repository
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,8 +13,8 @@ import (
 	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 )
 
-func TestImmediateChatReplyBeforeFinalDelivery(t *testing.T) {
-	for _, surface := range []string{"feishu_private", "web_private", "web_group"} {
+func TestPiIntermediateChatReplyBeforeFinalDelivery(t *testing.T) {
+	for _, surface := range []string{"feishu_private", "dingtalk_private", "web_private", "web_group"} {
 		t.Run(surface, func(t *testing.T) {
 			ctx := context.Background()
 			var db *sql.DB
@@ -23,9 +22,13 @@ func TestImmediateChatReplyBeforeFinalDelivery(t *testing.T) {
 			var store *managerrepo.Store
 			var w, actor, agent, session, input, group, binding, inbox string
 			switch surface {
-			case "feishu_private":
+			case "feishu_private", "dingtalk_private":
 				db, m, store, w, _, agent, binding = channelManagerFixture(t)
 				evt := inboundFixture(binding, "immediate-source", "sender")
+				if surface == "dingtalk_private" {
+					reviewExec(t, db, `UPDATE platform_channel_bindings SET provider='dingtalk' WHERE id=$1`, binding)
+					evt.ProviderMessageID, evt.BotID, evt.SenderIDType, evt.SenderTenant = "immediate-source", "bot", "user_id", evt.ExternalTenantID
+				}
 				got, e := store.ReceiveChannel(ctx, evt)
 				if e != nil {
 					t.Fatal(e)
@@ -88,7 +91,7 @@ func TestImmediateChatReplyBeforeFinalDelivery(t *testing.T) {
 			}
 			shape := identity
 			shape.InputID = ""
-			grant, err := manager.SignChatToolCatalog(key, manager.ChatToolCatalogGrant{Identity: shape, InputID: input, Family: manager.ChatToolCatalogDelegation, Channel: surface == "feishu_private", Group: surface == "web_group", Fixed: true})
+			grant, err := manager.SignChatToolCatalog(key, manager.ChatToolCatalogGrant{Identity: shape, InputID: input, Family: manager.ChatToolCatalogDelegation, Channel: inbox != "", Group: surface == "web_group", Fixed: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -109,33 +112,14 @@ func TestImmediateChatReplyBeforeFinalDelivery(t *testing.T) {
 			call := func(args string) (int, string) {
 				return run(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"reply_now","arguments":`+args+`}}`, bearer)
 			}
-			if code, body := run(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, ""); code != 200 || !strings.Contains(body, `"name":"reply_now"`) {
+			if code, body := run(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, ""); code != 200 || strings.Contains(body, `"name":"reply_now"`) {
 				t.Fatal(code, body)
 			}
-			if _, body := call(`{"text":"early","recipient":"forged"}`); !strings.Contains(body, `"error"`) && !strings.Contains(body, `"isError":true`) {
-				t.Fatal("accepted target", body)
+			if _, raw := call(`{"text":"should not send"}`); !strings.Contains(raw, `"error"`) && !strings.Contains(raw, `"isError":true`) {
+				t.Fatal("removed tool was callable", raw)
 			}
-			early := `{"text":"quick answer only"}`
-			parse := func() manager.ImmediateReplyReceipt {
-				t.Helper()
-				code, raw := call(early)
-				var v struct {
-					Result struct {
-						Structured manager.ImmediateReplyReceipt `json:"structuredContent"`
-					}
-				}
-				if e := json.Unmarshal([]byte(raw), &v); e != nil || code != 200 || !manager.ValidID(v.Result.Structured.MessageID) {
-					t.Fatal(code, raw, e)
-				}
-				return v.Result.Structured
-			}
-			first := parse()
-			if second := parse(); second != first {
-				t.Fatal("duplicate response", second, first)
-			}
-			if _, raw := call(`{"text":"different"}`); !strings.Contains(raw, "reply_now_already_used") {
-				t.Fatal(raw)
-			}
+			first := writePiIntermediate(t, db, w, session, turn, input, "quick answer only")
+
 			var running string
 			if e := db.QueryRow(`SELECT status FROM manager_turns WHERE id=$1`, turn).Scan(&running); e != nil || running != "running" {
 				t.Fatal(running, e)
@@ -149,27 +133,30 @@ func TestImmediateChatReplyBeforeFinalDelivery(t *testing.T) {
 				return n
 			}
 			switch surface {
-			case "feishu_private":
-				if first.Status != "queued" {
-					t.Fatal(first)
-				}
+			case "feishu_private", "dingtalk_private":
 				if e := store.MaterializeChannelReplies(ctx); e != nil {
 					t.Fatal(e)
 				}
 				rows, e := store.ClaimChannelDeliveries(ctx, 5, true)
-				if e != nil || len(rows) != 1 || rows[0].ID != first.MessageID || rows[0].ReplyToMessageID != "immediate-source" {
+				if e != nil || len(rows) != 1 || rows[0].ID != first || rows[0].ReplyToMessageID != "immediate-source" {
 					t.Fatal(rows, e)
 				}
 				v, e := store.AuthorizeChannelDelivery(ctx, rows[0].ID, rows[0].LeaseToken)
-				if e != nil || !v.Allowed || v.Text != "quick answer only" {
+				if e != nil || !v.Allowed || !v.OrdinaryReply || v.Text != "quick answer only" || v.SessionWebhookEligible != (surface == "dingtalk_private") {
 					t.Fatal(v, e)
 				}
 			case "web_private":
-				if first.Status != "published" || count(`SELECT count(*) FROM manager_session_events WHERE session_id=$1 AND event->>'message_id'=$2 AND event->'content'->0->>'text'='quick answer only'`, session, first.MessageID) != 1 {
+				if count(`SELECT count(*) FROM manager_session_events WHERE session_id=$1 AND event->>'message_id'=$2 AND event->'content'->0->>'text'='quick answer only'`, session, first) != 1 {
 					t.Fatal(first)
 				}
 			case "web_group":
-				if first.Status != "published" || count(`SELECT count(*) FROM manager_web_group_messages WHERE id=$1 AND group_id=$2 AND text='quick answer only' AND origin_input_id IS NULL`, first.MessageID, group) != 1 {
+				if err := store.MaterializeWebGroupReplies(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if err := store.MaterializeWebGroupReplies(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if count(`SELECT count(*) FROM manager_web_group_messages WHERE id=$1 AND group_id=$2 AND text='quick answer only' AND origin_input_id IS NULL`, first, group) != 1 {
 					t.Fatal(first)
 				}
 			}
@@ -178,11 +165,11 @@ func TestImmediateChatReplyBeforeFinalDelivery(t *testing.T) {
  SELECT $2,$1,last_event_seq,jsonb_build_object('type','agent.message','turn_id',$3::text,'input_id',$4::text,'content',jsonb_build_array(jsonb_build_object('type','text','text','final result only'))) FROM next`, session, w, turn, input)
 			reviewFinishTurn(t, db, session, input, turn)
 			switch surface {
-			case "feishu_private":
+			case "feishu_private", "dingtalk_private":
 				if e := store.MaterializeChannelReplies(ctx); e != nil {
 					t.Fatal(e)
 				}
-				if count(`SELECT count(*) FROM manager_channel_deliveries WHERE inbox_id=$1 AND ((kind='reply_now' AND text='quick answer only') OR (kind='reply' AND text='final result only'))`, inbox) != 2 {
+				if count(`SELECT count(*) FROM manager_channel_deliveries WHERE inbox_id=$1 AND ((kind LIKE 'chat_intermediate:%' AND text='quick answer only') OR (kind='reply' AND text='final result only'))`, inbox) != 2 {
 					t.Fatal("final reply not independent")
 				}
 			case "web_private":
@@ -193,13 +180,21 @@ func TestImmediateChatReplyBeforeFinalDelivery(t *testing.T) {
 				if e := store.MaterializeWebGroupReplies(ctx); e != nil {
 					t.Fatal(e)
 				}
-				if count(`SELECT count(*) FROM manager_web_group_messages WHERE group_id=$1 AND (id=$2 OR (origin_input_id=$3 AND text='final result only'))`, group, first.MessageID, input) != 2 {
+				if count(`SELECT count(*) FROM manager_web_group_messages WHERE group_id=$1 AND (id=$2 OR (origin_input_id=$3 AND text='final result only'))`, group, first, input) != 2 {
 					t.Fatal("final group reply not independent")
 				}
 			}
-			if code, raw := call(early); code == 200 && !strings.Contains(raw, `"isError":true`) {
-				t.Fatal("late execution authorized", raw)
-			}
 		})
 	}
+}
+
+func writePiIntermediate(t *testing.T, db *sql.DB, w, session, turn, input, text string) string {
+	t.Helper()
+	id := manager.NewID()
+	reviewExec(t, db, `WITH next AS (UPDATE manager_sessions SET last_event_seq=last_event_seq+1 WHERE id=$1 RETURNING last_event_seq)
+ INSERT INTO manager_session_events(workspace_id,session_id,seq,event)
+ SELECT $2,$1,last_event_seq,jsonb_build_object('type','agent.message','turn_id',$3::text,'input_id',$4::text,
+ 'source_kind','chat_intermediate','status','completed','message_id',$5::text,'content',jsonb_build_array(jsonb_build_object('type','text','text',$6::text))) FROM next`,
+		session, w, turn, input, id, text)
+	return id
 }

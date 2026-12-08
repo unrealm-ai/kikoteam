@@ -126,7 +126,7 @@ func TestChatWorkCatalogueGrantIsDiscoveryOnly(t *testing.T) {
 	for _, tc := range []struct{ path, name, audience, inputHeader string }{
 		{"/mcp/work-items/task-cards", "task_card_get", "mcp-task-cards", service.WorkInputHeader},
 		{"/mcp/task-progress", "task_card_update_progress", service.ProgressAudience, service.ProgressInputHeader},
-		{"/mcp/work-items/chat-artifacts", "artifact_publish", "mcp-chat-artifacts", service.WorkInputHeader},
+		{"/mcp/work-items/chat-artifacts", "save_artifact", "mcp-chat-artifacts", service.WorkInputHeader},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bearer, e := service.SignWorkTool(secret, tc.audience, input, id)

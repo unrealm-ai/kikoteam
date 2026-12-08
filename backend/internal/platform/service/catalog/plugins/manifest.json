@@ -81,7 +81,7 @@
     "public_tools": [
       {
         "name": "generate_image",
-        "description": "根据提示生成一张 PNG 图片。相同请求重试沿用 request_key，用户要求另一版时使用新键。生成后返回项目路径。任务交付用 artifact_publish 后再用 task_card_submit_result；随主对话渠道回复附送用 reply_attach_files。结果待核对时不要重复生成。",
+        "description": "根据提示生成一张 PNG 图片。相同请求重试沿用 request_key，用户要求另一版时使用新键。生成后返回项目路径。任务交付用 save_artifact 后再用 task_card_submit_result；随主对话回复附送用 reply_with_files。结果待核对时不要重复生成。",
         "input_schema": {
           "type": "object",
           "additionalProperties": false,
@@ -114,7 +114,7 @@
       },
       {
         "name": "edit_image",
-        "description": "用当前获准的 PNG 参考图编辑一张方形 PNG。source 传带类型的文件引用：input_attachment 为用户附件，artifact 为发布产物，handoff_file 为显式交接附件。用相同 request_key 重试。结果返回项目路径；留档或任务交付用 artifact_publish，随当前频道回复附送用 reply_attach_files。",
+        "description": "用当前获准的 PNG 参考图编辑一张方形 PNG。source 传带类型的文件引用：input_attachment 为用户附件，artifact 为发布产物，handoff_file 为显式交接附件。用相同 request_key 重试。结果返回项目路径；留档或任务交付用 save_artifact，随当前主对话回复附送用 reply_with_files。",
         "input_schema": {
           "type": "object",
           "additionalProperties": false,

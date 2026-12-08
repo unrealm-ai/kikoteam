@@ -21,7 +21,6 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 		t.Fatal(err)
 	}
 	expected := map[string][]string{
-		"reply_now":                     {"当前消息所在对话", "不结束执行", "最终回复仍会发送", "不表示已送达"},
 		"task_card_start_sub_session":   {"已有任务", "sub_session_id", "仅表示已受理", "同一请求不会重复下发", "结果不明先查原卡"},
 		"task_card_inspect_sub_session": {"执行事实", "无需子会话上报", "after_cursor"},
 		"task_card_send_to_sub_session": {"新增要求", "输入回执"},
@@ -31,7 +30,7 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 		"task_card_schedule_update":     {"准确的 schedule_id", "读取当前计划", "取消用 task_card_schedule_cancel", "不停止已生成的任务", "结果不明先查计划"},
 		"task_card_schedule_cancel":     {"只影响未来触发", "不停止已生成的任务卡"},
 		"send_task_detail_link":         {"当前获准的渠道会话", "用户明确要链接", "不返回网址", "别自行拼接", "成功后不重复", "明确失败时照常文字回告", "结果不明不要重发"},
-		"reply_attach_files":            {"不发送任务卡链接", "无需先发布", "仅表示待投递", "回报轮只能选已发布产物"},
+		"reply_with_files":              {"发回当前对话", "无需先调用 save_artifact", "任务回报只能从给出的产物候选中选", "发任务卡链接不用本工具"},
 		"task_card_todo_update":         {"未启动待办", "planning_version"},
 		"work_item_get_current":         {"只读", "当前经办员工"},
 		"get_trigger_run_result":        {"只读", "当前目标群", "指代不明则问是哪一次", "确切执行"},
@@ -69,9 +68,6 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 				t.Errorf("%s missing required property %s", name, key)
 			}
 		}
-		if name == "reply_now" && (len(tool.Schema.Properties) != 1 || !slices.Equal(tool.Schema.Required, []string{"text"})) {
-			t.Errorf("reply_now must only accept text, never a recipient: %v", tool.Schema)
-		}
 		switch name {
 		case "task_card_schedule_update":
 			if strings.Contains(tool.Description, "恢复或取消") || strings.Contains(tool.Description, "全量替换") ||
@@ -91,7 +87,10 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 				t.Error("task detail tool must identify the current report, avoid duplicate text and delegate delivery")
 			}
 		}
-		if name == "reply_attach_files" {
+		if name == "reply_with_files" {
+			if len(tool.Schema.Properties) != 1 || !slices.Equal(tool.Schema.Required, []string{"files"}) {
+				t.Fatal("reply_with_files must obtain routing and reply text from the active conversation, not caller arguments")
+			}
 			file := string(tool.Schema.Properties["files"])
 			for _, required := range []string{"project_file", "artifact", "项目内相对路径", "获准产物回执中的完整 ID"} {
 				if !strings.Contains(file, required) {

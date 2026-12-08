@@ -31,7 +31,7 @@ func (a toolAccess) recoveryCatalog() recoveryCatalog {
 
 func failedToolResult(op, code, message string, args manager.DelegationArgs, err error, catalog recoveryCatalog) map[string]any {
 	result := map[string]any{"error": map[string]string{"code": code, "message": message}}
-	if op == "reply_attach_files" || op == "select_artifacts_for_delivery" {
+	if op == replyWithFilesTool || op == "select_artifacts_for_delivery" {
 		var failure *manager.ArtifactSelectionError
 		switch {
 		case errors.As(err, &failure) && len(failure.Candidates) > 0:

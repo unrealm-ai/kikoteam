@@ -132,7 +132,7 @@ func TestStableDelegationCatalogPreservesScope(t *testing.T) {
 		report := request("?catalog=stable&mode=report", token, "", "", list, 200).Result.Tools
 		legacy := request("?mode=report", token, "", "", list, 200).Result.Tools
 		wantLegacy := 0
-		if isChannel {
+		if isChannel || !audience.group {
 			wantLegacy = 1
 		}
 		if len(ordinary) == 0 || !reflect.DeepEqual(ordinary, report) || len(legacy) != wantLegacy {
@@ -145,7 +145,7 @@ func TestStableDelegationCatalogPreservesScope(t *testing.T) {
 			t.Fatalf("trigger task query visibility mismatch for %+v", audience)
 		}
 		for _, tool := range ordinary {
-			if strings.Contains(string(tool), `"name":"trigger_task_get_result"`) || strings.Contains(string(tool), `"name":"artifact_select"`) || strings.Contains(string(tool), `"name":"select_artifacts_for_delivery"`) {
+			if strings.Contains(string(tool), `"name":"trigger_task_get_result"`) || strings.Contains(string(tool), `"name":"artifact_select"`) || strings.Contains(string(tool), `"name":"select_artifacts_for_delivery"`) || strings.Contains(string(tool), `"name":"reply_attach_files"`) {
 				t.Fatal("legacy alias must not appear in tools/list")
 			}
 		}
@@ -156,7 +156,7 @@ func TestStableDelegationCatalogPreservesScope(t *testing.T) {
 		}
 		if isChannel {
 			artifact := manager.NewID()
-			callArtifact := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"reply_attach_files","arguments":{"files":[{"kind":"artifact","id":"` + artifact + `"}]}}}`
+			callArtifact := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"reply_with_files","arguments":{"files":[{"kind":"artifact","id":"` + artifact + `"}]}}}`
 			before := store.artifactCalls
 			result := request("?catalog=stable&mode=report", token, "", "", callArtifact, 200).Result
 			if result.IsError || result.Structured["files"] == nil || store.artifactCalls != before+1 {
@@ -166,6 +166,16 @@ func TestStableDelegationCatalogPreservesScope(t *testing.T) {
 			alias := request("?catalog=stable&mode=report", token, "", "", oldCall, 200).Result
 			if alias.IsError || !reflect.DeepEqual(alias.Structured, result.Structured) || store.artifactCalls != before+2 {
 				t.Fatal("legacy artifact alias did not preserve the same result and authorization")
+			}
+			priorName := strings.Replace(callArtifact, "reply_with_files", "reply_attach_files", 1)
+			prior := request("?catalog=stable&mode=report", token, "", "", priorName, 200).Result
+			if prior.IsError || !reflect.DeepEqual(prior.Structured, result.Structured) || store.artifactCalls != before+3 {
+				t.Fatal("hidden previous name must route to the renamed tool during an upgrade")
+			}
+			withText := strings.Replace(callArtifact, `"arguments":{"files":`, `"arguments":{"text":"must not send","files":`, 1)
+			invalid := request("?catalog=stable&mode=report", token, "", "", withText, 200)
+			if !invalid.Result.IsError && invalid.Error == nil || store.artifactCalls != before+3 {
+				t.Fatal("attachment tool must not accept reply text")
 			}
 		}
 		store.scope.ReportOnly = false // A committed user steer must not widen the report endpoint.

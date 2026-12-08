@@ -87,7 +87,7 @@ export async function refreshWorkMCP(pi, credentials, role, signal, transport) {
     throw new Error(workUnavailable);
   }
   await refreshTurnMCP(pi, workServer, url, { Authorization: "Bearer " + token, "X-Kiko-Work-Input": input },
-    ["artifact_publish", ...roleTools[role]], signal, workUnavailable, undefined, undefined, transport);
+    ["save_artifact", ...roleTools[role]], signal, workUnavailable, undefined, undefined, transport);
 }
 
 async function refreshTurnMCP(pi, server, url, headers, expected, signal, unavailable, toolExposure, timeout, transport, revision, tools) {
@@ -198,7 +198,7 @@ async function refreshChatMCP(pi, managed, credentials, signal, transport) {
     for (const [name, spec] of Object.entries(turn)) {
       turn[name] = {...spec, retained:spec.retained || spec.schema_only, reportScope:true,
         calls:name === "task_delegation" ?
-          ["reply_attach_files", "send_task_detail_link"] : []};
+          ["reply_with_files", "send_task_detail_link"] : []};
     }
   }
   const reset = [...managed].filter((server) => !transport || !turn[server] ||
@@ -488,7 +488,7 @@ export default function humanTools(pi) {
   // Unscoped Runner and remote tools do not yet carry a trusted card ID.
   // Allow only Manager operations that re-authorize an explicit card scope.
   const cardScopedTool = (event) =>
-    /^(?:mcp__task_cards__(?:task_card_(?:get|list|create|submit_result|supplement|stop)|artifact_publish|file_materialize)|mcp__task_progress__task_card_update_progress|mcp__artifacts__artifact_publish)$/.test(event.toolName) ||
+    /^(?:mcp__task_cards__(?:task_card_(?:get|list|create|submit_result|supplement|stop)|save_artifact|file_materialize)|mcp__task_progress__task_card_update_progress|mcp__artifacts__save_artifact)$/.test(event.toolName) ||
     [replaceAskName, "task_card_confirmation_list_candidates"].includes(event.toolName);
   const cardBoundaryReason = "未绑定任务卡的操作暂不可用。可回复用户，或用明确的任务卡工具继续其他工作。";
   if (mode === "chat") {

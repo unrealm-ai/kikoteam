@@ -48,6 +48,7 @@ type eventWriter struct {
 	tools           map[string]*toolState
 	err             error
 	answer          string
+	intermediate    map[string]struct{}
 }
 
 func (e *eventWriter) update(u pi.Update) {
@@ -209,8 +210,29 @@ func (e *eventWriter) endMessage(u pi.Update) {
 	if stop, _ := message["stopReason"].(string); stop == "error" || stop == "aborted" || stop == "length" {
 		status = "interrupted"
 	}
+	// Pi closes the assistant message before starting its tool calls. Only
+	// finalized user-facing text with a native continuation is eligible.
+	if e.work.Mode == "chat" && !e.turn.Input.CorrectionOnly && status == "completed" && continuesWithTool(message) {
+		e.flushMessage(status, true)
+		return
+	}
 	e.flush(status)
 }
+
+func continuesWithTool(message map[string]any) bool {
+	stop, _ := message["stopReason"].(string)
+	if stop == "toolUse" {
+		return true
+	}
+	blocks, _ := message["content"].([]any)
+	for _, raw := range blocks {
+		if block, ok := raw.(map[string]any); ok && block["type"] == "toolCall" {
+			return true
+		}
+	}
+	return false
+}
+
 func (e *eventWriter) publishTool(state *toolState) {
 	now := time.Now().UTC()
 	if state.Status == "running" && state.StartedAt == nil {
@@ -265,12 +287,59 @@ func (e *eventWriter) finish() {
 		e.publishTool(s)
 	}
 }
-func (e *eventWriter) flush(status string) {
+func (e *eventWriter) flush(status string) { e.flushMessage(status, false) }
+
+func (e *eventWriter) flushMessage(status string, intermediate bool) {
 	if e.err != nil || e.text.Len() == 0 {
 		return
 	}
 	text := e.text.String()
 	e.text.Reset()
-	e.answer = text
-	e.err = e.store.Event(e.ctx, e.work, e.turn, "agent.message", map[string]any{"message_id": NewID(), "content": []any{map[string]string{"type": "text", "text": text}}, "status": status})
+	kind := ""
+	if intermediate {
+		kind = "chat_intermediate"
+	}
+	if intermediate || status == "completed" && len(e.intermediate) > 0 {
+		text = uniqueReplyParagraphs(text, e.intermediate)
+		if text == "" {
+			return
+		}
+	}
+	fields := map[string]any{
+		"message_id": NewID(), "status": status,
+		"content": []any{map[string]string{"type": "text", "text": text}},
+	}
+	if kind != "" {
+		fields["source_kind"] = kind
+	} else {
+		e.answer = text
+	}
+	e.err = e.store.Event(e.ctx, e.work, e.turn, "agent.message", fields)
+	if intermediate && fields["source_kind"] == nil {
+		e.answer = text
+	}
+	// Store may clear the marker for a non-user input. Track only genuine
+	// early replies; retaining normal history is not a publication receipt.
+	if e.err == nil && fields["source_kind"] == "chat_intermediate" {
+		if e.intermediate == nil {
+			e.intermediate = make(map[string]struct{})
+		}
+		for _, p := range strings.Split(text, "\n\n") {
+			e.intermediate[normalizedReplyText(p)] = struct{}{}
+		}
+	}
+}
+
+func normalizedReplyText(v string) string { return strings.Join(strings.Fields(v), " ") }
+
+func uniqueReplyParagraphs(text string, seen map[string]struct{}) string {
+	parts := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n\n")
+	out := parts[:0]
+	for _, p := range parts {
+		key := normalizedReplyText(p)
+		if _, repeated := seen[key]; !repeated && key != "" {
+			out = append(out, p)
+		}
+	}
+	return strings.TrimSpace(strings.Join(out, "\n\n"))
 }

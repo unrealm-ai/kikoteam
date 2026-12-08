@@ -72,7 +72,7 @@ export function makeRequest(fixture, profile) {
     if (t.name === 'send_task_detail_link') return detail;
     if (t.name === names.artifact) return channel;
     if (fixture.reportOnly) return false;
-    if (t.name === names.startSub || t.name === 'reply_now' || cardTools.has(t.name)) return currentCards;
+    if (t.name === names.startSub || cardTools.has(t.name)) return currentCards;
     if (legacyCardTools.has(t.name) && currentCards) return false;
     if (t.name === 'get_trigger_run_result') return fixture.group === true;
     return true;

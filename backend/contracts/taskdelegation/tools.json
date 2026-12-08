@@ -1,22 +1,5 @@
 [
   {
-    "name": "reply_now",
-    "description": "仅向当前消息所在对话发送一条轮内文字，不结束执行。适用于还需要继续工作时先回答当前用户的问题；最终回复仍会发送，不必重复已发内容。目的地由系统确定，外部渠道的受理回执不表示已送达。",
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["text"],
-      "properties": {
-        "text": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000,
-          "description": "要立即发给当前对话的文字。每条来源消息只可发送一次，重试使用相同文字。"
-        }
-      }
-    }
-  },
-  {
     "name": "task_card_start_sub_session",
     "description": "将当前会话中本次发起人的已有任务转给同一员工在后台处理，沿用原任务卡。子会话可用 task_card_get 查原卡附件，再用 file_materialize 读取有权访问的指定版本；来源文件只移交显式选中的项。返回 sub_session_id 仅表示已受理，不轮询等完成。同一请求不会重复下发；结果不明先查原卡，不另建任务。",
     "inputSchema": {
@@ -785,8 +768,8 @@
     }
   },
   {
-    "name": "reply_attach_files",
-    "description": "把文件附到当前渠道的这条回复，不发送任务卡链接。项目文件无需先发布；同一会话、同一发起人已完成的获准产物可重发。回报轮只能选已发布产物，没候选就不发。返回 queued_for_reply 仅表示待投递；直接说业务结果，不编下载链接，不因结果不明重复发送。",
+    "name": "reply_with_files",
+    "description": "用户要把文件发回当前对话时，用本工具附到本轮的回复。项目文件直接传路径，无需先调用 save_artifact。也可附上本会话、本发起人获准的已保存产物；任务回报只能从给出的产物候选中选。只保存到任务卡用 save_artifact，发任务卡链接不用本工具。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -809,7 +792,7 @@
                   "project_file",
                   "artifact"
                 ],
-                "description": "本轮项目文件用 project_file；已发布、获准附送的产物用 artifact。"
+                "description": "当前项目文件用 project_file；已保存且获准附送的产物用 artifact。"
               },
               "id": {
                 "type": "string",

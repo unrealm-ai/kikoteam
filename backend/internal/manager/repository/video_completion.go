@@ -82,7 +82,7 @@ func (s *Store) NotifyVideo(ctx context.Context, tx *sql.Tx, id, status string) 
 	}
 	msg := "原请求 " + id + " 的视频生成失败，未扣积分。请回报结果。"
 	if status == "ready" {
-		msg = "视频生成已完成。已保存固定原片 outputs/videos/" + id + ".mp4 。请按原任务要求继续剪辑或调用 artifact_publish 发布该路径，并回报成片。"
+		msg = "视频生成已完成。已保存固定原片 outputs/videos/" + id + ".mp4 。请按原任务要求继续剪辑或交付成片。"
 	}
 	var seq int64
 	if err = tx.QueryRowContext(ctx, "UPDATE manager_sessions SET last_input_seq=last_input_seq+1 WHERE id=$1 RETURNING last_input_seq", session).Scan(&seq); err != nil {

@@ -17,7 +17,8 @@ const oldTriggerResultTool = "trigger_task_get_result"
 const triggerResultTool = "get_trigger_run_result"
 const oldArtifactSelectTool = "artifact_select"
 const previousArtifactSelectTool = "select_artifacts_for_delivery"
-const artifactSelectTool = "reply_attach_files"
+const oldReplyWithFilesTool = "reply_attach_files"
+const replyWithFilesTool = "reply_with_files"
 
 func translateLegacyToolCall(r *http.Request, d *manager.Delegation, a toolAccess) error {
 	if r.Method != http.MethodPost {
@@ -32,7 +33,7 @@ func translateLegacyToolCall(r *http.Request, d *manager.Delegation, a toolAcces
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		r.ContentLength = int64(len(body))
 	}()
-	if !bytes.Contains(raw, []byte(`"instruction"`)) && !bytes.Contains(raw, []byte(`"session_id"`)) && !bytes.Contains(raw, []byte(oldTriggerResultTool)) && !bytes.Contains(raw, []byte(oldArtifactSelectTool)) && !bytes.Contains(raw, []byte(previousArtifactSelectTool)) {
+	if !bytes.Contains(raw, []byte(`"instruction"`)) && !bytes.Contains(raw, []byte(`"session_id"`)) && !bytes.Contains(raw, []byte(oldTriggerResultTool)) && !bytes.Contains(raw, []byte(oldArtifactSelectTool)) && !bytes.Contains(raw, []byte(previousArtifactSelectTool)) && !bytes.Contains(raw, []byte(oldReplyWithFilesTool)) {
 		return nil
 	}
 	var req map[string]json.RawMessage
@@ -49,6 +50,8 @@ func translateLegacyToolCall(r *http.Request, d *manager.Delegation, a toolAcces
 	switch name {
 	case oldTriggerResultTool:
 		replacement = triggerResultTool
+	case oldReplyWithFilesTool:
+		replacement = replyWithFilesTool
 	case oldArtifactSelectTool, previousArtifactSelectTool:
 		var args map[string]json.RawMessage
 		var ids []string
@@ -63,7 +66,7 @@ func translateLegacyToolCall(r *http.Request, d *manager.Delegation, a toolAcces
 		if err != nil {
 			return err
 		}
-		replacement = artifactSelectTool
+		replacement = replyWithFilesTool
 	}
 	if replacement != "" {
 		// Keep old clients working without listing the old name. SDK dispatch

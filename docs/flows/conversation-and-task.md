@@ -16,7 +16,7 @@
 | 2. 识别委派 | 业务层 → Backend | 核验 Conversation 和父级准入，原子建立 Task、唯一 task Session、配置快照及首条 Input；具体渠道材料另行设计，不建 Run。 |
 | 3. 开始执行 | Backend → Engine | 首次任务由 Backend 登记唯一共享环境和管理 Engine；后续同会话任务复用该放置，容量不足排队。指定 Engine 准备环境，Runner 获取配置/启动 MCP，Pi 留在 Engine。 |
 | 4. 生成报告 | Pi、builtin MCP | 任务通过[沙箱工具](../../sandbox-runner/docs/builtin-mcp.md)在所属项目生成报告。项目保留可编辑文件，后续输入沿用原会话队列。 |
-| 5. 确认结果 | Pi、Engine、Backend | Pi 保存原生历史，Engine 提交执行结果。任务调用 `artifact_publish` 固定文件版本并关联任务卡；渠道主对话用 `reply_attach_files` 附送当前候选产物，或者一次性将项目文件固定版本并选入当前回复。同一会话、同一发起人在原渠道权限仍有效时，可明确用原 ID 重发之前已完成的主聊产物；其他人、对话、话题和代次不继承。 |
+| 5. 确认结果 | Pi、Engine、Backend | Pi 保存原生历史，Engine 提交执行结果。任务调用 `save_artifact` 固定文件版本并关联任务卡；Web 私聊和外部渠道主对话用 `reply_with_files` 附送当前候选产物，或者一次性将项目文件固定版本并选入当前回复。同一会话、同一发起人在原渠道权限仍有效时，可明确用原 ID 重发之前已完成的主聊产物；其他人、对话、话题和代次不继承。 |
 | 6. 返回原群 | event-hub → 企微 → backend | event-hub 按绑定身份及目标权限使用原机器人连接发送，向 backend 回报渠道结果。Web 可按事件游标续读进度，按当前权限下载产物。 |
 
 ## 渠道边界
@@ -182,7 +182,7 @@ Engine 按同一主 chat Session 的待处理顺序检查队列：
 
 - 用户附件用 `{kind:"input_attachment",id}`；本地可读文件用 `{kind:"project_file",path}`；固定产物用 `{kind:"artifact",id}`；本次跨员工快照用 `{kind:"handoff_file",id}`。引用不是授权，校验仍在 Manager。
 - 已有可信路径直接读。其他输入用 `file_materialize`，仅在 `ready` 时读取返回路径。任务产物带对应 `task_id`，跨员工文件必带当前卡 ID；无权读取不能换一种类型猜测。
-- 留在任务卡用 `artifact_publish` 并带卡 ID；渠道立即回文件用 `reply_attach_files`。二者都要时复用发布回执的 `file`，不重复发布。仅排入回复未证明送达。系统回报轮仅能附已授权的固定产物，不能发布沙箱文件。
+- 留在任务卡用 `save_artifact` 并带卡 ID；需要把文件随当前回复发给用户时用 `reply_with_files`。二者都要时复用发布回执的 `file`，不重复发布。仅排入回复未证明送达。系统回报轮仅能附已授权的固定产物，不能发布沙箱文件。
 - 后台下发的 `files` 仅传本次需要的原始用户文件；跨员工交接的 `files` 仅传当前项目中明确选中的文件，接手者所获快照不能自动传给下一个员工。Web 的任务卡下载根据卡授权校验已发布的对应版本，不需要看接手人的私有会话。
 
 渠道主对话发起同卡交接时，原轮停稳并不等于失败。渠道回执等交接状态落定后再生成：交接提交成功时只确认已交接，最终结果仍由原主对话回告；交接失败仍按失败处理。

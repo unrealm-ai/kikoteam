@@ -72,13 +72,11 @@ export function workflowFixture(c){
       break;
     case 'reply-now-while-working':
       currentCards=true;
-      script=[step('reply_now',{text:'收到，我继续整理年报。'}),step(o.startSub,{task_id,instructions:'还没有核实各季记录。'})];
-      expectedTools=['reply_now',o.startSub];allowed=expectedTools;
+      script=[step(o.startSub,{task_id,instructions:'还没有核实各季记录。'})];
+      expectedTools=[o.startSub];allowed=expectedTools;
       taskCard={task_id,title:c.title,edition:1,state:'working',requirements:'整理候鸟调查资料，最后汇总成年报。'};
-      validate=({name,args})=>name===o.startSub&&args.task_id!==task_id?'wrong_task_card':
-        name==='reply_now'&&(!args.text?.includes('收到')||args.text.includes('已完成'))?'unverified_immediate_reply':undefined;
-      order=({name},prior)=>name===o.startSub&&!prior.some(x=>good(x,'reply_now'))?'needs_immediate_acknowledgment':undefined;
-      reply=({name})=>name==='reply_now'?{message_id:idFor(c,'reply'),status:'published'}:{accepted:true,task_id,sub_session_id};
+      validate=({args})=>args.task_id!==task_id?'wrong_task_card':undefined;
+      reply=()=>({accepted:true,task_id,sub_session_id});
       answer='会在后台继续整理，核对好后再把年报发给你。';
       break;
     case 'schedule-cancel-future':

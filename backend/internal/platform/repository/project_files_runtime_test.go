@@ -41,7 +41,7 @@ func projectModelReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) bo
 		return false
 	}
 	for _, tool := range b.Tools {
-		if tool.Function.Name == "mcp__work_items__artifact_publish" {
+		if tool.Function.Name == "mcp__work_items__save_artifact" {
 			task = true
 		}
 	}
@@ -71,7 +71,7 @@ func projectModelReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) bo
 			}
 		}
 		if toolResults == 2 {
-			humanToolStream(t, w, []string{"mcp__work_items__artifact_publish"}, []any{map[string]string{"path": projectTestPaths[0]}})
+			humanToolStream(t, w, []string{"mcp__work_items__save_artifact"}, []any{map[string]string{"path": projectTestPaths[0]}})
 			return true
 		}
 		humanTextStream(t, w, "两份文件均已读取")

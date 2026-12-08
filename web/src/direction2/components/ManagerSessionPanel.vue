@@ -191,8 +191,8 @@ const messages = computed(() => {
       if (!event.turn_id) continue;
       const name = event.name?.split('__').at(-1) || '';
       const input = event.input_state === 'available' ? event.input : null;
-      const publishesToCard = name === 'artifact_publish' && input && typeof input === 'object' && 'task_id' in input && input.task_id;
-      if (event.type === 'task.card_created' || (cardOperations.has(name) && !toolFailed(event)) || publishesToCard ||
+      const savesToCard = (name === 'save_artifact' || name === 'artifact_publish') && input && typeof input === 'object' && 'task_id' in input && input.task_id;
+      if (event.type === 'task.card_created' || (cardOperations.has(name) && !toolFailed(event)) || savesToCard ||
           (name === 'task_delegation_create_session' && linkedTask(event)?.card)) trackedTurns.add(event.turn_id);
     }
   }

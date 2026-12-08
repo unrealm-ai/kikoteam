@@ -14,7 +14,8 @@ const lockWebReplyArtifactTurn = `SELECT t.id` + delegationFrom + `
  AND t.status='running' AND c.web_user_id=$6 AND c.channel_binding_id IS NULL AND c.web_group_id IS NULL
  AND s.workspace_id=$7 AND c.id=$8 AND ` + effectiveDelegatingInput + `=$5
  AND EXISTS(SELECT FROM manager_inputs u WHERE u.id=$5 AND u.session_id=s.id AND u.submitted_by=$6
- AND (manager_ordinary_chat_input(u.id) OR (u.source_kind='task_report' AND manager_input_actor_allowed(u.id))))
+ AND (manager_ordinary_chat_input(u.id) OR ((u.source_kind='task_report' OR u.process_completion_id IS NOT NULL)
+  AND manager_input_actor_allowed(u.id))))
  FOR SHARE OF s,t`
 
 const webReplyFileEligible = `SELECT EXISTS(

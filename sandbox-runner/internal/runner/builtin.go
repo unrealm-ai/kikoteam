@@ -28,11 +28,19 @@ type window struct {
 	Open         bool   `json:"open"`
 	Token        string `json:"access_token"`
 }
+type processCompletion struct {
+	ProcessID    string `json:"process_id"`
+	OriginTurnID string `json:"origin_turn_id"`
+	Outcome      string `json:"outcome"`
+	ExitCode     *int   `json:"exit_code"`
+}
+
 type activity struct {
-	Verified      bool `json:"verified"`
-	Active        int  `json:"active"`
-	Unknown       int  `json:"unknown"`
-	PendingWrites int  `json:"pending_writes"`
+	Verified      bool                `json:"verified"`
+	Active        int                 `json:"active"`
+	Unknown       int                 `json:"unknown"`
+	PendingWrites int                 `json:"pending_writes"`
+	Completions   []processCompletion `json:"completions,omitempty"`
 }
 
 func (a activity) quiet() bool {

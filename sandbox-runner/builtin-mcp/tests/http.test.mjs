@@ -364,3 +364,62 @@ test(
     assert.equal(exit, 0, f.logs());
   },
 );
+
+test(
+  'management alone receives a minimal acknowledged background completion',
+  supported,
+  async (t) => {
+    const f = await fixture(t);
+    assert.equal((await f.manage('POST', '/execution-window', f.window)).status, 200);
+    const client = await f.client(f.window.access_token);
+    const call = (name, args) => client.callTool({ name, arguments: args }, { timeout: 15000 });
+    const quick = await call('bash_start', { command: 'exit 0' });
+    assert.equal(quick.structuredContent.state, 'exited');
+    const start = await call('bash_start', {
+      command: 'read line; printf "not-in-completion-%s" "$line"; exit 7',
+      stdin_open: true,
+      yield_time_ms: 0,
+    });
+    assert.equal(start.structuredContent.state, 'running');
+    const id = start.structuredContent.process_id;
+    const pending = () => f.manage('GET', '/state');
+    const ack = (process_ids) => f.manage('POST', '/process-completions/ack', { process_ids });
+    assert.equal((await pending()).body.completions, undefined);
+    assert.equal((await ack([id])).status, 200, 'an early ack cannot consume pending work');
+    assert.equal((await ack(['malformed'])).status, 400);
+    const result = await call('bash_write', { process_id: id, text: 'test\n', close_stdin: true });
+    assert.equal(result.structuredContent.input_state, 'accepted');
+    let state;
+    for (let i = 0; i < 100; i++) {
+      state = await pending();
+      if (state.body.completions) break;
+      await delay(50);
+    }
+    assert.deepEqual(state.body.completions, [
+      {
+        process_id: id,
+        origin_turn_id: f.window.turn_id,
+        outcome: 'failed',
+        exit_code: 7,
+      },
+    ]);
+    // Command evidence is independent of the mutable execution window and not a
+    // public tool. Command output is still available through its original handle.
+    const poll = await call('bash_poll', { process_id: id });
+    assert.match(JSON.stringify(poll.structuredContent), /not-in-completion-test/);
+    assert.equal(
+      (
+        await fetch(new URL('/process-completions/ack', f.url), {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + f.window.access_token },
+          body: JSON.stringify({ process_ids: [id] }),
+        })
+      ).status,
+      404,
+    );
+    assert.deepEqual((await pending()).body.completions, state.body.completions);
+    assert.equal((await ack([id])).status, 200);
+    assert.equal((await ack([id])).status, 200);
+    assert.equal((await pending()).body.completions, undefined);
+  },
+);

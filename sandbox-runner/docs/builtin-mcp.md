@@ -152,6 +152,8 @@ SQLite 只保存 builtin 的本地执行事实，不替代 PostgreSQL 的 Sessio
 
 一次 bash_start 返回 running 表示 MCP 调用已返回、命令仍在运行。命令归执行 Session，origin_turn_id 保留创建来源；后续 Turn 可以 poll/write/terminate。正常 Turn 在本轮请求排空、结果可判定后可以完成，不必等已确认后台进程退出。换轮允许同一运行实例保留后台输出流，不能把 pending_writes 中的后台输出一律当成未结束工具 RPC。与[Engine 收尾协议](../../agent-engine/docs/session-runtime.md#7-停止撤权与回收)衔接时分别核对这些事实，不清空活动记录，也不新增并行 Turn 管理后台命令。
 
+对托管 HTTP 调用，`bash_start` 成功返回的持久回执为 `running` 时，在同一个 SQLite 事务登记该进程的回告；同步退出不登记，旧账本不补建历史回告。既有进程记录作为退出事实，在进程组与输出均收尾后可读取终态，恢复后无法核实的记录只报告 `unknown`，不放宽原活动门禁。Runner 的受限 `GET /sessions/{session_id}/state` 每次最多返回 16 条待处理回告，只含进程 ID、可信来源轮次、分类和退出码，无命令或输出。Engine 确认已持久处理后以 `POST /sessions/{session_id}/process-completions/ack` 消费，未确认的回告可重放，不随输出清理删除。单独的 Unix 控制口承载这些动作，MCP 目录和调用参数不变。
+
 执行 Session 的 stop / 归档先关闭该 Session 新执行入口，再终止其受管进程组、排空文件调用和输出，取得该范围 `verified=true` 且无 active、unknown、pending_writes 的证据后才报告收尾；没有活动 Turn 也要执行。正常 Turn 完成不关闭这些后台进程，环境回收则核对所有参与 Session，不能因一个 Session 停止误杀其他任务。Runner 的停止适配经私有管理通道驱动进程组终止，不依赖模型主动逐项调用工具。归档的 ProcessManager.close 会保留 lost 并断开管理，不等于终止所有子进程，不能把调用 close 当作完整停止实现。
 
 环境回收由 Backend 按[Conversation 生命周期](../../docs/architecture/conversation-lifecycle.md#三层回收)裁决，管理 Engine 协调 Runner 执行。活跃业务会话不自动空闲回收，单个任务完成/归档不退出整个共享 MCP 服务。父会话归档且全部参与者停稳后才关闭运行资源，工作目录和私有账本先保留；builtin 不自行推断业务归档或删除文件。这些共享控制仍属目标设计，当前单 Session 实现待适配。

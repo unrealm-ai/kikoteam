@@ -47,11 +47,19 @@ type Endpoint struct {
 	URL          string `json:"url"`
 	Token        string `json:"token"`
 }
+type ProcessCompletion struct {
+	ProcessID    string `json:"process_id"`
+	OriginTurnID string `json:"origin_turn_id"`
+	Outcome      string `json:"outcome"`
+	ExitCode     *int   `json:"exit_code"`
+}
+
 type Activity struct {
-	Verified      bool `json:"verified"`
-	Active        int  `json:"active"`
-	Unknown       int  `json:"unknown"`
-	PendingWrites int  `json:"pending_writes"`
+	Verified      bool                `json:"verified"`
+	Active        int                 `json:"active"`
+	Unknown       int                 `json:"unknown"`
+	PendingWrites int                 `json:"pending_writes"`
+	Completions   []ProcessCompletion `json:"completions"`
 }
 
 func (a Activity) Quiet() bool {
@@ -103,6 +111,10 @@ func (r *Runner) State(ctx context.Context, id string) (Activity, error) {
 	err := r.Call(ctx, "GET", "/sessions/"+id+"/state", nil, &v)
 	return v, err
 }
+func (r *Runner) AckProcessCompletions(ctx context.Context, id string, processIDs []string) error {
+	return r.Call(ctx, "POST", "/sessions/"+id+"/process-completions/ack", map[string][]string{"process_ids": processIDs}, nil)
+}
+
 func (r *Runner) Stop(ctx context.Context, id string) (Activity, error) {
 	var v Activity
 	err := r.Call(ctx, "POST", "/sessions/"+id+"/stop", nil, &v)

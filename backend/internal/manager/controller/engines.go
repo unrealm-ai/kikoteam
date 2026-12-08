@@ -22,6 +22,7 @@ func (s *Server) internalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /mcp/platform-plugins/image-generation", s.imageMCP)
 	mux.HandleFunc("/mcp/plugin-connections/{connection_id}", s.pluginRelay)
 	mux.HandleFunc("POST /api/internal/v1/task-results/callback", s.internal(s.taskResult))
+	mux.HandleFunc("POST /api/internal/v1/sessions/{session_id}/process-completions", s.internal(s.processCompletions))
 	mux.HandleFunc("POST /api/internal/v1/sessions/{session_id}/capability-calls", s.internalCredential(s.capabilityCall, s.capabilityCredential))
 	mux.HandleFunc("GET /api/internal/v1/engines/{engine_id}/sandboxes", s.internal(s.sandboxes))
 	mux.HandleFunc("POST /api/internal/v1/sandbox-instances/{sandbox_id}/state", s.internal(s.sandboxState))

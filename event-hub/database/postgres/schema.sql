@@ -402,28 +402,29 @@ $_$;
 CREATE FUNCTION public.manager_input_actor_allowed(input_id uuid) RETURNS boolean
     LANGUAGE sql STABLE
     AS $_$
- SELECT CASE WHEN NOT EXISTS(SELECT FROM manager_task_card_comments cc WHERE cc.queued_input_id=$1)
- THEN manager_input_actor_before_web_card_comment($1)
- ELSE EXISTS(
-  SELECT FROM manager_task_card_comments cc JOIN manager_inputs i ON i.id=cc.queued_input_id
-  JOIN manager_sessions s ON s.id=i.session_id JOIN manager_tasks k ON k.id=cc.task_id
-  JOIN manager_task_card_inputs f ON f.input_id=i.id AND f.task_id=k.id AND f.edition=k.card_edition
-  JOIN manager_task_card_editions ed ON ed.task_id=k.id AND ed.edition=f.edition
-  JOIN platform_agents a ON a.id=s.agent_id AND a.enabled AND i.admission_epoch=a.admission_epoch
-  JOIN manager_inputs authority ON authority.id=CASE WHEN s.mode='chat' THEN k.source_chat_input_id ELSE s.initial_input_id END
-  WHERE i.id=$1 AND i.workspace_id=k.workspace_id AND s.workspace_id=k.workspace_id AND s.lifecycle='active'
-   AND i.card_control_supplement AND i.focus_task_id=k.id
-   AND (i.status<>'queued' OR ed.state IN ('working','awaiting_files','review'))
-   AND manager_web_task_card_can_comment(k.id,cc.actor_id)
-   AND ((s.mode='chat' AND k.source_chat_session_id=s.id AND authority.session_id=s.id AND NOT EXISTS(
-      SELECT FROM manager_sessions dst WHERE dst.task_id=k.id AND dst.card_released_at IS NULL))
-    OR (s.mode='task' AND s.task_id=k.id AND s.card_released_at IS NULL AND authority.session_id=s.id))
-   AND (i.status<>'queued' OR NOT EXISTS(SELECT FROM manager_task_card_handoffs h WHERE h.task_id=k.id AND h.state IN ('preparing','safe')))
-   AND (i.status<>'queued' OR NOT EXISTS(SELECT FROM manager_human_requests r WHERE r.card_task_id=k.id AND r.card_gate_released_at IS NULL
-      AND (r.state IN ('preparing','pending','blocked','revised') OR (r.state='approved' AND EXISTS(
-        SELECT FROM manager_inputs p WHERE p.id=r.resume_input_id AND p.status IN ('queued','started'))))))
-   AND manager_input_actor_before_web_card_comment(authority.id))
- END;
+ SELECT CASE WHEN i.process_completion_id IS NULL THEN manager_input_actor_before_process_completion(i.id) ELSE EXISTS(
+ SELECT FROM manager_process_completions p JOIN manager_turns t ON t.id=p.origin_turn_id
+ JOIN manager_inputs src ON src.id=t.input_id
+ JOIN manager_sessions s ON s.id=p.session_id JOIN platform_agents a ON a.id=s.agent_id
+ WHERE p.process_id=i.process_completion_id AND p.session_id=i.session_id AND p.workspace_id=i.workspace_id
+ AND src.seq<i.seq AND src.seq>s.stop_input_seq AND src.admission_epoch=i.admission_epoch
+ AND s.lifecycle='active' AND s.card_released_at IS NULL AND s.stop_revision=s.applied_stop_revision
+ AND a.enabled AND a.admission_epoch=i.admission_epoch
+ AND src.submitted_by IS NOT DISTINCT FROM i.submitted_by AND src.channel_principal_id IS NOT DISTINCT FROM i.channel_principal_id
+ AND src.channel_generation IS NOT DISTINCT FROM i.channel_generation AND src.trigger_event_id IS NOT DISTINCT FROM i.trigger_event_id
+ AND src.web_group_member_epoch IS NOT DISTINCT FROM i.web_group_member_epoch
+ AND src.delegated_from_input_id IS NOT DISTINCT FROM i.delegated_from_input_id
+ AND src.card_handoff_id IS NOT DISTINCT FROM i.card_handoff_id
+ AND NOT EXISTS(SELECT FROM manager_human_requests h WHERE h.id=src.human_request_id AND h.state='revised')
+ AND manager_input_actor_allowed(src.id)
+ AND (i.focus_task_id IS NULL OR EXISTS(
+  SELECT FROM manager_task_card_inputs b JOIN manager_tasks k ON k.id=b.task_id
+  JOIN manager_task_card_editions e ON (e.task_id,e.edition)=(k.id,k.card_edition)
+  WHERE b.input_id=i.id AND b.task_id=i.focus_task_id AND b.edition=k.card_edition
+  AND (i.status<>'queued' OR e.state IN ('working','awaiting_files','review'))
+  AND ((s.mode='task' AND s.task_id=k.id) OR (s.mode='chat' AND k.source_chat_session_id=s.id AND NOT EXISTS(
+   SELECT FROM manager_sessions ex WHERE ex.task_id=k.id AND ex.card_released_at IS NULL)))))
+ ) END FROM manager_inputs i WHERE i.id=$1;
 $_$;
 
 
@@ -499,6 +500,38 @@ CREATE FUNCTION public.manager_input_actor_before_notifications(input_id uuid) R
     AS $$
  SELECT CASE WHEN i.trigger_event_id IS NULL THEN manager_input_actor_before_triggers(i.id) ELSE manager_trigger_input_allowed(i.id) END FROM manager_inputs i WHERE i.id=input_id;
 $$;
+
+
+--
+-- Name: manager_input_actor_before_process_completion(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_input_actor_before_process_completion(input_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $_$
+ SELECT CASE WHEN NOT EXISTS(SELECT FROM manager_task_card_comments cc WHERE cc.queued_input_id=$1)
+ THEN manager_input_actor_before_web_card_comment($1)
+ ELSE EXISTS(
+  SELECT FROM manager_task_card_comments cc JOIN manager_inputs i ON i.id=cc.queued_input_id
+  JOIN manager_sessions s ON s.id=i.session_id JOIN manager_tasks k ON k.id=cc.task_id
+  JOIN manager_task_card_inputs f ON f.input_id=i.id AND f.task_id=k.id AND f.edition=k.card_edition
+  JOIN manager_task_card_editions ed ON ed.task_id=k.id AND ed.edition=f.edition
+  JOIN platform_agents a ON a.id=s.agent_id AND a.enabled AND i.admission_epoch=a.admission_epoch
+  JOIN manager_inputs authority ON authority.id=CASE WHEN s.mode='chat' THEN k.source_chat_input_id ELSE s.initial_input_id END
+  WHERE i.id=$1 AND i.workspace_id=k.workspace_id AND s.workspace_id=k.workspace_id AND s.lifecycle='active'
+   AND i.card_control_supplement AND i.focus_task_id=k.id
+   AND (i.status<>'queued' OR ed.state IN ('working','awaiting_files','review'))
+   AND manager_web_task_card_can_comment(k.id,cc.actor_id)
+   AND ((s.mode='chat' AND k.source_chat_session_id=s.id AND authority.session_id=s.id AND NOT EXISTS(
+      SELECT FROM manager_sessions dst WHERE dst.task_id=k.id AND dst.card_released_at IS NULL))
+    OR (s.mode='task' AND s.task_id=k.id AND s.card_released_at IS NULL AND authority.session_id=s.id))
+   AND (i.status<>'queued' OR NOT EXISTS(SELECT FROM manager_task_card_handoffs h WHERE h.task_id=k.id AND h.state IN ('preparing','safe')))
+   AND (i.status<>'queued' OR NOT EXISTS(SELECT FROM manager_human_requests r WHERE r.card_task_id=k.id AND r.card_gate_released_at IS NULL
+      AND (r.state IN ('preparing','pending','blocked','revised') OR (r.state='approved' AND EXISTS(
+        SELECT FROM manager_inputs p WHERE p.id=r.resume_input_id AND p.status IN ('queued','started'))))))
+   AND manager_input_actor_before_web_card_comment(authority.id))
+ END;
+$_$;
 
 
 --
@@ -649,13 +682,10 @@ $$;
 
 CREATE FUNCTION public.manager_input_admission_allowed(input_id uuid) RETURNS boolean
     LANGUAGE sql STABLE
-    AS $$
- SELECT CASE WHEN s.card_released_at IS NOT NULL THEN false
- WHEN i.card_handoff_id IS NOT NULL OR EXISTS(SELECT FROM manager_task_card_comments cm WHERE cm.queued_input_id=i.id)
- THEN manager_input_actor_allowed(i.id)
- ELSE manager_input_admission_before_card_handoff(i.id) END
- FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id WHERE i.id=input_id;
-$$;
+    AS $_$
+ SELECT CASE WHEN i.process_completion_id IS NULL THEN manager_input_admission_before_process_completion(i.id)
+ ELSE manager_input_actor_allowed(i.id) END FROM manager_inputs i WHERE i.id=$1;
+$_$;
 
 
 --
@@ -689,6 +719,21 @@ CREATE FUNCTION public.manager_input_admission_before_notifications(input_id uui
     LANGUAGE sql STABLE
     AS $$
  SELECT CASE WHEN i.trigger_event_id IS NULL THEN manager_input_admission_before_triggers(i.id) ELSE manager_trigger_input_allowed(i.id) END FROM manager_inputs i WHERE i.id=input_id;
+$$;
+
+
+--
+-- Name: manager_input_admission_before_process_completion(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_input_admission_before_process_completion(input_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+ SELECT CASE WHEN s.card_released_at IS NOT NULL THEN false
+ WHEN i.card_handoff_id IS NOT NULL OR EXISTS(SELECT FROM manager_task_card_comments cm WHERE cm.queued_input_id=i.id)
+ THEN manager_input_actor_allowed(i.id)
+ ELSE manager_input_admission_before_card_handoff(i.id) END
+ FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id WHERE i.id=input_id;
 $$;
 
 
@@ -2610,6 +2655,7 @@ CREATE TABLE public.manager_inputs (
     card_handoff_id uuid,
     retired_legacy_work boolean DEFAULT false NOT NULL,
     card_control_supplement boolean DEFAULT false NOT NULL,
+    process_completion_id uuid,
     CONSTRAINT manager_card_control_supplement CHECK (((NOT card_control_supplement) OR ((source_kind = 'system'::text) AND (focus_task_id IS NOT NULL) AND trigger_agent_loop AND (delivery_mode = 'queue'::text)))),
     CONSTRAINT manager_card_handoff_input CHECK (((card_handoff_id IS NULL) OR ((source_kind = ANY (ARRAY['system'::text, 'human_confirmation'::text])) AND trigger_agent_loop AND (delivery_mode = 'queue'::text)))),
     CONSTRAINT manager_human_resume_input CHECK (((human_request_id IS NULL) OR ((source_kind = 'human_confirmation'::text) AND trigger_agent_loop AND (delivery_mode = 'queue'::text) AND (confirmation_request_id IS NULL)))),
@@ -2619,6 +2665,7 @@ CREATE TABLE public.manager_inputs (
     CONSTRAINT manager_inputs_check CHECK (((confirmation_request_id IS NULL) = (confirmed IS NULL))),
     CONSTRAINT manager_inputs_check1 CHECK (((confirmation_request_id IS NULL) OR ((source_kind = 'user'::text) AND trigger_agent_loop))),
     CONSTRAINT manager_inputs_check2 CHECK (((video_generation_id IS NULL) OR ((source_kind = 'system'::text) AND (delivery_mode = 'queue'::text) AND trigger_agent_loop))),
+    CONSTRAINT manager_inputs_check3 CHECK (((process_completion_id IS NULL) OR ((source_kind = 'system'::text) AND (delivery_mode = 'queue'::text) AND trigger_agent_loop))),
     CONSTRAINT manager_inputs_context_state_check CHECK ((context_state = ANY (ARRAY['pending'::text, 'committed'::text, 'absent'::text, 'unknown'::text]))),
     CONSTRAINT manager_inputs_delivery_mode_check CHECK ((delivery_mode = ANY (ARRAY['steer'::text, 'queue'::text]))),
     CONSTRAINT manager_inputs_seq_check CHECK ((seq > 0)),
@@ -2631,6 +2678,19 @@ CREATE TABLE public.manager_inputs (
     CONSTRAINT manager_retired_legacy_work_input CHECK (((NOT retired_legacy_work) OR ((source_kind = 'system'::text) AND (NOT trigger_agent_loop) AND (NOT report_enabled) AND (work_assignment_id IS NULL) AND (work_submission_id IS NULL) AND (status = ANY (ARRAY['processed'::text, 'rejected'::text, 'canceled'::text]))))),
     CONSTRAINT manager_task_result_server_source CHECK (((source_kind <> 'task_result'::text) OR ((notification_id IS NOT NULL) AND (NOT trigger_agent_loop)))),
     CONSTRAINT manager_work_input_kind CHECK ((((work_assignment_id IS NULL) OR (source_kind = ANY (ARRAY['work_item_assignment'::text, 'work_item_amendment'::text, 'human_confirmation'::text]))) AND ((source_kind <> ALL (ARRAY['work_item_assignment'::text, 'work_item_amendment'::text])) OR (work_assignment_id IS NOT NULL)) AND ((work_submission_id IS NOT NULL) = (source_kind = 'work_item_result'::text)) AND ((source_kind <> ALL (ARRAY['work_item_assignment'::text, 'work_item_amendment'::text, 'work_item_result'::text])) OR (trigger_agent_loop AND (delivery_mode = 'queue'::text)))))
+);
+
+
+--
+-- Name: manager_process_completions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.manager_process_completions (
+    workspace_id uuid NOT NULL,
+    session_id uuid NOT NULL,
+    process_id uuid NOT NULL,
+    origin_turn_id uuid NOT NULL,
+    reply_origin_input_id uuid
 );
 
 
@@ -5919,6 +5979,14 @@ ALTER TABLE ONLY public.manager_inputs
 
 
 --
+-- Name: manager_process_completions manager_process_completions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_process_completions
+    ADD CONSTRAINT manager_process_completions_pkey PRIMARY KEY (session_id, process_id);
+
+
+--
 -- Name: manager_report_artifacts manager_report_artifacts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -8003,6 +8071,13 @@ CREATE UNIQUE INDEX manager_one_active_turn ON public.manager_turns USING btree 
 
 
 --
+-- Name: manager_process_completion_input; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX manager_process_completion_input ON public.manager_inputs USING btree (session_id, process_completion_id) WHERE (process_completion_id IS NOT NULL);
+
+
+--
 -- Name: manager_report_candidates; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -9729,6 +9804,14 @@ ALTER TABLE ONLY public.manager_inputs
 
 
 --
+-- Name: manager_inputs manager_inputs_session_id_process_completion_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_inputs
+    ADD CONSTRAINT manager_inputs_session_id_process_completion_id_fkey FOREIGN KEY (session_id, process_completion_id) REFERENCES public.manager_process_completions(session_id, process_id);
+
+
+--
 -- Name: manager_inputs manager_inputs_submitted_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -9774,6 +9857,22 @@ ALTER TABLE ONLY public.manager_inputs
 
 ALTER TABLE ONLY public.manager_inputs
     ADD CONSTRAINT manager_inputs_workspace_id_trigger_event_id_fkey FOREIGN KEY (workspace_id, trigger_event_id) REFERENCES public.manager_trigger_events(workspace_id, id);
+
+
+--
+-- Name: manager_process_completions manager_process_completions_workspace_id_session_id_origin_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_process_completions
+    ADD CONSTRAINT manager_process_completions_workspace_id_session_id_origin_fkey FOREIGN KEY (workspace_id, session_id, origin_turn_id) REFERENCES public.manager_turns(workspace_id, session_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: manager_process_completions manager_process_completions_workspace_id_session_id_reply__fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_process_completions
+    ADD CONSTRAINT manager_process_completions_workspace_id_session_id_reply__fkey FOREIGN KEY (workspace_id, session_id, reply_origin_input_id) REFERENCES public.manager_inputs(workspace_id, session_id, id);
 
 
 --

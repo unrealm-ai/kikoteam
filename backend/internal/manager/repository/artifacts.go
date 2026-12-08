@@ -115,6 +115,14 @@ const artifactSelectionScope = `WITH active AS (` + artifactSelectionTurn + ` AN
  JOIN manager_channel_inbox n ON n.input_id=$7 AND n.conversation_id=(SELECT conversation_id FROM manager_sessions WHERE id=$1)
  WHERE n.principal_id=$5 AND n.connection_generation=$6 AND manager_ordinary_chat_input(n.input_id)
  UNION ALL SELECT f.id,n.id,NULL::uuid
+ FROM active JOIN manager_task_artifacts f ON f.turn_id=active.id
+ JOIN manager_inputs completion ON completion.id=$7 AND completion.session_id=$1 AND completion.turn_id=active.id
+ JOIN manager_process_completions p ON (p.session_id,p.process_id)=(completion.session_id,completion.process_completion_id)
+ JOIN manager_channel_inbox n ON n.input_id=p.reply_origin_input_id
+ JOIN manager_sessions chat ON chat.id=completion.session_id AND chat.conversation_id=n.conversation_id
+ WHERE n.principal_id=$5 AND n.connection_generation=$6 AND n.status='accepted'
+ AND manager_ordinary_chat_input(n.input_id) AND manager_input_actor_allowed(n.input_id)
+ UNION ALL SELECT f.id,n.id,NULL::uuid
  FROM active JOIN manager_task_artifacts f ON f.id=$8::uuid
  JOIN manager_turns src ON src.id=f.turn_id AND src.session_id=$1
  JOIN manager_inputs owner ON owner.id=src.input_id

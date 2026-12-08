@@ -21,6 +21,9 @@ func (s *Store) MaterializeChannelReplies(ctx context.Context) error {
 	if err := s.materializeTaskReplies(ctx); err != nil {
 		return err
 	}
+	if err := s.materializeProcessCompletionReplies(ctx); err != nil {
+		return err
+	}
 	// Start at the Turn's original Inbox. Choose the last user message admitted
 	// into its native context before completion. An existing reply covers the
 	// Turn, even if an older Backend delivered it to another Inbox.
@@ -210,7 +213,7 @@ func scanDeliveryLease(row scanner, authorized bool) (service.ChannelDelivery, e
 	if strings.HasPrefix(kind, humanRejectionDeliveryPrefix) {
 		v.ReplyToMessageID = ""
 	}
-	if v.Provider == "wecom" && v.ChatType == "direct" && v.ThreadID == "" && v.ChatID == v.RecipientID && (strings.HasPrefix(kind, "task_reply:") || strings.HasPrefix(kind, "task_detail:") || v.ArtifactID != "") {
+	if v.Provider == "wecom" && v.ChatType == "direct" && v.ThreadID == "" && v.ChatID == v.RecipientID && (strings.HasPrefix(kind, "task_reply:") || strings.HasPrefix(kind, "process_reply:") || strings.HasPrefix(kind, "task_detail:") || v.ArtifactID != "") {
 		v.ReplyToMessageID = ""
 	}
 	// The inbound anchor already formed part of the destination contract.
@@ -390,6 +393,16 @@ const deliveryAllowedExpression = `b.enabled AND b.connection_generation=d.conne
  WHERE ri.id=n.input_id AND rs.conversation_id=n.conversation_id AND rs.mode='chat' AND rs.lifecycle='active'
   AND rc.lifecycle='active' AND ri.source_kind='user' AND ri.status IN ('started','processed')
   AND ri.admission_epoch=a.admission_epoch AND ri.seq>rs.stop_input_seq AND manager_input_actor_allowed(ri.id)))
+ AND (d.kind NOT LIKE 'process_reply:%' OR EXISTS(
+  SELECT FROM manager_inputs i JOIN manager_turns t ON t.input_id=i.id
+  JOIN manager_process_completions p ON (p.session_id,p.process_id)=(i.session_id,i.process_completion_id)
+  WHERE d.kind='process_reply:'||t.id::text AND p.reply_origin_input_id=n.input_id
+  AND manager_input_actor_allowed(i.id) AND manager_input_actor_allowed(n.input_id)))
+ AND (d.artifact_id IS NULL OR NOT EXISTS(
+  SELECT FROM manager_artifact_selections sel JOIN manager_turns t ON t.id=sel.chat_turn_id
+  JOIN manager_inputs i ON i.id=t.input_id
+  WHERE sel.inbox_id=d.inbox_id AND d.kind='artifact:'||t.id::text||':'||sel.artifact_id::text
+  AND i.process_completion_id IS NOT NULL AND NOT (manager_input_actor_allowed(i.id) AND manager_input_actor_allowed(n.input_id))))
  AND CASE d.kind WHEN 'fixed' THEN true
  ELSE a.enabled AND (manager_channel_actor_allowed(n.principal_id,n.conversation_id,d.connection_generation)
  OR (d.kind='reply' AND manager_human_chat_input_allowed(n.input_id))) END`

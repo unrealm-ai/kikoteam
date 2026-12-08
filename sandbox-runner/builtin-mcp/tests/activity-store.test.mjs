@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { ProcessStore } from '../dist/process/store.js';
 import { DatabaseSync } from 'node:sqlite';
 
-async function fixture(t) {
+async function fixture(t, activitySource) {
   const root = await mkdtemp(join(tmpdir(), 'builtin-activity-store-'));
   const cwd = join(root, 'work');
   await mkdir(cwd);
@@ -17,6 +17,7 @@ async function fixture(t) {
     executor_boot_id: 'boot',
     state_directory: join(root, 'private'),
     cwd,
+    activity_source: activitySource,
   };
   let store = new ProcessStore(config);
   t.after(() => {
@@ -149,4 +150,121 @@ test('version one migration preserves old process facts and revision exhaustion 
   f.reopen();
   assert.equal(f.store.activity().revision, Number.MAX_SAFE_INTEGER);
   assert.equal(f.store.process('too-late'), undefined);
+});
+
+test('a running start receipt registers exactly one replayable completion after all output settles', async (t) => {
+  const f = await fixture(t, { connection_id: 'managed-test' });
+  const settled = record('background', {
+    origin_turn_id: 'turn-original',
+    stop_reason: null,
+    exit_code: 0,
+    termination_signal: null,
+  });
+  const running = { ...settled, state: 'running', group_quiescent: false, output_closed: false };
+  const op = { operation_id: 'op-bg', tool: 'bash_start', process_id: 'background' };
+  f.store.transaction(() => f.store.putProcess(running));
+  f.store.finish(op, { content: [], structuredContent: { state: 'running' } });
+  f.store.acknowledgeCompletions(['background']);
+  f.store.transaction(() => f.store.putProcess({ ...settled, output_closed: false }));
+  assert.deepEqual(f.store.pendingCompletions(), []);
+  f.reopen();
+  f.store.transaction(() => f.store.putProcess(settled));
+  f.store.expire(settled);
+  f.reopen();
+  const want = [
+    {
+      process_id: 'background',
+      origin_turn_id: 'turn-original',
+      outcome: 'succeeded',
+      exit_code: 0,
+    },
+  ];
+  assert.deepEqual(f.store.pendingCompletions(), want);
+  assert.deepEqual(f.store.pendingCompletions(), want, 'lost responses permit repeat delivery');
+  f.store.acknowledgeCompletions(['background', 'not-present']);
+  f.store.acknowledgeCompletions(['background']);
+  f.reopen();
+  assert.deepEqual(f.store.pendingCompletions(), []);
+});
+
+test('terminal races preserve outcomes, synchronous and failed starts do not register', async (t) => {
+  const f = await fixture(t, { connection_id: 'managed-test' });
+  const observed = (state) => ({ content: [], structuredContent: { state } });
+  const variants = [
+    ['background-success', {}, observed('running'), 'succeeded'],
+    ['background-failure', { exit_code: 7 }, observed('running'), 'failed'],
+    ['background-timeout', { stop_reason: 'deadline_reached' }, observed('running'), 'timed_out'],
+    ['background-cancel', { stop_reason: 'user_requested' }, observed('running'), 'cancelled'],
+    ['background-recovered', { state: 'lost', exit_code: 7 }, observed('running'), 'unknown'],
+    ['synchronous', {}, observed('exited')],
+    ['rpc-error', {}, { ...observed('running'), isError: true }],
+  ];
+  for (const [id, changes, result] of variants) {
+    // The process can finish before persistence of the running response.
+    f.store.transaction(() =>
+      f.store.putProcess(
+        record(id, {
+          origin_turn_id: 'turn-original',
+          stop_reason: null,
+          exit_code: 0,
+          termination_signal: null,
+          ...changes,
+        }),
+      ),
+    );
+    f.store.finish({ operation_id: `op-${id}`, tool: 'bash_start', process_id: id }, result);
+  }
+  assert.deepEqual(
+    f.store
+      .pendingCompletions()
+      .map(({ process_id, outcome, exit_code }) => [process_id, outcome, exit_code]),
+    variants
+      .filter((item) => item[3])
+      .map(([id, changes, , outcome]) => [
+        id,
+        outcome,
+        outcome === 'unknown' ? null : (changes.exit_code ?? 0),
+      ])
+      .sort(([a], [b]) => a.localeCompare(b)),
+  );
+});
+
+test('upgrade of an old ledger does not register historic running receipts', async (t) => {
+  const f = await fixture(t, { connection_id: 'managed-test' });
+  f.store.transaction(() => f.store.putProcess(record('historic')));
+  f.store.finish(
+    { operation_id: 'old-op', tool: 'bash_start', process_id: 'historic' },
+    { content: [], structuredContent: { state: 'running' } },
+  );
+  f.reopen((db) => db.exec('DROP TABLE pending_process_completions'));
+  assert.equal(f.store.operation('old-op').result.structuredContent.state, 'running');
+  assert.deepEqual(f.store.pendingCompletions(), []);
+});
+
+test('completion batches are bounded and acknowledging the head exposes the remainder', async (t) => {
+  const f = await fixture(t, { connection_id: 'managed-test' });
+  for (let i = 0; i < 20; i++) {
+    const id = String(i).padStart(2, '0');
+    f.store.transaction(() =>
+      f.store.putProcess(
+        record(id, {
+          origin_turn_id: 'turn-original',
+          exit_code: 0,
+          termination_signal: null,
+        }),
+      ),
+    );
+    f.store.finish(
+      { operation_id: `op-${id}`, tool: 'bash_start', process_id: id },
+      { content: [], structuredContent: { state: 'running' } },
+    );
+  }
+  const first = f.store.pendingCompletions().map(({ process_id }) => process_id);
+  assert.equal(first.length, 16);
+  assert.equal(first.at(-1), '15');
+  f.store.acknowledgeCompletions(first);
+  assert.deepEqual(
+    f.store.pendingCompletions().map(({ process_id }) => process_id),
+    ['16', '17', '18', '19'],
+  );
 });

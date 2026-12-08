@@ -30,6 +30,7 @@ func (w *Worker) Run(ctx context.Context, a repository.Assignment, wake <-chan s
 	var warmup *chatRunnerWarmup
 	var bridge *chatToolBridge
 	var verifiedQuiet bool
+	relay := processCompletionRelay{backend: w.Backend, log: w.Log}
 	harnessID := NewID()
 	var current repository.Work
 	lastWork := time.Now()
@@ -139,7 +140,7 @@ func (w *Worker) Run(ctx context.Context, a repository.Assignment, wake <-chan s
 		// sandbox preparation. Actual admission still occurs at tools/call.
 		if lazy && runner == nil {
 			verifiedQuiet = true
-		} else if !w.refreshRunnerState(ctx, &current, runner, &verifiedQuiet) {
+		} else if !w.refreshRunnerState(ctx, &current, runner, &verifiedQuiet, &relay) {
 			wait(ctx, ticker)
 			continue
 		}
@@ -164,7 +165,7 @@ func (w *Worker) Run(ctx context.Context, a repository.Assignment, wake <-chan s
 			continue
 		}
 		if turn == nil {
-			if time.Since(lastWork) > w.Idle && current.BackgroundCount != nil && *current.BackgroundCount == 0 {
+			if idleReleasable(current, lastWork, w.Idle, verifiedQuiet) {
 				return
 			}
 			if !waitForWork(ctx, wake, verifiedQuiet) {
@@ -220,14 +221,18 @@ func (w *Worker) prepareRunner(ctx context.Context, current repository.Work) (*i
 	return runner, err
 }
 
-func (w *Worker) refreshRunnerState(ctx context.Context, current *repository.Work, runner *integration.Runner, verifiedQuiet *bool) bool {
+func (w *Worker) refreshRunnerState(ctx context.Context, current *repository.Work, runner *integration.Runner, verifiedQuiet *bool, relay *processCompletionRelay) bool {
 	if runner == nil || (!current.PendingInput && *verifiedQuiet && sessionLocallyQuiet(*current)) {
 		return true
 	}
-	if !w.ready(ctx, current, runner) {
+	state, err := runner.State(ctx, current.SessionID)
+	// Transport of terminal evidence is independent of activity certainty or
+	// permission to execute another model turn (e.g. an unknown exit).
+	settled := err == nil && state.Verified && relay.flush(ctx, *current, runner, state.Completions)
+	if !w.ready(ctx, current, state, err) {
 		return false
 	}
-	*verifiedQuiet = sessionLocallyQuiet(*current)
+	*verifiedQuiet = sessionLocallyQuiet(*current) && settled
 	return true
 }
 
@@ -270,8 +275,7 @@ func closeUnresolvedPi(work repository.Work, client *pi.Client) (*pi.Client, err
 	return nil, nil
 }
 
-func (w *Worker) ready(ctx context.Context, current *repository.Work, runner *integration.Runner) bool {
-	state, err := runner.State(ctx, current.SessionID)
+func (w *Worker) ready(ctx context.Context, current *repository.Work, state integration.Activity, err error) bool {
 	if !activityAlreadyRecorded(*current, state, err) {
 		if reportErr := w.recordActivity(ctx, *current, state, err); reportErr != nil {
 			return false
@@ -311,9 +315,17 @@ func (w *Worker) cleanupSession(ctx context.Context, current repository.Work, cl
 		return
 	}
 	if runner != nil {
+		before, readErr := runner.State(cleanup, current.SessionID)
 		state, releaseErr := runner.Release(cleanup, current.SessionID)
 		if err := w.recordActivity(cleanup, current, state, releaseErr); err != nil || releaseErr != nil || !state.Quiet() {
 			w.Log.Error("Session tool cleanup unresolved", "event", "session.cleanup_failed", "session_id", current.SessionID)
+			return
+		}
+		// A shutdown may stop an active command or interrupt an undelivered
+		// receipt. Keep its existing lease recoverable until the next Engine
+		// restores the ledger, rather than dropping the session's wake source.
+		if current.Lifecycle == "active" && current.ParentLifecycle == "active" &&
+			(readErr != nil || !before.Quiet() || len(before.Completions) != 0) {
 			return
 		}
 	}

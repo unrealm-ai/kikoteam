@@ -30,6 +30,7 @@ import {
   type BashTool,
   type OperationRecord,
   type PollInput,
+  type ProcessCompletion,
   type ProcessConfig,
   type ProcessContext,
   type ProcessRecord,
@@ -161,6 +162,16 @@ export class ProcessManager {
         pending_writes: 0,
       };
     }
+  }
+
+  pendingCompletions(): ProcessCompletion[] {
+    if (!this.managedActivity || this.closing || this.failed) throw new ActivityConflict();
+    return this.store.pendingCompletions();
+  }
+
+  acknowledgeCompletions(ids: string[]): void {
+    if (!this.managedActivity || this.closing || this.failed) throw new ActivityConflict();
+    this.store.acknowledgeCompletions(ids);
   }
 
   private recover(): void {

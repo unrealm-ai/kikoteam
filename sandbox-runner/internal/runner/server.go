@@ -84,6 +84,7 @@ func Run(ctx context.Context, path string) error {
 	mux.HandleFunc("POST /sessions/{session_id}/execution-window", s.handle(s.open))
 	mux.HandleFunc("POST /sessions/{session_id}/close-window", s.handle(s.closeWindow))
 	mux.HandleFunc("GET /sessions/{session_id}/state", s.handle(s.stateOf))
+	mux.HandleFunc("POST /sessions/{session_id}/process-completions/ack", s.handle(s.ackProcessCompletions))
 	mux.HandleFunc("POST /sessions/{session_id}/stop", s.handle(s.stop))
 	mux.HandleFunc("POST /sessions/{session_id}/release", s.handle(s.release))
 	mux.HandleFunc("POST /shutdown", s.handle(s.shutdown))
@@ -313,6 +314,39 @@ func (s *server) stateOf(r *http.Request) (any, error) {
 	defer b.mu.Unlock()
 	return b.call(r.Context(), "/state", nil)
 }
+
+type processCompletionAck struct {
+	ProcessIDs []string `json:"process_ids"`
+}
+
+func (s *server) ackProcessCompletions(r *http.Request) (any, error) {
+	var in processCompletionAck
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if len(in.ProcessIDs) == 0 || len(in.ProcessIDs) > 16 {
+		return nil, errors.New("invalid process IDs")
+	}
+	for _, id := range in.ProcessIDs {
+		if !validID(id) {
+			return nil, errors.New("invalid process ID")
+		}
+	}
+	b, err := s.get(r.Context(), r.PathValue("session_id"), false)
+	if err != nil {
+		return nil, err
+	}
+	if b == nil {
+		return nil, errors.New("session binding is unavailable")
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, err = b.call(r.Context(), "/process-completions/ack", in); err != nil {
+		return nil, err
+	}
+	return struct{}{}, nil
+}
+
 func (s *server) stop(r *http.Request) (any, error) {
 	b, err := s.get(r.Context(), r.PathValue("session_id"), false)
 	if err != nil {

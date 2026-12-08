@@ -179,4 +179,4 @@ jobs:
             -v "$RUNNER_TEMP/runtime.test:/runtime.test:ro" \
             -v "$PWD/event-hub/database/postgres/migrations:/opt/kikoteam/event-hub/database/postgres/migrations:ro" \
             -w /opt/kikoteam/backend/internal/platform/repository --entrypoint /runtime.test "$IMAGE_ID" \
-            -test.run '^TestManagerRuntime(Chat|HumanRequests)EndToEnd$' -test.v -test.timeout 6m
+            -test.run '^TestManagerRuntime(Chat|HumanRequests|BashCompletion)EndToEnd$' -test.v -test.timeout 6m

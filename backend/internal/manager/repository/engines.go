@@ -205,9 +205,14 @@ const ordinaryChatInput = `manager_ordinary_chat_input(i.id)`
 // from both ordinary chat and task-mode supplements from any source.
 const webCardCommentInput = `(s.mode='chat' AND i.card_control_supplement AND i.focus_task_id IS NOT NULL)`
 
+// This predicate is identity only. Callers independently revalidate admitted
+// authority through manager_input_actor_allowed.
+const processCompletionInput = `(i.source_kind='system' AND i.process_completion_id IS NOT NULL)`
+const processCompletionCardInput = `(s.mode='chat' AND i.focus_task_id IS NOT NULL AND ` + processCompletionInput + `)`
+
 // A card continuation has a separate trusted admission from ordinary user
 // chat; do not grant it unrelated delegation or channel-message authority.
-const cardChatExecutionInput = `(` + ordinaryChatInput + ` OR ` + webCardCommentInput + ` OR EXISTS(SELECT FROM manager_human_requests hr
+const cardChatExecutionInput = `(` + ordinaryChatInput + ` OR ` + webCardCommentInput + ` OR (` + processCompletionInput + ` AND manager_input_actor_allowed(i.id)) OR EXISTS(SELECT FROM manager_human_requests hr
  WHERE hr.id=i.human_request_id AND hr.resume_input_id=i.id AND hr.state='approved'
  AND hr.card_task_id=i.focus_task_id AND manager_task_card_confirmation_current(hr,s)
  AND s.stop_revision=hr.stop_revision AND manager_input_actor_allowed(i.id)))`

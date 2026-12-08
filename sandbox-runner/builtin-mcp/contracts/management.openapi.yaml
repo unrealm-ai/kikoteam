@@ -16,6 +16,35 @@ paths:
                 $ref: '#/components/schemas/State'
         '503':
           $ref: '#/components/responses/Failure'
+  /process-completions/ack:
+    post:
+      operationId: acknowledgeBuiltinProcessCompletions
+      description: Consume settled process receipts. Repeated, unknown and still-running identifiers never change command execution.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [process_ids]
+              properties:
+                process_ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 16
+                  items:
+                    type: string
+                    format: uuid
+      responses:
+        '200':
+          description: Acknowledgement applied.
+        '400':
+          $ref: '#/components/responses/Failure'
+        '413':
+          $ref: '#/components/responses/Failure'
+        '503':
+          $ref: '#/components/responses/Failure'
   /execution-window:
     post:
       operationId: setBuiltinWindow
@@ -149,3 +178,22 @@ components:
           $ref: '#/components/schemas/Counter'
         pending_writes:
           $ref: '#/components/schemas/Counter'
+        completions:
+          description: Pending completion facts from commands whose start receipt was running. No command text or output.
+          type: array
+          maxItems: 16
+          items:
+            type: object
+            additionalProperties: false
+            required: [process_id, origin_turn_id, outcome, exit_code]
+            properties:
+              process_id:
+                type: string
+                format: uuid
+              origin_turn_id:
+                type: string
+                format: uuid
+              outcome:
+                enum: [succeeded, failed, timed_out, cancelled, unknown]
+              exit_code:
+                type: [integer, 'null']

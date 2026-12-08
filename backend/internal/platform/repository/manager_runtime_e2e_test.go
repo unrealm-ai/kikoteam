@@ -114,6 +114,10 @@ func testManagerRuntime(t *testing.T, mode string) {
 			t.Error(err)
 			return
 		}
+		if mode == "bash-completion" {
+			bashCompletionReply(t, w, body)
+			return
+		}
 		if videoGenMode {
 			videoGenerationReply(t, w, body)
 			return
@@ -387,7 +391,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 	if mode == "events" {
 		eventCommitTool = installEventTestPlugin(t, ctx, db, capabilities, workspace, actor, agent.ID, eventRepo)
 	}
-	if workMode || mode == "files" || mode == "video" || mode == "workspace-mcp" {
+	if workMode || mode == "files" || mode == "video" || mode == "workspace-mcp" || mode == "bash-completion" {
 		assets, e := skillasset.NewStore(ctx, skillasset.Config{LocalRoot: store.RuntimeRoot})
 		if e != nil {
 			t.Fatal(e)
@@ -516,7 +520,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 	}
 	if mode != "workspace-mcp" && mode != "debug" && mode != "events" && mode != "video" && !imageMode && !videoGenMode {
 		conversationPath := base + "/conversations"
-		if mode == "report" || strings.HasPrefix(mode, "card-human") {
+		if mode == "report" || mode == "bash-completion" || strings.HasPrefix(mode, "card-human") {
 			conversationPath += "/web-direct"
 			// Ordinary turns use the creator's default confirmation rule;
 			// the report advertises the same schemas without that credential.
@@ -677,6 +681,10 @@ func testManagerRuntime(t *testing.T, mode string) {
 		return
 	}
 	waitStatus("completed")
+	if mode == "bash-completion" {
+		verifyRuntimeBashCompletion(t, db, session, sessionPath, call, waitStatus, wait)
+		return
+	}
 	if mode == "debug" {
 		detail := call("GET", base+"/tasks/"+debugTask, nil, "")
 		if detail["task_space_id"] == nil || detail["conversation_id"] != nil {

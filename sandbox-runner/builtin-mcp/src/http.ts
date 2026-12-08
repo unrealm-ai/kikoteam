@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { createBuiltinServer, callScope } from './server.js';
 import type { ProcessManager } from './process/manager.js';
+import { COMPLETIONS_LIMIT } from './process/store.js';
 import type { ProcessConfig, ProcessContext } from './process/model.js';
 import type { FileTool } from './files.js';
 import type { FileWorker } from './file-worker.js';
@@ -196,7 +197,30 @@ export async function startHttp(options: {
   async function management(request: IncomingMessage, response: ServerResponse) {
     if (request.method === 'GET' && request.url === '/state') {
       const state = await activity();
-      return json(response, 200, { ...state, control_revision: window?.control_revision ?? 0 });
+      const completions = state.verified ? processes.pendingCompletions() : [];
+      return json(response, 200, {
+        ...state,
+        control_revision: window?.control_revision ?? 0,
+        ...(completions.length ? { completions } : {}),
+      });
+    }
+    if (request.method === 'POST' && request.url === '/process-completions/ack') {
+      const value: unknown = JSON.parse((await body(request, 8192)).toString('utf8'));
+      if (
+        !value ||
+        typeof value !== 'object' ||
+        Object.keys(value).length !== 1 ||
+        !('process_ids' in value) ||
+        !Array.isArray(value.process_ids) ||
+        !value.process_ids.length ||
+        value.process_ids.length > COMPLETIONS_LIMIT ||
+        !value.process_ids.every(
+          (id: unknown): id is string => typeof id === 'string' && UUID.test(id),
+        )
+      )
+        return json(response, 400, { error: 'invalid_process_ids' });
+      processes.acknowledgeCompletions(value.process_ids);
+      return json(response, 200, {});
     }
     if (request.method !== 'POST' || !['/execution-window', '/stop'].includes(request.url ?? ''))
       return json(response, 404, { error: 'not_found' });

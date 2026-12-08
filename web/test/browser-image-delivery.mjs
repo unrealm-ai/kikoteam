@@ -11,7 +11,9 @@ try {
   const page = await context.newPage();
   await page.goto(server + '/#/?' + new URLSearchParams({ view: 'tasks', ws: workspace, task }));
   const detail = page.getByLabel('任务详情', { exact: true });
-  const image = detail.locator('figure img');
+  await detail.getByRole('button', { name: /^产物详情/ }).click();
+  const preview = detail.getByRole('region', { name: '产物预览画布' });
+  const image = preview.getByRole('img');
   await image.waitFor();
   const dimensions = await image.evaluate(async (img) => {
     await img.decode();
@@ -19,7 +21,7 @@ try {
   });
   assert.deepEqual(dimensions, [1024, 1024]);
   const event = page.waitForEvent('download');
-  await detail.getByRole('link', { name: '下载原图' }).click();
+  await preview.getByRole('button', { name: '下载原文件' }).click();
   const download = await event;
   const bytes = await readFile(await download.path());
   assert.equal(createHash('sha256').update(bytes).digest('hex'), digest);

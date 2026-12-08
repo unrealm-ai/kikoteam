@@ -147,40 +147,66 @@ func (f *imageRuntimeFixture) setup(t *testing.T, db *sql.DB, rt *service.Runtim
 
 var generatedPath = regexp.MustCompile(`outputs/images/[0-9a-f-]{36}\.png`)
 
-const imageProgressSummary = "已发布翠鸟水彩原图。"
+const (
+	imageProgressSummary = "已保存翠鸟水彩原图。"
+	imageCardTitle       = "翠鸟水彩画"
+	imageCardChatInput   = "IMAGE-CARD-START 请创建任务卡，在后台生成一张翠鸟水彩画并交付原图。"
+	imageCardGoal        = "生成一张翠鸟水彩画，将原图保存到任务卡并提交结果。"
+)
 
 func imageRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) {
-	for i := len(body.Messages) - 1; i >= 0; i-- {
-		if body.Messages[i].Role == "user" {
-			if strings.Contains(fmt.Sprint(body.Messages[i].Content), "[系统消息] 任务回告") {
-				humanTextStream(t, w, "已收到任务回报。")
-				return
-			}
-			break
+	var user string
+	var results []string
+	for _, m := range body.Messages {
+		switch m.Role {
+		case "user":
+			user, results = fmt.Sprint(m.Content), nil
+		case "tool":
+			results = append(results, fmt.Sprint(m.Content))
 		}
+	}
+	if strings.Contains(user, "[系统消息] 任务回告") {
+		humanTextStream(t, w, "已收到任务回报。")
+		return
+	}
+	if strings.Contains(user, "IMAGE-CARD-START") {
+		fixtureHandoff(t, w, body, imageCardTitle, imageCardGoal, nil)
+		return
 	}
 	if cardRuntimeReply(t, w, body) {
 		return
 	}
-	const generate = "mcp__image_generation__generate_image"
-	var results []string
-	for _, m := range body.Messages {
-		if m.Role == "tool" {
-			results = append(results, fmt.Sprint(m.Content))
-		}
-	}
-	var found, chat bool
+
+	const (
+		generate = "mcp__image_generation__generate_image"
+		save     = "mcp__task_cards__save_artifact"
+		reply    = "mcp__task_delegation__reply_with_files"
+		progress = "mcp__task_progress__task_card_update_progress"
+		submit   = "mcp__task_cards__task_card_submit_result"
+	)
+	tools := map[string]bool{}
 	for _, tool := range body.Tools {
-		if tool.Function.Name == "mcp__artifacts__save_artifact" {
-			chat = true
-		}
-		if tool.Function.Name == generate {
-			found = true
-		}
+		tools[tool.Function.Name] = true
 	}
-	if !found {
+	chat := tools[reply]
+	var taskID string
+	if !chat {
+		match := cardFieldID.FindStringSubmatch(strings.ReplaceAll(user, `\"`, `"`))
+		if len(match) != 2 || !tools[save] || !tools[progress] || !tools[submit] {
+			t.Error("background image worker must receive its task card, save, progress, and submit tools")
+			humanTextStream(t, w, "后台任务卡配置缺失。")
+			return
+		}
+		taskID = match[1]
+	}
+	if !tools[generate] {
 		t.Error("task model did not receive the official image tool")
 		humanTextStream(t, w, "Missing image tool")
+		return
+	}
+	if len(results) > 0 && (strings.Contains(results[len(results)-1], `"error"`) || strings.Contains(results[len(results)-1], " not found")) {
+		t.Errorf("image flow failed at tool call %d: %.500s", len(results), results[len(results)-1])
+		humanTextStream(t, w, "图像交付失败。")
 		return
 	}
 	args := map[string]string{"prompt": "水彩插画，一只翠鸟停在雨后荷塘的一枝莲蓬上，青绿与暖橙色，细腻的纸张纹理，画面安静，无文字。", "aspect_ratio": "square", "request_key": "kingfisher-1"}
@@ -202,18 +228,23 @@ func imageRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest)
 			t.Error("replay returned a different result")
 		}
 		if chat {
-			humanToolStream(t, w, []string{"mcp__task_delegation__reply_with_files"}, []any{map[string]any{"files": []map[string]string{{"kind": "project_file", "path": path}}}})
+			humanToolStream(t, w, []string{reply}, []any{map[string]any{"files": []map[string]string{{"kind": "project_file", "path": path}}}})
 			return
 		}
-		humanToolStream(t, w, []string{"mcp__work_items__save_artifact"}, []any{map[string]string{"path": path}})
+		humanToolStream(t, w, []string{save}, []any{map[string]string{"task_id": taskID, "path": path}})
 	case 3:
 		if chat {
-			humanTextStream(t, w, "翠鸟图已发布。")
+			if !strings.Contains(results[2], "queued_for_reply") {
+				t.Errorf("direct reply lacked an attachment receipt: %.500s", results[2])
+			}
+			humanTextStream(t, w, "翠鸟图已附上。")
 			return
 		}
-		humanToolStream(t, w, []string{"mcp__task_progress__task_card_update_progress"}, []any{map[string]string{"base_plan_version": "0", "summary": imageProgressSummary}})
+		humanToolStream(t, w, []string{progress}, []any{map[string]string{"task_id": taskID, "base_plan_version": "0", "summary": imageProgressSummary}})
+	case 4:
+		humanToolStream(t, w, []string{submit}, []any{map[string]string{"task_id": taskID, "result": imageProgressSummary}})
 	default:
-		humanTextStream(t, w, "翠鸟图已发布。")
+		humanTextStream(t, w, imageProgressSummary)
 	}
 }
 
@@ -261,12 +292,13 @@ func (f *imageRuntimeFixture) verify(t *testing.T, call func(string, string, any
 	if balance() != 20000000 || f.calls.Load() != f.adminProbes() {
 		t.Fatal("unexpected admin probe charge or supplier calls")
 	}
-	var taskID string
+	var taskID, sourceChat string
 	var checkUpload func()
 	if source.ID == agent.ID {
-		conversation := call("POST", base+"/conversations", map[string]any{"agent_id": agent.ID}, "")["id"].(string)
-		task := call("POST", base+"/sessions", map[string]any{"conversation_id": conversation, "mode": "task", "input": map[string]string{"text": "请生成并发布一张翠鸟水彩画。"}}, "image-task")
-		taskID = task["task_id"].(string)
+		conversation := call("POST", base+"/conversations/web-direct", map[string]any{"agent_id": agent.ID}, "")["id"].(string)
+		chat := call("POST", base+"/sessions", map[string]any{"conversation_id": conversation, "mode": "chat", "input": map[string]string{"text": imageCardChatInput}}, "image-task")
+		sourceChat = chat["id"].(string)
+		taskID = waitForImageBackgroundCard(t, call, base, conversation)
 	} else {
 		taskID, checkUpload = runImageHandoff(t, f.service.DB, call, base, source.ID, agent.ID, server, token, f.edit)
 	}
@@ -283,8 +315,10 @@ func (f *imageRuntimeFixture) verify(t *testing.T, call func(string, string, any
 		if turn, ok := detail["latest_turn"].(map[string]any); ok {
 			switch turn["status"] {
 			case "completed":
-				goto completed
-			case "failed", "cancelled":
+				if detail["inline"] != true && detail["session_id"] != sourceChat {
+					goto completed
+				}
+			case "failed", "canceled":
 				t.Fatalf("task ended with %v", turn["status"])
 			}
 		}
@@ -305,6 +339,9 @@ completed:
 		t.Fatal("task did not publish exactly one PNG")
 	}
 	artifact := images[0].(map[string]any)["id"].(string)
+	if sourceChat != "" {
+		checkImageCardResult(t, detail, sourceChat, artifact)
+	}
 	usage := call("GET", "/api/v1/image-generations", nil, "")["items"].([]any)
 	if len(usage) != 1 {
 		t.Fatal("expected one usage record", len(usage))
@@ -363,8 +400,13 @@ completed:
 		}
 	}
 	if source.ID == agent.ID && os.Getenv("KIKO_TEST_ARK_MODEL") == "" {
-		verifyChatGeneration(t, call, f.service.DB, workspace, agent.ID, "image", server, token, f.calls.Load, nil)
-		verifyTaskCardBrowser(t, f.service.DB, server, token, workspace, agent.ID)
+		// A separate employee's private chat tests direct delivery without
+		// inheriting a task card, artifacts, or history from the first scenario.
+		direct := call("POST", base+"/agents", map[string]any{"name": "Direct image fixture", "model_profile_id": agent.ModelProfileID}, "")
+		directID := direct["id"].(string)
+		call("PUT", base+"/agents/"+directID+"/payer-binding", map[string]any{"version": direct["version"], "confirm_self": true}, "")
+		verifyChatGeneration(t, call, f.service.DB, workspace, directID, "image", server, token, f.calls.Load, nil)
+		verifyTaskCardBrowser(t, f.service.DB, server, token, workspace, directID)
 	}
 	if script := os.Getenv("KIKO_TEST_IMAGE_BROWSER"); script != "" {
 		cmd := exec.CommandContext(t.Context(), "node", script, server, token, workspace, taskID, digest)
@@ -373,5 +415,33 @@ completed:
 		} else {
 			t.Log(strings.TrimSpace(string(out)))
 		}
+	}
+}
+
+func waitForImageBackgroundCard(t *testing.T, call func(string, string, any, string) map[string]any, base, conversation string) string {
+	t.Helper()
+	path := base + "/tasks?cards_only=true&conversation_id=" + conversation
+	for deadline := time.Now().Add(35 * time.Second); time.Now().Before(deadline); {
+		rows, _ := call("GET", path, nil, "")["items"].([]any)
+		if len(rows) != 0 {
+			if len(rows) != 1 || rows[0].(map[string]any)["title"] != imageCardTitle {
+				t.Fatalf("expected one named card from the chat, got %v", rows)
+			}
+			return rows[0].(map[string]any)["task_id"].(string)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	t.Fatal("main chat did not create the image task card")
+	return ""
+}
+
+func checkImageCardResult(t *testing.T, detail map[string]any, sourceChat, artifact string) {
+	t.Helper()
+	card, _ := detail["card"].(map[string]any)
+	source, _ := detail["source"].(map[string]any)
+	files, _ := card["files"].([]any)
+	if source["chat_session_id"] != sourceChat || card["state"] != "delivered" || card["result"] != imageProgressSummary ||
+		len(files) != 1 || files[0].(map[string]any)["artifact_id"] != artifact {
+		t.Fatalf("background execution must deliver the saved PNG on the original card: card=%v source=%v", card, source)
 	}
 }

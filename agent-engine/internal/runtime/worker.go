@@ -459,7 +459,7 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 		if turn.Input.CorrectionOnly || cfg.WorkRole == "assignee" || cfg.WorkRole == "review" {
 			err = errors.New("Codex does not support this execution scope")
 		} else {
-			servers = labServers(prepared, endpoint, w.Backend.URL)
+			servers = labServers(prepared, endpoint, w.Backend.URL, current.Mode == "chat" && cfg.SubSessions && cfg.CardToken != "" && !cfg.ReportOnly)
 			instruction = prepared.Instruction
 			if prepared.HumanTools.ChatTurnInstruction != "" {
 				instruction += "\n" + prepared.HumanTools.ChatTurnInstruction

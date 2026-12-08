@@ -18,7 +18,7 @@ import (
 
 // This isolated lab reuses the existing KIKO authorization snapshots. It does
 // not wire native Pi-extension writes or unmanaged third-party endpoints.
-func labServers(c pi.Config, endpoint integration.Endpoint, backend string) map[string]codexlab.MCPServer {
+func labServers(c pi.Config, endpoint integration.Endpoint, backend string, allowStart bool) map[string]codexlab.MCPServer {
 	out := map[string]codexlab.MCPServer{}
 	base, _ := url.Parse(backend)
 	permit := map[string]bool{}
@@ -29,8 +29,14 @@ func labServers(c pi.Config, endpoint integration.Endpoint, backend string) map[
 		"work_item_get_current", "work_item_list_handoff_employees", "task_delegation_list_todos", "task_delegation_list_scheduled_tasks", "list_human_confirmation_scopes", "list_human_confirmation_recipients",
 		"begin_task", "create_task", "list_task_cards", "list_tasks", "get_task", "read_task_artifact",
 		"update_task_progress", "attachment_get", "group_history_list_contexts", "group_history_get_messages", "task_space_history_list_tasks",
+		// Current task-card names for capabilities already permitted above.
+		"task_card_create", "task_card_get", "task_card_list", "task_card_update_progress",
+		"task_card_confirmation_list", "task_card_confirmation_answer", "task_card_confirmation_receipt",
 	} {
 		permit[n] = true
+	}
+	if allowStart {
+		permit["task_card_start_sub_session"] = true
 	}
 	add := func(name, endpoint string, headers map[string]string, tools []string) {
 		u, e := url.Parse(endpoint)
@@ -55,7 +61,7 @@ func labServers(c pi.Config, endpoint integration.Endpoint, backend string) map[
 		out["kiko_runner"] = codexlab.MCPServer{URL: endpoint.URL, Headers: map[string]string{"Authorization": "Bearer " + endpoint.Token}, Tools: []string{"read", "find", "grep", "ls", "write", "edit"}, RequiredTool: "read"}
 	}
 	for name, entry := range c.ChatMCP {
-		if name == "builtin" {
+		if name == "builtin" || entry.Headers["Authorization"] == "" {
 			continue
 		}
 		var tools []string

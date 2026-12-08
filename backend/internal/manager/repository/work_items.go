@@ -363,10 +363,12 @@ func bindWorkArguments(src workSource, op string, arg *service.WorkArguments) er
 	return nil
 }
 
-const workReceiverReady = `a.enabled AND a.harness='pi' AND (
- EXISTS(SELECT 1 FROM platform_model_profiles p WHERE p.id=a.model_profile_id AND p.workspace_id=a.workspace_id AND p.enabled AND p.validated AND p.harness=a.harness AND p.protocol=ANY($4::text[]))
- OR EXISTS(SELECT FROM platform_proxy_models p LEFT JOIN platform_agent_model_keys k ON k.agent_id=a.id WHERE p.id=a.platform_model_id AND p.enabled AND p.validated AND p.harness=a.harness AND p.protocol=ANY($4::text[]) AND k.agent_id IS NOT NULL)
+func workReceiverReady(protocolParam string) string {
+	return `a.enabled AND a.harness='pi' AND (
+ EXISTS(SELECT 1 FROM platform_model_profiles p WHERE p.id=a.model_profile_id AND p.workspace_id=a.workspace_id AND p.enabled AND p.validated AND p.harness=a.harness AND p.protocol=ANY(` + protocolParam + `::text[]))
+ OR EXISTS(SELECT FROM platform_proxy_models p LEFT JOIN platform_agent_model_keys k ON k.agent_id=a.id WHERE p.id=a.platform_model_id AND p.enabled AND p.validated AND p.harness=a.harness AND p.protocol=ANY(` + protocolParam + `::text[]) AND k.agent_id IS NOT NULL)
  OR (a.follows_default_model AND EXISTS(SELECT FROM platform_workspaces w JOIN LATERAL platform_assistant_default_model(w.id) d ON true WHERE w.id=a.workspace_id AND w.assistant_agent_id=a.id)))`
+}
 
 func discoverWorkEmployees(ctx context.Context, tx *sql.Tx, src workSource, q string) (any, error) {
 	if utf8.RuneCountInString(q) > 100 {
@@ -378,7 +380,7 @@ func discoverWorkEmployees(ctx context.Context, tx *sql.Tx, src workSource, q st
  ON v.package_id=p.id AND v.version=p.version AND v.workspace_id=p.workspace_id
  WHERE p.workspace_id=a.workspace_id AND p.agent_id=a.id AND manager_work_package_allows(v.snapshot,$2)
  ),'[]'::jsonb)
- FROM platform_agents a WHERE a.workspace_id=$1 AND a.id<>$2 AND manager_work_receiver_allows(a.id,$2) AND `+workReceiverReady+`
+ FROM platform_agents a WHERE a.workspace_id=$1 AND a.id<>$2 AND manager_work_receiver_allows(a.id,$2) AND `+workReceiverReady("$4")+`
  AND ($3='' OR strpos(lower(a.name||' '||a.role),lower($3))>0) ORDER BY a.name,a.id LIMIT 100`, src.workspace, src.agent, strings.TrimSpace(q), platform.HarnessProtocols("pi"))
 	if err != nil {
 		return nil, err
@@ -555,7 +557,7 @@ func checkWorkActionAvailable(ctx context.Context, tx *sql.Tx, session, op, targ
 		return nil
 	}
 	var ready bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM platform_agents a WHERE a.id=$1 AND a.workspace_id=$2 AND a.id<>$3 AND manager_work_receiver_allows(a.id,$3) AND `+workReceiverReady+`)`, target, workspace, source, platform.HarnessProtocols("pi")).Scan(&ready)
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM platform_agents a WHERE a.id=$1 AND a.workspace_id=$2 AND a.id<>$3 AND manager_work_receiver_allows(a.id,$3) AND `+workReceiverReady("$4")+`)`, target, workspace, source, platform.HarnessProtocols("pi")).Scan(&ready)
 	if err == nil && !ready {
 		return service.Fail("work_receiver_unavailable", 409, "接手员工当前不可用")
 	}

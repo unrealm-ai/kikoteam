@@ -124,8 +124,8 @@ func (s *Store) cardHandoffTool(ctx context.Context, hs service.HumanRuntimeScop
 			return nil, service.Fail("invalid_argument", 400, "员工查询过长")
 		}
 		rows, e := tx.QueryContext(ctx, `SELECT a.id,a.name,a.role FROM platform_agents a
- WHERE a.workspace_id=$1 AND a.id<>$2 AND manager_work_receiver_allows(a.id,$2) AND `+workReceiverReady+`
- AND ($3='' OR strpos(lower(a.name||' '||a.role),lower($3))>0) ORDER BY a.name,a.id LIMIT 50`, src.workspace, src.agent, strings.TrimSpace(args.Query))
+ WHERE a.workspace_id=$1 AND a.id<>$2 AND manager_work_receiver_allows(a.id,$2) AND `+workReceiverReady("$4")+`
+ AND ($3='' OR strpos(lower(a.name||' '||a.role),lower($3))>0) ORDER BY a.name,a.id LIMIT 50`, src.workspace, src.agent, strings.TrimSpace(args.Query), platform.HarnessProtocols("pi"))
 		if e != nil {
 			return nil, e
 		}
@@ -145,7 +145,7 @@ func (s *Store) cardHandoffTool(ctx context.Context, hs service.HumanRuntimeScop
 	}
 	var epoch int64
 	err = tx.QueryRowContext(ctx, `SELECT a.admission_epoch FROM platform_agents a WHERE a.id=$1 AND a.workspace_id=$2
- AND a.id<>$3 AND manager_work_receiver_allows(a.id,$3) AND `+workReceiverReady+` FOR SHARE OF a`, args.TargetEmployeeID, src.workspace, src.agent).Scan(&epoch)
+ AND a.id<>$3 AND manager_work_receiver_allows(a.id,$3) AND `+workReceiverReady("$4")+` FOR SHARE OF a`, args.TargetEmployeeID, src.workspace, src.agent, platform.HarnessProtocols("pi")).Scan(&epoch)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, cardHandoffConflict()
 	}
@@ -239,14 +239,14 @@ func (s *Store) dispatchCardHandoff(ctx context.Context, tx *sql.Tx, h cardHando
  AND s.background_process_count=0 AND s.block_reason IS NULL AND t.status='interrupted' AND t.error->>'code'='awaiting_work_commit'
  AND NOT t.has_unknown_tool_results AND e.state IN ('working','awaiting_files') AND a.admission_epoch=$6
  AND NOT EXISTS(SELECT FROM manager_capability_calls active WHERE active.turn_id=t.id AND active.status='authorized')
- AND manager_input_actor_allowed(authority_input.id) AND manager_work_receiver_allows(a.id,s.agent_id) AND `+workReceiverReady+`
+ AND manager_input_actor_allowed(authority_input.id) AND manager_work_receiver_allows(a.id,s.agent_id) AND `+workReceiverReady("$9")+`
  FROM manager_sessions s JOIN manager_turns t ON t.id=$2 AND t.session_id=s.id
  JOIN manager_inputs authority_input ON authority_input.id=$3 AND authority_input.session_id=s.id
  JOIN manager_tasks k ON k.id=$4 AND k.card_title IS NOT NULL JOIN manager_task_card_editions e ON (e.task_id,e.edition)=(k.id,k.card_edition)
  JOIN platform_agents a ON a.id=$7 AND a.workspace_id=k.workspace_id
  WHERE s.id=$1 AND k.card_edition=$8
  AND (s.task_id=k.id OR (s.id=k.source_chat_session_id AND NOT EXISTS(SELECT FROM manager_sessions ex WHERE ex.task_id=k.id AND ex.card_released_at IS NULL)))
- FOR UPDATE OF s,k FOR SHARE OF a`, h.session, h.turn, h.input, h.task, h.stop, h.epoch, h.receiver, h.edition).Scan(&mode, &title, &originSpace, &handoffSpace, &creator, &okay)
+ FOR UPDATE OF s,k FOR SHARE OF a`, h.session, h.turn, h.input, h.task, h.stop, h.epoch, h.receiver, h.edition, platform.HarnessProtocols("pi")).Scan(&mode, &title, &originSpace, &handoffSpace, &creator, &okay)
 	if err != nil {
 		return err
 	}

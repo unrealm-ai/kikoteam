@@ -16,7 +16,7 @@
 | 2. 识别委派 | 业务层 → Backend | 核验 Conversation 和父级准入，原子建立 Task、唯一 task Session、配置快照及首条 Input；具体渠道材料另行设计，不建 Run。 |
 | 3. 开始执行 | Backend → Engine | 首次任务由 Backend 登记唯一共享环境和管理 Engine；后续同会话任务复用该放置，容量不足排队。指定 Engine 准备环境，Runner 获取配置/启动 MCP，Pi 留在 Engine。 |
 | 4. 生成报告 | Pi、builtin MCP | 任务通过[沙箱工具](../../sandbox-runner/docs/builtin-mcp.md)在所属项目生成报告。项目保留可编辑文件，后续输入沿用原会话队列。 |
-| 5. 确认结果 | Pi、Engine、Backend | Pi 保存原生历史，Engine 提交执行结果。任务调用 `artifact_publish` 固定文件版本，主对话可从本轮候选中选择要交付的版本。 |
+| 5. 确认结果 | Pi、Engine、Backend | Pi 保存原生历史，Engine 提交执行结果。任务调用 `artifact_publish` 固定文件版本并关联任务卡；渠道主对话用 `reply_attach_files` 附送本轮候选产物，或者一次性将项目文件固定版本并选入当前回复。 |
 | 6. 返回原群 | event-hub → 企微 → backend | event-hub 按绑定身份及目标权限使用原机器人连接发送，向 backend 回报渠道结果。Web 可按事件游标续读进度，按当前权限下载产物。 |
 
 ## 渠道边界
@@ -177,3 +177,12 @@ Engine 按同一主 chat Session 的待处理顺序检查队列：
 无员工聊天权限的指定确认人是独立的确认入口：用只含答复工具的临时 Pi，不读写普通 Pi 历史，不挂 Skill、沙箱或业务工具。完成或失败后销毁临时进程和文件；业务确认仍由 Manager 复核确认人、确认单和版本。
 
 员工管理和群历史 MCP 的 `initialize`、`notifications/initialized`、`tools/list` 和 `ping` 只验签并处理单一目录请求，不重复读取运行权限。员工管理的目录版本由 Manager 签名选定，不由模型指定；旧版员工管理凭据仍走完整的兼容授权路径。真正调用工具时仍复核当前输入、会话、处理主体和工具权限，群历史还需验证共享范围与分页授权。目录请求不携带执行上下文，不返回历史内容或员工资料。
+
+### 附件与产物工具边界
+
+- 用户附件用 `{kind:"input_attachment",id}`；本地可读文件用 `{kind:"project_file",path}`；固定产物用 `{kind:"artifact",id}`；本次跨员工快照用 `{kind:"handoff_file",id}`。引用不是授权，校验仍在 Manager。
+- 已有可信路径直接读。其他输入用 `file_materialize`，仅在 `ready` 时读取返回路径。任务产物带对应 `task_id`，跨员工文件必带当前卡 ID；无权读取不能换一种类型猜测。
+- 留在任务卡用 `artifact_publish` 并带卡 ID；渠道立即回文件用 `reply_attach_files`。二者都要时复用发布回执的 `file`，不重复发布。仅排入回复未证明送达。系统回报轮仅能附已授权的固定产物，不能发布沙箱文件。
+- 后台下发的 `files` 仅传本次需要的原始用户文件；跨员工交接的 `files` 仅传当前项目中明确选中的文件，接手者所获快照不能自动传给下一个员工。Web 的任务卡下载根据卡授权校验已发布的对应版本，不需要看接手人的私有会话。
+
+渠道主对话发起同卡交接时，原轮停稳并不等于失败。渠道回执等交接状态落定后再生成：交接提交成功时只确认已交接，最终结果仍由原主对话回告；交接失败仍按失败处理。

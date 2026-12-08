@@ -28,12 +28,15 @@ func (w *Worker) finishHumanRequest(ctx context.Context, writer *eventWriter, cl
 	defer cancel()
 	card, lookupErr := w.Store.IsCardConfirmation(finish, id)
 	if lookupErr == nil && card {
-		if err := w.closeQuietBoundaryRunner(finish, writer, runner); err != nil {
-			return "interrupted", "human_confirmation_unresolved", ""
-		}
+		runnerErr := w.closeQuietBoundaryRunner(finish, writer, runner)
 		quiet, err := w.Store.CanRetireConfirmation(finish, writer.work, writer.turn.ID)
-		if err == nil && quiet && problem == nil && writer.err == nil && id == writer.humanRequest {
+		if runnerErr == nil && err == nil && quiet && problem == nil && writer.err == nil && id == writer.humanRequest {
 			return "interrupted", "awaiting_confirmation", ""
+		}
+		if w.Log != nil {
+			w.Log.WarnContext(ctx, "Card confirmation waits for safe settlement", "event", "task_card.confirmation_settle_pending", "turn_id", writer.turn.ID,
+				"runner_unsettled", runnerErr != nil, "quiet", quiet, "activity_check_failed", err != nil,
+				"prompt_failed", problem != nil, "event_failed", writer.err != nil, "receipt_observed", id == writer.humanRequest)
 		}
 		return "interrupted", "human_confirmation_unresolved", ""
 	}

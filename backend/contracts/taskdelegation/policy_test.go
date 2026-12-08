@@ -21,6 +21,7 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 		t.Fatal(err)
 	}
 	expected := map[string][]string{
+		"reply_now":                     {"当前消息所在对话", "不结束执行", "最终回复仍会发送", "不表示已送达"},
 		"task_card_start_sub_session":   {"已有任务", "sub_session_id", "重复交接"},
 		"task_card_inspect_sub_session": {"执行事实", "无需子会话上报", "after_cursor"},
 		"task_card_send_to_sub_session": {"新增要求", "输入回执"},
@@ -30,7 +31,7 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 		"task_card_schedule_update":     {"准确的 schedule_id", "读取当前计划", "全量替换", "不停止已生成的任务"},
 		"task_card_schedule_cancel":     {"只影响未来触发", "不停止已生成的任务卡"},
 		"send_task_detail_link":         {"当前获准的渠道会话", "准确 task_id", "用户明确要求", "同一任务尽量只发一次", "回报轮只选当前回报的任务", "不返回网址", "不要根据 task_id 拼接或猜测链接", "别重复发链接", "不代表已送达或已读"},
-		"select_artifacts_for_delivery": {"本轮候选", "准确 ID 重试一次", "无明确匹配或再次失败", "仅表示待投递"},
+		"reply_attach_files":            {"project_file", "artifact", "仅表示待投递", "回报轮只能选已发布产物"},
 		"task_card_todo_update":         {"未启动待办", "planning_version"},
 		"work_item_get_current":         {"只读", "当前经办员工"},
 		"get_trigger_run_result":        {"只读", "当前目标群", "指代不明则问是哪一次", "确切执行"},
@@ -67,6 +68,9 @@ func TestPublishedToolPolicyAndSchemas(t *testing.T) {
 			if _, ok := tool.Schema.Properties[key]; !ok {
 				t.Errorf("%s missing required property %s", name, key)
 			}
+		}
+		if name == "reply_now" && (len(tool.Schema.Properties) != 1 || !slices.Equal(tool.Schema.Required, []string{"text"})) {
+			t.Errorf("reply_now must only accept text, never a recipient: %v", tool.Schema)
 		}
 		if name == "send_task_detail_link" && (len(tool.Schema.Properties) != 2 || len(tool.Schema.Properties["text"]) == 0 || len(tool.Schema.Required) != 1 || tool.Schema.Required[0] != "task_id") {
 			t.Errorf("task detail card must take only the exact task_id: %v", tool.Schema)
@@ -157,9 +161,15 @@ func TestDelegationFieldGuidance(t *testing.T) {
 	if err := json.Unmarshal(Tools, &tools); err != nil {
 		t.Fatal(err)
 	}
-	count := 0
+	count, typed := 0, 0
 	for _, tool := range tools {
 		fields := tool.Schema.Properties
+		if file, ok := fields["files"]; ok && strings.Contains(file.Description, "input_attachment") {
+			typed++
+			if !strings.Contains(file.Description, "结构化引用") || !strings.Contains(file.Description, "不猜") {
+				t.Errorf("%s: typed source lost the authority boundary", tool.Name)
+			}
+		}
 		if paths, ok := fields["attachment_paths"]; ok {
 			count++
 			bodyField := "instruction"
@@ -195,7 +205,7 @@ func TestDelegationFieldGuidance(t *testing.T) {
 			}
 		}
 	}
-	if count != 7 {
-		t.Fatalf("expected seven attachment-forwarding tools, found %d", count)
+	if count != 3 || typed != 4 {
+		t.Fatalf("attachment selection contracts: legacy=%d typed=%d", count, typed)
 	}
 }

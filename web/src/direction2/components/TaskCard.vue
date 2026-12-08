@@ -54,6 +54,11 @@ const history = computed(() => {
 });
 const canCancel = computed(() => props.canRevise && props.task.inline && !props.task.card_facts_only && card.value && ['working', 'awaiting_files', 'review'].includes(card.value.state));
 const busy = ref(false);
+
+function supportingFileURL(fileID: string) {
+  return '/api/v1/workspaces/' + encodeURIComponent(props.workspace) + '/tasks/' +
+    encodeURIComponent(props.task.task_id) + '/artifacts/' + encodeURIComponent(fileID) + '/content?download=1';
+}
 const error = ref('');
 
 async function apply(action: () => Promise<unknown>) {
@@ -128,7 +133,16 @@ function answer(confirmed: boolean) {
     </div>
     <p v-else-if="presentation.state === 'blocked' && presentation.message">{{ presentation.message }}</p>
     <p v-if="card.result && !submitted">{{ card.result }}</p>
-    <PublishedArtifacts v-if="current.length" :workspace="workspace" :files="current" :can-revise="!!canRevise" @revise="emit('revise', $event)" />
+    <details v-if="card.supporting_facts?.length || card.supporting_materials?.length">
+      <summary>补充记录</summary>
+      <ul class="record">
+        <li v-for="(fact, index) in card.supporting_facts" :key="'fact-' + index">{{ fact.summary }}</li>
+        <li v-for="material in card.supporting_materials" :key="material.file.id">
+          <a :href="supportingFileURL(material.file.id)" :download="material.name">{{ material.name }}</a>
+        </li>
+      </ul>
+    </details>
+    <PublishedArtifacts v-if="current.length" :workspace="workspace" :task-id="task.task_id" :files="current" :can-revise="!!canRevise" @revise="emit('revise', $event)" />
     <details v-if="submitted && card.result && card.result.length > 160">
       <summary>提交说明</summary>
       <p>{{ card.result }}</p>
@@ -139,7 +153,7 @@ function answer(confirmed: boolean) {
       <summary>历史交付</summary>
       <div v-for="entry in history" :key="entry.edition">
         <strong>第 {{ entry.edition }} 版</strong>
-        <PublishedArtifacts :files="entry.files" :workspace="workspace" :can-revise="!!canRevise" @revise="emit('revise', $event)" />
+        <PublishedArtifacts :files="entry.files" :workspace="workspace" :task-id="task.task_id" :can-revise="!!canRevise" @revise="emit('revise', $event)" />
       </div>
     </details>
     <details>

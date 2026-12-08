@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	managerrepo "github.com/unrealm-ai/kikoteam/backend/internal/manager/repository"
 	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
+	"github.com/unrealm-ai/kikoteam/backend/internal/platform/integration/skillasset"
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 )
 
@@ -106,8 +109,67 @@ func testCardConfirmation(t *testing.T, mode string) {
 	}
 	_, err = store.WorkTool(ctx, manager.WorkScope{Identity: active, InputID: input}, "finish_task", manager.WorkArguments{TaskID: target, Result: "测试"})
 	var denied *manager.Error
-	if !errors.As(err, &denied) || denied.Code != "turn_tool_window_closed" {
+	if !errors.As(err, &denied) || denied.Code != "task_waiting_confirmation" {
 		t.Fatalf("pending task should not be deliverable: %v", err)
+	}
+	if inline {
+		actor := manager.WorkScope{Identity: active, InputID: input}
+		note, e := store.UpdateTaskProgress(ctx, actor, manager.ProgressUpdate{TaskID: target, BaseVersion: "0", Summary: "已核对三份报表"})
+		if e != nil || note.PlanVersion != "0" {
+			t.Fatalf("factual note advanced or failed: %+v %v", note, e)
+		}
+		steps := []manager.ProgressStep{{ID: "submit", Label: "提交", Status: "done"}}
+		_, e = store.UpdateTaskProgress(ctx, actor, manager.ProgressUpdate{TaskID: target, BaseVersion: "0", Summary: "提交了", Steps: &steps})
+		if !errors.As(e, &denied) || denied.Code != "task_waiting_confirmation" {
+			t.Fatalf("waiting card accepted new step state: %v", e)
+		}
+		if _, e = store.WorkTool(ctx, actor, "get_card", manager.WorkArguments{TaskID: other}); e != nil {
+			t.Fatalf("one waiting card gated another card: %v", e)
+		}
+		store.RuntimeRoot = t.TempDir()
+		store.WorkAssets, e = skillasset.NewStore(ctx, skillasset.Config{LocalRoot: t.TempDir()})
+		if e != nil {
+			t.Fatal(e)
+		}
+		dir := filepath.Join(store.RuntimeRoot, "workspaces", w, "projects", "conv-"+c.ID)
+		if e = os.MkdirAll(dir, 0700); e != nil {
+			t.Fatal(e)
+		}
+		if e = os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("verified only"), 0600); e != nil {
+			t.Fatal(e)
+		}
+		material, e := store.WorkTool(ctx, actor, "artifact_publish", manager.WorkArguments{TaskID: target, Path: "notes.txt", Purpose: "supporting_material"})
+		if e != nil {
+			t.Fatal(e)
+		}
+		body, e := json.Marshal(material)
+		if e != nil {
+			t.Fatal(e)
+		}
+		var saved struct {
+			File manager.FileRef `json:"file"`
+		}
+		if e = json.Unmarshal(body, &saved); e != nil || saved.File.Kind != manager.FileCardMaterial || strings.Contains(string(body), "digest") {
+			t.Fatalf("material returned the wrong reference: %s %v", body, e)
+		}
+		if _, e = store.WorkTool(ctx, actor, "file_materialize", manager.WorkArguments{TaskID: target, File: &saved.File}); e != nil {
+			t.Fatal(e)
+		}
+		download, data, e := m.TaskArtifact(ctx, w, owner, target, saved.File.ID)
+		if e != nil || download.Name != "notes.txt" || string(data) != "verified only" {
+			t.Fatalf("supporting material not downloadable from its card: %+v %q %v", download, data, e)
+		}
+		if _, _, e = m.TaskArtifact(ctx, w, owner, other, saved.File.ID); e == nil {
+			t.Fatal("material accessible from an unrelated card")
+		}
+		_, e = store.WorkTool(ctx, actor, "artifact_publish", manager.WorkArguments{TaskID: target, Path: "notes.txt"})
+		if !errors.As(e, &denied) || denied.Code != "task_waiting_confirmation" {
+			t.Fatalf("waiting card published deliverable: %v", e)
+		}
+		var count int
+		if e = db.QueryRow(`SELECT count(*) FROM manager_task_card_artifacts WHERE task_id=$1`, target).Scan(&count); e != nil || count != 0 {
+			t.Fatalf("material counted as deliverable: %d %v", count, e)
+		}
 	}
 	// This call never reaches the provider: even a preflight performed
 	// before receipt must revalidate once it acquires the Session lock.
@@ -353,8 +415,13 @@ func runtimeCardHumanReply(t *testing.T, w http.ResponseWriter, req runtimeReque
 		humanToolStream(t, w, []string{"task_card_confirmation_request"}, []any{map[string]any{
 			"task_id": taskID, "candidateId": list.Default.Candidate, "rules_version": list.Version, "type": "approval", "background": "测试确认", "goal": "批准提交报表吗？", "knownFacts": []any{}, "completionCriteria": []string{"明确是否批准"}, "proposedAction": "提交测试报表", "impactScope": "测试", "ifNotConfirmed": "不提交",
 		}})
+	case 2:
+		if !strings.Contains(tool, "accepted") {
+			t.Errorf("card receipt did not reach the model: %s", tool)
+		}
+		humanTextStream(t, w, "CARD-CONFIRMATION-ACK")
 	default:
-		t.Error("provider called after successful terminal confirmation tool")
+		t.Error("provider repeated the confirmation")
 		humanTextStream(t, w, "UNEXPECTED")
 	}
 	return true
@@ -382,6 +449,12 @@ func testRuntimeCardHuman(t *testing.T, db *sql.DB, store *managerrepo.Store, ba
 	wait(func() bool {
 		return db.QueryRow(`SELECT r.id FROM manager_human_requests r JOIN manager_sessions s ON s.id=r.session_id WHERE card_task_id=$1 AND r.state='pending' AND s.active_turn_id IS NULL AND s.required_actions='[]'`, id).Scan(&request) == nil
 	})
+	var replied bool
+	if err := db.QueryRow(`SELECT EXISTS(SELECT FROM manager_session_events e JOIN manager_human_requests r ON r.session_id=e.session_id
+ WHERE r.id=$1 AND e.event->>'turn_id'=r.turn_id::text AND e.event->>'type'='agent.message'
+ AND e.event#>>'{content,0,text}'='CARD-CONFIRMATION-ACK')`, request).Scan(&replied); err != nil || !replied {
+		t.Fatalf("card request did not allow a final reply on the initiating turn: %t %v", replied, err)
+	}
 	stop()
 	call("POST", base+"/human-requests/"+request+"/answer", map[string]any{"version": "1", "decision": "approve"}, "")
 	restart()

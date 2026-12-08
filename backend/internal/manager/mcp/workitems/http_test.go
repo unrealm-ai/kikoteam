@@ -69,7 +69,7 @@ func TestUnifiedCardControlsMCP(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			extra := ""
 			if name == "task_card_supplement" {
-				extra = `,"attachment_ids":["` + service.NewID() + `"]`
+				extra = `,"files":[{"kind":"input_attachment","id":"` + service.NewID() + `"}]`
 			}
 			body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + name + `","arguments":{"task_id":"` + task + `"` + extra + `}}}`
 			req := httptest.NewRequest(http.MethodPost, "/mcp/work-items/task-cards", strings.NewReader(body))

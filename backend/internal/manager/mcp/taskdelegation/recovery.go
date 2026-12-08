@@ -11,12 +11,12 @@ type recoveryHint = toolrecovery.Hint
 
 func failedToolResult(op, code, message string, args manager.DelegationArgs, err error) map[string]any {
 	result := map[string]any{"error": map[string]string{"code": code, "message": message}}
-	if op == "select_artifacts_for_delivery" {
+	if op == "reply_attach_files" || op == "select_artifacts_for_delivery" {
 		var failure *manager.ArtifactSelectionError
 		switch {
 		case errors.As(err, &failure) && len(failure.Candidates) > 0:
 			result["artifact_candidates"] = failure.Candidates
-			result["recovery"] = &recoveryHint{Action: "retry_or_reply_text", Outcome: "not_applied", Instructions: "只在交付目标明确时，用以下候选中完整的 artifact_id 重试一次。否则继续文字回复，不声称文件已发送。"}
+			result["recovery"] = &recoveryHint{Action: "retry_or_reply_text", Outcome: "not_applied", Instructions: "只在交付目标明确时，把以下候选中完整的 artifact_id 填入 {kind: \"artifact\", id: ...} 重试一次。否则继续文字回复，不声称文件已发送。"}
 		case code == "artifact_forbidden" || code == "invalid_artifact_selection" || code == "resource_not_found":
 			result["recovery"] = &recoveryHint{Action: "reply_text", Instructions: "没有可用于本次纠错的产物。继续文字回复，不猜 ID，不声称文件已发送。"}
 		case code == "dependency_unavailable":

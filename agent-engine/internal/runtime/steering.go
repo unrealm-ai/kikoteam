@@ -13,10 +13,11 @@ import (
 // The prompt reader and the steering loop share one outstanding input per Turn.
 // Install it before sending RPC because Pi may emit the user event before its reply.
 type steering struct {
-	pending           atomic.Pointer[repository.Input]
-	settled           atomic.Bool
-	terminal          atomic.Bool
-	lateTerminalSteer bool
+	pending             atomic.Pointer[repository.Input]
+	settled             atomic.Bool
+	terminal            atomic.Bool
+	lateTerminalSteer   bool
+	removedDuringCancel atomic.Pointer[repository.Input]
 }
 
 func (s *steering) matchingUser(update pi.Update) *repository.Input {
@@ -152,14 +153,24 @@ func (w *Worker) returnUnsubmittedSteering(ctx context.Context, work repository.
 	return promptFailure("steer_return", store.ReturnSteering(requeueCtx, work, turn, id))
 }
 
-func finishSteering(ctx context.Context, work repository.Work, turn repository.Turn, client steeringQueue, state *steering, stopped bool, store steeringStore, logRequeued func(string)) error {
-	removed, err := client.TakeQueue(ctx)
-	if err != nil {
-		return err
+// Keep only the platform Input ID after matching Pi's positive removal proof.
+func (s *steering) recordCancelRemoval(turn repository.Turn, removed []string) {
+	input := s.pending.Load()
+	if input != nil && input.ID != turn.Input.ID && len(removed) == 1 && removed[0] == input.Text {
+		s.removedDuringCancel.Store(input)
 	}
+}
+
+func finishSteering(ctx context.Context, work repository.Work, turn repository.Turn, client steeringQueue, state *steering, stopped bool, store steeringStore, logRequeued func(string)) error {
 	input := state.pending.Load()
-	if input == nil || input.ID == turn.Input.ID || len(removed) != 1 || removed[0] != input.Text {
-		return nil
+	if input == nil || input.ID == turn.Input.ID || state.removedDuringCancel.Load() != input {
+		removed, err := client.TakeQueue(ctx)
+		if err != nil {
+			return err
+		}
+		if input == nil || input.ID == turn.Input.ID || len(removed) != 1 || removed[0] != input.Text {
+			return nil
+		}
 	}
 	if stopped {
 		return store.ContextReceipt(ctx, work, input.ID, "absent")

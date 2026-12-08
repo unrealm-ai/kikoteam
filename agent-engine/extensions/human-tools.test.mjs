@@ -453,7 +453,7 @@ test("task-card handoff fences one turn without parking the next input", async (
         return {ok:true,json:async()=>({items:[]})};
       }
       if (body.operation==="card_handoff_prepare") {
-        assert.deepEqual(body.arguments,{task_id:"same-card",target_employee_id:"employee-b",summary:"已核对原值",file_paths:["inputs/check.csv"],operation_id:"tool-invocation"});
+        assert.deepEqual(body.arguments,{task_id:"same-card",target_employee_id:"employee-b",summary:"已核对原值",files:[{kind:"project_file",path:"inputs/check.csv"}],operation_id:"tool-invocation"});
         return {ok:true,json:async()=>({id:"transfer",task_id:"same-card"})};
       }
       assert.deepEqual(body.arguments,{boundary_id:"transfer"});
@@ -465,8 +465,11 @@ test("task-card handoff fences one turn without parking the next input", async (
     await tools.get("task_card_list_eligible_employees").execute("lookup",{task_id:"same-card",query:"复核员工"});
     assert.equal(hooks.get("tool_call")({toolName:"another_tool"},branch(["another_tool","task_card_handoff"])).block,true);
     assert.equal(hooks.get("tool_call")({toolName:"task_card_handoff"},branch(["task_card_handoff","task_card_confirmation_request"])).block,true);
-    const receipt = await tools.get("task_card_handoff").execute("tool-invocation",{task_id:"same-card",target_employee_id:"employee-b",summary:"已核对原值",file_paths:["inputs/check.csv"]});
-    assert.equal(receipt.terminate,true);
+    const receipt = await tools.get("task_card_handoff").execute("tool-invocation",{task_id:"same-card",target_employee_id:"employee-b",summary:"已核对原值",files:[{kind:"project_file",path:"inputs/check.csv"}]});
+    assert.equal(receipt.terminate,undefined);
+    hooks.get("before_provider_request")({}, {abort(){assert.fail("successful handoff must allow a final answer");}});
+    assert.equal(hooks.get("tool_call")({toolName:"another_tool"},branch(["another_tool"])).block,true);
+    assert.equal(hooks.get("tool_call")({toolName:"mcp__task_cards__task_card_get"},branch(["mcp__task_cards__task_card_get"])),undefined);
     assert.equal(receipt.details.work_boundary_id,"transfer");
     assert.deepEqual(operations,["card_handoff_candidates","card_handoff_prepare"]);
     write("second");
@@ -536,7 +539,9 @@ test("card confirmation is turn-scoped, exclusive, and leaves the next chat turn
     assert.equal(handlers.get("tool_call")({toolName: "other_tool"}, branch(["other_tool","task_card_confirmation_request"])).block, true);
     assert.equal(handlers.get("tool_call")({toolName: "task_card_confirmation_request"}, branch(["other_tool","task_card_confirmation_request"])), undefined);
     const result = await tools.get("task_card_confirmation_request").execute("invocation", {type: "approval", task_id: "original-card"});
-    assert.equal(result.terminate, true);
+    assert.equal(result.terminate, undefined);
+    handlers.get("before_provider_request")({}, {abort(){assert.fail("successful confirmation must allow a final answer");}});
+    assert.equal(handlers.get("tool_call")({toolName:"mcp__task_progress__task_card_update_progress"}, branch(["mcp__task_progress__task_card_update_progress"])), undefined);
     assert.deepEqual(JSON.parse(result.content[0].text), {status:"accepted",request_id:"request"});
     assert.deepEqual(operations, ["request"]);
     assert.equal(handlers.get("tool_call")({toolName: "other_tool"}, branch(["other_tool"])).block, true);

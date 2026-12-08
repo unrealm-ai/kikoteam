@@ -321,6 +321,29 @@ schemas:
                 to: {type: string}
                 facts: {type: string}
                 state: {enum: [preparing, safe, committed, blocked, cancelled]}
+          supporting_facts:
+            type: array
+            items:
+              type: object
+              required: [summary, occurred_at]
+              properties:
+                summary: {type: string}
+                occurred_at: {type: string, format: date-time}
+          supporting_materials:
+            type: array
+            description: Immutable supporting material, separate from task delivery and confirmation contents.
+            items:
+              type: object
+              required: [file, name, size_bytes]
+              properties:
+                file:
+                  type: object
+                  required: [kind, id]
+                  properties:
+                    kind: {const: card_material}
+                    id: {type: string, format: uuid}
+                name: {type: string}
+                size_bytes: {type: integer}
           files:
             type: array
             items:

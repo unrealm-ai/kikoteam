@@ -53,6 +53,17 @@ async function mount({chat='chat',override,props={}}={}) {
 test('fixed direct conversation uses cookie CSRF and latest history; no new/archive entry',async()=>{
  const m=await mount();try{assert.match(m.host.textContent,/最近消息/);assert.equal(button('新建会话'),undefined);assert.equal(button('归档'),undefined);assert.ok(m.calls.some(c=>c.url.includes('direction=backward')));const c=m.calls.find(c=>c.url.endsWith('/web-direct'));assert.equal(c.init.headers.get('X-CSRF-Protection'),'1');assert.equal(c.init.credentials,'include');assert.equal(c.init.headers.has('Authorization'),false);assert.equal(FakeSource.all.length,1);assert.match(FakeSource.all[0].url,/after=resume-chat/);}finally{await m.cleanup()}assert.ok(FakeSource.all.every(s=>s.closed));
 });
+test('conversation shows text without per-message processing labels',async()=>{
+ const queued={...event(11,'chat','补充：请使用 PDF'),type:'user.message',input_id:'input-11',status:'queued',delivery_mode:'steer'};
+ const interrupted={...event(12,'chat','已经保存原文件'),status:'interrupted'};
+ const m=await mount({override:url=>url.includes('/chat/events?')?Response.json({items:[queued,interrupted],next_cursor:null,resume_cursor:'chat-state'}):null});
+ try{
+  assert.match(m.host.textContent,/请使用 PDF/);
+  assert.match(m.host.textContent,/已经保存原文件/);
+  assert.equal(m.host.querySelector('.msg-state-tag'),null);
+  assert.doesNotMatch(m.host.textContent,/待引导|已中断|输入已受理/);
+ }finally{await m.cleanup()}
+});
 test('returning to a source Conversation reads its exact identity without creating a fixed replacement',async()=>{
  const m=await mount({props:{selectedEmployeeId:'a',selectedConversationId:'source-conversation'},override:url=>url.endsWith('/conversations/source-conversation')?Response.json({id:'source-conversation',agent_id:'a',chat_session_id:'original-chat',lifecycle:'active'}):null});
  try{assert.ok(m.calls.some(c=>c.url.endsWith('/conversations/source-conversation')));assert.ok(m.calls.some(c=>c.url.includes('/original-chat/events?')));assert.ok(!m.calls.some(c=>c.url.endsWith('/web-direct')));}finally{await m.cleanup()}

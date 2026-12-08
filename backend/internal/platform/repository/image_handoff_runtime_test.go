@@ -121,7 +121,7 @@ func handoffImageReply(t *testing.T, w http.ResponseWriter, req runtimeRequest, 
 					humanTextStream(t, w, "缺少上传附件 ID")
 					return
 				}
-				call("attachment_get", map[string]string{"attachment_id": match[1]})
+				call("file_materialize", map[string]any{"file": map[string]string{"kind": "input_attachment", "id": match[1]}})
 				return
 			}
 			var attachment struct{ Status, Path string }

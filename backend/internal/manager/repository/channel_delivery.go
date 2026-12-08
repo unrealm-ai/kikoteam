@@ -21,10 +21,14 @@ func (s *Store) MaterializeChannelReplies(ctx context.Context) error {
 	// Start at the Turn's original Inbox. Choose the last user message admitted
 	// into its native context before completion. An existing reply covers the
 	// Turn, even if an older Backend delivered it to another Inbox.
-	rows, e := s.DB.QueryContext(ctx, `SELECT COALESCE(reply.id,n.id),n.binding_id,n.connection_generation,COALESCE(reply.input_id,i.id),i.id,i.status,COALESCE(t.status,''),b.provider,s.id,COALESCE(t.id::text,'')
+	rows, e := s.DB.QueryContext(ctx, `SELECT COALESCE(reply.id,n.id),n.binding_id,n.connection_generation,COALESCE(reply.input_id,i.id),i.id,i.status,COALESCE(t.status,''),b.provider,s.id,COALESCE(t.id::text,''),COALESCE(h.state,''),r.id IS NOT NULL
  FROM manager_channel_inbox n JOIN platform_channel_bindings b ON b.id=n.binding_id
  JOIN manager_inputs i ON i.id=n.input_id JOIN manager_sessions s ON s.id=i.session_id
  LEFT JOIN manager_turns t ON t.id=i.turn_id
+ LEFT JOIN manager_task_card_handoffs h ON h.source_turn_id=t.id
+   AND t.status='interrupted' AND t.error->>'code'='awaiting_work_commit'
+ LEFT JOIN manager_human_requests r ON r.turn_id=t.id AND r.card_task_id IS NOT NULL AND r.replaces_request_id IS NULL
+   AND t.status='interrupted' AND t.error->>'code'='awaiting_confirmation'
  LEFT JOIN LATERAL (
    SELECT dest.id, dest.input_id, d.id AS delivery_id
    FROM manager_inputs target JOIN manager_channel_inbox dest ON dest.input_id=target.id
@@ -40,6 +44,8 @@ func (s *Store) MaterializeChannelReplies(ctx context.Context) error {
  WHERE n.status='accepted' AND s.mode='chat' AND i.source_kind<>'task_report' AND reply.delivery_id IS NULL
  AND ((i.turn_id IS NULL AND i.status IN ('rejected','canceled'))
    OR (i.id=t.input_id AND t.status IN ('completed','failed','canceled','interrupted')))
+ -- A fenced handoff has no outcome until the Manager commits or rejects it.
+ AND COALESCE(h.state,'') NOT IN ('preparing','safe')
  AND NOT EXISTS(SELECT FROM manager_channel_deliveries d WHERE d.inbox_id=n.id AND d.kind='reply')
  ORDER BY n.created_at,n.id LIMIT 50`)
 	if e != nil {
@@ -47,13 +53,14 @@ func (s *Store) MaterializeChannelReplies(ctx context.Context) error {
 	}
 	defer func() { _ = rows.Close() }() //nolint:errcheck // Explicit closes report iteration/close failures.
 	type item struct {
-		id, binding, input, rootInput, status, turn, provider, sessionID, turnID string
-		generation                                                               int64
+		id, binding, input, rootInput, status, turn, provider, sessionID, turnID, handoffState string
+		generation                                                                             int64
+		cardConfirmation                                                                       bool
 	}
 	items := []item{}
 	for rows.Next() {
 		var v item
-		if e = rows.Scan(&v.id, &v.binding, &v.generation, &v.input, &v.rootInput, &v.status, &v.turn, &v.provider, &v.sessionID, &v.turnID); e != nil {
+		if e = rows.Scan(&v.id, &v.binding, &v.generation, &v.input, &v.rootInput, &v.status, &v.turn, &v.provider, &v.sessionID, &v.turnID, &v.handoffState, &v.cardConfirmation); e != nil {
 			return errors.Join(e, rows.Close())
 		}
 		items = append(items, v)
@@ -66,8 +73,12 @@ func (s *Store) MaterializeChannelReplies(ctx context.Context) error {
 	}
 	for _, v := range items {
 		evs, e := s.DB.QueryContext(ctx, `SELECT event FROM manager_session_events
- WHERE session_id=$1 AND event->>'type'='agent.message'
- AND (event->>'turn_id'=$2 OR (event->>'turn_id' IS NULL AND event->>'input_id'=$3)) ORDER BY seq`, v.sessionID, v.turnID, v.rootInput)
+ WHERE session_id=$1 AND event->>'type'='agent.message' AND event->>'source_kind' IS DISTINCT FROM 'reply_now'
+ AND (event->>'turn_id'=$2 OR (event->>'turn_id' IS NULL AND event->>'input_id'=$3))
+ AND (NOT $4 OR seq>(SELECT COALESCE(MAX(boundary.seq),9223372036854775807) FROM manager_session_events boundary
+ WHERE boundary.session_id=$1 AND boundary.event->>'turn_id'=$2 AND boundary.event->>'type'='agent.tool_result'
+ AND boundary.event->>'name' IN ('task_card_confirmation_request','task_card_handoff')))
+ ORDER BY seq`, v.sessionID, v.turnID, v.rootInput, v.cardConfirmation || v.handoffState == "committed")
 		if e != nil {
 			return e
 		}
@@ -100,6 +111,15 @@ func (s *Store) MaterializeChannelReplies(ctx context.Context) error {
 			return e
 		}
 		text, format := channelReplyContent(v.provider, v.status, v.turn, texts)
+		if v.status == "processed" && (v.handoffState == "committed" || v.cardConfirmation) {
+			if body := strings.TrimSpace(strings.Join(texts, "\n")); body != "" {
+				text, format = body, channelReplyFormat(v.provider, "completed", body)
+			} else if v.cardConfirmation {
+				text, format = "已发起人工确认，任务将在收到答复后继续。", "text"
+			} else {
+				text, format = "已完成交接，接手员工将继续处理。", "text"
+			}
+		}
 		deliveryID := service.NewID()
 		result, e := s.DB.ExecContext(ctx, `INSERT INTO manager_channel_deliveries(id,inbox_id,binding_id,connection_generation,kind,text,content_format) VALUES($1,$2,$3,$4,'reply',$5,$6) ON CONFLICT(inbox_id,kind) DO NOTHING`, deliveryID, v.id, v.binding, v.generation, text, format)
 		if e != nil {
@@ -179,13 +199,13 @@ func scanDeliveryLease(row scanner, authorized bool) (service.ChannelDelivery, e
 	// Confirm explicit support only on an ordinary, authorized send so a
 	// newer Hub cannot infer this mode from an older Backend's reply hint.
 	v.SessionWebhookEligible = authorized && v.Provider == "dingtalk" && dingSessionReply(kind, v.Format, v.ArtifactID != "") && v.ReplyToMessageID != ""
-	v.OrdinaryReply = authorized && kind == "reply"
+	v.OrdinaryReply = authorized && (kind == "reply" || kind == "reply_now")
 	v.IdempotencyKey = v.ID
 	return v, e
 }
 
 func dingSessionReply(kind, format string, artifact bool) bool {
-	return kind == "reply" && !artifact && (format == "text" || format == "markdown")
+	return (kind == "reply" || kind == "reply_now") && !artifact && (format == "text" || format == "markdown")
 }
 
 // Each claim spends one attachment attempt, including a lease that expires
@@ -343,6 +363,11 @@ const deliveryAllowedExpression = `b.enabled AND b.connection_generation=d.conne
   AND EXISTS(SELECT FROM manager_inputs i JOIN manager_sessions src ON src.id=i.session_id
    WHERE i.id=n.input_id AND src.conversation_id=n.conversation_id AND src.lifecycle='active'
     AND i.channel_principal_id=n.principal_id AND i.admission_epoch=a.admission_epoch AND manager_input_actor_allowed(i.id))))
+ AND (d.kind<>'reply_now' OR EXISTS(SELECT FROM manager_inputs ri
+ JOIN manager_sessions rs ON rs.id=ri.session_id JOIN manager_conversations rc ON rc.id=rs.conversation_id
+ WHERE ri.id=n.input_id AND rs.conversation_id=n.conversation_id AND rs.mode='chat' AND rs.lifecycle='active'
+  AND rc.lifecycle='active' AND ri.source_kind='user' AND ri.status IN ('started','processed')
+  AND ri.admission_epoch=a.admission_epoch AND ri.seq>rs.stop_input_seq AND manager_input_actor_allowed(ri.id)))
  AND CASE d.kind WHEN 'fixed' THEN true
  ELSE a.enabled AND (manager_channel_actor_allowed(n.principal_id,n.conversation_id,d.connection_generation)
  OR (d.kind='reply' AND manager_human_chat_input_allowed(n.input_id))) END`

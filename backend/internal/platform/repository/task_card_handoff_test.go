@@ -18,7 +18,7 @@ import (
 )
 
 func TestTaskCardCrossEmployeeHandoff(t *testing.T) {
-	for _, source := range []string{"chat", "background", "trigger", "trigger-control", "chat-control", "attachment-control", "migration-137"} {
+	for _, source := range []string{"chat", "channel", "background", "trigger", "trigger-control", "chat-control", "attachment-control", "migration-137"} {
 		t.Run(source, func(t *testing.T) { testTaskCardCrossEmployeeHandoff(t, source) })
 	}
 }
@@ -28,11 +28,14 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 	var store *managerrepo.Store
 	var m *manager.Service
 	var workspace, owner, first string
+	var channelBinding, channelInbox string
 	var binding manager.Trigger
 	var credential manager.TriggerCredential
 	upgrade := source == "migration-137"
 	if trigger {
 		store, m, workspace, owner, first, binding, credential = triggerFixture(t)
+	} else if source == "channel" {
+		_, m, store, workspace, owner, first, channelBinding = channelManagerFixture(t)
 	} else {
 		through := ""
 		if upgrade {
@@ -88,6 +91,15 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		check(managerrepo.ValidateTriggerTargetsTx(ctx, tx, workspace, owner, first, raw))
 		check(managerrepo.SnapshotTriggerNotificationsTx(ctx, tx, binding.ID, card.ID, binding.Version, raw))
 		check(tx.Commit())
+	} else if source == "channel" {
+		incoming := inboundFixture(channelBinding, "channel-handoff", "handoff-sender")
+		incoming.Text = requirement
+		receipt, err := store.ReceiveChannel(ctx, incoming)
+		check(err)
+		channelInbox = receipt.ID
+		check(store.ProcessChannelInbox(ctx, m))
+		check(db.QueryRow(`SELECT i.id,i.session_id,n.conversation_id FROM manager_inputs i JOIN manager_channel_inbox n ON n.input_id=i.id WHERE n.id=$1`, receipt.ID).Scan(&input, &originSession, &originConversation))
+		originChat = originSession
 	} else {
 		conv, err := m.ResolveWebConversation(ctx, workspace, owner, first)
 		check(err)
@@ -216,8 +228,15 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		_, err = store.WorkTool(ctx, manager.WorkScope{Identity: scope.Identity, InputID: scope.InputID}, "finish_task",
 			manager.WorkArguments{TaskID: card.ID, Result: "过时的执行轮"})
 		var denied *manager.Error
-		if !errors.As(err, &denied) || denied.Code != "turn_tool_window_closed" {
-			t.Fatalf("durable receipt did not close original write window: %v", err)
+		if !errors.As(err, &denied) || denied.Code != "card_handoff_pending" {
+			t.Fatalf("durable receipt did not block old owner on this card: %v", err)
+		}
+		if _, err := store.WorkTool(ctx, manager.WorkScope{Identity: scope.Identity, InputID: scope.InputID}, "get_card", manager.WorkArguments{TaskID: card.ID}); err != nil {
+			t.Fatalf("card-scoped read closed with the old write window: %v", err)
+		}
+		_, err = store.UpdateTaskProgress(ctx, manager.WorkScope{Identity: scope.Identity, InputID: scope.InputID}, manager.ProgressUpdate{TaskID: card.ID, BaseVersion: "0", Summary: "原经办继续写入"})
+		if !errors.As(err, &denied) || denied.Code != "card_handoff_pending" {
+			t.Fatalf("old handler was able to write progress during handoff: %v", err)
 		}
 		check(store.ReconcileCardHandoffs(ctx))
 		var waiting bool
@@ -229,7 +248,24 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		reviewExec(t, db, `UPDATE manager_inputs SET status='processed',finished_at=now() WHERE id=$1`, scope.InputID)
 		reviewExec(t, db, `UPDATE manager_sessions SET active_turn_id=NULL WHERE id=$1`, scope.Identity.SessionID)
 		reviewExec(t, db, `UPDATE manager_task_card_handoffs SET state='safe',fenced_at=now() WHERE id=$1`, receipt["id"])
+		if channelInbox != "" && scope.Identity.SessionID == originChat {
+			check(store.MaterializeChannelReplies(ctx))
+			var count int
+			check(db.QueryRow(`SELECT count(*) FROM manager_channel_deliveries WHERE inbox_id=$1 AND kind='reply'`, channelInbox).Scan(&count))
+			if count != 0 {
+				t.Fatal("channel emitted a reply before the handoff committed")
+			}
+		}
 		check(store.ReconcileCardHandoffs(ctx))
+		if channelInbox != "" && scope.Identity.SessionID == originChat {
+			check(store.MaterializeChannelReplies(ctx))
+			check(store.MaterializeChannelReplies(ctx))
+			var reply string
+			check(db.QueryRow(`SELECT text FROM manager_channel_deliveries WHERE inbox_id=$1 AND kind='reply'`, channelInbox).Scan(&reply))
+			if reply != "已完成交接，接手员工将继续处理。" {
+				t.Fatalf("committed handoff gave the wrong channel reply: %q", reply)
+			}
+		}
 		var session, next, brief string
 		var admitted bool
 		check(db.QueryRow(`SELECT COALESCE(h.destination_session_id::text,''),COALESCE(s.initial_input_id::text,''),COALESCE(i.text,h.state||':'||COALESCE(h.error_code,'')),COALESCE(manager_input_admission_allowed(i.id),false)
@@ -240,7 +276,7 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		var fileID string
 		if len(files) != 0 {
 			check(db.QueryRow(`SELECT id FROM manager_task_card_handoff_files WHERE handoff_id=$1`, receipt["id"]).Scan(&fileID))
-			if !strings.Contains(brief, fileID) || !strings.Contains(brief, "task_card_read_artifact") || strings.Contains(brief, "private.txt") {
+			if !strings.Contains(brief, fileID) || !strings.Contains(brief, "file_materialize") || strings.Contains(brief, "private.txt") {
 				t.Fatalf("incorrect attachment grant in recipient prompt: %s", brief)
 			}
 		}
@@ -314,6 +350,9 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		assertUnifiedControlStopped(t, store, card.ID, originSession, second)
 		return
 	}
+	if channelInbox != "" {
+		return // The remaining collaboration assertions use authenticated Web inputs.
+	}
 	if !trigger {
 		independent, _, err := m.SubmitInput(ctx, workspace, owner, originChat, "chat-still-open", "另一件不相关的事")
 		check(err)
@@ -342,7 +381,7 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		token, err := manager.SignWorkTool(secret, "mcp-task-cards", scope.InputID, scope.Identity)
 		check(err)
 		req := httptest.NewRequest(http.MethodPost, "/mcp/work-items/task-cards", strings.NewReader(
-			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_card_read_artifact","arguments":{"task_id":"`+card.ID+`","file_id":"`+fileID+`"}}}`))
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"file_materialize","arguments":{"task_id":"`+card.ID+`","file":{"kind":"handoff_file","id":"`+fileID+`"}}}}`))
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set(manager.WorkInputHeader, scope.InputID)
 		req.Header.Set("Content-Type", "application/json")

@@ -16,7 +16,8 @@ import (
 const oldTriggerResultTool = "trigger_task_get_result"
 const triggerResultTool = "get_trigger_run_result"
 const oldArtifactSelectTool = "artifact_select"
-const artifactSelectTool = "select_artifacts_for_delivery"
+const previousArtifactSelectTool = "select_artifacts_for_delivery"
+const artifactSelectTool = "reply_attach_files"
 
 func translateLegacyToolCall(r *http.Request, d *manager.Delegation, a toolAccess) error {
 	if r.Method != http.MethodPost {
@@ -31,7 +32,7 @@ func translateLegacyToolCall(r *http.Request, d *manager.Delegation, a toolAcces
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		r.ContentLength = int64(len(body))
 	}()
-	if !bytes.Contains(raw, []byte(`"instruction"`)) && !bytes.Contains(raw, []byte(`"session_id"`)) && !bytes.Contains(raw, []byte(oldTriggerResultTool)) && !bytes.Contains(raw, []byte(oldArtifactSelectTool)) {
+	if !bytes.Contains(raw, []byte(`"instruction"`)) && !bytes.Contains(raw, []byte(`"session_id"`)) && !bytes.Contains(raw, []byte(oldTriggerResultTool)) && !bytes.Contains(raw, []byte(oldArtifactSelectTool)) && !bytes.Contains(raw, []byte(previousArtifactSelectTool)) {
 		return nil
 	}
 	var req map[string]json.RawMessage
@@ -48,7 +49,20 @@ func translateLegacyToolCall(r *http.Request, d *manager.Delegation, a toolAcces
 	switch name {
 	case oldTriggerResultTool:
 		replacement = triggerResultTool
-	case oldArtifactSelectTool:
+	case oldArtifactSelectTool, previousArtifactSelectTool:
+		var args map[string]json.RawMessage
+		var ids []string
+		if json.Unmarshal(params["arguments"], &args) != nil || len(args) != 1 || json.Unmarshal(args["artifact_ids"], &ids) != nil {
+			return nil // Let the transport reject the unsupported old wire shape.
+		}
+		files := make([]manager.FileRef, 0, len(ids))
+		for _, id := range ids {
+			files = append(files, manager.FileRef{Kind: manager.FileArtifact, ID: id})
+		}
+		params["arguments"], err = json.Marshal(manager.DelegationArgs{Files: files})
+		if err != nil {
+			return err
+		}
 		replacement = artifactSelectTool
 	}
 	if replacement != "" {

@@ -11,8 +11,8 @@
 
 确认人选择遵循[统一选人与跨渠道群共享](../product/identity-selection-and-group-sharing.md)。可选 Web 工作区账号及飞书、钉钉、企业微信联系人，每个来源按自身身份校验。当前配置、私聊查询和答复流程见[后台任务找人确认](../../backend/docs/human-requests.md)。
 
-1. Backend 核对确认人配置与私聊使用权，在同一事务登记结构化问题、版本和来源 Turn。该记录关闭本轮的新工具调用和引导输入准入，提交后返回「已受理」；还未进入待人工状态。
-2. Engine 关闭目标 Session 的窗口、收尾所属后台进程并核对在途操作，保留运行时的原生会话历史。Backend 收到停稳事实后将 Task 标为等待人工，不新建 Run，不影响共享环境中的其他任务，也不因等待回收环境。
+1. Backend 核对确认人配置与私聊使用权，在同一事务登记结构化问题、版本和来源 Turn。该记录阻止任务卡继续推进，提交后返回「已受理」；还未进入可答复状态。未带可信任务卡范围的 Runner 和远程工具在本轮保守拒绝。
+2. Pi 可以给出正常回复，Engine 在本轮自然结束后关闭该轮的执行窗口、核对在途操作，保留运行时的原生会话历史。Backend 收到停稳事实后将 Task 标为等待人工，不新建 Run，不影响共享环境中的其他任务，也不因等待回收环境。
 3. 指定确认人在 Web 待确认列表或与员工的主私聊查看问题。飞书、企微、钉钉的确认人也可在有员工使用权的群里查询自己的待确认并用文字答复，查询内容与私聊一致；不会往群里发送确认卡。Backend 停稳后受理答复，核验答复人、工作区、Task 和问题版本。失去员工使用权后，Web 待确认列表和外部渠道主私聊仍可查询、答复本人已获指派的有效问题。受限渠道轮次只提供确认工具，由主私聊 Agent 核对题目、澄清或提交。
 4. 满足条件后，Backend 核验父 Conversation 和原 Session 仍允许输入，原子登记答复及唯一的新 Input。Engine 加载原 Session，为该输入执行新 Turn，重验当前权限；不自动恢复旧 Turn。重复答复不得重复提交，内容冲突或过期有明确结果。
 
@@ -22,14 +22,14 @@
 
 首版接入 Pi。Manager 保存确认单、验权和裁决是否可以续跑。Engine 调用当前运行时的停止机制，核对输入队列、工具与后台进程，再提交停稳事实。有效答复和停稳事实都已提交时，Manager 为原 Task 和 Session 生成唯一的续跑 Input，Engine 加载原生历史开启新 Turn。在途操作结果未知时，保留待核对状态并暂停续跑。
 
-- **Pi 首版**。`task_card_confirmation_request` 通过 Pi 原生工具结果返回 `terminate: true`。工具钩子拦截同批其他调用，拦截结果同样标记 `terminate: true`，满足 Pi 对整批终止的要求。Pi 不轮询确认单状态。受理后禁止接纳新的 `steer`；Engine 收到 `agent_settled` 后核对 Pi 原生队列，将明确未消费的输入退回平台队列，再核对原生历史和在途活动。`terminate` 留在 Pi 适配层。 [Kiko 的 Pi RPC 运行时](../../agent-engine/docs/session-runtime.md)
-- **Claude Code 后续接入**。可评估在确认请求受理后，由同步 `PostToolUse` hook 返回 `continue: false`，或由宿主通过 Agent SDK 的 `query.interrupt()` 中断。使用 SDK 中断时，宿主还要核对已排队输入，以防它们在中断后开启下一轮。 [Claude Code Hooks](https://code.claude.com/docs/en/hooks#json-output-fields) · [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript#query)
-- **Codex 后续接入**。由宿主调用 App Server 的 `turn/interrupt`，等待同一 Turn 的 `turn/completed`，状态为 `interrupted`。`PostToolUse` 的 `continue: false` 会替换工具结果，模型仍可能继续。 [Codex App Server](https://learn.chatgpt.com/docs/app-server#interrupt-a-turn) · [Codex Hooks](https://learn.chatgpt.com/docs/hooks#posttooluse)
+- **Pi**。正常任务卡确认与交接返回普通工具回执，不因成功受理调用 `terminate`。阻拦同批并行变更；可用明确指定任务卡的查询或受控写工具。结果未知时走原有安全中止与核对，不盲目重放。保留收尾时核对 Pi 队列并退回明确未消费输入的规则。
+- **任务卡范围**。待确认时可追加已发生事实（`task_card_update_progress` 不传 `steps`）和补充材料（`artifact_publish` 传 `purpose=supporting_material`）；不推进计划、不计入成果、不修改已发确认单。提交结果或发布成果会返回待确认。交接中不能以旧负责人的执行身份更新卡，接手人员仅接收本次明确交接的附件。
+- **其他 Runtime**。由卡状态、身份、版本和在途操作决定放行；不是由 Harness 是否支持硬中断决定。Claude Code、Codex 的接入不在这次范围内。
 
 每个新运行时接入时，须实测 `task_card_confirmation_request` 与写工具出现在同一批、队列已有输入、远程调用结果未知，以及答复后同一 Session 只续跑一次。写工具必须在产生副作用前被拦截。Claude Code 和 Codex 的实现与验证随各自的运行时接入进行。
 
 ## 交给另一位员工处理
 
-主对话或任务卡当前经办轮可用 `task_card_list_eligible_employees` 查接手员工，使用 `task_card_handoff` 写入已发生、尚未完成的事实。Backend 校验当前卡、接手权限和版本，保存交接意图并关闭原轮新工具调用，返回「已受理」；不表示接手人已经启动。Pi 不轮询交接状态，只结束本轮。Engine 记录工具与运行活动停稳后，Backend 原子释放旧经办权限并用独立 Session 让接手人续办。同一张任务卡保留原始要求和各次交接记录，原对话可继续聊别的事。对话发起的卡在首次交接时建专用 TaskSpace，A 不迁入，B、C 沿用这个空间；触发任务的 A、B、C 沿用原 TaskSpace。没有 Conversation 的新执行按 Session 分配沙箱，同一个 Session 重启复用，不同经办 Session 不共享目录。
+主对话或任务卡当前经办轮可用 `task_card_list_eligible_employees` 查接手员工，使用 `task_card_handoff` 写入已发生、尚未完成的事实。Backend 校验当前卡、接手权限和版本，保存交接意图并禁止原经办继续改该卡，返回「已受理」；不表示接手人已经启动。Pi 不轮询交接状态，可给出正常回复并自然收尾。Engine 记录工具与运行活动停稳后，Backend 原子释放旧经办权限并用独立 Session 让接手人续办。同一张任务卡保留原始要求和各次交接记录，原对话可继续聊别的事。对话发起的卡在首次交接时建专用 TaskSpace，A 不迁入，B、C 沿用这个空间；触发任务的 A、B、C 沿用原 TaskSpace。没有 Conversation 的新执行按 Session 分配沙箱，同一个 Session 重启复用，不同经办 Session 不共享目录。
 
-交付记到原卡，不强制最初经办人验收。源对话或触发器沿既有通知入口接收结果。上一员工的沙箱、会话和文件不自动共享。需要转交附件时，发起人用 `file_paths` 逐项选择当前项目的相对路径（最多 8 个，合计 32 MiB）。后端核对当前经办身份并保存固定版本；交接停稳并生效后，只有这次接手的 Session 能从 `task_card_get` 查到附件编号，并用 `task_card_read_artifact(task_id, file_id)` 将附件取到自己的沙箱。后续交接须重新显式选文件，未选的不随卡转交。无效文件拒绝本次交接，不切换经办人。旧事项代码只保留历史实现，生产切换用迁移 135 清理旧事项和无卡确认。
+交付记到原卡，不强制最初经办人验收。源对话或触发器沿既有通知入口接收结果。上一员工的沙箱、会话和文件不自动共享。需要转交附件时，发起人用 `files` 中的 `project_file` 逐项选择当前项目的相对路径（最多 8 个，合计 32 MiB）。后端核对当前经办身份并保存固定版本；交接停稳并生效后，只有这次接手的 Session 能从 `task_card_get` 查到附件编号，并用 `file_materialize(file, task_id)` 将附件取到自己的沙箱。后续交接须重新显式选文件，未选的不随卡转交。无效文件拒绝本次交接，不切换经办人。旧事项代码只保留历史实现，生产切换用迁移 135 清理旧事项和无卡确认。

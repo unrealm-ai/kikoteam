@@ -22,9 +22,10 @@ type cardHandoffFile struct {
 }
 
 type cardHandoffRef struct {
-	ID   string `json:"file_id"`
-	Name string `json:"name"`
-	Size int64  `json:"size_bytes"`
+	File service.FileRef `json:"file"`
+	ID   string          `json:"file_id"`
+	Name string          `json:"name"`
+	Size int64           `json:"size_bytes"`
 }
 
 func validateCardHandoffPaths(paths []string) error {
@@ -111,6 +112,7 @@ func cardHandoffFileRefs(ctx context.Context, tx *sql.Tx, handoff string) ([]car
 		if err = rows.Scan(&ref.ID, &ref.Name, &ref.Size); err != nil {
 			return nil, err
 		}
+		ref.File = service.FileRef{Kind: service.FileHandoff, ID: ref.ID}
 		out = append(out, ref)
 	}
 	return out, rows.Err()
@@ -143,13 +145,23 @@ func readCardExecutionReceipt(ctx context.Context, tx *sql.Tx, src workSource, i
 		return raw, nil
 	}
 	files, err := cardHandoffFileRefs(ctx, tx, handoff)
-	if err != nil || len(files) == 0 {
-		return raw, err
+	if err != nil {
+		return nil, err
 	}
 	var fields map[string]json.RawMessage
 	if err = json.Unmarshal(raw, &fields); err != nil {
 		return nil, err
 	}
+	// The recipient sees only materials it uploaded or explicitly received as
+	// handoff files. A card ID never unlocks the previous employee's files.
+	var materials json.RawMessage
+	if err = tx.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(entry-'digest'-'session_id'),'[]')
+ FROM manager_tasks k JOIN manager_task_card_editions e ON (e.task_id,e.edition)=(k.id,k.card_edition)
+ CROSS JOIN LATERAL jsonb_array_elements(COALESCE(e.progress->'supporting_files','[]')) entry
+ WHERE k.id=$1 AND entry->>'session_id'=$2::text`, id, src.session).Scan(&materials); err != nil {
+		return nil, err
+	}
+	fields["supporting_materials"] = materials
 	refJSON, err := json.Marshal(files)
 	if err != nil {
 		return nil, err

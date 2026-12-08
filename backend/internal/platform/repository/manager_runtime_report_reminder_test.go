@@ -204,7 +204,7 @@ func (c *reportReminderCalls) assertProviderRequests(t *testing.T, persisted, qu
 	for _, name := range []string{
 		scheduleFixtureTool, "mcp__task_delegation__task_card_todo_create",
 		"mcp__task_delegation__task_delegation_create_session",
-		"mcp__task_delegation__work_item_amend_requirements", "mcp__task_delegation__select_artifacts_for_delivery", "bash", "codemode",
+		"mcp__task_delegation__work_item_amend_requirements", "mcp__task_delegation__reply_attach_files", "bash", "codemode",
 	} {
 		if definitions[name] != "" {
 			t.Fatalf("unexpected upfront tool %s", name)

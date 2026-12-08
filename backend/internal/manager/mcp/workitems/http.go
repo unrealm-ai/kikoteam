@@ -31,7 +31,7 @@ func RegisterWithLogger(mux *http.ServeMux, store service.WorkToolStore, secret 
 	cards := sdk.NewServer(&sdk.Implementation{Name: "task_cards", Version: "1.0.0"}, nil)
 	for name, op := range map[string]string{
 		"task_card_create": "create_task", "task_card_revise": "revise_task", "task_card_get": "get_card", "task_card_supplement": "supplement_card", "task_card_stop": "stop_card", "task_card_list": "list_task_cards",
-		"task_card_submit_result": "finish_task", "task_card_read_artifact": "read_task_artifact",
+		"task_card_submit_result": "finish_task", "file_materialize": "file_materialize", "artifact_publish": "artifact_publish",
 	} {
 		addCardTool(cards, specs[name], store, op, log, cardBusinessBudget)
 	}
@@ -60,7 +60,7 @@ func addTool(server *sdk.Server, spec *sdk.Tool, store service.WorkToolStore, op
 		}
 		out, err := store.WorkTool(ctx, scope, op, args)
 		if err == nil {
-			return nil, out, nil
+			return nil, withFileReference(op, out), nil
 		}
 		code, message := "dependency_unavailable", "事项服务暂不可用"
 		var failure *service.Error
@@ -69,6 +69,16 @@ func addTool(server *sdk.Server, spec *sdk.Tool, store service.WorkToolStore, op
 		}
 		return &sdk.CallToolResult{IsError: true}, map[string]any{"error": map[string]string{"code": code, "message": message}}, nil
 	})
+}
+
+func withFileReference(op string, out any) any {
+	if a, ok := out.(service.Artifact); ok && op == "artifact_publish" {
+		return struct {
+			service.Artifact
+			File service.FileRef `json:"file"`
+		}{a, service.FileRef{Kind: service.FileArtifact, ID: a.ID}}
+	}
+	return out
 }
 
 func handler(server *sdk.Server, secret, role string) http.Handler {

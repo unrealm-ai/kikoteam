@@ -70,7 +70,7 @@ func videoEditingReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) {
 		names := []string{"mcp__builtin__read"}
 		args := []any{map[string]string{"path": loc[1]}}
 		for _, id := range ids {
-			names = append(names, "mcp__input_attachments__attachment_get")
+			names = append(names, "mcp__input_attachments__file_materialize")
 			args = append(args, map[string]string{"attachment_id": id})
 		}
 		humanToolStream(t, w, names, args)

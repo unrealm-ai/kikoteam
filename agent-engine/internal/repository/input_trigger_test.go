@@ -140,6 +140,40 @@ func TestSteeringDoesNotOvertakeEarlierQueuedTrigger(t *testing.T) {
 	}
 }
 
+func TestSteeringChecksOnlyTheCandidateBatch(t *testing.T) {
+	for _, invalidFirst := range []bool{false, true} {
+		name := "later revocation does not block steer"
+		if invalidFirst {
+			name = "revoked history is not included in steer"
+		}
+		t.Run(name, func(t *testing.T) {
+			db, store, work := triggerFixture(t)
+			ctx := t.Context()
+			initial, followup, revoked := fixtureID(20), fixtureID(21), fixtureID(22)
+			triggerInsert(t, db, initial, 1, true, "user")
+			root, err := store.Claim(ctx, work, fixtureID(30))
+			if err != nil || root == nil {
+				t.Fatal(root, err)
+			}
+			followupSeq, revokedSeq := 2, 3
+			if invalidFirst {
+				followupSeq, revokedSeq = 3, 2
+			}
+			triggerInsert(t, db, followup, followupSeq, true, "user")
+			triggerInsert(t, db, revoked, revokedSeq, !invalidFirst, "user")
+			claimExec(t, db, `UPDATE manager_inputs SET admission_epoch=0 WHERE id=$1`, revoked)
+			input, err := store.ClaimSteering(ctx, work, *root)
+			if err != nil || (invalidFirst && input != nil) || (!invalidFirst && (input == nil || input.ID != followup)) {
+				t.Fatalf("steer validation escaped its batch: %v %v", input, err)
+			}
+			var state string
+			if err := db.QueryRow(`SELECT status FROM manager_inputs WHERE id=$1`, revoked).Scan(&state); err != nil || state != "queued" {
+				t.Fatalf("invalid input should remain for normal rejection, got %s %v", state, err)
+			}
+		})
+	}
+}
+
 func TestTaskReportsSplitSteeringQueue(t *testing.T) {
 	db, store, work := triggerFixture(t)
 	ctx := t.Context()

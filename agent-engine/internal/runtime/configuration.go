@@ -250,9 +250,9 @@ func (w *Worker) configureChatDelegation(out *pi.Config, input string, cfg integ
 		headers["Authorization"] = "Bearer " + cfg.DelegationToken
 	}
 	spec := pi.ChatMCPServer{URL: w.Backend.URL + "/mcp/task-delegation?profile=conversation", Headers: headers,
-		RequiredTools: []string{"task_card_schedule_list"}}
+		RequiredTools: []string{"task_card_schedule_list"}, Revision: "reply-now-v1"}
 	if cfg.TaskDetailCardEnabled {
-		spec.Revision = "task-detail-enabled"
+		spec.Revision += "+task-detail-enabled"
 	}
 	configureChatDiscovery(&spec)
 	if cfg.ChatCatalogTaskCards {
@@ -273,7 +273,7 @@ func configureChatDiscovery(spec *pi.ChatMCPServer) {
 		"task_card_schedule_update": "direct",
 		"task_card_schedule_cancel": "direct",
 		"get_trigger_run_result":    "direct", "send_task_detail_link": "direct",
-		"select_artifacts_for_delivery": "direct",
+		"reply_attach_files": "direct", "reply_now": "direct",
 	}
 }
 
@@ -317,8 +317,9 @@ func (w *Worker) configureCardTools(out *pi.Config, cfg integration.HarnessConfi
 	url := w.Backend.URL + "/mcp/work-items/task-cards"
 	submit := "task_card_submit_result"
 	chatTools := []string{"task_card_create", "task_card_supplement", "task_card_stop", "task_card_get", "task_card_list"}
-	exposure := map[string]string{submit: "direct", "task_card_read_artifact": "direct", "task_card_get": "direct"}
+	exposure := map[string]string{submit: "direct", "file_materialize": "direct", "task_card_get": "direct"}
 	if cfg.Mode == "task" {
+		exposure["artifact_publish"] = "direct"
 		out.RelayServers["task_cards"] = pi.RelayServer{URL: url, ToolExposure: exposure}
 		out.RelayHeaders["task_cards"] = headers
 		return
@@ -326,7 +327,7 @@ func (w *Worker) configureCardTools(out *pi.Config, cfg integration.HarnessConfi
 	for _, name := range chatTools {
 		exposure[name] = "direct"
 	}
-	out.ChatMCP["task_cards"] = pi.ChatMCPServer{URL: url, Headers: headers, Exposure: "hidden", ToolExposure: exposure, RequiredTools: append(chatTools, submit, "task_card_read_artifact")}
+	out.ChatMCP["task_cards"] = pi.ChatMCPServer{URL: url, Headers: headers, Exposure: "hidden", ToolExposure: exposure, RequiredTools: append(chatTools, submit, "file_materialize")}
 	out.ChatMCP["task_progress"] = pi.ChatMCPServer{URL: w.Backend.URL + "/mcp/task-progress", Headers: map[string]string{"Authorization": "Bearer " + cfg.TaskProgressToken, "X-Kiko-Progress-Input": out.HumanTools.Input}, RequiredTools: []string{"task_card_update_progress"}}
 }
 
@@ -392,7 +393,11 @@ func (w *Worker) configureConversationFiles(out *pi.Config, current repository.W
 	if cfg.AttachmentToken == "" || current.ConversationID == "" {
 		return
 	}
-	configureContextMCP(out, attachmentMCPServer, w.Backend.URL+"/mcp/input-attachments", cfg.AttachmentToken, "attachment_get")
+	// When the card lane is present its materializer also resolves input
+	// attachments. Otherwise Web groups and legacy chat use this narrower lane.
+	if !(cfg.FixedChatCatalog && cfg.ChatCatalogTaskCards || !cfg.FixedChatCatalog && cfg.CardToken != "") {
+		configureContextMCP(out, attachmentMCPServer, w.Backend.URL+"/mcp/input-attachments", cfg.AttachmentToken, "file_materialize")
+	}
 	appendBusinessInstruction(out, prompts.Text("turn/attachment-boundary"))
 }
 

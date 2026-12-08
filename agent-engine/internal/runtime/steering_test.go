@@ -11,12 +11,14 @@ import (
 )
 
 type steeringStub struct {
-	probe    func() (pi.State, error)
-	closed   bool
-	claim    func(context.Context) (*repository.Input, error)
-	send     func(context.Context, string) (string, error)
-	removed  []string
-	requeued []string
+	probe           func() (pi.State, error)
+	closed          bool
+	claim           func(context.Context) (*repository.Input, error)
+	send            func(context.Context, string) (string, error)
+	removed         []string
+	requeued        []string
+	receipts        []string
+	probeQueueCalls int
 }
 
 func (s *steeringStub) GetState(context.Context) (pi.State, error) {
@@ -30,7 +32,8 @@ func (s *steeringStub) Alive() bool { return !s.closed }
 func (s *steeringStub) ClaimSteering(ctx context.Context, _ repository.Work, _ repository.Turn) (*repository.Input, error) {
 	return s.claim(ctx)
 }
-func (s *steeringStub) ContextReceipt(context.Context, repository.Work, string, string) error {
+func (s *steeringStub) ContextReceipt(_ context.Context, _ repository.Work, id, state string) error {
+	s.receipts = append(s.receipts, id+":"+state)
 	return nil
 }
 func (s *steeringStub) ReturnSteering(ctx context.Context, _ repository.Work, _ repository.Turn, id string) error {
@@ -43,7 +46,10 @@ func (s *steeringStub) ReturnSteering(ctx context.Context, _ repository.Work, _ 
 func (s *steeringStub) Steer(ctx context.Context, text string) (string, error) {
 	return s.send(ctx, text)
 }
-func (s *steeringStub) TakeQueue(context.Context) ([]string, error) { return s.removed, nil }
+func (s *steeringStub) TakeQueue(context.Context) ([]string, error) {
+	s.probeQueueCalls++
+	return s.removed, nil
+}
 
 func TestSteerUsesQueueHintAndHonorsTurnDeadline(t *testing.T) {
 	w := &Worker{}
@@ -139,6 +145,41 @@ func TestSteerSettledAroundSubmissionRequiresNativeClearQueueProof(t *testing.T)
 			}
 			if len(s.requeued) != tc.want {
 				t.Fatalf("bad requeue: %v", s.requeued)
+			}
+		})
+	}
+}
+
+func TestSteerCancellationUsesOnlyMatchingNativeRemovalProof(t *testing.T) {
+	for _, tc := range []struct {
+		name                      string
+		removed                   []string
+		stopped, consumed         bool
+		requeues, receipts, calls int
+	}{
+		{"removed then requeued on a failed turn", []string{"fixture"}, false, false, 1, 0, 0},
+		{"removed by explicit stop", []string{"fixture"}, true, false, 0, 1, 0},
+		{"Pi already consumed the input", nil, false, true, 0, 0, 1},
+		{"outcome unknown", nil, false, false, 0, 0, 1},
+		{"removal is not for our input", []string{"different"}, false, false, 0, 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := &steering{}
+			state.pending.Store(&repository.Input{ID: "steered", Text: "fixture"})
+			turn := repository.Turn{Input: repository.Input{ID: "root"}}
+			if tc.consumed {
+				state.pending.Store(nil)
+			}
+			state.recordCancelRemoval(turn, tc.removed)
+			fixture := &steeringStub{}
+			if err := finishSteering(t.Context(), repository.Work{}, turn, fixture, state, tc.stopped, fixture, func(string) {}); err != nil {
+				t.Fatal(err)
+			}
+			if len(fixture.requeued) != tc.requeues || len(fixture.receipts) != tc.receipts || fixture.probeQueueCalls != tc.calls {
+				t.Fatalf("requeued=%v evidence=%v queue calls=%d", fixture.requeued, fixture.receipts, fixture.probeQueueCalls)
+			}
+			if tc.receipts == 1 && fixture.receipts[0] != "steered:absent" {
+				t.Fatal(fixture.receipts)
 			}
 		})
 	}

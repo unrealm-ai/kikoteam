@@ -38,18 +38,20 @@ type toolAccess struct {
 }
 
 func (a toolAccess) canCall(name string) bool {
-	if a.schemaOnly || name == "send_task_detail_link" && !a.taskDetail {
+	if a.schemaOnly || name == "send_task_detail_link" && !a.taskDetail || name == "reply_now" && !a.fixed {
 		return false
 	}
 	if a.fixed && name == "start_sub_session" && !a.canStartSubSession {
 		return false
 	}
-	return !a.report || a.channel && (name == "select_artifacts_for_delivery" || name == "send_task_detail_link")
+	return !a.report || a.channel && (name == "reply_attach_files" || name == "send_task_detail_link")
 }
 
 func (a chatAudience) listsTool(name string) bool {
 	switch name {
-	case "select_artifacts_for_delivery":
+	case "reply_now":
+		return a.current
+	case "reply_attach_files":
 		return a.channel
 	case "get_trigger_run_result":
 		return a.group
@@ -129,7 +131,7 @@ func Handler(d *manager.Delegation, log *slog.Logger) (http.Handler, error) {
 				return &sdk.CallToolResult{IsError: true}, failedToolResult(name, "user_authorization_required", "当前输入没有调用此工具的授权", args, nil), nil
 			}
 			out, err := d.CallAuthorizedModel(ctx, scope, name, args)
-			if err == nil && (name == "start_sub_session" || name == "inspect_sub_session") {
+			if err == nil && (name == "start_sub_session" || name == "inspect_sub_session" || name == "reply_attach_files" || name == "reply_now") {
 				return nil, out, nil
 			}
 			if err == nil && name == "create_session" {
@@ -152,7 +154,7 @@ func Handler(d *manager.Delegation, log *slog.Logger) (http.Handler, error) {
 			}
 			return &sdk.CallToolResult{IsError: true}, failedToolResult(name, code, message, args, err), nil
 		}
-		if name == "select_artifacts_for_delivery" {
+		if name == "reply_attach_files" {
 			sdk.AddTool[delegationToolArgs, any](report, &spec, call)
 		}
 		for audience, server := range catalogs {

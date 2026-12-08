@@ -29,6 +29,20 @@ func cardHandoffConflict() error {
 }
 
 func (s *Store) CardHandoffTool(ctx context.Context, hs service.HumanRuntimeScope, op string, args service.WorkArguments) (any, error) {
+	if args.Files != nil {
+		if op != "card_handoff_prepare" || len(args.FilePaths)+len(args.FileIDs) != 0 {
+			return nil, service.Fail("invalid_file_ref", 400, "不要同时使用新旧交接文件字段")
+		}
+		ids, paths, err := service.SplitInputFiles(args.Files)
+		if err != nil {
+			return nil, err
+		}
+		if len(ids) != 0 {
+			return nil, service.Fail("invalid_file_ref", 400, "跨员工交接仅接受本项目路径；请先取到项目")
+		}
+		args.FilePaths, args.Files = paths, nil
+	}
+
 	if op != "card_handoff_prepare" || len(args.FilePaths) == 0 {
 		return s.cardHandoffTool(ctx, hs, op, args, nil, false)
 	}

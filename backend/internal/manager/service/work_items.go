@@ -22,6 +22,8 @@ type WorkAssets interface {
 	GetWorkFile(context.Context, string, string, int64) ([]byte, error)
 }
 type WorkArguments struct {
+	File                 *FileRef      `json:"file,omitempty"`
+	Files                []FileRef     `json:"files,omitempty"`
 	AttachmentIDs        []string      `json:"attachment_ids,omitempty"`
 	AttachmentPaths      []string      `json:"attachment_paths,omitempty"`
 	RestartEdition       int           `json:"restart_edition,omitempty"`
@@ -37,6 +39,7 @@ type WorkArguments struct {
 	ProgressStepID       string        `json:"progress_step_id,omitempty"`
 	ProgressPlanVersion  string        `json:"progress_plan_version,omitempty"`
 	Path                 string        `json:"path,omitempty"`
+	Purpose              string        `json:"purpose,omitempty"`
 	FilePaths            []string      `json:"file_paths,omitempty"`
 	FileIDs              []string      `json:"file_ids,omitempty"`
 	FileID               string        `json:"file_id,omitempty"`

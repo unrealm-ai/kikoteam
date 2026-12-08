@@ -27,7 +27,10 @@ const taskColumns = publicSessionColumns + `,k.id,k.created_at,a.name,a.avatar,k
  AND e.event->>'turn_id'=COALESCE(s.active_turn_id::text,lt.value->>'id') ORDER BY e.seq DESC LIMIT 1),
  (SELECT g.status FROM platform_video_generations g WHERE g.task_id=k.id AND g.stop_revision=s.stop_revision
  AND g.status IN ('submitting','queued','in_progress','saving','pending_review') ORDER BY g.started_at DESC,g.id DESC LIMIT 1),
- CASE WHEN ed.task_id IS NOT NULL THEN jsonb_build_object('title',k.card_title,'goal',k.card_goal,'related_task_id',k.related_task_id,'edition',ed.edition,'version',k.card_version::text,'requirements',ed.requirements,'handoffs',` + cardHandoffHistory + `,'required_files',ed.required_files,'needs_acceptance',ed.needs_acceptance,'state',ed.state,'waiting_confirmation',EXISTS(SELECT FROM manager_human_requests r WHERE r.card_task_id=k.id AND r.card_gate_released_at IS NULL AND r.state IN ('preparing','pending','blocked','revised')),'result',ed.result,'progress',ed.progress-'request_digest'-'metric_key','files',COALESCE((SELECT jsonb_agg(` + fileFields + `||jsonb_build_object('edition',ca.edition) ORDER BY ca.edition DESC,f.created_at,f.id)
+ CASE WHEN ed.task_id IS NOT NULL THEN jsonb_build_object('title',k.card_title,'goal',k.card_goal,'related_task_id',k.related_task_id,'edition',ed.edition,'version',k.card_version::text,'requirements',ed.requirements,'handoffs',` + cardHandoffHistory + `,'required_files',ed.required_files,'needs_acceptance',ed.needs_acceptance,'state',ed.state,'waiting_confirmation',EXISTS(SELECT FROM manager_human_requests r WHERE r.card_task_id=k.id AND r.card_gate_released_at IS NULL AND r.state IN ('preparing','pending','blocked','revised')),'result',ed.result,'progress',ed.progress-'request_digest'-'metric_key'-'supporting_files'-'supporting_facts',
+ 'supporting_facts',COALESCE((SELECT jsonb_agg(entry-'turn_id') FROM jsonb_array_elements(COALESCE(ed.progress->'supporting_facts','[]')) entry),'[]'),
+ 'supporting_materials',COALESCE((SELECT jsonb_agg(entry-'digest'-'session_id') FROM jsonb_array_elements(COALESCE(ed.progress->'supporting_files','[]')) entry),'[]'),
+ 'files',COALESCE((SELECT jsonb_agg(` + fileFields + `||jsonb_build_object('edition',ca.edition) ORDER BY ca.edition DESC,f.created_at,f.id)
  FROM manager_task_card_artifacts ca JOIN manager_task_artifacts f ON f.id=ca.artifact_id JOIN manager_turns ft ON ft.id=f.turn_id WHERE ca.task_id=k.id),'[]'::jsonb)) END, (` + businessCardSpace + `), (k.trigger_id IS NOT NULL)`
 const fileFields = `jsonb_build_object('artifact_id',f.id,'name',f.name,'version',f.version,'size_bytes',f.size_bytes,'media_type',f.media_type,'session_id',ft.session_id)`
 
@@ -383,6 +386,15 @@ func (s *Store) TaskReports(ctx context.Context, w, actor, id string, f service.
 }
 
 func (s *Store) TaskArtifactDownload(ctx context.Context, w, actor, taskID, artifactID string) (service.Artifact, []byte, error) {
+	// A task-card result belongs to the original card, not the assignee's
+	// private session. Match only published card versions; do not expose other
+	// sandbox artifacts or substitute the broad facts-only administrator view.
+	if webCardsScope(ctx, true) {
+		a, bytes, found, err := s.webCardArtifact(ctx, w, actor, taskID, artifactID)
+		if found || err != nil {
+			return a, bytes, err
+		}
+	}
 	readSession := func() (string, error) {
 		var sessionID string
 		err := s.DB.QueryRowContext(ctx, `SELECT s.id`+sessionFrom+` JOIN manager_tasks k ON k.id=s.task_id WHERE s.workspace_id=$1 AND `+sessionRead(ctx, actor)+` AND k.id=$3`, w, actor, taskID).Scan(&sessionID)
@@ -423,4 +435,36 @@ func (s *Store) TaskArtifactDownload(ctx context.Context, w, actor, taskID, arti
 		return service.Artifact{}, nil, err
 	}
 	return a, data, nil
+}
+
+func (s *Store) webCardArtifact(ctx context.Context, w, actor, taskID, artifactID string) (service.Artifact, []byte, bool, error) {
+	var f service.Artifact
+	read := func() error {
+		return s.DB.QueryRowContext(ctx, `SELECT a.id,a.version,a.name,a.media_type,a.size_bytes
+ FROM manager_tasks k JOIN manager_task_card_artifacts f ON f.task_id=k.id JOIN manager_task_artifacts a ON a.id=f.artifact_id
+ WHERE k.workspace_id=$1 AND k.id=$3 AND a.id=$4 AND k.card_title IS NOT NULL
+ AND manager_web_task_card_can_comment(k.id,$2)
+ UNION ALL
+ SELECT (item#>>'{file,id}')::uuid,item->>'digest',item->>'name','application/octet-stream',(item->>'size_bytes')::bigint
+ FROM manager_tasks k JOIN manager_task_card_editions e ON (e.task_id,e.edition)=(k.id,k.card_edition)
+ CROSS JOIN LATERAL jsonb_array_elements(COALESCE(e.progress->'supporting_files','[]')) item
+ WHERE k.workspace_id=$1 AND k.id=$3 AND k.card_title IS NOT NULL AND (item#>>'{file,id}')::uuid=$4
+ AND manager_web_task_card_can_comment(k.id,$2) LIMIT 1`, w, actor, taskID, artifactID).Scan(&f.ID, &f.Version, &f.Name, &f.MediaType, &f.Size)
+	}
+	if err := read(); errors.Is(err, sql.ErrNoRows) {
+		return f, nil, false, nil
+	} else if err != nil {
+		return f, nil, false, err
+	}
+	if s.WorkAssets == nil {
+		return f, nil, true, service.Fail("artifacts_unavailable", 503, "产物暂不可读")
+	}
+	data, err := s.WorkAssets.GetWorkFile(ctx, w, f.Version, f.Size)
+	if err != nil {
+		return f, nil, true, err
+	}
+	if err = read(); err != nil {
+		return service.Artifact{}, nil, true, visibleError(err)
+	}
+	return f, data, true, nil
 }

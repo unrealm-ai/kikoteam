@@ -31,7 +31,7 @@ func (s *Store) ReplaceCardConfirmation(ctx context.Context, scope service.Human
 	if err != nil {
 		return nil, err
 	}
-	if err = ensureTurnToolCallsOpen(ctx, tx, scope.Turn); err != nil {
+	if err = ensureExplicitCardTool(ctx, tx, scope.Turn); err != nil {
 		return nil, err
 	}
 	if scope.CorrectionRequestID != "" {

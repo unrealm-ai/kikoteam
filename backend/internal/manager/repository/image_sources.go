@@ -60,6 +60,20 @@ func (s *Store) ReadImageSource(ctx context.Context, scope service.GenerationSco
 	var size int64
 	switch kind {
 	case "work_file":
+		project, e := loadWorkProjectScope(ctx, tx, src.session)
+		if e != nil {
+			return nil, e
+		}
+		if project.task != "" {
+			ref, err := cardHandoffArtifact(ctx, tx, src, project.task, id)
+			if err == nil {
+				digest, size = ref.Version, ref.Size
+				break
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			}
+		}
 		if src.role == "chat" {
 			return nil, service.Fail("image_source_forbidden", 403, "当前会话没有事项交接文件")
 		}

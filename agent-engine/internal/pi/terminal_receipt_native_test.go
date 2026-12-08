@@ -8,13 +8,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-func TestNativeTerminalReceiptPreservesQueuedSteering(t *testing.T) {
+func TestNativeCardReceiptAllowsFinalAnswerAndPreservesSteering(t *testing.T) {
 	for _, drain := range []bool{true, false} {
 		t.Run(fmt.Sprintf("queue_drained_before_receipt_%t", drain), func(t *testing.T) {
 			testNativeTerminalSteer(t, drain)
@@ -43,8 +44,27 @@ func testNativeTerminalSteer(t *testing.T, drain bool) {
 			}
 			return
 		}
-		if modelRequests.Add(1) != 1 {
-			t.Error("native terminal action allowed another model request")
+		request := modelRequests.Add(1)
+		if request == 2 {
+			var body any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			encoded, _ := json.Marshal(body)
+			sawContinuation := strings.Contains(string(encoded), "next user message")
+			if sawContinuation == drain {
+				t.Errorf("steering reached provider=%t after drain=%t", sawContinuation, drain)
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprintln(w, `data: {"id":"fixture","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"已发起确认"},"finish_reason":null}]}`)
+			_, _ = fmt.Fprintln(w)
+			_, _ = fmt.Fprintln(w, `data: {"id":"fixture","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`)
+			_, _ = fmt.Fprintln(w)
+			_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+			return
+		}
+		if request != 1 {
+			t.Error("card action unexpectedly repeated")
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -121,17 +141,70 @@ func testNativeTerminalSteer(t *testing.T, drain bool) {
 	}
 	releaseOnce.Do(func() { close(release) })
 	err = <-done
-	if drain {
-		if err != nil && !errors.Is(err, ErrToolBatchSettled) {
-			t.Fatal(err)
-		}
-		if !sawReceipt || followedReceipt {
-			t.Fatalf("drained input leaked into native turn: receipt=%v late=%v", sawReceipt, followedReceipt)
-		}
-	} else if !errors.Is(err, ErrPromptAborted) || !sawReceipt || !followedReceipt {
-		t.Fatalf("late dispatch must expose receipt then user event without inference: %v receipt=%v late=%v", err, sawReceipt, followedReceipt)
+	if err != nil || !sawReceipt || followedReceipt == drain {
+		t.Fatalf("receipt or natural reply lost: %v receipt=%v followup=%v drain=%v", err, sawReceipt, followedReceipt, drain)
 	}
-	if boundaryRequests.Load() != 1 || modelRequests.Load() != 1 {
+	if boundaryRequests.Load() != 1 || modelRequests.Load() != 2 {
 		t.Fatalf("got %d boundary calls and %d model calls", boundaryRequests.Load(), modelRequests.Load())
+	}
+}
+
+func TestNativeCancelReturnsQueuedSteeringEvidence(t *testing.T) {
+	entered := make(chan struct{}, 1)
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-r.Context().Done()
+	}))
+	defer provider.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	client, err := Start(ctx, upstreamConfig(t, provider.URL+"/v1"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+	promptCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	type completed struct {
+		err     error
+		removed []string
+	}
+	done := make(chan completed, 1)
+	go func() {
+		var removed []string
+		_, err := client.Prompt(promptCtx, "initial", nil, func(u Update) {
+			if u["type"] == QueueRemovalUpdate {
+				removed, _ = u["steering"].([]string)
+			}
+		})
+		done <- completed{err, removed}
+	}()
+	select {
+	case <-entered:
+	case result := <-done:
+		t.Fatalf("turn never reached provider: %v", result.err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	ack, err := client.Steer(ctx, "next message")
+	if err != nil || ack != "queued" {
+		t.Fatalf("steer: %s %v", ack, err)
+	}
+	stop()
+	select {
+	case got := <-done:
+		if !errors.Is(got.err, context.Canceled) || len(got.removed) != 1 || got.removed[0] != "next message" {
+			t.Fatalf("expected cancellation and confirmed unconsumed input, got %v %v", got.err, got.removed)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
 	}
 }

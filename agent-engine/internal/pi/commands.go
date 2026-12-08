@@ -155,16 +155,31 @@ func promptOutcome(stop string, aborted bool) (string, error) {
 		return "", fmt.Errorf("pi settled without a final assistant result (%s)", stop)
 	}
 }
+
+// QueueRemovalUpdate is emitted by the RPC client only, from a successful
+// clear_queue reply while the prompt is being canceled. It is not a model event.
+const QueueRemovalUpdate = "kiko_native_queue_removed"
+
 func (c *Client) cancelPrompt(ctx context.Context, onUpdate func(Update)) (string, error) {
 	// Retire this process even after abort settles: cancellation can race with
 	// prompt preflight, whose acceptance may not yet have reached the caller.
 	defer func() { _ = c.Close() }() //nolint:errcheck // Cancellation result already fails; retirement is mandatory.
 	// A cancelled command wait is not evidence that execution stopped. Abort has
 	// no request ID here: only agent_settled (or process death) releases the owner.
+	// A failed/late RPC response gives no proof of which inputs were removed.
+	// Continue with abort even if the short evidence probe did not answer.
+	probe, stopProbe := context.WithTimeout(context.WithoutCancel(ctx), 500*time.Millisecond)
+	pending, err := c.TakeQueue(probe)
+	stopProbe()
+	if err == nil && len(pending) != 0 && onUpdate != nil {
+		onUpdate(Update{"type": QueueRemovalUpdate, "steering": pending})
+	}
 	abortCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	if err := c.sendCommand(abortCtx, map[string]any{"type": "clear_queue"}); err != nil {
-		return "cancelled", errors.Join(ctx.Err(), err)
+	if err != nil {
+		// Try clearing without waiting for its reply; this has no consumption
+		// evidence but preserves the abort ordering of the old RPC path.
+		_ = c.sendCommand(abortCtx, map[string]any{"type": "clear_queue"})
 	}
 	if err := c.sendCommand(abortCtx, map[string]any{"type": "abort"}); err != nil {
 		return "cancelled", errors.Join(ctx.Err(), err)

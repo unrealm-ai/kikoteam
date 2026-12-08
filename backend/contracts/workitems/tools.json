@@ -86,25 +86,71 @@
           "type": "boolean",
           "description": "仅本次补充完全不影响待确认的动作、对象、范围和依据时设为 true；否则省略。保留等待状态，不继续执行。"
         },
-        "attachment_ids": {
+        "files": {
           "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
-          "uniqueItems": true,
           "maxItems": 32,
-          "description": "仅转交同一会话用户已明确提供且获准引用的附件。只补附件可省略 goal，不自动跨员工共享。"
-        },
-        "attachment_paths": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
           "uniqueItems": true,
-          "maxItems": 32,
-          "description": "仅转交同一会话用户已明确提供且获准引用的附件。只补附件可省略 goal，不自动跨员工共享。"
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "input_attachment",
+                  "project_file"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 56,
+                "description": "使用回执返回的完整 ID。kind=project_file 时不传 id。"
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096,
+                "description": "仅 kind=project_file 使用项目内相对路径；其他种类不传 path。"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "oneOf": [
+              {
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "input_attachment"
+                  }
+                },
+                "not": {
+                  "required": [
+                    "path"
+                  ]
+                }
+              },
+              {
+                "required": [
+                  "path"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "project_file"
+                  }
+                },
+                "not": {
+                  "required": [
+                    "id"
+                  ]
+                }
+              }
+            ]
+          },
+          "description": "仅选本次所需、由当前用户通过结构化引用提供的文件。用户附件用 input_attachment + 完整 ID；用户选中的项目文件用 project_file + 相对路径。不猜 ID 或路径。"
         }
       }
     }
@@ -202,15 +248,144 @@
       }
     }
   },
-  "task_card_read_artifact": {
-    "name":"task_card_read_artifact",
-    "description":"将任务产物的指定版本，或本次交接明确授予当前执行的附件，取到自己的项目，返回 path 供读取或加工。交接附件需同时传 task_id 和 file_id；直接引用主聊文件时只传用户选中的 file_id。",
-    "inputSchema":{"type":"object","additionalProperties":false,"required":["file_id"],"properties":{"task_id":{"type":"string","format":"uuid"},"file_id":{"type":"string","format":"uuid"}}}
+  "file_materialize": {
+    "name": "file_materialize",
+    "description": "将当前会话获准的用户附件、任务产物、本次交接附件或本卡补充材料取到当前项目。复制引用的 kind 和完整 id；交接附件必须给当前 task_id。有明确项目 path 时直接用项目工具读取。只在 ready 后读取返回的 path；downloading 或 failed 不猜路径，不反复查询。",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file"
+      ],
+      "properties": {
+        "file": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "input_attachment",
+                "artifact",
+                "handoff_file",
+                "card_material"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 56,
+              "description": "使用回执返回的完整 ID。kind=project_file 时不传 id。"
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096,
+              "description": "仅 kind=project_file 使用项目内相对路径；其他种类不传 path。"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "oneOf": [
+            {
+              "required": [
+                "id"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "input_attachment"
+                }
+              },
+              "not": {
+                "required": [
+                  "path"
+                ]
+              }
+            },
+            {
+              "required": [
+                "id"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "artifact"
+                }
+              },
+              "not": {
+                "required": [
+                  "path"
+                ]
+              }
+            },
+            {
+              "required": [
+                "id"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "handoff_file"
+                }
+              },
+              "not": {
+                "required": [
+                  "path"
+                ]
+              }
+            },
+            {
+              "required": [
+                "id"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "card_material"
+                }
+              },
+              "not": {
+                "required": [
+                  "path"
+                ]
+              }
+            }
+          ]
+        },
+        "task_id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "交接文件和补充材料必填。卡上产物传所属卡 ID；主对话中用户明确选中的产物可省略。原始用户附件不传 task_id。"
+        }
+      }
+    }
   },
   "artifact_publish": {
     "name": "artifact_publish",
-    "description": "需要把文件交付给用户时使用，将指定文件的当前版本发布为本轮产物并返回 artifact_id 与版本。保存文件不等于发布，发布也不代表渠道已送达。只向事项下一环节移交文件时，用事项交接或提交的文件参数。",
-    "inputSchema": {"type":"object","additionalProperties":false,"required":["path"],"properties":{"task_id":{"type":"string","format":"uuid","description":"本轮办理多件任务时必须指定"},"path":{"type":"string","minLength":1,"maxLength":4096,"description":"当前会话的项目内要交付的文件的相对路径；不传附件 ID、产物 ID 或事项文件 ID。"}}}
+    "description": "将当前项目文件固定为产物或任务卡补充材料，返回带类型的 file 引用。待确认时只能提交 supporting_material，不计入交付，也不修改已有确认单。任务交付时用对应 task_id，核验后再提交任务卡结果。发布不代表已发送给用户；要随当前渠道回复附送用 reply_attach_files。给下一位员工传素材时使用同卡交接的 files，而非发布。",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "task_id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "本轮办理多件任务时必须指定"
+        },
+        "purpose": {
+          "type": "string",
+          "enum": ["deliverable", "supporting_material"],
+          "description": "默认 deliverable。待确认时仅支持 supporting_material，必须指定 task_id。"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "当前会话的项目内要交付的文件的相对路径；不传附件 ID、产物 ID 或事项文件 ID。"
+        }
+      }
+    }
   },
   "work_item_list_handoff_employees": {
     "name": "work_item_list_handoff_employees",

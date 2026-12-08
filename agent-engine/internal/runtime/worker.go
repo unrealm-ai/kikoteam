@@ -494,7 +494,7 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 		w.logPromptFailure(ctx, current, turn, promptFailure(setupStage, err), nil)
 	}
 	if err == nil {
-		status, code, summary = w.prompt(ctx, current, turn, client, runner, phase, renderPromptInput(current, cfg, turn.Input.Text), prepared.HumanTools.Token != "" || prepared.HumanTools.CardConfirmationToken != "", prepared.HumanTools.WorkToken != "" || prepared.HumanTools.CardConfirmationToken != "", current.Mode == "chat" && cfg.HumanMCPToken != "")
+		status, code, summary = w.prompt(ctx, current, turn, client, runner, phase, renderPromptInput(current, cfg, turn.Input.Text), prepared.HumanTools.Token != "" || prepared.HumanTools.CardConfirmationToken != "", prepared.HumanTools.WorkToken != "" || prepared.HumanTools.CardConfirmationToken != "", cfg.ConfirmationOnly)
 	}
 	if ctx.Err() != nil {
 		status = "interrupted"
@@ -565,7 +565,7 @@ func wait(ctx context.Context, t *time.Ticker) bool {
 	}
 }
 
-func (w *Worker) prompt(ctx context.Context, work repository.Work, turn repository.Turn, client *pi.Client, runner *integration.Runner, phase *chatToolPhase, inputText string, humanEnabled, workEnabled, humanReplyEnabled bool) (string, string, string) {
+func (w *Worker) prompt(ctx context.Context, work repository.Work, turn repository.Turn, client *pi.Client, runner *integration.Runner, phase *chatToolPhase, inputText string, humanEnabled, workEnabled, confirmationOnly bool) (string, string, string) {
 	entered := time.Now()
 	latest, err := w.Store.Refresh(ctx, work.Assignment)
 	refresh := time.Since(entered)
@@ -576,7 +576,7 @@ func (w *Worker) prompt(ctx context.Context, work repository.Work, turn reposito
 		return "canceled", "", ""
 	}
 	promptCtx, cancel := context.WithCancelCause(ctx)
-	executionDeadline := time.Now().Add(executionBudget(work.Mode, humanReplyEnabled || turn.Input.CorrectionOnly || turn.Input.WorkSubmissionID != nil))
+	executionDeadline := time.Now().Add(executionBudget(work.Mode, confirmationOnly || turn.Input.CorrectionOnly || turn.Input.WorkSubmissionID != nil))
 	defer cancel(nil)
 	steeringState := &steering{}
 	root := turn.Input
@@ -607,14 +607,14 @@ func (w *Worker) prompt(ctx context.Context, work repository.Work, turn reposito
 			pending[request.action.RequestID] = request
 		case err := <-done:
 			if phase != nil {
-				if used := phase.seal(); used != nil {
-					runner = used
-				}
+				// A cached runner from an earlier turn does not prove this
+				// phase opened a window. seal returns its actual admission.
+				runner = phase.seal()
 			}
 			w.logChatMCPReadiness(ctx, work, turn)
-			// Pi returns as soon as Manager commits the terminal intent. The
-			// terminal tool result can arrive before the next runtime tick;
-			// retire the recorded intent before classifying this turn.
+			// After Pi finishes naturally, settle durable card intents. Older
+			// no-card requests can still terminate the native tool batch.
+			// No assignee starts while activities from the original turn remain.
 			if !stopped && boundary.name == "" && confirmErr == nil && (humanEnabled || workEnabled) {
 				settleCtx, settleCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 				boundary, confirmErr = w.fenceBoundary(settleCtx, work, turn, client, steeringState, humanEnabled, workEnabled)
@@ -679,14 +679,11 @@ func (w *Worker) prompt(ctx context.Context, work repository.Work, turn reposito
 					cancel(promptFailure("confirmation_park", confirmErr))
 				}
 			default:
-				if humanReplyEnabled && time.Now().After(executionDeadline) {
-					cancel(promptFailure("execution_deadline", context.DeadlineExceeded))
-					continue
-				}
-				if !humanReplyEnabled {
-					if steerErr := w.steerOrExpire(promptCtx, latest, turn, client, steeringState, executionDeadline); steerErr != nil {
-						cancel(steerErr)
-					}
+				// A confirmation tool grant does not change how an ordinary turn
+				// receives input. ClaimSteering isolates the confirmation-only
+				// channel scope and separately prioritizes native popup answers.
+				if steerErr := w.steerOrExpire(promptCtx, latest, turn, client, steeringState, executionDeadline); steerErr != nil {
+					cancel(steerErr)
 				}
 			}
 		case <-ctx.Done():
@@ -715,7 +712,7 @@ func (w *Worker) finishPrompt(ctx context.Context, writer *eventWriter, client *
 	}
 	err = errors.Join(err, confirmErr)
 	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-	steerErr := w.finishSteering(finishCtx, writer.work, writer.turn, client, steeringState, stopped || err != nil)
+	steerErr := w.finishSteering(finishCtx, writer.work, writer.turn, client, steeringState, stopped)
 	finishCancel()
 	if steerErr != nil {
 		if err == nil {
@@ -781,6 +778,11 @@ func (w *Worker) readPrompt(ctx, promptCtx context.Context, cancel context.Cance
 		accepted = time.Now()
 		recordRoot("committed")
 	}, func(u pi.Update) {
+		if u["type"] == pi.QueueRemovalUpdate {
+			removed, _ := u["steering"].([]string)
+			state.recordCancelRemoval(writer.turn, removed)
+			return
+		}
 		if firstOutput.IsZero() && firstPiOutput(u) {
 			firstOutput = time.Now()
 		}
@@ -812,8 +814,8 @@ func (w *Worker) readPrompt(ctx, promptCtx context.Context, cancel context.Cance
 		if input := state.matchingUser(u); input != nil {
 			if input.ID != writer.turn.Input.ID {
 				var e error
-				if writer.humanRequest != "" || writer.workBoundary != "" {
-					// A terminal receipt closes Pi's provider gate. A later
+				if state.terminal.Load() && (writer.humanRequest != "" || writer.workBoundary != "") || writer.humanUnresolved || writer.workUnresolved {
+					// A hard terminal receipt closes Pi's provider gate. A later
 					// native user event is not evidence of any model processing.
 					e = w.Store.ReturnSteering(ctx, writer.work, writer.turn, input.ID)
 					state.lateTerminalSteer = e == nil

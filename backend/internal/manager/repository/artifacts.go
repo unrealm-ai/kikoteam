@@ -120,7 +120,11 @@ const artifactSelectionScope = `WITH active AS (` + artifactSelectionTurn + ` AN
  JOIN manager_inputs origin ON origin.id=r.source_input_id JOIN manager_sessions task ON task.id=origin.session_id
  JOIN manager_tasks k ON k.id=task.task_id JOIN manager_channel_inbox n ON n.input_id=k.source_chat_input_id
  WHERE (received.id=(SELECT input_id FROM manager_turns WHERE id=active.id) OR received.context_state='committed')
- AND chat.id=$1 AND task.conversation_id=chat.conversation_id AND n.conversation_id=chat.conversation_id AND n.principal_id=$5 AND n.connection_generation=$6
+ AND chat.id=$1 AND k.source_chat_session_id=chat.id AND k.conversation_id=chat.conversation_id
+ AND (task.conversation_id=chat.conversation_id OR (task.card_handoff_execution
+     AND EXISTS(SELECT FROM manager_task_card_handoffs h WHERE h.task_id=k.id AND h.destination_session_id=task.id AND h.state='committed')
+     AND EXISTS(SELECT FROM manager_task_card_artifacts ca WHERE ca.task_id=k.id AND ca.artifact_id=f.id)))
+ AND n.conversation_id=chat.conversation_id AND n.principal_id=$5 AND n.connection_generation=$6
  AND manager_input_actor_allowed(origin.id) AND manager_channel_actor_allowed(n.principal_id,n.conversation_id,n.connection_generation)
  UNION ALL SELECT o.artifact_id,n.id,NULL::uuid
  FROM active JOIN manager_artifact_offers o ON o.chat_turn_id=active.id
@@ -162,7 +166,19 @@ func artifactSelectionRecovery(ctx context.Context, tx *sql.Tx, args []any, orig
 }
 
 func (s *Store) SelectArtifacts(ctx context.Context, scope service.DelegationScope, ids []string) (any, error) {
-	if scope.Channel == nil || len(ids) == 0 || len(ids) > 32 {
+	files := make([]service.FileRef, 0, len(ids))
+	for _, id := range ids {
+		files = append(files, service.FileRef{Kind: service.FileArtifact, ID: id})
+	}
+	return s.selectReplyFiles(ctx, scope, files, true)
+}
+
+func (s *Store) AttachReplyFiles(ctx context.Context, scope service.DelegationScope, files []service.FileRef) (any, error) {
+	return s.selectReplyFiles(ctx, scope, files, false)
+}
+
+func (s *Store) selectReplyFiles(ctx context.Context, scope service.DelegationScope, files []service.FileRef, legacy bool) (any, error) {
+	if scope.Channel == nil || len(files) == 0 || len(files) > 32 {
 		return nil, service.Fail("invalid_artifact_selection", 400, "需要渠道回复和候选产物")
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -176,16 +192,34 @@ func (s *Store) SelectArtifacts(ctx context.Context, scope service.DelegationSco
 	if err != nil {
 		return nil, visibleError(err)
 	}
-	seen := map[string]bool{}
-	for _, a := range ids {
-		if seen[a] {
-			return nil, service.Fail("invalid_artifact_selection", 400, "候选 ID 无效或重复")
+	if err = ensureTurnToolCallsOpen(ctx, tx, chatTurn); err != nil {
+		return nil, err
+	}
+	seen := map[service.FileRef]bool{}
+	selected := make([]service.FileRef, 0, len(files))
+	ids := make([]string, 0, len(files))
+	for _, f := range files {
+		if seen[f] {
+			return nil, service.Fail("invalid_artifact_selection", 400, "候选文件不能重复")
 		}
-		if !service.ValidID(a) {
-			err = service.Fail("invalid_artifact_selection", 400, "候选 ID 无效或重复")
+		if !f.Valid() || f.Kind != service.FileArtifact && f.Kind != service.FileProject {
+			err = service.Fail("invalid_artifact_selection", 400, "回复仅可附送本轮可交付产物或当前项目中的文件")
 			return nil, artifactSelectionRecovery(ctx, tx, args, err)
 		}
-		seen[a] = true
+		seen[f] = true
+		a := f.ID
+		if f.Kind == service.FileProject {
+			if scope.ReportOnly {
+				return nil, service.Fail("user_authorization_required", 403, "回报轮仅可附送已发布的获准产物")
+			}
+			item, e := s.publishArtifact(ctx, tx, workSource{workspace: scope.WorkspaceID, agent: scope.AgentID, turn: chatTurn, session: scope.Identity.SessionID}, f.Path, cardBinding{})
+			if e != nil {
+				return nil, e
+			}
+			a = item.ID
+		}
+		ids = append(ids, a)
+		selected = append(selected, service.FileRef{Kind: service.FileArtifact, ID: a})
 		var inbox string
 		var report sql.NullString
 		// Each report retains its own original inbox even when multiple reports steer the same chat Turn.
@@ -204,7 +238,10 @@ func (s *Store) SelectArtifacts(ctx context.Context, scope service.DelegationSco
 			return nil, err
 		}
 	}
-	return map[string]any{"status": "selected", "artifact_ids": ids}, tx.Commit()
+	if legacy {
+		return map[string]any{"status": "selected", "artifact_ids": ids}, tx.Commit()
+	}
+	return map[string]any{"status": "queued_for_reply", "files": selected}, tx.Commit()
 }
 
 func (s *Store) materializeArtifactReplies(ctx context.Context) error {

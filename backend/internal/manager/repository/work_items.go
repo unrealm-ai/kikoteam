@@ -91,7 +91,44 @@ func currentWorkItem(ctx context.Context, tx *sql.Tx, src workSource) (workItem,
 		src.session, src.role, src.submission, src.assignment))
 }
 
+func cardScopedWorkOperation(op, task string) bool {
+	switch op {
+	case "get_card", "list_task_cards", "create_task":
+		return true
+	case "finish_task", "read_task_artifact", "artifact_publish", "stop_card", "supplement_card":
+		return service.ValidID(task)
+	default:
+		return false
+	}
+}
+
 func (s *Store) WorkTool(ctx context.Context, scope service.WorkScope, op string, arg service.WorkArguments) (any, error) {
+	if op == "file_materialize" {
+		if arg.File == nil || !arg.File.Valid() || arg.FileID != "" || arg.Path != "" || arg.File.Kind == service.FileProject {
+			return nil, service.Fail("invalid_file_ref", 400, "请提供有效的用户附件、产物或交接文件引用")
+		}
+		if arg.File.Kind == service.FileInput {
+			if arg.TaskID != "" {
+				return nil, service.Fail("invalid_file_ref", 400, "用户附件不传 task_id")
+			}
+			return s.materializeInputReference(ctx, scope, *arg.File)
+		}
+		if (arg.File.Kind == service.FileHandoff || arg.File.Kind == service.FileCardMaterial) && !service.ValidID(arg.TaskID) {
+			return nil, service.Fail("invalid_file_ref", 400, "交接附件需要当前任务卡 ID")
+		}
+		arg.FileID = arg.File.ID
+		op = "read_task_artifact"
+	}
+	if op == "supplement_card" && arg.Files != nil {
+		if len(arg.AttachmentIDs)+len(arg.AttachmentPaths) != 0 {
+			return nil, service.Fail("invalid_file_ref", 400, "不要同时使用新旧文件字段")
+		}
+		ids, paths, err := service.SplitInputFiles(arg.Files)
+		if err != nil {
+			return nil, err
+		}
+		arg.AttachmentIDs, arg.AttachmentPaths, arg.Files = ids, paths, nil
+	}
 	timing := service.TaskCardTimingFrom(ctx)
 	var tx *sql.Tx
 	var err error
@@ -137,7 +174,11 @@ func (s *Store) WorkTool(ctx context.Context, scope service.WorkScope, op string
 	case "handoff", "submit", "fenced":
 		// Exact terminal replays and the old worker's fence read are allowed.
 	default:
-		if err = ensureTurnToolCallsOpen(ctx, tx, src.turn); err != nil {
+		check := ensureTurnToolCallsOpen
+		if cardScopedWorkOperation(op, arg.TaskID) {
+			check = ensureExplicitCardTool
+		}
+		if err = check(ctx, tx, src.turn); err != nil {
 			return nil, err
 		}
 	}
@@ -157,7 +198,7 @@ func (s *Store) WorkTool(ctx context.Context, scope service.WorkScope, op string
 		if op == "get_card" {
 			return readCardExecutionReceipt(ctx, tx, src, arg.TaskID)
 		}
-		if op != "finish_task" && op != "read_task_artifact" {
+		if op != "finish_task" && op != "read_task_artifact" && op != "artifact_publish" {
 			return nil, cardConflict()
 		}
 	}
@@ -203,6 +244,19 @@ func (s *Store) WorkTool(ctx context.Context, scope service.WorkScope, op string
 		card, err := boundCard(ctx, tx, src, arg.TaskID)
 		if err != nil {
 			return nil, err
+		}
+		if arg.Purpose == "supporting_material" {
+			if !service.ValidID(arg.TaskID) || card.ID == "" {
+				return nil, service.Fail("card_required", 409, "补充材料需要指定任务卡")
+			}
+			note, err := s.recordCardMaterial(ctx, tx, src, card, arg.Path)
+			if err != nil {
+				return nil, err
+			}
+			return note, commit()
+		}
+		if arg.Purpose != "" && arg.Purpose != "deliverable" {
+			return nil, service.Fail("invalid_file_purpose", 400, "附件用途无效")
 		}
 		if card.ID != "" {
 			if err = ensureCardNotWaiting(ctx, tx, card.ID); err != nil {

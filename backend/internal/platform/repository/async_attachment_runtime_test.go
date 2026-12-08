@@ -66,7 +66,7 @@ func asyncAttachmentModelReply(t *testing.T, w http.ResponseWriter, body runtime
 			}
 			return true
 		}
-		humanToolStream(t, w, []string{"mcp__input_attachments__attachment_get"}, []any{map[string]string{"attachment_id": asyncTaskAttachmentID(user, body)}})
+		humanToolStream(t, w, []string{"mcp__input_attachments__file_materialize"}, []any{map[string]any{"file": map[string]string{"kind": "input_attachment", "id": asyncTaskAttachmentID(user, body)}}})
 		return true
 	}
 	if strings.Contains(user, asyncLaterText) {

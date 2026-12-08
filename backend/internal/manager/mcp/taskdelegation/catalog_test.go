@@ -33,6 +33,14 @@ func (s *catalogDelegationStore) SelectArtifacts(_ context.Context, scope manage
 	return map[string]any{"artifact_ids": ids}, nil
 }
 
+func (s *catalogDelegationStore) AttachReplyFiles(_ context.Context, scope manager.DelegationScope, files []manager.FileRef) (any, error) {
+	if scope.Channel == nil {
+		return nil, manager.Fail("artifact_forbidden", 403, "missing channel")
+	}
+	s.artifactCalls++
+	return map[string]any{"files": files}, nil
+}
+
 func (s *catalogDelegationStore) ChatTriggerTaskResults(context.Context, manager.DelegationScope, manager.TriggerTaskResultFilter) ([]manager.TriggerTaskResult, error) {
 	return []manager.TriggerTaskResult{}, nil
 }
@@ -137,7 +145,7 @@ func TestStableDelegationCatalogPreservesScope(t *testing.T) {
 			t.Fatalf("trigger task query visibility mismatch for %+v", audience)
 		}
 		for _, tool := range ordinary {
-			if strings.Contains(string(tool), `"name":"trigger_task_get_result"`) || strings.Contains(string(tool), `"name":"artifact_select"`) {
+			if strings.Contains(string(tool), `"name":"trigger_task_get_result"`) || strings.Contains(string(tool), `"name":"artifact_select"`) || strings.Contains(string(tool), `"name":"select_artifacts_for_delivery"`) {
 				t.Fatal("legacy alias must not appear in tools/list")
 			}
 		}
@@ -147,13 +155,14 @@ func TestStableDelegationCatalogPreservesScope(t *testing.T) {
 			}
 		}
 		if isChannel {
-			callArtifact := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"select_artifacts_for_delivery","arguments":{"artifact_ids":["` + manager.NewID() + `"]}}}`
+			artifact := manager.NewID()
+			callArtifact := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"reply_attach_files","arguments":{"files":[{"kind":"artifact","id":"` + artifact + `"}]}}}`
 			before := store.artifactCalls
 			result := request("?catalog=stable&mode=report", token, "", "", callArtifact, 200).Result
-			if result.IsError || result.Structured["artifact_ids"] == nil || store.artifactCalls != before+1 {
+			if result.IsError || result.Structured["files"] == nil || store.artifactCalls != before+1 {
 				t.Fatal("authorized channel report artifact call was not routed to the existing store")
 			}
-			oldCall := strings.Replace(callArtifact, "select_artifacts_for_delivery", "artifact_select", 1)
+			oldCall := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"artifact_select","arguments":{"artifact_ids":["` + artifact + `"]}}}`
 			alias := request("?catalog=stable&mode=report", token, "", "", oldCall, 200).Result
 			if alias.IsError || !reflect.DeepEqual(alias.Structured, result.Structured) || store.artifactCalls != before+2 {
 				t.Fatal("legacy artifact alias did not preserve the same result and authorization")

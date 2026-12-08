@@ -118,7 +118,7 @@ func cardRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 				write()
 				break
 			}
-			call("task_cards__task_card_read_artifact", map[string]string{"file_id": match[1]})
+			call("task_cards__file_materialize", map[string]any{"file": map[string]string{"kind": "artifact", "id": match[1]}})
 		case 1:
 			call("artifacts__artifact_publish", map[string]string{"path": pinnedPath.FindString(results[0])})
 		default:
@@ -195,7 +195,7 @@ func cardRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 		}
 		switch n {
 		case 0:
-			call("task_cards__task_card_read_artifact", map[string]string{"task_id": id, "file_id": match[1]})
+			call("task_cards__file_materialize", map[string]any{"task_id": id, "file": map[string]string{"kind": "artifact", "id": match[1]}})
 		case 1:
 			p := pinnedPath.FindString(results[0])
 			if p == "" {

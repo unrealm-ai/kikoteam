@@ -19,7 +19,7 @@ const inputAttachmentScope = `WITH authority AS (
  JOIN manager_turns t ON t.id=s.active_turn_id AND t.session_id=s.id
  JOIN manager_inputs i ON i.id=t.input_id AND i.session_id=s.id
  WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4
- AND t.assignment_id=$3 AND t.generation=$4 AND t.status='running' AND i.status='started' AND i.turn_id=t.id
+ AND manager_turn_accepts_tool_calls(t.id) AND t.assignment_id=$3 AND t.generation=$4 AND t.status='running' AND i.status='started' AND i.turn_id=t.id
  AND (s.mode='task' OR (i.id=NULLIF($5,'')::uuid AND manager_ordinary_chat_input(i.id))) AND s.lifecycle='active' AND c.lifecycle='active'
  AND s.stop_revision=s.applied_stop_revision AND a.enabled AND i.admission_epoch=a.admission_epoch
  AND manager_input_actor_allowed(i.id)
@@ -118,4 +118,15 @@ func (s *Store) recoverInputAttachment(ctx context.Context, worker service.Deleg
 	return &service.InputAttachmentLookupError{Cause: cause, Recovery: service.InputAttachmentRecovery{
 		Candidates: candidates, Truncated: truncated, Advice: advice,
 	}}
+}
+
+func (s *Store) materializeInputReference(ctx context.Context, scope service.WorkScope, ref service.FileRef) (any, error) {
+	worker := scope.Identity
+	worker.InputID = scope.InputID
+	status, conv, err := s.ReadInputAttachment(ctx, worker, ref.ID)
+	if err != nil {
+		return nil, err
+	}
+	manager := service.Service{ProjectRoot: s.RuntimeRoot}
+	return service.InputFileProjection(manager, conv, ref, status), nil
 }

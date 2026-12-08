@@ -242,7 +242,7 @@ func TestChannelMediaOnlyAppendAndMergedReportTargets(t *testing.T) {
 		Result struct{ Tools []struct{ Name string } }
 	}
 	must(json.Unmarshal(rec.Body.Bytes(), &inventory))
-	if len(inventory.Result.Tools) != 1 || inventory.Result.Tools[0].Name != "select_artifacts_for_delivery" {
+	if len(inventory.Result.Tools) != 1 || inventory.Result.Tools[0].Name != "reply_attach_files" {
 		t.Fatal("unexpected report tools", rec.Body.String())
 	}
 	if _, e = d.Call(ctx, scope, "create_session", manager.DelegationArgs{Instruction: "invalid report write"}); e == nil {
@@ -364,13 +364,26 @@ func TestChannelMediaOnlyAppendAndMergedReportTargets(t *testing.T) {
 	chatPath := "direct-result.txt"
 	dir := filepath.Join(m.ProjectRoot, "workspaces", w, "projects", "conv-"+resend.conv)
 	must(os.WriteFile(filepath.Join(dir, chatPath), []byte("direct-result"), 0600))
-	published, e := store.WorkTool(ctx, manager.WorkScope{Identity: resendID, InputID: resend.input}, "artifact_publish", manager.WorkArguments{Path: chatPath})
-	must(e)
-	file := published.(manager.Artifact)
-	for range 2 {
-		_, e = d.Call(ctx, resendScope, "select_artifacts_for_delivery", manager.DelegationArgs{ArtifactIDs: []string{file.ID}})
-		must(e)
+	_, e = store.AttachReplyFiles(ctx, resendScope, []manager.FileRef{{Kind: manager.FileProject, Path: chatPath}, {Kind: manager.FileArtifact, ID: foreign.ID}})
+	assertChannelError(t, e, "artifact_forbidden")
+	var published int
+	must(db.QueryRow("SELECT count(*) FROM manager_task_artifacts WHERE turn_id=$1 AND path=$2", resendTurn, chatPath).Scan(&published))
+	if published != 0 {
+		t.Fatal("failed reply committed an unpublished file")
 	}
+
+	var file manager.FileRef
+	for range 2 {
+		out, err := d.Call(ctx, resendScope, "reply_attach_files", manager.DelegationArgs{Files: []manager.FileRef{{Kind: manager.FileProject, Path: chatPath}}})
+		must(err)
+		receipt := out.(map[string]any)
+		got := receipt["files"].([]manager.FileRef)[0]
+		if receipt["status"] != "queued_for_reply" || got.Kind != manager.FileArtifact || !manager.ValidID(got.ID) || file.ID != "" && got != file {
+			t.Fatal("invalid file reply receipt", receipt)
+		}
+		file = got
+	}
+
 	finish(resend.chat, resend.input, resendTurn)
 	must(store.MaterializeChannelReplies(ctx))
 	must(store.MaterializeChannelReplies(ctx))

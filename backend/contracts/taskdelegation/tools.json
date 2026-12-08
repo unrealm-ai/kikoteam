@@ -1,7 +1,24 @@
 [
   {
+    "name": "reply_now",
+    "description": "仅向当前消息所在对话发送一条轮内文字，不结束执行。适用于还需要继续工作时先回答当前用户的问题；最终回复仍会发送，不必重复已发内容。目的地由系统确定，外部渠道的受理回执不表示已送达。",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "要立即发给当前对话的文字。每条来源消息只可发送一次，重试使用相同文字。"
+        }
+      }
+    }
+  },
+  {
     "name": "task_card_start_sub_session",
-    "description": "将本次发起人在当前会话中的已有任务转给同一员工后台执行。原 task_id 保持不变，子会话自动看到原卡各版产物及步骤，可用 task_card_read_artifact 读取原稿。已有交付需要修改时先 task_card_revise，再交接。只有额外的用户上传文件需要填写 attachment_ids 或 attachment_paths。返回 sub_session_id；重复交接不追加一轮。",
+    "description": "将本次发起人在当前会话中的已有任务转给同一员工后台执行。原 task_id 保持不变，子会话自动看到原卡各版产物及步骤，可用 task_card_read_artifact 读取原稿。仅通过 files 明确选择本次需要携带的用户原始材料。返回 sub_session_id；重复交接不追加一轮。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -19,31 +36,75 @@
           "minLength": 1,
           "description": "只交接已核实的进展、未知结果和剩余工作。沿用原卡的用户要求及限制，不另设目标，不添加用户未确认的做法、约束、验收或授权。"
         },
-        "attachment_paths": {
-          "type": "array",
-          "uniqueItems": true,
-          "maxItems": 32,
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 4096
-          },
-          "description": "按来源顺序，只转交本会话当前用户通过结构化项目文件引用提供、且本任务所需的准确项目相对路径。没有适用引用就省略。若仅在对话里提到要读或改某个文件或目录，把它写进 instructions；单纯提名不是文件引用。"
-        },
-        "attachment_ids": {
-          "type": "array",
-          "uniqueItems": true,
-          "maxItems": 32,
-          "items": {
-            "type": "string",
-            "minLength": 36,
-            "maxLength": 56
-          },
-          "description": "只转交本会话当前用户通过结构化附件引用提供、且本任务所需的准确原始附件 ID。没有适用附件就省略。不得用文件名或路径代替 ID、猜测 ID 或引用其他发送者的附件。"
-        },
         "source_files_unused": {
           "type": "boolean",
           "description": "仅当任务独立于来源消息中的所有文件，且没有其他文件输入时设为 true；否则转交本任务需要的文件。重试须保留所有必需引用，不得用此标记丢弃。"
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "input_attachment",
+                  "project_file"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 56,
+                "description": "使用回执返回的完整 ID。kind=project_file 时不传 id。"
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096,
+                "description": "仅 kind=project_file 使用项目内相对路径；其他种类不传 path。"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "oneOf": [
+              {
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "input_attachment"
+                  }
+                },
+                "not": {
+                  "required": [
+                    "path"
+                  ]
+                }
+              },
+              {
+                "required": [
+                  "path"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "project_file"
+                  }
+                },
+                "not": {
+                  "required": [
+                    "id"
+                  ]
+                }
+              }
+            ]
+          },
+          "description": "仅选本次所需、由当前用户通过结构化引用提供的文件。用户附件用 input_attachment + 完整 ID；用户选中的项目文件用 project_file + 相对路径。不猜 ID 或路径。"
         }
       }
     }
@@ -478,27 +539,71 @@
           "maxLength": 200,
           "description": "用简短短语概括未来要做的事；完整要求写在 instruction。"
         },
-        "attachment_ids": {
+        "files": {
           "type": "array",
-          "uniqueItems": true,
           "maxItems": 32,
-          "items": {
-            "type": "string",
-            "minLength": 36,
-            "maxLength": 56
-          },
-          "description": "只转交本会话当前用户通过结构化附件引用提供、且本任务所需的准确原始附件 ID。没有适用附件就省略。不得用文件名或路径代替 ID、猜测 ID 或引用其他发送者的附件。"
-        },
-        "attachment_paths": {
-          "type": "array",
           "uniqueItems": true,
-          "maxItems": 32,
           "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 4096
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "input_attachment",
+                  "project_file"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 56,
+                "description": "使用回执返回的完整 ID。kind=project_file 时不传 id。"
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096,
+                "description": "仅 kind=project_file 使用项目内相对路径；其他种类不传 path。"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "oneOf": [
+              {
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "input_attachment"
+                  }
+                },
+                "not": {
+                  "required": [
+                    "path"
+                  ]
+                }
+              },
+              {
+                "required": [
+                  "path"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "project_file"
+                  }
+                },
+                "not": {
+                  "required": [
+                    "id"
+                  ]
+                }
+              }
+            ]
           },
-          "description": "按来源顺序，只转交本会话当前用户通过结构化项目文件引用提供、且本任务所需的准确项目相对路径。没有适用引用就省略。若仅在对话里提到要读或改某个文件或目录，把它写进 instruction；单纯提名不是文件引用。"
+          "description": "仅选本次所需、由当前用户通过结构化引用提供的文件。用户附件用 input_attachment + 完整 ID；用户选中的项目文件用 project_file + 相对路径。不猜 ID 或路径。"
         }
       },
       "required": [
@@ -584,27 +689,71 @@
           "pattern": "^[1-9][0-9]*$",
           "description": "task_card_get 或旧 task_delegation_get_session 返回的准确 planning_version（十进制字符串）。版本冲突时重新读取最新完整正文，按用户要求重新合并；目标或变化有冲突时先澄清，不能只换版本号重发旧正文。"
         },
-        "attachment_ids": {
+        "files": {
           "type": "array",
-          "uniqueItems": true,
           "maxItems": 32,
-          "items": {
-            "type": "string",
-            "minLength": 36,
-            "maxLength": 56
-          },
-          "description": "只转交本会话当前用户通过结构化附件引用提供、且本任务所需的准确原始附件 ID。没有适用附件就省略。不得用文件名或路径代替 ID、猜测 ID 或引用其他发送者的附件。"
-        },
-        "attachment_paths": {
-          "type": "array",
           "uniqueItems": true,
-          "maxItems": 32,
           "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 4096
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "input_attachment",
+                  "project_file"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 56,
+                "description": "使用回执返回的完整 ID。kind=project_file 时不传 id。"
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096,
+                "description": "仅 kind=project_file 使用项目内相对路径；其他种类不传 path。"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "oneOf": [
+              {
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "input_attachment"
+                  }
+                },
+                "not": {
+                  "required": [
+                    "path"
+                  ]
+                }
+              },
+              {
+                "required": [
+                  "path"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "project_file"
+                  }
+                },
+                "not": {
+                  "required": [
+                    "id"
+                  ]
+                }
+              }
+            ]
           },
-          "description": "按来源顺序，只转交本会话当前用户通过结构化项目文件引用提供、且本任务所需的准确项目相对路径。没有适用引用就省略。若仅在对话里提到要读或改某个文件或目录，把它写进 instruction；单纯提名不是文件引用。"
+          "description": "仅选本次所需、由当前用户通过结构化引用提供的文件。用户附件用 input_attachment + 完整 ID；用户选中的项目文件用 project_file + 相对路径。不猜 ID 或路径。"
         }
       },
       "required": [
@@ -624,20 +773,10 @@
         },
         {
           "required": [
-            "attachment_ids"
+            "files"
           ],
           "properties": {
-            "attachment_ids": {
-              "minItems": 1
-            }
-          }
-        },
-        {
-          "required": [
-            "attachment_paths"
-          ],
-          "properties": {
-            "attachment_paths": {
+            "files": {
               "minItems": 1
             }
           }
@@ -646,27 +785,82 @@
     }
   },
   {
-    "name": "select_artifacts_for_delivery",
-    "description": "选择本次答复要随消息交付的文件。使用本轮 artifact_publish 返回的产物 ID 或平台提供的本轮候选 ID。若 ID 错误且错误返回的当前候选中有明确匹配，用准确 ID 重试一次；无明确匹配或再次失败时，只回复可确认的文字结果，不称文件已发送。选择成功仅表示待投递。",
+    "name": "reply_attach_files",
+    "description": "把文件附到当前渠道的这条回复。刚生成的项目文件传 project_file + path，系统固定版本并选入回复；已发布或后台回告的获准产物传 artifact + id。返回 queued_for_reply 仅表示待投递，不等于送达。不发送任务卡链接。回报轮只能选已发布产物。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
+      "required": [
+        "files"
+      ],
       "properties": {
-        "artifact_ids": {
+        "files": {
           "type": "array",
-          "description": "按本次交付顺序排列候选产物的准确 ID。",
-          "items": {
-            "type": "string",
-            "format": "uuid"
-          },
           "minItems": 1,
           "maxItems": 32,
-          "uniqueItems": true
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "project_file",
+                  "artifact"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 56,
+                "description": "使用回执返回的完整 ID。kind=project_file 时不传 id。"
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096,
+                "description": "仅 kind=project_file 使用项目内相对路径；其他种类不传 path。"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "oneOf": [
+              {
+                "required": [
+                  "path"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "project_file"
+                  }
+                },
+                "not": {
+                  "required": [
+                    "id"
+                  ]
+                }
+              },
+              {
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "artifact"
+                  }
+                },
+                "not": {
+                  "required": [
+                    "path"
+                  ]
+                }
+              }
+            ]
+          }
         }
-      },
-      "required": [
-        "artifact_ids"
-      ]
+      }
     }
   },
   {
@@ -686,28 +880,6 @@
           "type": "string",
           "maxLength": 200,
           "description": "用一个简短短语概括用户目标；完整要求写在 instruction。"
-        },
-        "attachment_ids": {
-          "type": "array",
-          "uniqueItems": true,
-          "maxItems": 32,
-          "items": {
-            "type": "string",
-            "minLength": 36,
-            "maxLength": 56
-          },
-          "description": "只转交本会话当前用户通过结构化附件引用提供、且本任务所需的准确原始附件 ID。没有适用附件就省略。不得用文件名或路径代替 ID、猜测 ID 或引用其他发送者的附件。"
-        },
-        "attachment_paths": {
-          "type": "array",
-          "uniqueItems": true,
-          "maxItems": 32,
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 4096
-          },
-          "description": "按来源顺序，只转交本会话当前用户通过结构化项目文件引用提供、且本任务所需的准确项目相对路径。没有适用引用就省略。若仅在对话里提到要读或改某个文件或目录，把它写进 instruction；单纯提名不是文件引用。"
         },
         "source_files_unused": {
           "type": "boolean",
@@ -794,6 +966,72 @@
             }
           },
           "description": "用本字段描述何时执行，不写在执行说明里。单次用带偏移的 at；每小时用 minute 或 interval；按日、周或月运行须给当地时间（HH:mm），按周还须给 weekdays，按月还须给 month_days。未用的字段省略，不猜缺失的必要时间。"
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "input_attachment",
+                  "project_file"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 56,
+                "description": "使用回执返回的完整 ID。kind=project_file 时不传 id。"
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096,
+                "description": "仅 kind=project_file 使用项目内相对路径；其他种类不传 path。"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "oneOf": [
+              {
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "input_attachment"
+                  }
+                },
+                "not": {
+                  "required": [
+                    "path"
+                  ]
+                }
+              },
+              {
+                "required": [
+                  "path"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "project_file"
+                  }
+                },
+                "not": {
+                  "required": [
+                    "id"
+                  ]
+                }
+              }
+            ]
+          },
+          "description": "仅选本次所需、由当前用户通过结构化引用提供的文件。用户附件用 input_attachment + 完整 ID；用户选中的项目文件用 project_file + 相对路径。不猜 ID 或路径。"
         }
       },
       "required": [

@@ -198,7 +198,7 @@ async function refreshChatMCP(pi, managed, credentials, signal, transport) {
     for (const [name, spec] of Object.entries(turn)) {
       turn[name] = {...spec, retained:spec.retained || spec.schema_only, reportScope:true,
         calls:name === "task_delegation" ?
-          ["select_artifacts_for_delivery", "send_task_detail_link"] : []};
+          ["reply_attach_files", "send_task_detail_link"] : []};
     }
   }
   const reset = [...managed].filter((server) => !transport || !turn[server] ||
@@ -368,7 +368,7 @@ export default function humanTools(pi) {
     pi.registerTool({ name, label: name, description, parameters, execute, ...extra });
   };
 
-  function registerAsk(getCredentials, closeGate, requireTask) {
+  function registerAsk(getCredentials, closeGate, requireTask, markCardBoundary) {
     const questionFields = {
       ...(!reapproval_only ? { task_id: {type:"string",description:"任务卡 ID。已有任务卡务必填写；主对话必须填写。"} } : {}),
       candidateId: { type: "string", description: "确认职责列表中选定的候选 ID；没有明确匹配时使用有效默认确认人。" },
@@ -415,7 +415,7 @@ export default function humanTools(pi) {
     }
     register(askName, reapproval_only
       ? "提交修改后的方案，向已选职责对应的确认人请求明确批准。交代目标、完成标准、拟执行动作和影响范围。" + approvalMode + "单独调用，成功后等待新批准。"
-      : "向已选职责对应的确认人提问，每次只选一种模式。" + approvalMode + informationMode + "明确写出拟执行动作和影响范围。单独调用。绑定任务卡时只结束本轮，任务卡等待确认。",
+      : "向已选职责对应的确认人提问，每次只选一种模式。" + approvalMode + informationMode + "明确写出拟执行动作和影响范围。单独调用。任务卡等待确认；仍可回复用户，不继续待确认动作。",
       schema(questionFields, Object.keys(questionFields).filter((name) => name !== "questions" && name !== "completionCriteria" && (name !== "task_id" || requireTask))),
       async (_id, question, signal) => {
         const message = askQuestionModeError(question, reapproval_only);
@@ -435,9 +435,11 @@ export default function humanTools(pi) {
             request = await call(credentials, "request", body, signal);
           }
           if (!request?.id) throw new Error("missing confirmation receipt");
-          closeGate();
+          if (question.task_id && markCardBoundary) markCardBoundary();
+          else closeGate();
           return result({ status: "accepted", request_id: request.id }, {
-            details: { human_request_id: request.id }, terminate: true,
+            details: { human_request_id: request.id },
+            ...(question.task_id && markCardBoundary ? {} : { terminate: true }),
           });
         } catch (error) {
           if (error.rejected && !ambiguous) throw error;
@@ -449,7 +451,7 @@ export default function humanTools(pi) {
       }, { executionMode: "sequential" });
   }
 
-  function registerCardHandoff(getRound, closeGate) {
+  function registerCardHandoff(getRound, closeGate, markCardBoundary) {
     const credentials = () => {
       const round = getRound();
       if (!round?.card_confirmation_token) throw new Error("本轮无任务卡交接权限");
@@ -458,8 +460,8 @@ export default function humanTools(pi) {
     const identifier = {type:"string", format:"uuid"};
     register(handoffList, "查指定任务卡可以交接的员工。只返回员工身份和职责；不派发任务。", schema({task_id:identifier,query:{type:"string",maxLength:100}}, ["task_id"]),
       async (_id,{task_id,query},signal)=>result(await call(credentials(),"card_handoff_candidates",{arguments:{task_id,q:query}},signal)));
-    register(handoffName, "单独调用。把指定任务卡交给另一员工继续，不另建卡，也不要求原员工验收。先查可接手员工。summary 只写本轮已做、仍未完成或不确定的事实；原始需求从卡片读取，不自行添加目标、约束、验收标准。仅在本次确需转交且有权共享时填写 file_paths，不会自动转交之前的附件。",
-      schema({task_id:identifier,target_employee_id:identifier,summary:{type:"string",minLength:1,maxLength:4000},file_paths:{type:"array",maxItems:8,uniqueItems:true,items:{type:"string",minLength:1,maxLength:4096},description:"明确选中的当前项目文件相对路径，最多 8 个、合计 32 MiB。不传目录、附件 ID 或上一位员工的路径。收到的附件先取到当前项目，再按需转交。"}},["task_id","target_employee_id","summary"]),
+    register(handoffName, "单独调用。把指定任务卡交给另一员工继续，不另建卡，也不要求原员工验收。先查可接手员工。summary 只写本轮已做、仍未完成或不确定的事实；原始需求从卡片读取，不自行添加目标、约束、验收标准。仅在需要移交时填写 files，使用当前项目的 project_file 引用。不会自动转交前手的附件。",
+      schema({task_id:identifier,target_employee_id:identifier,summary:{type:"string",minLength:1,maxLength:4000},files:{type:"array",maxItems:8,uniqueItems:true,description:"只列本次显式选中的当前项目文件，最多 8 个，合计 32 MiB。收到的交接附件先用 file_materialize 取到自己的项目，再选返回的路径。",items:schema({kind:{type:"string",enum:["project_file"]},path:{type:"string",minLength:1,maxLength:4096}},["kind","path"])}},["task_id","target_employee_id","summary"]),
       async (id,args,signal)=>{
         const auth = credentials();
         const body = {arguments:{...args,operation_id:id}};
@@ -473,20 +475,27 @@ export default function humanTools(pi) {
             receipt = await call(auth,"card_handoff_prepare",body,signal);
           }
           if (!receipt?.id || !receipt?.task_id) throw new Error("missing handoff receipt");
-          closeGate();
-          return result({state:"accepted",task_id:receipt.task_id}, {details:{work_boundary_id:receipt.id},terminate:true});
+          markCardBoundary();
+          return result({state:"accepted",task_id:receipt.task_id}, {details:{work_boundary_id:receipt.id}});
         } catch(error) { if (error.rejected && !ambiguous) throw error; }
         closeGate();
         return result({state:"handoff_unresolved"}, {details:{work_boundary_unresolved:true},terminate:true,isError:true});
       }, {executionMode:"sequential"});
   }
 
+  // Unscoped Runner and remote tools do not yet carry a trusted card ID.
+  // Allow only Manager operations that re-authorize an explicit card scope.
+  const cardScopedTool = (event) =>
+    /^(?:mcp__task_cards__(?:task_card_(?:get|list|create|submit_result|supplement|stop)|artifact_publish|file_materialize)|mcp__task_progress__task_card_update_progress|mcp__artifacts__artifact_publish)$/.test(event.toolName) ||
+    [replaceAskName, "task_card_confirmation_list_candidates"].includes(event.toolName);
+  const cardBoundaryReason = "未绑定任务卡的操作暂不可用。可回复用户，或用明确的任务卡工具继续其他工作。";
   if (mode === "chat") {
     const managed = new Set();
     const transport = initial.stable_mcp ? turnMCPTransport(initial.catalogue_path) : undefined;
     pi.on("agent_end", () => { timing.save(); transport?.begin(); });
     let current;
     let cardGate = false;
+    let cardBoundary = false;
     const cardCredentials = () => {
       if (!current?.card_confirmation_token) throw new Error("当前轮无权发起任务卡确认");
       return {input: current.input, token: current.card_confirmation_token, url: current.card_confirmation_url};
@@ -494,21 +503,24 @@ export default function humanTools(pi) {
     if (pi.registerTool && !initial.confirmation_only) register("task_card_confirmation_list_candidates", "查询可处理任务卡确认的候选人与职责。选定 candidateId 和 version 后再调用 task_card_confirmation_request。", schema(),
       async (_id, _args, signal) => result(await call(cardCredentials(), "recipients", {}, signal)));
     if (pi.registerTool && !initial.confirmation_only) {
-      registerAsk(cardCredentials, () => { cardGate = true; }, true);
-      registerCardHandoff(() => current, () => { cardGate = true; });
+      registerAsk(cardCredentials, () => { cardGate = true; }, true, () => { cardBoundary = true; });
+      registerCardHandoff(() => current, () => { cardGate = true; }, () => { cardBoundary = true; });
     }
     pi.on("tool_call", (event, ctx) => {
       const assistant = [...ctx.sessionManager.getBranch()].reverse().find((entry) => entry.type === "message" && entry.message.role === "assistant");
       const calls = assistant?.message?.content.filter((part) => part.type === "toolCall" && exclusive.has(part.name)) ?? [];
-      if (cardGate || (current?.card_confirmation_token && (calls.length > 1 || (calls.length === 1 && event.toolName !== calls[0].name)))) {
-        return {block: true, terminate: true, reason: current?.terminal_batch_notice ?? initial.terminal_batch_notice ?? ""};
+      if (cardGate) return {block: true, terminate: true, reason: current?.terminal_batch_notice ?? initial.terminal_batch_notice ?? ""};
+      if (current?.card_confirmation_token && (calls.length > 1 || (calls.length === 1 && event.toolName !== calls[0].name))) {
+        return {block: true, reason: current?.terminal_batch_notice ?? initial.terminal_batch_notice ?? ""};
       }
+      if (cardBoundary && !cardScopedTool(event)) return {block: true, reason: cardBoundaryReason};
       return transport?.attach(event);
     });
     pi.on("before_agent_start", async (_event, ctx) => {
       timing.reset();
       current = undefined;
       cardGate = false;
+      cardBoundary = false;
       transport?.begin();
       const path = process.env.KIKO_HUMAN_TOOLS_CONFIG;
       if (path) {
@@ -592,10 +604,12 @@ export default function humanTools(pi) {
   const assistantManaged = new Set();
   pi.on("agent_end", () => { timing.save(); transport?.begin(); });
   let gate = false;
+  let cardBoundary = false;
   let roundConfig;
   pi.on("before_agent_start", async (_event, ctx) => {
     timing.reset();
     gate = false;
+    cardBoundary = false;
     transport?.begin();
     roundConfig = undefined;
     const assistant = mode === "task" && !reapproval_only;
@@ -650,9 +664,12 @@ export default function humanTools(pi) {
   pi.on("tool_call", (event, ctx) => {
     const assistant = [...ctx.sessionManager.getBranch()].reverse().find((entry) => entry.type === "message" && entry.message.role === "assistant");
     const boundaries = assistant?.message?.content.filter((part) => part.type === "toolCall" && exclusive.has(part.name)) ?? [];
-    if (gate || boundaries.length > 1 || (boundaries.length === 1 && event.toolName !== boundaries[0].name)) {
-      return { block: true, terminate: true, reason: roundConfig?.terminal_batch_notice ?? initial.terminal_batch_notice ?? "" };
+    if (gate) return {block: true, terminate: true, reason: roundConfig?.terminal_batch_notice ?? initial.terminal_batch_notice ?? ""};
+    if (boundaries.length > 1 || (boundaries.length === 1 && event.toolName !== boundaries[0].name)) {
+      const legacy = boundaries.some(call => call.name === "work_item_handoff" || call.name === "work_item_submit_result");
+      return {block: true, ...(legacy ? {terminate: true} : {}), reason: roundConfig?.terminal_batch_notice ?? initial.terminal_batch_notice ?? ""};
     }
+    if (cardBoundary && !cardScopedTool(event)) return {block: true, reason: cardBoundaryReason};
     return transport?.attach(event);
   });
   pi.on("before_provider_request", (_event, ctx) => {
@@ -662,7 +679,7 @@ export default function humanTools(pi) {
     else if (!ctx.signal?.aborted) timing.request();
   });
 
-  if (initial.card_confirmation_token && !reapproval_only) registerCardHandoff(() => roundConfig, () => { gate = true; });
+  if (initial.card_confirmation_token && !reapproval_only) registerCardHandoff(() => roundConfig, () => { gate = true; }, () => { cardBoundary = true; });
 
   if (work_role && work_role !== "ordinary" && !initial.card_confirmation_token) {
     const text = (maxLength) => ({ type: "string", minLength: 1, maxLength });
@@ -729,5 +746,5 @@ export default function humanTools(pi) {
     register("task_card_confirmation_list_candidates", "查看可用的确认职责范围。按问题语义匹配 items 的 questionScope，能够确定时使用对应 candidateId；没有匹配或人选不明确时使用 default_recipient 的 candidateId，默认范围无需匹配。没有默认人就报告阻塞。把选中的 candidateId 与 version 一同交给 task_card_confirmation_request。",
       schema(), async (_id, _args, signal) => result(await call(config(), "recipients", {}, signal)));
   }
-  registerAsk(() => roundConfig ?? config(), ()=> { gate = true; }, false);
+  registerAsk(() => roundConfig ?? config(), ()=> { gate = true; }, false, () => { cardBoundary = true; });
 }

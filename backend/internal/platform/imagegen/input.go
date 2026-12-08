@@ -34,6 +34,13 @@ func (s *Service) readSource(ctx context.Context, scope Scope, source Source, co
 }
 
 func (s *Service) prepareEdit(ctx context.Context, scope Scope, args EditArguments) (*editInput, error) {
+	// Keep persisted image replay identities compatible with existing rows.
+	switch args.Source.Kind {
+	case manager.FileInput:
+		args.Source.Kind = "attachment"
+	case manager.FileHandoff:
+		args.Source.Kind = "work_file"
+	}
 	if args.Ratio != "square" || args.Source.ID == "" || len(args.Source.ID) > 64 {
 		return nil, service.Fail("invalid_arguments", 400, "需要图片引用和方形画幅")
 	}

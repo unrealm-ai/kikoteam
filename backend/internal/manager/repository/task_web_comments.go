@@ -243,6 +243,7 @@ func webCardFacts(v service.Task) service.Task {
 	v.Execution = service.Execution{State: v.Execution.State, RequiredActions: []service.RequiredAction{}}
 	v.Actions = map[string]service.TaskAction{"rename": {}, "stop": {}, "archive": {}, "supplement": {}}
 	v.Card.Files = []service.CardArtifact{}
+	v.Card.SupportingMaterials = nil
 	return v
 }
 

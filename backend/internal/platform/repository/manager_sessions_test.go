@@ -26,6 +26,11 @@ func managerFixtureThrough(t *testing.T, through string) (*sql.DB, *manager.Serv
 	t.Helper()
 	db, models, w, actor := modelFixtureThrough(t, through)
 	ctx := context.Background()
+	if through == "000137_task_card_control_input.sql" {
+		// Use current harness columns while still testing the upgrade of an
+		// existing handoff through 138–140 on the historical task schema.
+		applyTestMigrations(t, ctx, db, "000147_bash_process_completions.sql", "000150_codex_reasoning_effort.sql")
+	}
 	m := saveTestModel(t, models, w, actor)
 	if _, err := models.Change(ctx, w, actor, m.ID, "set-default", m.Version, true); err != nil {
 		t.Fatal(err)

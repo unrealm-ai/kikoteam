@@ -2,6 +2,7 @@ package taskdelegation
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -44,19 +45,29 @@ func TestAttachmentSelectionSchema(t *testing.T) {
 		{"ordinary with both lists empty", "supplement_task", `,"attachment_ids":[],"attachment_paths":[]`, false},
 		{"ordinary with text and empty lists", "supplement_task", `,"user_requirements":"补充要求","attachment_ids":[],"attachment_paths":[]`, true},
 		{"ordinary with opt-out only", "supplement_task", `,"source_files_unused":true`, false},
-		{"todo with text and empty lists", "supplement_todo", `,"instruction":"补充要求","expected_version":"1","attachment_ids":[],"attachment_paths":[]`, true},
-		{"todo can add only attachments", "supplement_todo", `,"expected_version":"1","attachment_paths":["报表.csv"]`, true},
-		{"todo cannot submit no change", "supplement_todo", `,"expected_version":"1","attachment_paths":[]`, false},
-		{"todo does not expose ordinary task field", "supplement_todo", `,"expected_version":"1","user_requirements":"补充要求"`, false},
+		{"todo with text and empty lists", "task_card_todo_update", `,"instruction":"补充要求","expected_version":"1","files":[]`, true},
+		{"todo can add only attachments", "task_card_todo_update", `,"expected_version":"1","files":[{"kind":"project_file","path":"报表.csv"}]`, true},
+		{"todo cannot submit no change", "task_card_todo_update", `,"expected_version":"1","files":[]`, false},
+		{"todo does not expose ordinary task field", "task_card_todo_update", `,"expected_version":"1","user_requirements":"补充要求"`, false},
 		{"ordinary published schema hides old text field", "supplement_task", `,"instruction":"补充要求"`, false},
-		{"todo still requires version", "supplement_todo", `,"instruction":"补充要求","attachment_paths":[]`, false},
+		{"todo file kind requires matching field", "task_card_todo_update", `,"expected_version":"1","files":[{"kind":"input_attachment","path":"报表.csv"}]`, false},
+		{"todo rejects id together with path", "task_card_todo_update", `,"expected_version":"1","files":[{"kind":"project_file","path":"报表.csv","id":"` + attachmentID + `"}]`, false},
+		{"todo still requires version", "task_card_todo_update", `,"instruction":"补充要求","files":[]`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var args map[string]any
 			if err := json.Unmarshal([]byte(`{"task_id":"`+taskID+`"`+tc.fields+`}`), &args); err != nil {
 				t.Fatal(err)
 			}
-			err := resolved["task_delegation_"+tc.tool].Validate(args)
+			name := tc.tool
+			if !strings.HasPrefix(name, "task_card_") {
+				name = "task_delegation_" + name
+			}
+			schema := resolved[name]
+			if schema == nil {
+				t.Fatalf("missing schema %s", name)
+			}
+			err := schema.Validate(args)
 			if (err == nil) != tc.valid {
 				t.Fatalf("want valid=%v, got %v", tc.valid, err)
 			}

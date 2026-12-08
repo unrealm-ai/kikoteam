@@ -47,6 +47,7 @@ func TestHumanChatListPagesAndReferences(t *testing.T) {
 		reviewExec(t, db, `INSERT INTO manager_human_requests(id,workspace_id,agent_id,session_id,turn_id,input_id,authority_input_id,recipient,rules_version,question,stop_revision,fenced_at,state,created_at)
  VALUES($1,$2,$3,$4,$5,$6,$6,$7,1,jsonb_build_object('recipient_id',$8::text,'question','请确认','answer_type','decision'),0,now(),'pending',now()+$9*interval '1 second')`,
 			request, workspace, agent, created.ID, turn, *created.InitialInputID, recipientJSON, rules.Recipients[0].ID, i)
+		bindSeededHumanTestRequest(t, db, request)
 		ids = append(ids, request)
 	}
 	direct, err := sessions.ResolveWebConversation(ctx, workspace, owner, agent)
@@ -130,6 +131,23 @@ func TestHumanChatListPagesAndReferences(t *testing.T) {
 	}
 	if _, err := store.HumanChatList(ctx, scope, manager.HumanListQuery{Status: "anything"}); err == nil {
 		t.Fatal("accepted an unknown status")
+	}
+	// A channel or Web chat can identify its own explicitly quoted cancelled
+	// request. It must never appear in the general pending list.
+	reviewExec(t, db, `UPDATE manager_human_requests SET state='cancelled',answer=NULL,answered_at=NULL,card_gate_released_at=now() WHERE id=$1`, ids[1])
+	for _, requestID := range []string{"", code, ids[1]} {
+		value, err := store.HumanChatList(ctx, scope, manager.HumanListQuery{RequestID: requestID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply := value.(map[string]any)
+		items, refs := reply["items"].([]manager.HumanRequest), reply["referencedRequests"].([]manager.HumanRequest)
+		if len(refs) != 1 || refs[0].ID != ids[1] || refs[0].State != "cancelled" {
+			t.Fatalf("explicit reference did not identify its cancelled request: %+v", reply)
+		}
+		if requestID == "" && len(items) != 0 || requestID != "" && (len(items) != 1 || items[0].ID != ids[1] || items[0].State != "cancelled") {
+			t.Fatalf("unexpected direct or pending lookup: %+v", reply)
+		}
 	}
 	// A resolved list must still enforce that the actor is the current configured recipient.
 	reviewExec(t, db, `UPDATE platform_agent_human_recipients SET recipients='[]' WHERE agent_id=$1`, agent)

@@ -54,7 +54,7 @@ func videoEditingReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) {
 	}
 	tool := func(name string, args any) { humanToolStream(t, w, []string{name}, []any{args}) }
 	for _, entry := range b.Tools {
-		if entry.Function.Name == "mcp__task_delegation__start_sub_session" {
+		if entry.Function.Name == "mcp__task_delegation__task_card_start_sub_session" {
 			fixtureHandoff(t, w, b, "剪辑短片", videoInstruction, map[string]any{"attachment_ids": ids})
 			return
 		}
@@ -70,7 +70,7 @@ func videoEditingReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) {
 		names := []string{"mcp__builtin__read"}
 		args := []any{map[string]string{"path": loc[1]}}
 		for _, id := range ids {
-			names = append(names, "mcp__input_attachments__attachment_get")
+			names = append(names, "mcp__input_attachments__file_materialize")
 			args = append(args, map[string]string{"attachment_id": id})
 		}
 		humanToolStream(t, w, names, args)
@@ -97,7 +97,7 @@ func videoEditingReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) {
 			humanTextStream(t, w, "编码未完成")
 			return
 		}
-		tool("mcp__work_items__artifact_publish", map[string]string{"path": "outputs/final.mp4"})
+		tool("mcp__work_items__save_artifact_to_task_card", map[string]string{"path": "outputs/final.mp4"})
 	default:
 		humanTextStream(t, w, "成片 final.mp4 已完成")
 	}

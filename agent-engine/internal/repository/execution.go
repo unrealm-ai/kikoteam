@@ -24,13 +24,14 @@ type Work struct {
 	EngineID, WorkspaceID, ConversationID, AgentID, Mode string
 	TriggerID                                            string
 	TaskSpaceID, TaskID                                  string
+	LegacyTaskSandbox                                    bool
 	NativeSessionID                                      *string
 	Lifecycle, ParentLifecycle                           string
 	StopSeq, StopRevision, AppliedStopRevision           int64
 	ActiveTurnID                                         *string
 	BackgroundCount                                      *int
 	BlockReason                                          *string
-	SteeringQueued                                       bool
+	SteeringQueued, PendingInput                         bool
 }
 type Input struct {
 	CreatedAt             time.Time
@@ -38,6 +39,7 @@ type Input struct {
 	HumanRequestID        *string
 	ConfirmationRequestID *string
 	NeedsContextReceipt   bool
+	HasImageReference     bool
 	CorrectionOnly        bool
 	ID, Text, SubmittedBy string
 	ChannelPrincipalID    *string
@@ -56,15 +58,34 @@ type Store struct {
 
 func (s *Store) Refresh(ctx context.Context, a Assignment) (Work, error) {
 	v := Work{Assignment: a, EngineID: s.EngineID}
-	err := s.DB.QueryRowContext(ctx, `SELECT s.workspace_id,COALESCE(s.conversation_id::text,''),COALESCE(s.task_space_id::text,''),COALESCE(s.task_id::text,''),COALESCE(s.trigger_id::text,''),s.agent_id,s.mode,s.native_session_id,s.lifecycle,COALESCE(c.lifecycle,sp.lifecycle),s.stop_input_seq,s.stop_revision,s.applied_stop_revision,s.active_turn_id,s.background_process_count,s.block_reason,(SELECT k.source_chat_session_id FROM manager_tasks k WHERE k.id=s.task_id),
+	err := s.DB.QueryRowContext(ctx, `SELECT s.workspace_id,COALESCE(s.conversation_id::text,''),COALESCE(s.task_space_id::text,''),COALESCE(s.task_id::text,''),COALESCE(s.trigger_id::text,''),s.agent_id,s.mode,s.native_session_id,s.lifecycle,COALESCE(c.lifecycle,sp.lifecycle),s.stop_input_seq,s.stop_revision,s.applied_stop_revision,s.active_turn_id,s.background_process_count,s.block_reason,s.legacy_task_sandbox,(SELECT k.source_chat_session_id FROM manager_tasks k WHERE k.id=s.task_id),
  COALESCE((SELECT q.delivery_mode='steer' AND q.source_kind<>'task_report'
- FROM manager_inputs q WHERE q.session_id=s.id AND q.status='queued' AND q.trigger_agent_loop ORDER BY q.seq LIMIT 1),false)
- FROM manager_sessions s LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces sp ON sp.id=s.task_space_id WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4`, a.SessionID, s.EngineID, a.AssignmentID, a.Generation).Scan(&v.WorkspaceID, &v.ConversationID, &v.TaskSpaceID, &v.TaskID, &v.TriggerID, &v.AgentID, &v.Mode, &v.NativeSessionID, &v.Lifecycle, &v.ParentLifecycle, &v.StopSeq, &v.StopRevision, &v.AppliedStopRevision, &v.ActiveTurnID, &v.BackgroundCount, &v.BlockReason, &v.ReportToChat, &v.SteeringQueued)
+ FROM manager_inputs q WHERE q.session_id=s.id AND q.status='queued' AND q.trigger_agent_loop ORDER BY q.seq LIMIT 1),false),
+ EXISTS(SELECT FROM manager_inputs q WHERE q.session_id=s.id AND q.status='queued')
+ FROM manager_sessions s LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces sp ON sp.id=s.task_space_id WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4`, a.SessionID, s.EngineID, a.AssignmentID, a.Generation).Scan(&v.WorkspaceID, &v.ConversationID, &v.TaskSpaceID, &v.TaskID, &v.TriggerID, &v.AgentID, &v.Mode, &v.NativeSessionID, &v.Lifecycle, &v.ParentLifecycle, &v.StopSeq, &v.StopRevision, &v.AppliedStopRevision, &v.ActiveTurnID, &v.BackgroundCount, &v.BlockReason, &v.LegacyTaskSandbox, &v.ReportToChat, &v.SteeringQueued, &v.PendingInput)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, ErrStale
 	}
 	return v, err
 }
+
+// ToolWindowOpen checks the durable Manager admission gate. This is an
+// execution-time check; tool discovery never accesses the turn tables.
+func (s *Store) ToolWindowOpen(ctx context.Context, w Work, turn string) error {
+	var open bool
+	err := s.DB.QueryRowContext(ctx, `SELECT manager_turn_accepts_tool_calls(t.id)
+ FROM manager_sessions s JOIN manager_turns t ON t.id=s.active_turn_id
+ LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces sp ON sp.id=s.task_space_id
+ WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4
+ AND COALESCE(c.lifecycle,sp.lifecycle)='active' AND t.id=$5 AND t.status='running' AND t.assignment_id=s.assignment_id AND t.generation=s.generation
+ AND s.stop_revision=s.applied_stop_revision AND s.lifecycle='active' AND s.block_reason IS NULL`,
+		w.SessionID, s.EngineID, w.AssignmentID, w.Generation, turn).Scan(&open)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !open {
+		return ErrStale
+	}
+	return err
+}
+
 func (s *Store) transaction(ctx context.Context, w Work, fn func(*sql.Tx) error) error {
 	return s.scopedTransaction(ctx, w, false, false, fn)
 }
@@ -175,7 +196,11 @@ func (s *Store) Claim(ctx context.Context, w Work, newID string) (*Turn, error) 
 		}
 	}
 	v := &Turn{ID: newID}
-	err = tx.QueryRowContext(ctx, `SELECT id,seq,text,COALESCE(submitted_by::text,''),channel_principal_id,CASE WHEN work_assignment_id IS NOT NULL THEN 'work_item' WHEN notification_id IS NOT NULL THEN 'notification' WHEN trigger_event_id IS NOT NULL THEN 'trigger' WHEN platform_is_workspace_mcp(submitted_by) THEN 'workspace_mcp' WHEN channel_principal_id IS NULL THEN 'web' ELSE 'channel' END,context_state IS NOT NULL,confirmation_request_id,human_request_id,work_submission_id,created_at FROM manager_inputs WHERE session_id=$1 AND status='queued' AND trigger_agent_loop AND (work_submission_id IS NULL OR manager_work_review_ready(session_id)) AND (human_request_id IS NOT NULL OR confirmation_request_id IS NOT NULL OR work_submission_id IS NOT NULL OR (SELECT required_actions='[]' FROM manager_sessions WHERE id=$1)) ORDER BY (human_request_id IS NULL),(confirmation_request_id IS NULL),(work_submission_id IS NULL),seq LIMIT 1`, w.SessionID).Scan(&v.Input.ID, &v.Input.Seq, &v.Input.Text, &v.Input.SubmittedBy, &v.Input.ChannelPrincipalID, &v.Input.PrincipalType, &v.Input.NeedsContextReceipt, &v.Input.ConfirmationRequestID, &v.Input.HumanRequestID, &v.Input.WorkSubmissionID, &v.Input.CreatedAt)
+	err = tx.QueryRowContext(ctx, `SELECT id,seq,text,COALESCE(submitted_by::text,''),channel_principal_id,CASE WHEN work_assignment_id IS NOT NULL THEN 'work_item' WHEN notification_id IS NOT NULL THEN 'notification' WHEN trigger_event_id IS NOT NULL THEN 'trigger' WHEN platform_is_workspace_mcp(submitted_by) THEN 'workspace_mcp' WHEN channel_principal_id IS NULL THEN 'web' ELSE 'channel' END,context_state IS NOT NULL,confirmation_request_id,human_request_id,work_submission_id,created_at FROM manager_inputs q WHERE session_id=$1 AND status='queued' AND trigger_agent_loop AND NOT EXISTS(
+ SELECT FROM manager_human_requests h JOIN manager_sessions card_session ON card_session.id=q.session_id
+ WHERE h.card_task_id=COALESCE(q.focus_task_id,card_session.task_id) AND h.card_gate_released_at IS NULL AND h.state IN ('preparing','pending','blocked','revised')
+ AND NOT (h.state='revised' AND h.resume_input_id IS NOT DISTINCT FROM q.id))
+ AND (work_submission_id IS NULL OR manager_work_review_ready(session_id)) AND (human_request_id IS NOT NULL OR confirmation_request_id IS NOT NULL OR work_submission_id IS NOT NULL OR (SELECT required_actions='[]' FROM manager_sessions WHERE id=$1)) ORDER BY (human_request_id IS NULL),(confirmation_request_id IS NULL),(work_submission_id IS NULL),seq LIMIT 1`, w.SessionID).Scan(&v.Input.ID, &v.Input.Seq, &v.Input.Text, &v.Input.SubmittedBy, &v.Input.ChannelPrincipalID, &v.Input.PrincipalType, &v.Input.NeedsContextReceipt, &v.Input.ConfirmationRequestID, &v.Input.HumanRequestID, &v.Input.WorkSubmissionID, &v.Input.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		if len(rejects) > 0 {
 			if err = snapshot(ctx, tx, w); err != nil {
@@ -239,12 +264,48 @@ func (s *Store) Event(ctx context.Context, w Work, t Turn, kind string, fields m
 				return err
 			}
 		}
-		if err := emit(ctx, tx, w, kind, &t.Input.ID, &t.ID, fields); err != nil || !reply {
+		input := t.Input.ID
+		if reply && fields["source_kind"] == "chat_intermediate" {
+			pinned, err := chatIntermediateInput(ctx, tx, w, t)
+			if err != nil {
+				return err
+			}
+			if pinned == "" {
+				delete(fields, "source_kind")
+			} else {
+				input = pinned
+			}
+		}
+		if err := emit(ctx, tx, w, kind, &input, &t.ID, fields); err != nil || !reply {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE manager_conversations SET last_message_at=GREATEST(last_message_at,now()) WHERE id=$1 AND workspace_id=$2`, w.ConversationID, w.WorkspaceID)
 		return err
 	})
+}
+
+// Fix the destination at the assistant-message boundary, using only an
+// ordinary input committed in this turn by the same authenticated speaker.
+// The conversation and channel binding are never selected by the model.
+func chatIntermediateInput(ctx context.Context, tx *sql.Tx, w Work, t Turn) (string, error) {
+	var id string
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE((
+ SELECT v.id::text FROM manager_inputs root
+ JOIN manager_sessions s ON s.id=root.session_id
+ JOIN manager_turns turn ON turn.id=root.turn_id AND turn.input_id=root.id
+ JOIN manager_inputs v ON v.session_id=root.session_id AND v.turn_id=turn.id
+ JOIN platform_agents a ON a.id=s.agent_id
+ WHERE root.id=$1 AND turn.id=$2 AND s.id=$3 AND turn.status='running'
+ AND s.lifecycle='active' AND s.stop_revision=s.applied_stop_revision AND a.enabled
+ AND root.status='started' AND root.seq>s.stop_input_seq AND root.admission_epoch=a.admission_epoch
+ AND v.status='started' AND v.seq>=root.seq AND v.admission_epoch=a.admission_epoch
+ AND (v.context_state='committed' OR (v.id=root.id AND v.context_state IS NULL))
+ AND v.submitted_by IS NOT DISTINCT FROM root.submitted_by
+ AND v.channel_principal_id IS NOT DISTINCT FROM root.channel_principal_id
+ AND v.channel_generation IS NOT DISTINCT FROM root.channel_generation
+ AND manager_ordinary_chat_input(root.id) AND manager_ordinary_chat_input(v.id)
+ ORDER BY v.seq DESC LIMIT 1),'')`, t.Input.ID, t.ID, w.SessionID).Scan(&id)
+	return id, err
 }
 
 // InterruptPreviousTurn settles an abandoned Turn under the replacement
@@ -265,7 +326,16 @@ func (s *Store) InterruptPreviousTurn(ctx context.Context, w Work) (bool, error)
 }
 
 func (s *Store) Complete(ctx context.Context, w Work, t Turn, status, code, summary string) error {
-	return s.transaction(ctx, w, func(tx *sql.Tx) error {
+	return retryTurnCompletion(ctx, func() error {
+		return s.completeTurn(ctx, w, t, status, code, summary)
+	})
+}
+
+func (s *Store) completeTurn(ctx context.Context, w Work, t Turn, status, code, summary string) error {
+	// Event writes also lock referenced parent rows through foreign keys.
+	// Match Claim's agent → trigger → owner → session order before writing
+	// so an intake transaction cannot deadlock with turn finalization.
+	return s.scopedTransaction(ctx, w, true, false, func(tx *sql.Tx) error {
 		var active *string
 		var stopSeq, stop, applied int64
 		if err := tx.QueryRowContext(ctx, `SELECT active_turn_id,stop_input_seq,stop_revision,applied_stop_revision FROM manager_sessions WHERE id=$1`, w.SessionID).Scan(&active, &stopSeq, &stop, &applied); err != nil {
@@ -274,7 +344,7 @@ func (s *Store) Complete(ctx context.Context, w Work, t Turn, status, code, summ
 		if active == nil || *active != t.ID {
 			return ErrStale
 		}
-		if stop > applied && t.Input.Seq <= stopSeq && (status == "completed" || code == "configuration_unusable" || code == "awaiting_confirmation" || code == "awaiting_work_commit" || code == "work_boundary_unresolved") {
+		if stop > applied && t.Input.Seq <= stopSeq && (status == "completed" || code == "configuration_unusable" || code == "awaiting_confirmation" || code == "human_confirmation_unresolved" || code == "awaiting_work_commit" || code == "work_boundary_unresolved") {
 			status = "canceled"
 			code = ""
 		}

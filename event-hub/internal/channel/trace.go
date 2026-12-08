@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -38,4 +39,10 @@ func (b *Backend) traceInbound(ctx context.Context, stage, provider string, v In
 func (b *Backend) traceDelivery(ctx context.Context, stage string, d Delivery, outcome string) {
 	kind := b.deliveryKind()
 	b.trace(ctx, stage, "delivery_kind", kind, "delivery_id", traceID(d.ID), "provider", traceID(d.Provider), "binding_id", traceID(d.BindingID), "connection_generation", d.Generation, "provider_request_id", traceID(d.ProviderRequestID), "outcome", outcome)
+}
+
+func (b *Backend) traceDeliveryTiming(ctx context.Context, stage string, d Delivery, outcome string, started time.Time) {
+	b.trace(ctx, stage, "delivery_kind", b.deliveryKind(), "delivery_id", traceID(d.ID), "provider", traceID(d.Provider),
+		"binding_id", traceID(d.BindingID), "connection_generation", d.Generation, "provider_request_id", traceID(d.ProviderRequestID),
+		"outcome", outcome, "duration_ms", time.Since(started).Milliseconds())
 }

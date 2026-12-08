@@ -45,7 +45,9 @@ func (s *Server) workTool(r *http.Request) (any, int, error) {
 		return nil, 400, err
 	}
 	switch body.Operation {
-	case "handoff", "submit", "fenced":
+	case "handoff", "submit":
+		return nil, 410, service.Fail("legacy_work_retired", 410, "旧事项交接已停用，请使用任务卡交接或提交结果")
+	case "fenced":
 		store, _ := s.Engines.(service.WorkToolStore)
 		out, err := store.WorkTool(r.Context(), scope, body.Operation, body.Arguments)
 		return out, 200, err

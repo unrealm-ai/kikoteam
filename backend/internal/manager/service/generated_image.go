@@ -31,11 +31,11 @@ func SaveImageOriginal(root, workspace, id string, data []byte) error {
 	}
 	return putGeneratedFile(root, path.Join("state/image-generations", workspace), id+".png", data)
 }
-func MaterializeImage(root, workspace, agent, conversation, space, task, id string, data []byte) error {
+func MaterializeImage(root, workspace, agent, conversation, space, task, id string, data []byte, sessionSandbox ...string) error {
 	if !ValidID(id) {
 		return Fail("invalid_argument", 400, "图片标识无效")
 	}
-	base, err := workProjectBase(workspace, agent, conversation, space, task)
+	base, err := workProjectBase(workspace, agent, conversation, space, task, sessionSandbox...)
 	if err != nil {
 		return err
 	}
@@ -61,11 +61,11 @@ func SaveVideoOriginal(root, workspace, id string, b []byte) error {
 	}
 	return putGeneratedFile(root, path.Join("state/video-generations", workspace), id+".mp4", b)
 }
-func MaterializeVideo(root, workspace, agent, conversation, space, task, id string, b []byte) error {
+func MaterializeVideo(root, workspace, agent, conversation, space, task, id string, b []byte, sessionSandbox ...string) error {
 	if !ValidID(id) {
 		return Fail("invalid_argument", 400, "视频标识无效")
 	}
-	base, e := workProjectBase(workspace, agent, conversation, space, task)
+	base, e := workProjectBase(workspace, agent, conversation, space, task, sessionSandbox...)
 	if e != nil {
 		return e
 	}
@@ -74,10 +74,14 @@ func MaterializeVideo(root, workspace, agent, conversation, space, task, id stri
 
 // Give an executing input a content-verified copy without replacing the working original.
 func MaterializeTaskArtifact(root, workspace, agent, conversation, id, name string, data []byte) (string, error) {
+	return MaterializeScopedTaskArtifact(root, workspace, agent, conversation, "", "", id, name, data)
+}
+
+func MaterializeScopedTaskArtifact(root, workspace, agent, conversation, space, task, id, name string, data []byte, sessionSandbox ...string) (string, error) {
 	if !ValidID(id) || name == "" || name == "." || name == ".." || path.Base(name) != name {
 		return "", Fail("invalid_argument", 400, "产物文件名无效")
 	}
-	base, err := workProjectBase(workspace, agent, conversation, "", "")
+	base, err := workProjectBase(workspace, agent, conversation, space, task, sessionSandbox...)
 	if err != nil {
 		return "", err
 	}

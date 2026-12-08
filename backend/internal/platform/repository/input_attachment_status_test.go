@@ -50,7 +50,7 @@ func TestInputAttachmentLiveStatusThroughManagerMCP(t *testing.T) {
 	must(err)
 	get := func(id string) string {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodPost, "/mcp/input-attachments", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"attachment_get","arguments":{"attachment_id":"`+id+`"}}}`))
+		req := httptest.NewRequest(http.MethodPost, "/mcp/input-attachments", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"file_materialize","arguments":{"file":{"kind":"input_attachment","id":"`+id+`"}}}}`))
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json, text/event-stream")

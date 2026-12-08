@@ -12,17 +12,19 @@ import (
 )
 
 type Sandbox struct {
-	ID             string `json:"sandbox_id"`
-	WorkspaceID    string `json:"workspace_id"`
-	AgentID        string `json:"agent_id"`
-	TaskSpaceID    string `json:"task_space_id,omitempty"`
-	TaskID         string `json:"task_id,omitempty"`
-	ConversationID string `json:"conversation_id"`
-	EngineID       string `json:"engine_id"`
-	Lifecycle      string `json:"lifecycle"`
-	State          string `json:"state"`
-	ConfigToken    string `json:"config_token"`
-	ReclaimAllowed bool   `json:"reclaim_allowed"`
+	ID                  string `json:"sandbox_id"`
+	WorkspaceID         string `json:"workspace_id"`
+	AgentID             string `json:"agent_id"`
+	TaskSpaceID         string `json:"task_space_id,omitempty"`
+	TaskID              string `json:"task_id,omitempty"`
+	SessionID           string `json:"sandbox_session_id,omitempty"`
+	LegacyTaskDirectory bool   `json:"legacy_task_directory,omitempty"`
+	ConversationID      string `json:"conversation_id"`
+	EngineID            string `json:"engine_id"`
+	Lifecycle           string `json:"lifecycle"`
+	State               string `json:"state"`
+	ConfigToken         string `json:"config_token"`
+	ReclaimAllowed      bool   `json:"reclaim_allowed"`
 }
 
 func (b *Backend) Sandboxes(ctx context.Context) ([]Sandbox, error) {
@@ -41,14 +43,23 @@ type Runner struct {
 	HTTP       *http.Client
 }
 type Endpoint struct {
-	URL   string `json:"url"`
-	Token string `json:"token"`
+	LocalCatalog bool   `json:"-"`
+	URL          string `json:"url"`
+	Token        string `json:"token"`
 }
+type ProcessCompletion struct {
+	ProcessID    string `json:"process_id"`
+	OriginTurnID string `json:"origin_turn_id"`
+	Outcome      string `json:"outcome"`
+	ExitCode     *int   `json:"exit_code"`
+}
+
 type Activity struct {
-	Verified      bool `json:"verified"`
-	Active        int  `json:"active"`
-	Unknown       int  `json:"unknown"`
-	PendingWrites int  `json:"pending_writes"`
+	Verified      bool                `json:"verified"`
+	Active        int                 `json:"active"`
+	Unknown       int                 `json:"unknown"`
+	PendingWrites int                 `json:"pending_writes"`
+	Completions   []ProcessCompletion `json:"completions"`
 }
 
 func (a Activity) Quiet() bool {
@@ -100,6 +111,10 @@ func (r *Runner) State(ctx context.Context, id string) (Activity, error) {
 	err := r.Call(ctx, "GET", "/sessions/"+id+"/state", nil, &v)
 	return v, err
 }
+func (r *Runner) AckProcessCompletions(ctx context.Context, id string, processIDs []string) error {
+	return r.Call(ctx, "POST", "/sessions/"+id+"/process-completions/ack", map[string][]string{"process_ids": processIDs}, nil)
+}
+
 func (r *Runner) Stop(ctx context.Context, id string) (Activity, error) {
 	var v Activity
 	err := r.Call(ctx, "POST", "/sessions/"+id+"/stop", nil, &v)

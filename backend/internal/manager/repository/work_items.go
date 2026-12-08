@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
@@ -19,7 +20,7 @@ import (
 
 type workSource struct {
 	workspace, session, agent, input, authority, turn, role string
-	assignment, submission                                  string
+	assignment, submission, webCard                         string
 	stopRev                                                 int64
 }
 
@@ -45,11 +46,15 @@ func (w workItem) acceptanceCriteria() string {
 	return w.criteria + "\n新增验收要求：\n" + w.additions
 }
 
+// The main WHERE clause already calls manager_input_actor_allowed. Expand
+// just the non-authorization part of manager_ordinary_chat_input so an
+// ordinary chat turn does not evaluate the same ACL a second time.
 func lockWorkSource(ctx context.Context, tx *sql.Tx, scoped service.WorkScope) (workSource, error) {
 	v := workSource{session: scoped.Identity.SessionID, input: scoped.InputID}
 	id := scoped.Identity
 	err := tx.QueryRowContext(ctx, `SELECT s.workspace_id,s.agent_id,t.id,s.stop_revision,COALESCE(h.authority_input_id,i.id),
  COALESCE(i.work_assignment_id::text,''),COALESCE(b.id::text,''),
+ CASE WHEN `+webCardCommentInput+` OR `+processCompletionCardInput+` THEN i.focus_task_id::text ELSE '' END,
  CASE WHEN s.mode='chat' THEN 'chat'
  WHEN i.work_assignment_id IS NOT NULL THEN 'assignee'
  WHEN r.id IS NOT NULL THEN 'review'
@@ -65,10 +70,11 @@ func lockWorkSource(ctx context.Context, tx *sql.Tx, scoped service.WorkScope) (
  LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces p ON p.id=s.task_space_id
  WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND i.id=$5
  AND t.assignment_id=$3 AND t.generation=$4 AND t.status='running' AND i.status='started'
- AND (s.mode='task' OR manager_ordinary_chat_input(i.id)) AND s.lifecycle='active' AND COALESCE(c.lifecycle,p.lifecycle)='active'
+ AND (s.mode='task' OR (s.mode='chat' AND i.source_kind='user' AND i.trigger_agent_loop
+ AND NOT EXISTS(SELECT FROM manager_human_chat_inputs x WHERE x.input_id=i.id)) OR `+webCardCommentInput+` OR `+processCompletionCardInput+` OR (h.resume_input_id=i.id AND h.state='approved' AND h.card_task_id=i.focus_task_id AND manager_task_card_confirmation_current(h,s))) AND s.lifecycle='active' AND COALESCE(c.lifecycle,p.lifecycle)='active'
  AND s.stop_revision=s.applied_stop_revision AND a.enabled AND i.admission_epoch=a.admission_epoch
  AND manager_input_actor_allowed(i.id) FOR UPDATE OF s`, id.SessionID, id.EngineID, id.AssignmentID, id.Generation, scoped.InputID).
-		Scan(&v.workspace, &v.agent, &v.turn, &v.stopRev, &v.authority, &v.assignment, &v.submission, &v.role)
+		Scan(&v.workspace, &v.agent, &v.turn, &v.stopRev, &v.authority, &v.assignment, &v.submission, &v.webCard, &v.role)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && v.role == "" {
 		return v, service.Fail("work_tool_forbidden", 403, "当前执行无事项工具权限")
 	}
@@ -86,16 +92,117 @@ func currentWorkItem(ctx context.Context, tx *sql.Tx, src workSource) (workItem,
 		src.session, src.role, src.submission, src.assignment))
 }
 
+func cardScopedWorkOperation(op, task string) bool {
+	switch op {
+	case "get_card", "list_task_cards", "create_task":
+		return true
+	case "finish_task", "read_task_artifact", "artifact_publish", "stop_card", "supplement_card":
+		return service.ValidID(task)
+	default:
+		return false
+	}
+}
+
 func (s *Store) WorkTool(ctx context.Context, scope service.WorkScope, op string, arg service.WorkArguments) (any, error) {
-	tx, err := s.DB.BeginTx(ctx, nil)
+	if op == "file_materialize" {
+		if arg.File == nil || !arg.File.Valid() || arg.FileID != "" || arg.Path != "" || arg.File.Kind == service.FileProject {
+			return nil, service.Fail("invalid_file_ref", 400, "请提供有效的用户附件、产物或交接文件引用")
+		}
+		if arg.File.Kind == service.FileInput {
+			if arg.TaskID != "" {
+				return nil, service.Fail("invalid_file_ref", 400, "用户附件不传 task_id")
+			}
+			return s.materializeInputReference(ctx, scope, *arg.File)
+		}
+		if (arg.File.Kind == service.FileHandoff || arg.File.Kind == service.FileCardMaterial) && !service.ValidID(arg.TaskID) {
+			return nil, service.Fail("invalid_file_ref", 400, "交接附件需要当前任务卡 ID")
+		}
+		arg.FileID = arg.File.ID
+		op = "read_task_artifact"
+	}
+	if op == "supplement_card" && arg.Changes != "" {
+		if arg.Goal != "" {
+			return nil, service.Fail("invalid_card", 400, "本次变化只填 changes")
+		}
+		arg.Goal, arg.Changes = arg.Changes, ""
+	}
+	if op == "supplement_card" && arg.Deliverables != nil {
+		if arg.RestartEdition > 0 && strings.TrimSpace(arg.Goal) == "" {
+			return nil, service.Fail("invalid_card", 400, "重开任务需要填写本次变化")
+		}
+		if err := arg.PrepareDeliverables(); err != nil {
+			return nil, err
+		}
+		for _, selector := range arg.RequiredFiles {
+			if !cardHandoffText(selector, 240) {
+				return nil, service.Fail("invalid_deliverable", 400, "交付文件名称或媒体类型无效")
+			}
+		}
+	}
+	if op == "supplement_card" && arg.Files != nil {
+		if len(arg.AttachmentIDs)+len(arg.AttachmentPaths) != 0 {
+			return nil, service.Fail("invalid_file_ref", 400, "不要同时使用新旧文件字段")
+		}
+		ids, paths, err := service.SplitInputFiles(arg.Files)
+		if err != nil {
+			return nil, err
+		}
+		arg.AttachmentIDs, arg.AttachmentPaths, arg.Files = ids, paths, nil
+	}
+	timing := service.TaskCardTimingFrom(ctx)
+	var tx *sql.Tx
+	var err error
+	if timing == nil {
+		tx, err = s.DB.BeginTx(ctx, nil)
+	} else {
+		timing.TransactionObserved = true
+		start := time.Now()
+		conn, connErr := s.DB.Conn(ctx)
+		timing.Connection = time.Since(start)
+		if connErr != nil {
+			return nil, connErr
+		}
+		defer func() { _ = conn.Close() }()
+		start = time.Now()
+		tx, err = conn.BeginTx(ctx, nil)
+		timing.Begin = time.Since(start)
+	}
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = tx.Rollback() }() //nolint:errcheck // Commit owns success.
+	defer func() { _ = tx.Rollback() }()
+	commit := func() error {
+		if timing == nil {
+			return tx.Commit()
+		}
+		timing.CommitStarted = true
+		started := time.Now()
+		out := tx.Commit()
+		timing.Commit = time.Since(started)
+		return out
+	}
+	scopeStart := time.Now()
 	src, err := lockWorkSource(ctx, tx, scope)
+	if timing != nil {
+		timing.Scope = time.Since(scopeStart)
+	}
 	if err != nil {
 		return nil, err
 	}
+
+	switch op {
+	case "handoff", "submit", "fenced":
+		// Exact terminal replays and the old worker's fence read are allowed.
+	default:
+		check := ensureTurnToolCallsOpen
+		if cardScopedWorkOperation(op, arg.TaskID) {
+			check = ensureExplicitCardTool
+		}
+		if err = check(ctx, tx, src.turn); err != nil {
+			return nil, err
+		}
+	}
+
 	if op == "create_task" || op == "revise_task" {
 		if op == "create_task" && arg.TaskID != "" || op == "revise_task" && !service.ValidID(arg.TaskID) {
 			return nil, service.Fail("invalid_card", 400, "创建新任务时省略 task_id，修订时须指定原任务")
@@ -104,13 +211,51 @@ func (s *Store) WorkTool(ctx context.Context, scope service.WorkScope, op string
 			return nil, err
 		}
 	}
+	if src.webCard != "" {
+		if arg.TaskID != src.webCard {
+			return nil, cardConflict()
+		}
+		if op == "get_card" {
+			return readCardExecutionReceipt(ctx, tx, src, arg.TaskID)
+		}
+		if op != "finish_task" && op != "read_task_artifact" && op != "artifact_publish" {
+			return nil, cardConflict()
+		}
+	}
+
 	switch op {
+	case "supplement_card", "stop_card":
+		out, err := s.controlChatCard(ctx, tx, src, op, arg)
+		if err != nil {
+			return nil, err
+		}
+		return out, commit()
+	case "get_card":
+		if !service.ValidID(arg.TaskID) {
+			return nil, service.Fail("invalid_card", 400, "请指定任务卡")
+		}
+		if src.role != "chat" {
+			var allowed bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM manager_sessions WHERE id=$1 AND task_id=$2 AND card_released_at IS NULL)`, src.session, arg.TaskID).Scan(&allowed); err != nil {
+				return nil, err
+			}
+			if !allowed {
+				return nil, cardConflict()
+			}
+		} else {
+			return s.cardOperation(ctx, tx, src, "list_task_cards", arg)
+		}
+		return readCardExecutionReceipt(ctx, tx, src, arg.TaskID)
 	case "create_task", "revise_task", "read_task_artifact", "begin_task", "finish_task", "list_task_cards":
+		started := time.Now()
 		out, cardErr := s.cardOperation(ctx, tx, src, op, arg)
+		if timing != nil {
+			timing.CardOperation = time.Since(started)
+		}
 		if cardErr != nil {
 			return nil, cardErr
 		}
-		return out, tx.Commit()
+		return out, commit()
 	}
 	if src.role == "chat" && op != "artifact_publish" {
 		return nil, service.Fail("work_tool_forbidden", 403, "此操作需要任务角色")
@@ -119,6 +264,27 @@ func (s *Store) WorkTool(ctx context.Context, scope service.WorkScope, op string
 		card, err := boundCard(ctx, tx, src, arg.TaskID)
 		if err != nil {
 			return nil, err
+		}
+		if src.role == "chat" && card.ID == "" {
+			return nil, service.Fail("card_required", 409, "保存产物需要任务卡；仅把文件发回当前对话时用 reply_with_files")
+		}
+		if arg.Purpose == "supporting_material" {
+			if !service.ValidID(arg.TaskID) || card.ID == "" {
+				return nil, service.Fail("card_required", 409, "补充材料需要指定任务卡")
+			}
+			note, err := s.recordCardMaterial(ctx, tx, src, card, arg.Path)
+			if err != nil {
+				return nil, err
+			}
+			return note, commit()
+		}
+		if arg.Purpose != "" && arg.Purpose != "deliverable" {
+			return nil, service.Fail("invalid_file_purpose", 400, "附件用途无效")
+		}
+		if card.ID != "" {
+			if err = ensureCardNotWaiting(ctx, tx, card.ID); err != nil {
+				return nil, err
+			}
 		}
 		a, err := s.publishArtifact(ctx, tx, src, arg.Path, card)
 		if err != nil {
@@ -136,7 +302,7 @@ func (s *Store) WorkTool(ctx context.Context, scope service.WorkScope, op string
 				a.NextAction = "本版登记的文件已齐。完成内容核验后调用当前任务的交付工具提交本版，再告知用户可验收。"
 			}
 		}
-		return a, tx.Commit()
+		return a, commit()
 	}
 	if op == "employees" {
 		return discoverWorkEmployees(ctx, tx, src, arg.Query)
@@ -153,7 +319,7 @@ func (s *Store) WorkTool(ctx context.Context, scope service.WorkScope, op string
 		if err != nil {
 			return nil, err
 		}
-		return result, tx.Commit()
+		return result, commit()
 	}
 	if op == "get" {
 		if w.id == "" {
@@ -176,7 +342,7 @@ func (s *Store) WorkTool(ctx context.Context, scope service.WorkScope, op string
 	if err != nil {
 		return nil, err
 	}
-	return out, tx.Commit()
+	return out, commit()
 }
 
 // Persist the same fenced payload as before, but source its target IDs from the
@@ -343,6 +509,9 @@ func (s *Store) prepareWorkBoundary(ctx context.Context, tx *sql.Tx, src workSou
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
+	if err = ensureTurnToolCallsOpen(ctx, tx, src.turn); err != nil {
+		return nil, err
+	}
 	if (src.role == "assignee" && (w.assignment != arg.ExpectedAssignmentID || w.version != arg.ExpectedVersion)) ||
 		(src.role == "review" && (w.status != "awaiting_acceptance" || w.submission != arg.SubmissionID || w.version != arg.ExpectedVersion)) {
 		return nil, workConflict()
@@ -466,13 +635,14 @@ func (s *Store) workHarness(ctx context.Context, cfg *service.HarnessConfig) err
 	if cfg.Mode != "task" {
 		return nil
 	}
-	return s.DB.QueryRowContext(ctx, `SELECT COALESCE(a.id::text,''),COALESCE(a.source_agent_id::text,''),
+	return s.DB.QueryRowContext(ctx, `SELECT COALESCE(COALESCE(a.id,card.id)::text,''),COALESCE(COALESCE(a.source_agent_id,card.source_agent_id)::text,''),
  CASE WHEN a.id IS NOT NULL THEN 'assignee'
  WHEN w.id IS NOT NULL THEN 'review'
  WHEN EXISTS(SELECT 1 FROM manager_work_items root WHERE root.root_session_id=i.session_id AND root.status IN ('working','awaiting_acceptance','blocked')) THEN ''
  ELSE 'ordinary' END
  FROM manager_inputs i
  LEFT JOIN manager_work_assignments a ON a.id=i.work_assignment_id AND a.session_id=i.session_id
+ LEFT JOIN manager_task_card_handoffs card ON card.id=i.card_handoff_id AND card.destination_session_id=i.session_id
  LEFT JOIN manager_human_requests h ON h.id=i.human_request_id LEFT JOIN manager_inputs original ON original.id=h.authority_input_id
  LEFT JOIN manager_work_boundaries b ON b.id=COALESCE(i.work_submission_id,original.work_submission_id)
  LEFT JOIN manager_work_items w ON w.id=b.work_item_id AND w.root_session_id=i.session_id AND w.current_submission_id=b.id

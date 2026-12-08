@@ -43,4 +43,6 @@ Session stop/archive 只关闭其执行窗口并收尾所属进程，不影响�
 
 进程存活、配置准备和每个 MCP 的实际可用性分别报告。停止时关闭新执行入口并追踪管理范围内进程；远程 MCP 不受 Runner 管理，不能由 Runner 宣告其副作用已停止。清理失败保留可继续处理的状态。
 
+**冷启动与恢复日志**　`runner.startup_timing` 分开记录首次读取 Backend 沙箱配置和本机准备；`runner.prepare_timing` 按沙箱和 Session 记录 Go Runner 锁等待、绑定复用/新建、配置复核及 Builtin 启动；`runner.open_window_timing` 另记录窗口相关的锁等待、配置复核和授权窗口发布，可用 Turn / assignment ID 和 Engine 日志关联。Builtin 的阶段包含依赖检查（分别记录 `rg` / `fd`）、模块加载、进程账本、文件 worker MCP 初始化和工具目录检查、监听就绪。Node 阶段包含在 Go 的 `builtin_ready_wait_ms` 内，文件 worker 子阶段包含在其总耗时内，不重复相加。日志不包含凭据、端点、路径或用户内容；本次仅增加可观测性，不放宽执行窗口授权或启动就绪要求。
+
 **验收场景**　Runner 自启动获取配置，错误实例不能领取；两个 stdio 插件的端点和请求互不串线；日志不污染协议；旧代次不能重新开放停止窗口。11 个 builtin 工具、文件保护、后台命令、输出恢复、停止与身份适配的验收见[专项设计](docs/builtin-mcp.md#8-移植与验收顺序)。

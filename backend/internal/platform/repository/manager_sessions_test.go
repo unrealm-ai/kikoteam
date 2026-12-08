@@ -19,7 +19,12 @@ import (
 
 func managerFixture(t *testing.T) (*sql.DB, *manager.Service, *http.ServeMux, string, string, string, string) {
 	t.Helper()
-	db, models, w, actor := modelFixture(t)
+	return managerFixtureThrough(t, "")
+}
+
+func managerFixtureThrough(t *testing.T, through string) (*sql.DB, *manager.Service, *http.ServeMux, string, string, string, string) {
+	t.Helper()
+	db, models, w, actor := modelFixtureThrough(t, through)
 	ctx := context.Background()
 	m := saveTestModel(t, models, w, actor)
 	if _, err := models.Change(ctx, w, actor, m.ID, "set-default", m.Version, true); err != nil {

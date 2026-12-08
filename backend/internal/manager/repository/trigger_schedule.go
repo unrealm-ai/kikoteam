@@ -11,6 +11,8 @@ import (
 	"time"
 )
 
+const maxScheduleInitializationsPerPoll = 16
+
 func (s *Store) PollTriggerSchedules(ctx context.Context, limit int) (service.TriggerSchedulePoll, error) {
 	out := service.TriggerSchedulePoll{Items: []service.TriggerScheduleItem{}}
 	if limit < 1 || limit > 100 {
@@ -19,76 +21,93 @@ func (s *Store) PollTriggerSchedules(ctx context.Context, limit int) (service.Tr
 	if err := s.DB.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&out.ServerTime); err != nil {
 		return out, err
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM manager_triggers WHERE enabled AND kind='schedule' ORDER BY next_due NULLS FIRST,id LIMIT $1`, limit)
+	// Initialize only unscheduled plans, with an independent budget. A
+	// locked or not-yet-due plan must not consume a ready slot.
+	if err := s.initializeTriggerSchedules(ctx, min(limit, maxScheduleInitializationsPerPoll)); err != nil {
+		return out, err
+	}
+	rows, err := s.DB.QueryContext(ctx, `
+SELECT id,version,next_due FROM manager_triggers
+ WHERE enabled AND kind='schedule' AND next_due <= $1
+ ORDER BY next_due,id LIMIT $2`, out.ServerTime, limit)
 	if err != nil {
 		return out, err
 	}
+	defer func() { _ = rows.Close() }() //nolint:errcheck // Read-only cursor cleanup.
+	for rows.Next() {
+		var item service.TriggerScheduleItem
+		if err = rows.Scan(&item.ID, &item.Version, &item.NextDue); err != nil {
+			return out, err
+		}
+		out.Items = append(out.Items, item)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) initializeTriggerSchedules(ctx context.Context, limit int) error {
+	// This indexed read is deliberately unlocked. Steady state needs no
+	// initialization transaction, and an edit can change a queued candidate.
+	rows, err := s.DB.QueryContext(ctx, `
+SELECT id FROM manager_triggers
+ WHERE enabled AND kind='schedule' AND next_due IS NULL
+ ORDER BY id LIMIT $1`, limit)
+	if err != nil {
+		return err
+	}
 	defer func() { _ = rows.Close() }() //nolint:errcheck // Explicit close checked below.
-	ids := []string{}
+	var ids []string
 	for rows.Next() {
 		var id string
 		if err = rows.Scan(&id); err != nil {
-			return out, errors.Join(err, rows.Close())
+			return errors.Join(err, rows.Close())
 		}
 		ids = append(ids, id)
 	}
 	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
-		return out, err
+		return err
 	}
 	for _, id := range ids {
-		item, e := s.initializeTriggerSchedule(ctx, id)
-		if e != nil {
-			return out, e
-		}
-		if item != nil {
-			out.Items = append(out.Items, *item)
+		if err = s.initializeTriggerSchedule(ctx, id); err != nil {
+			return err
 		}
 	}
-	return out, nil
+	return nil
 }
-func (s *Store) lockSchedule(ctx context.Context, tx *sql.Tx, id string) (service.Trigger, error) {
-	var agent string
-	if err := tx.QueryRowContext(ctx, `SELECT agent_id FROM manager_triggers WHERE id=$1`, id).Scan(&agent); err != nil {
-		return service.Trigger{}, err
-	}
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM platform_agents WHERE id=$1 FOR SHARE`, agent).Scan(&agent); err != nil {
-		return service.Trigger{}, err
-	}
-	return scanTrigger(tx.QueryRowContext(ctx, `SELECT `+triggerColumns+` FROM manager_triggers WHERE id=$1 FOR UPDATE`, id))
-}
-func (s *Store) initializeTriggerSchedule(ctx context.Context, id string) (*service.TriggerScheduleItem, error) {
+
+func (s *Store) initializeTriggerSchedule(ctx context.Context, id string) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer func() { _ = tx.Rollback() }() //nolint:errcheck // Commit owns success.
-	b, err := s.lockSchedule(ctx, tx, id)
+	var raw json.RawMessage
+	var updated time.Time
+	// Initialization only writes the schedule's next due time. It does
+	// not admit a task and need not acquire the employee's admission lock.
+	err = tx.QueryRowContext(ctx, `
+SELECT config,updated_at FROM manager_triggers
+ WHERE id=$1 AND enabled AND kind='schedule' AND next_due IS NULL
+ FOR UPDATE SKIP LOCKED`, id).Scan(&raw, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+		return nil
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if !b.Enabled || b.Kind != "schedule" {
-		return nil, nil
+	cfg, err := service.ParseTriggerSchedule(raw)
+	if err != nil {
+		return err
 	}
-	if b.NextDue == nil {
-		cfg, e := service.ParseTriggerSchedule(b.Config)
-		if e != nil {
-			return nil, e
-		}
-		at, e := service.NextTriggerSchedule(cfg.Cron, cfg.Timezone, b.UpdatedAt)
-		if e != nil {
-			return nil, e
-		}
-		b.NextDue = &at
-		if _, err = tx.ExecContext(ctx, `UPDATE manager_triggers SET next_due=$2 WHERE id=$1`, id, at); err != nil {
-			return nil, err
-		}
+	at, err := service.NextTriggerSchedule(cfg.Cron, cfg.Timezone, updated)
+	if err != nil {
+		return err
 	}
-	out := &service.TriggerScheduleItem{ID: id, Version: b.Version, NextDue: *b.NextDue}
-	return out, tx.Commit()
+	if _, err = tx.ExecContext(ctx, `UPDATE manager_triggers SET next_due=$2 WHERE id=$1`, id, at); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
+
 func scheduleEventID(id string, version int64, at time.Time) string {
 	raw, err := json.Marshal([]any{id, version, at.UnixMilli()})
 	if err != nil {
@@ -107,7 +126,7 @@ func (s *Store) TickTriggerSchedule(ctx context.Context, id string, q service.Tr
 		return out, err
 	}
 	defer func() { _ = tx.Rollback() }() //nolint:errcheck // Commit owns success.
-	b, err := s.lockSchedule(ctx, tx, id)
+	b, err := lockTriggerAcceptance(ctx, tx, id)
 	var missing *service.Error
 	if errors.Is(err, sql.ErrNoRows) || (errors.As(err, &missing) && missing.Status == 404) {
 		return out, nil

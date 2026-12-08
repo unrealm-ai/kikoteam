@@ -47,6 +47,7 @@ func TestAskHumanModeConflictsDoNotFenceAndPureApprovalCanReplay(t *testing.T) {
 	if err = store.RegisterEngine(ctx, manager.Engine{ID: id.EngineID, HostID: "ask-human", Endpoint: "http://127.0.0.1:1", Capacity: 2}); err != nil {
 		t.Fatal(err)
 	}
+	attachHumanTestCard(t, db, task.ID, input)
 	turn := service.NewID()
 	reviewExec(t, db, `INSERT INTO manager_turns(id,workspace_id,session_id,input_id,turn_no,assignment_id,generation,status) VALUES($1,$2,$3,$4,1,$5,1,'running')`, turn, w, task.ID, input, id.AssignmentID)
 	reviewExec(t, db, `UPDATE manager_inputs SET status='started',turn_id=$2 WHERE id=$1`, input, turn)

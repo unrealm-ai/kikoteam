@@ -176,6 +176,16 @@ func humanDingCardTerminalParams(spec humanDingCardSpec, answer humanDingCardAns
 		return nil, errHumanDingCardUnsupported
 	}
 	switch {
+	case answer.Decision == "cancelled" || answer.Decision == "replaced":
+		label := "已作废"
+		if answer.Decision == "replaced" {
+			label += "，请查看新确认单。"
+		}
+		if spec.Kind == "approval" {
+			return humanDingApprovalParams(spec, label), nil
+		}
+		// Reuse the existing terminal presentation of the deployed form template.
+		return map[string]string{"card_status": "submitted", "form_btn_text": "已作废", "question_desc": label + "\n" + spec.Description}, nil
 	case spec.Kind == "approval" && answer.Decision == "approve":
 		return humanDingApprovalParams(spec, "已同意"), nil
 	case spec.Kind == "approval" && answer.Decision == "reject":

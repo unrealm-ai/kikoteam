@@ -55,9 +55,27 @@ paths:
     parameters: [{$ref: '#/components/parameters/session'}]
     get:
       operationId: getRunnerSessionState
-      description: Complete builtin activity, not just the HTTP in-flight count. Before a Session has ever been prepared this Runner reports verified idle. Unexpected builtin exit is unresolved.
+      description: Complete builtin activity, not just the HTTP in-flight count. Before a Session has ever been prepared this Runner reports verified idle. Unexpected builtin exit is unresolved. Pending command completions carry only exit metadata and are replayed until acknowledged.
       responses:
         '200': {$ref: '#/components/responses/Activity'}
+        default: {$ref: '#/components/responses/Failure'}
+  /sessions/{session_id}/process-completions/ack:
+    parameters: [{$ref: '#/components/parameters/session'}]
+    post:
+      operationId: acknowledgeRunnerProcessCompletions
+      description: Acknowledge settled commands after their completion is durably handled. Repeating the acknowledgement is safe; IDs from another Session or still running cannot consume the receipt.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [process_ids]
+              properties:
+                process_ids: {type: array, minItems: 1, maxItems: 16, items: {type: string, format: uuid}}
+      responses:
+        '200': {description: Acknowledgement applied.}
         default: {$ref: '#/components/responses/Failure'}
   /sessions/{session_id}/stop:
     parameters: [{$ref: '#/components/parameters/session'}]
@@ -105,5 +123,17 @@ components:
               active: {type: integer, minimum: 0}
               unknown: {type: integer, minimum: 0}
               pending_writes: {type: integer, minimum: 0}
+              completions:
+                type: array
+                maxItems: 16
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [process_id, origin_turn_id, outcome, exit_code]
+                  properties:
+                    process_id: {type: string, format: uuid}
+                    origin_turn_id: {type: string, format: uuid}
+                    outcome: {enum: [succeeded, failed, timed_out, cancelled, unknown]}
+                    exit_code: {type: [integer, 'null']}
     Failure:
       description: 401 missing or invalid management identity; 409 invalid identity, closed admission, stale ownership, unavailable dependency, or unresolved execution. No new execution may follow unresolved work.

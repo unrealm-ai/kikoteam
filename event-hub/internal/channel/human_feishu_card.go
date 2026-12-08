@@ -169,7 +169,7 @@ func validFeishuHumanIdentifier(s string, capBytes int) bool {
 }
 
 func completeFeishuHumanCard(spec feishuHumanCardSpec, decision, actorLabel string) *callback.Card {
-	label := map[string]string{"approve": "已同意", "reject": "已拒绝", "information": "已提交", "submit": "已提交"}[decision]
+	label := map[string]string{"approve": "已同意", "reject": "已拒绝", "information": "已提交", "submit": "已提交", "cancelled": "已作废", "replaced": "已作废，请查看新确认单。"}[decision]
 	if label == "" {
 		label = "已处理"
 	}

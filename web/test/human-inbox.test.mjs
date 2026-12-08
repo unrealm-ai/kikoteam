@@ -342,3 +342,114 @@ test('approve and reject include the optional explanation', async (t) => {
     });
   }
 });
+
+test('assigned Web confirms both modes, refreshing an old focused card read-only at equal counts', async (t) => {
+  for (const mode of ['decision', 'information']) {
+    await t.test(mode, async () => {
+      const oldSetInterval = globalThis.setInterval, oldClearInterval = globalThis.clearInterval;
+      const pollID = Symbol('assigned inbox poll');
+      const oldHidden = Object.getOwnPropertyDescriptor(document, 'hidden');
+      let poll, replaced = false;
+      const calls = [];
+      const old = { id: 'old-' + mode, version: '1', state: 'pending',
+        question: { question: '旧确认事项', answer_type: mode, task_id: 'same-task-id',
+          ...(mode === 'information' ? { questions: [{ id: 'reason', text: '所需资料', required: true, answerType: 'text' }] } : {}) } };
+      const next = { ...old, id: 'next-' + mode, question: { ...old.question, question: '新确认事项' } };
+      globalThis.setInterval = (callback, interval, ...args) => {
+        if (interval !== 10_000) return oldSetInterval(callback, interval, ...args);
+        poll = callback;
+        return pollID;
+      };
+      globalThis.clearInterval = id => { if (id !== pollID) oldClearInterval(id); };
+      Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+      globalThis.fetch = async (path, init = {}) => {
+        if (init.method === 'POST') {
+          calls.push({ path, payload: JSON.parse(init.body) });
+          return Response.json({ id: next.id, state: 'approved' });
+        }
+        if (path.endsWith('?request_id=' + old.id)) {
+          return Response.json({ items: [{ ...old, state: 'cancelled' }], total: 1 });
+        }
+        return Response.json({ items: [replaced ? next : old], total: 1 });
+      };
+      const host = document.createElement('div');
+      document.body.append(host);
+      const app = createApp(Inbox, { workspace: 'w', selectedId: old.id });
+      app.mount(host);
+      try {
+        await settle();
+        assert.ok(host.querySelector('#approval-card-' + old.id + ' .answers'));
+        assert.equal(typeof poll, 'function');
+        replaced = true;
+        poll();
+        await settle();
+        const obsolete = host.querySelector('#approval-card-' + old.id);
+        const current = host.querySelector('#approval-card-' + next.id);
+        assert.ok(obsolete && current);
+        assert.match(obsolete.textContent, /旧确认事项.*已作废/s);
+        assert.equal(obsolete.querySelector('.answers, input, textarea'), null);
+        assert.match(current.textContent, /新确认事项/);
+        const buttons = [...current.querySelectorAll('.answers button')];
+        const labels = buttons.map(button => button.textContent.trim());
+        if (mode === 'information') {
+          assert.ok(labels.includes('提交答复'));
+          assert.ok(!labels.includes('同意'));
+          const input = current.querySelector('input[aria-label="所需资料"]');
+          assert.ok(input);
+          input.value = '新单的补充数据';
+          input.dispatchEvent(new window.InputEvent('input', { bubbles: true }));
+          await settle();
+          buttons.find(button => button.textContent.trim() === '提交答复').click();
+        } else {
+          assert.ok(labels.includes('拒绝'));
+          buttons.find(button => button.textContent.trim() === '同意').click();
+        }
+        await settle();
+        assert.deepEqual(calls, [{
+          path: '/api/v1/workspaces/w/human-requests/' + next.id + '/answer',
+          payload: { version: '1', decision: mode === 'decision' ? 'approve' : 'information', text: '',
+            ...(mode === 'information' ? { answers: [{ questionId: 'reason', value: '新单的补充数据' }] } : {}) },
+        }]);
+        assert.match(host.textContent, /原任务已排队继续/);
+      } finally {
+        app.unmount();
+        host.remove();
+        globalThis.setInterval = oldSetInterval;
+        globalThis.clearInterval = oldClearInterval;
+        if (oldHidden) Object.defineProperty(document, 'hidden', oldHidden);
+        else delete document.hidden;
+      }
+    });
+  }
+});
+
+test('a stale Web submission reloads the list but never answers the replacement', async () => {
+  const old = visibleRequest('old-race', '已作废旧单');
+  const next = visibleRequest('new-race', '待答复新单');
+  const posts = [];
+  globalThis.fetch = async (path, init = {}) => {
+    if (init.method === 'POST') {
+      posts.push(path);
+      return Response.json({ error: { code: 'human_request_unavailable', message: '该确认请求当前无法作答' } }, { status: 409 });
+    }
+    if (path.endsWith('?request_id=' + old.id)) return Response.json({ items: [{ ...old, state: 'cancelled' }], total: 1 });
+    return Response.json({ items: posts.length ? [next] : [old], total: 1 });
+  };
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(Inbox, { workspace: 'w', selectedId: old.id });
+  app.mount(host);
+  try {
+    await settle();
+    [...host.querySelectorAll('.answers button')].find(button => button.textContent.trim() === '同意').click();
+    await settle();
+    assert.deepEqual(posts, ['/api/v1/workspaces/w/human-requests/old-race/answer']);
+    assert.match(host.querySelector('#approval-card-old-race').textContent, /已作废/);
+    assert.equal(host.querySelector('#approval-card-old-race .answers'), null);
+    assert.ok(host.querySelector('#approval-card-new-race .answers'));
+    assert.match(host.querySelector('[role="alert"]').textContent, /当前无法作答/);
+  } finally {
+    app.unmount();
+    host.remove();
+  }
+});

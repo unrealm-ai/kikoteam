@@ -21,7 +21,7 @@ import SessionTaskReport from './SessionTaskReport.vue';
 import D2EmployeeAvatar from './D2EmployeeAvatar.vue';
 import { clockTime, eventText, presentationRows, sessionStatus as status, taskReport, toolFailed, toolTaskTarget, type TaskNavigationTarget } from '../utils/session-presentation';
 import { classifyArtifact, formatArtifactSize } from '../utils/artifact-preview';
-const props = withDefaults(defineProps<{ workspace: string; sessionId: string; dockedTasks?: boolean; attachmentPaths?:string[]; attachmentIds?:string[]; attachmentPending?:boolean; attachmentLookup?:boolean; uploadedAttachments?:Record<string, ProjectAttachment>; title: string; subtitle?: string | undefined; agentAvatar?: string | undefined; assistantAvatar?: boolean | undefined; assistantAvatarBusy?: boolean | undefined; agentId?: string | undefined; task?: boolean; taskCenter?: boolean; stopDisabled?: boolean; readOnly?: boolean; tasks?: TaskRecord[]; initialProgress?: ReportedProgress | null | undefined; turnId?: string | undefined; embedded?: boolean; publicDetail?: PublicTaskDetailFlow | undefined; artifacts?: TaskArtifact[] | undefined; initialInputText?: string | undefined; initialInputTime?: string | undefined; selectedArtifactId?: string | undefined }>(), { assistantAvatarBusy: undefined });
+const props = withDefaults(defineProps<{ workspace: string; sessionId: string; dockedTasks?: boolean; attachmentPaths?:string[]; attachmentIds?:string[]; attachmentPending?:boolean; attachmentLookup?:boolean; uploadedAttachments?:Record<string, ProjectAttachment>; title: string; subtitle?: string | undefined; agentAvatar?: string | undefined; assistantAvatar?: boolean | undefined; assistantAvatarBusy?: boolean | undefined; agentId?: string | undefined; task?: boolean; taskCenter?: boolean; stopDisabled?: boolean; hideStop?: boolean; readOnly?: boolean; tasks?: TaskRecord[]; initialProgress?: ReportedProgress | null | undefined; turnId?: string | undefined; embedded?: boolean; publicDetail?: PublicTaskDetailFlow | undefined; artifacts?: TaskArtifact[] | undefined; initialInputText?: string | undefined; initialInputTime?: string | undefined; selectedArtifactId?: string | undefined }>(), { assistantAvatarBusy: undefined });
 const emit = defineEmits<{ openActivity: [task: string]; cardCreated: [id: string]; assistantModelRequired: []; taskTargets: [targets: TaskNavigationTarget[]]; changed: []; sent: []; stopped: []; sending:[busy:boolean]; report:[]; close: []; openTask: [target: TaskNavigationTarget, turn?: string]; selectArtifact: [file: TaskArtifact]; downloadArtifact: [file: TaskArtifact] }>();
 const flow = useSessionEvents(toRef(props, 'workspace'), toRef(props, 'sessionId'), event => {
   if (props.dockedTasks && event.type === 'task.card_created' && event.task_id) emit('cardCreated', event.task_id);
@@ -169,7 +169,7 @@ async function showOrigin(taskID: string) {
 let pending: { paths:string[]; ids:string[]; text: string; key: string; focus?: CardFocus } | null = null;
 const sendLabel = computed(() => continuing.value ? '提交并重新开始' : actionError.value && pending ? '重试发送' : '发送');
 watch(() => props.sessionId, () => { text.value = ''; focus.value=null; pending = null; actionError.value = ''; notice.value = ''; });
-const cardOperations = new Set(['revise_task', 'submit_task_result', 'start_sub_session', 'send_to_sub_session', 'stop_sub_session']);
+const cardOperations = new Set(['task_card_supplement', 'revise_task', 'submit_task_result', 'start_sub_session', 'send_to_sub_session', 'stop_sub_session']);
 const cardQueries = new Set(['get_task', 'list_tasks', 'inspect_sub_session']);
 const handoffs = computed(() => {
   const receipts = new Map<string, { session: string; task: string }>();
@@ -191,8 +191,8 @@ const messages = computed(() => {
       if (!event.turn_id) continue;
       const name = event.name?.split('__').at(-1) || '';
       const input = event.input_state === 'available' ? event.input : null;
-      const publishesToCard = name === 'artifact_publish' && input && typeof input === 'object' && 'task_id' in input && input.task_id;
-      if (event.type === 'task.card_created' || (cardOperations.has(name) && !toolFailed(event)) || publishesToCard ||
+      const savesToCard = (name === 'save_artifact_to_task_card' || name === 'save_artifact' || name === 'artifact_publish') && input && typeof input === 'object' && 'task_id' in input && input.task_id;
+      if (event.type === 'task.card_created' || (cardOperations.has(name) && !toolFailed(event)) || savesToCard ||
           (name === 'task_delegation_create_session' && linkedTask(event)?.card)) trackedTurns.add(event.turn_id);
     }
   }
@@ -238,7 +238,7 @@ async function send() {
   const w = props.workspace, id = props.sessionId;
   if (!pending || pending.text !== text.value || JSON.stringify(pending.focus)!==JSON.stringify(focus.value?.target) || JSON.stringify(pending.paths)!==JSON.stringify(props.attachmentPaths||[]) || JSON.stringify(pending.ids)!==JSON.stringify(props.attachmentIds||[])) pending = { ...(focus.value ? {focus:focus.value.target} : {}),paths:[...(props.attachmentPaths||[])],ids:[...(props.attachmentIds||[])],text: text.value, key: crypto.randomUUID() };
   const request = pending; submitting.value = true; emit('sending',true); actionError.value = ''; notice.value = '';
-  try { await managerApi.input(w, id, request.text, request.key, undefined, 'steer',request.paths,request.ids,request.focus); if (id !== props.sessionId || w !== props.workspace) return; text.value = ''; focus.value=null; pending = null; emit('sent');notice.value = '输入已受理'; await flow.refresh(); }
+  try { await managerApi.input(w, id, request.text, request.key, undefined, 'steer',request.paths,request.ids,request.focus); if (id !== props.sessionId || w !== props.workspace) return; text.value = ''; focus.value=null; pending = null; emit('sent'); await flow.refresh(); }
   catch (e) {
     if (id === props.sessionId && w === props.workspace) {
       if (e instanceof D2ApiError && e.code === 'assistant_model_required') emit('assistantModelRequired');
@@ -414,7 +414,6 @@ watch(scrollSignature, async () => {
             <button v-if="!publicDetail && liveAttachment(file).status !== 'failed' && (liveAttachment(file).path || file.id && attachmentLookup)" class="attachment-link" :title="liveAttachment(file).path" :disabled="!!file.id && readingAttachments.has(file.id)" @click="downloadAttachment(file)">▤ {{ liveAttachment(file).name }} · {{ liveAttachment(file).path || liveAttachment(file).status === 'ready' ? (file.size_bytes/1024).toFixed(1) + ' KB ↓' : '准备中，点击查看状态' }}</button>
             <span v-else class="attachment-link" role="status">▤ {{ liveAttachment(file).name }} · {{ liveAttachment(file).status === 'failed' ? '附件不可用' : liveAttachment(file).status === 'ready' ? '已就绪' : '正在准备附件' }}</span>
           </template>
-          <small v-if="isUser(row) || row.status && row.status !== 'completed'" class="msg-state-tag">{{ row.status === 'queued' && row.delivery_mode === 'steer' ? '待引导' : status(row.status) }}</small>
         </template>
         <template v-if="row.source_kind==='task_report' && (linkedTask(row)?.card || legacyAnchors.has(linkedTask(row)?.task_id))">
           <SessionMarkdown v-for="reply in replies" :key="reply.seq" :text="eventText(reply)" />
@@ -454,7 +453,7 @@ watch(scrollSignature, async () => {
           <div v-if="$slots.attachments" class="composer-attachments"><slot name="attachments" /></div>
           <div class="composer-right-controls">
             <span class="composer-hint">Enter 发送 · Shift + Enter 换行</span>
-            <NButton v-if="!publicDetail || shared?.can_stop" size="small" circle :secondary="!isActiveExecution" :type="isActiveExecution ? 'error' : 'default'" class="stop-exec-btn" :class="{ quiet: !isActiveExecution }" :loading="controlBusy" :disabled="stopUnavailable" :title="stopLabel" :aria-label="stopLabel" @click="stop">
+            <NButton v-if="!hideStop && (!publicDetail || shared?.can_stop)" size="small" circle :secondary="!isActiveExecution" :type="isActiveExecution ? 'error' : 'default'" class="stop-exec-btn" :class="{ quiet: !isActiveExecution }" :loading="controlBusy" :disabled="stopUnavailable" :title="stopLabel" :aria-label="stopLabel" @click="stop">
               <template #icon><ConversationControlIcon kind="stop" /></template>
             </NButton>
             <NButton size="small" type="primary" circle class="send-exec-btn" :loading="submitting" :disabled="attachmentPending || (!text.trim() && !attachmentPaths?.length && !attachmentIds?.length) || !canCompose || submitting || controlBusy" :title="sendLabel" :aria-label="sendLabel" @click="send">
@@ -507,7 +506,7 @@ watch(scrollSignature, async () => {
 .thinking-box summary{color:var(--id-text-secondary);font-size:12px;font-weight:500;cursor:pointer}
 .thinking-box[open] summary{margin-bottom:8px}
 .thinking-badge{padding:1px 6px;border-radius:var(--id-radius-pill);background:var(--id-bg-muted);border:1px solid var(--id-border-subtle);font-size:10px}
-.msg-state-tag{width:fit-content;padding:1px 6px;border-radius:var(--id-radius-sm);background:var(--id-bg-surface);border:1px solid var(--id-border-subtle)}
+
 .inline-artifacts{margin-top:4px;padding:12px 14px;border-radius:12px;background:var(--id-bg-surface);border:1px solid var(--id-border-subtle)}
 .inline-artifacts-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;font-size:12px;font-weight:600;color:var(--id-text-primary)}
 .inline-artifacts-head small{font-weight:400;margin-top:0}

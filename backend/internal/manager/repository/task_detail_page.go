@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 	"github.com/unrealm-ai/kikoteam/contracts/prompts"
 )
@@ -88,7 +90,7 @@ func (s *Store) TaskDetailProjection(ctx context.Context, grant service.TaskDeta
 	var unknown bool
 	var writable bool
 	if g.CanWrite() {
-		if err = tx.QueryRowContext(ctx, `SELECT COALESCE(manager_input_actor_allowed($1),false)`, g.SubjectInputID).Scan(&writable); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT COALESCE(manager_input_actor_allowed($1),false) AND EXISTS(SELECT FROM manager_sessions WHERE id=$2 AND card_released_at IS NULL)`, g.SubjectInputID, g.SessionID).Scan(&writable); err != nil {
 			return service.TaskDetailSnapshot{}, err
 		}
 	}
@@ -98,7 +100,9 @@ func (s *Store) TaskDetailProjection(ctx context.Context, grant service.TaskDeta
 		}
 	}
 	view := service.TaskDetailControls(st, writable, unknown)
-	view.Permission = g.Scope
+	if writable {
+		view.Permission = g.Scope
+	}
 	if !ownTaskDetail(g) {
 		view.Title = "任务详情"
 	}
@@ -228,6 +232,24 @@ func (t *sessionTx) TaskDetailOperation(grantID, action, key, inputID string) (b
 	}
 	n, err := result.RowsAffected()
 	return n == 1, err
+}
+
+// The direct-link legacy input path must not silently replace a card's
+// pending confirmation. Card-aware callers can record a held supplement.
+func (t *sessionTx) CheckTaskDetailCardInput(id string) error {
+	var card string
+	err := t.tx.QueryRowContext(t.ctx, `SELECT k.id FROM manager_tasks k WHERE k.id=$1 AND k.card_title IS NOT NULL FOR UPDATE NOWAIT`, id).Scan(&card)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "55P03" {
+		return service.Fail("card_busy", 409, "任务正在更新，请重试")
+	}
+	if err != nil {
+		return err
+	}
+	return ensureCardNotWaiting(t.ctx, t.tx, card)
 }
 
 func (t *sessionTx) RecordTaskDetailInput(g service.TaskDetailGrant, action, key string, input service.Input) error {

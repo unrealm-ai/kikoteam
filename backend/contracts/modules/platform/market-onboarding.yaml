@@ -1,0 +1,81 @@
+collapse:
+  post:
+    operationId: collapseMarketOnboarding
+    summary: Collapse the home market AI employee onboarding section for the current account
+    description: Records the current platform onboarding reset version on the caller's account so the onboarding section does not open automatically on subsequent visits until a platform administrator triggers a global reset. Idempotent within the same reset version.
+    security:
+    - sessionCookie: []
+    parameters:
+    - name: X-CSRF-Protection
+      in: header
+      required: true
+      schema: { type: string, const: '1' }
+    responses:
+      '200':
+        description: Onboarding collapsed for the current reset version.
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [collapsed, reset_version]
+              properties:
+                collapsed: { type: boolean, const: true }
+                reset_version: { type: integer, minimum: 0 }
+      default:
+        $ref: '#/error'
+settings:
+  get:
+    operationId: getPlatformMarketOnboardingSettings
+    summary: Read platform market onboarding global reset state as a platform administrator
+    security:
+    - sessionCookie: []
+    responses:
+      '200':
+        $ref: '#/settingsResponse'
+      default:
+        $ref: '#/error'
+reset:
+  post:
+    operationId: resetPlatformMarketOnboarding
+    summary: Globally reset collapsed home market onboarding state for all accounts
+    description: Increments the platform reset version so accounts that previously collapsed the home market onboarding section see it expanded again by default. A stale expected_version returns 409.
+    security:
+    - sessionCookie: []
+    parameters:
+    - name: X-CSRF-Protection
+      in: header
+      required: true
+      schema: { type: string, const: '1' }
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [expected_version]
+            properties:
+              expected_version: { type: integer, minimum: 0 }
+    responses:
+      '200':
+        $ref: '#/settingsResponse'
+      default:
+        $ref: '#/error'
+settingsResponse:
+  description: Current global market onboarding reset state. Version zero means no global reset has been triggered yet.
+  content:
+    application/json:
+      schema:
+        type: object
+        additionalProperties: false
+        required: [reset_version, reset_at]
+        properties:
+          reset_version: { type: integer, minimum: 0 }
+          reset_at: { type: [string, 'null'], format: date-time }
+error:
+  description: Structured error
+  content:
+    application/json:
+      schema:
+        $ref: ../../openapi.yaml#/components/schemas/Error

@@ -11,18 +11,41 @@ import (
 
 // The edition identifies a delivery. Version orders changes to the same card.
 type TaskCard struct {
-	RelatedTaskID   string            `json:"related_task_id,omitempty"`
-	Title           string            `json:"title"`
-	Progress        *ReportedProgress `json:"progress,omitempty"`
-	Goal            string            `json:"goal"`
-	Edition         int               `json:"edition"`
-	Version         int64             `json:"version,string"`
-	State           string            `json:"state"`
-	Requirements    string            `json:"requirements"`
-	Result          string            `json:"result"`
-	RequiredFiles   []string          `json:"required_files"`
-	NeedsAcceptance bool              `json:"needs_acceptance"`
-	Files           []CardArtifact    `json:"files"`
+	RelatedTaskID       string                   `json:"related_task_id,omitempty"`
+	Title               string                   `json:"title"`
+	Progress            *ReportedProgress        `json:"progress,omitempty"`
+	Goal                string                   `json:"goal"`
+	Edition             int                      `json:"edition"`
+	Version             int64                    `json:"version,string"`
+	State               string                   `json:"state"`
+	Requirements        string                   `json:"requirements"`
+	Result              string                   `json:"result"`
+	RequiredFiles       []string                 `json:"required_files"`
+	NeedsAcceptance     bool                     `json:"needs_acceptance"`
+	WaitingConfirmation bool                     `json:"waiting_confirmation,omitempty"`
+	Handoffs            []CardHandoff            `json:"handoffs,omitempty"`
+	Files               []CardArtifact           `json:"files"`
+	SupportingFacts     []CardSupportingFact     `json:"supporting_facts,omitempty"`
+	SupportingMaterials []CardSupportingMaterial `json:"supporting_materials,omitempty"`
+}
+
+type CardSupportingFact struct {
+	Summary    string `json:"summary"`
+	OccurredAt string `json:"occurred_at"`
+}
+
+type CardSupportingMaterial struct {
+	File FileRef `json:"file"`
+	Name string  `json:"name"`
+	Size int64   `json:"size_bytes"`
+}
+
+type CardHandoff struct {
+	ID    string `json:"id"`
+	From  string `json:"from"`
+	To    string `json:"to"`
+	Facts string `json:"facts"`
+	State string `json:"state"`
 }
 
 type CardArtifact struct {
@@ -96,14 +119,6 @@ func (a *WorkArguments) PrepareDeliverables() error {
 
 func (a WorkArguments) InitialSteps() []ProgressStep {
 	labels := a.Steps
-	if len(labels) == 0 {
-		goal := strings.TrimSpace(a.Title)
-		if goal == "" {
-			goal = strings.TrimSpace(a.Goal)
-		}
-		chars := []rune(goal)
-		labels = []string{string(chars[:min(len(chars), 80)]), "核对并提交成果"}
-	}
 	steps := make([]ProgressStep, len(labels))
 	for i, label := range labels {
 		steps[i] = ProgressStep{ID: "step-" + strconv.Itoa(i+1), Label: strings.TrimSpace(label), Status: "pending"}

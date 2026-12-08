@@ -17,7 +17,7 @@ const publicBlockReason = `COALESCE(s.block_reason, CASE WHEN EXISTS (
 	SELECT 1 FROM manager_inputs i WHERE i.session_id=s.id AND i.status='queued' AND i.trigger_agent_loop
 ) AND EXISTS (
 	SELECT 1 FROM manager_conversation_sandboxes b JOIN manager_engines e ON e.id=b.manager_engine_id
-	WHERE (b.conversation_id=s.conversation_id OR b.task_id=s.task_id) AND
+	WHERE ` + sandboxMembers + ` AND
 	(NOT e.accepting OR e.last_seen_at<=now()-interval '15 seconds')
 )) THEN 'engine_recovery_pending' END)`
 
@@ -86,8 +86,8 @@ func (t *sessionTx) dispatchSandbox() (string, *string, error) {
 		NOT e.accepting AND b.state IN ('preparing','stopped') AND NOT EXISTS (
 			SELECT 1 FROM manager_sessions s WHERE `+sandboxMembers+` AND `+sandboxUnsettled+`)
 		FROM manager_conversation_sandboxes b JOIN manager_engines e ON e.id=b.manager_engine_id
-		WHERE b.conversation_id=$1 OR b.task_id=$2 FOR UPDATE OF b`,
-		nullID(t.target.Conversation), standaloneTaskID(t.state.Session)).Scan(&box, &manager, &available, &handedOff)
+		WHERE b.conversation_id=$1 OR b.session_id=$2 FOR UPDATE OF b`,
+		nullID(t.target.Conversation), t.target.Session).Scan(&box, &manager, &available, &handedOff)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil, nil
 	}

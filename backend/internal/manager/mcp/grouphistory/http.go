@@ -5,13 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	contract "github.com/unrealm-ai/kikoteam/backend/contracts/grouphistory"
-	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	contract "github.com/unrealm-ai/kikoteam/backend/contracts/grouphistory"
+	"github.com/unrealm-ai/kikoteam/backend/internal/manager/mcp/discovery"
+	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 )
 
 type scopeKey struct{}
@@ -55,12 +57,27 @@ func Handler(d *manager.GroupHistoryRuntime, log *slog.Logger) (http.Handler, er
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
-		scope, err := d.Authorize(ctx, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		scope, err := manager.VerifyGroupHistory(d.Secret, token)
 		if err != nil {
 			http.Error(w, "execution authority unavailable", http.StatusUnauthorized)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		metadataOnly, err := discovery.Normalize(w, r, 1<<20)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if metadataOnly {
+			transport.ServeHTTP(w, r.WithContext(ctx))
+			return
+		}
+		// All other requests use the existing live turn authorization.
+		// Tool handlers also revalidate sharing and any selected query/page.
+		if _, err = d.Authorize(ctx, token); err != nil {
+			http.Error(w, "execution authority unavailable", http.StatusUnauthorized)
+			return
+		}
 		transport.ServeHTTP(w, r.WithContext(context.WithValue(ctx, scopeKey{}, scope)))
 	}), nil
 }

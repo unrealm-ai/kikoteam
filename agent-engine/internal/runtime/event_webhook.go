@@ -28,7 +28,11 @@ func (w *Worker) materializeWebhookFile(task repository.Work, f integration.Webh
 		return err
 	}
 	defer func() { _ = taskRoot.Close() }() //nolint:errcheck // Directory handle only.
-	dir, err := taskRoot.OpenRoot("task-" + task.TaskID)
+	owner := "session-" + task.SessionID
+	if task.LegacyTaskSandbox {
+		owner = "task-" + task.TaskID
+	}
+	dir, err := taskRoot.OpenRoot(owner)
 	if err != nil {
 		return err
 	}

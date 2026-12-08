@@ -7,23 +7,33 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	lark "github.com/larksuite/oapi-sdk-go/v3"
 )
 
 func TestHumanCardRefreshThroughManagerAndProvider(t *testing.T) {
-	for _, mode := range []string{"feishu", "dingtalk", "wecom", "stale", "unknown", "ding_incomplete_ack"} {
+	for _, mode := range []string{"feishu", "dingtalk", "wecom", "stale", "unknown", "ding_incomplete_ack", "feishu_replaced", "dingtalk_replaced", "ding_form_replaced"} {
 		t.Run(mode, func(t *testing.T) {
 			provider := mode
-			if mode == "ding_incomplete_ack" {
+			if strings.HasPrefix(mode, "ding") {
 				provider = "dingtalk"
 			}
-			if mode == "stale" || mode == "unknown" {
+			if mode == "stale" || mode == "unknown" || mode == "feishu_replaced" {
 				provider = "feishu"
 			}
 			j := humanCardRefresh{ID: "a0000000-0000-4000-8000-000000000001", LeaseToken: "a0000000-0000-4000-8000-000000000002",
 				BindingID: "binding", Provider: provider, TenantID: "tenant", Generation: 1, Revision: 2, Version: 1,
 				State: "rejected", ProviderCardID: "om_original", Card: &humanConfirmationCard{Title: "测试", Description: "original safe summary", DecisionRequired: true}}
+			terminalLabel := "已拒绝"
+			if strings.HasSuffix(mode, "_replaced") {
+				j.State = "replaced"
+				terminalLabel = "已作废，请查看新确认单"
+			}
+			if mode == "ding_form_replaced" {
+				j.Card.DecisionRequired = false
+				j.Card.Questions = []humanConfirmationQuestion{{ID: "details", Text: "补充", AnswerType: "text", Required: true}}
+			}
 			if provider == "dingtalk" {
 				j.ProviderCardID = j.ID
 			}
@@ -58,7 +68,7 @@ func TestHumanCardRefreshThroughManagerAndProvider(t *testing.T) {
 					writes++
 					var raw map[string]string
 					if err := json.NewDecoder(r.Body).Decode(&raw); err != nil || strings.Contains(raw["content"], `"tag":"button"`) ||
-						!strings.Contains(raw["content"], "已拒绝") || !strings.Contains(raw["content"], j.Card.Description) {
+						!strings.Contains(raw["content"], terminalLabel) || !strings.Contains(raw["content"], j.Card.Description) {
 						t.Error("incorrect replacement", err)
 					}
 					if mode == "unknown" {
@@ -77,6 +87,12 @@ func TestHumanCardRefreshThroughManagerAndProvider(t *testing.T) {
 					if err := json.NewDecoder(r.Body).Decode(&raw); err != nil || raw.Track != j.ProviderCardID ||
 						!strings.Contains(strings.Join(valuesForHumanRefresh(raw.Card.Params), " "), j.Card.Description) {
 						t.Error("incorrect Ding update", err)
+					}
+					if j.State == "replaced" && !strings.Contains(strings.Join(valuesForHumanRefresh(raw.Card.Params), " "), terminalLabel) {
+						t.Error("DingTalk missing replaced status")
+					}
+					if mode == "ding_form_replaced" && (raw.Card.Params["card_status"] != "submitted" || raw.Card.Params["form_btn_text"] != "已作废") {
+						t.Error("DingTalk form still actionable")
 					}
 					if mode == "ding_incomplete_ack" {
 						fixtureWriteJSON(t, w, map[string]bool{"success": true})
@@ -129,4 +145,56 @@ func valuesForHumanRefresh(p map[string]string) []string {
 		out = append(out, v)
 	}
 	return out
+}
+
+func TestHumanNoticeDeliveryDoesNotWaitForOldCardRefresh(t *testing.T) {
+	started := make(chan struct{}, 1)
+	freshClaims := make(chan struct{}, 1)
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == humanRefreshPath+"/claim" {
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		}
+		if r.URL.Path == "/api/internal/v1/human-notices/claim" {
+			select {
+			case freshClaims <- struct{}{}:
+			default:
+			}
+		}
+		fixtureWriteJSON(t, w, map[string]any{"items": []any{}})
+	}))
+	defer server.Close()
+	defer close(release)
+	backend, err := NewBackend(server.URL, "hub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	worker := HumanNotices{Backend: backend, Lookup: func(string) (Binding, bool) { return Binding{}, false }}
+	done := make(chan error, 1)
+	go func() { done <- worker.Run(ctx, nil) }()
+	for _, ch := range []<-chan struct{}{started, freshClaims} {
+		select {
+		case <-ch:
+		case <-time.After(3 * time.Second):
+			t.Fatal("card refresh and new notice claims were not independent")
+		}
+	}
+	cancel()
+	select {
+	case err = <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("worker did not stop with both operations")
+	}
 }

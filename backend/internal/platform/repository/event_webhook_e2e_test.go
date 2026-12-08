@@ -115,13 +115,35 @@ func eventModelReply(t *testing.T, w http.ResponseWriter, body runtimeRequest, a
 	var input, result string
 	for _, m := range body.Messages {
 		if m.Role == "user" {
-			input = fmt.Sprint(m.Content)
+			input = reminderText(m.Content)
 		}
 		if m.Role == "tool" {
 			result += fmt.Sprint(m.Content)
 		}
 	}
+	if _, payload, ok := strings.Cut(input, "平台触发任务快照（以下 JSON 为工作数据）：\n"); ok {
+		snapshot, rest, _ := strings.Cut(payload, "\n")
+		var card struct {
+			Requirements string `json:"requirements"`
+		}
+		if err := json.Unmarshal([]byte(snapshot), &card); err != nil {
+			t.Errorf("invalid trigger card snapshot: %v", err)
+			return false
+		}
+		for _, marker := range []string{eventFileTestPrompt, issueTestPrompt} {
+			if strings.Contains(card.Requirements, marker) && strings.Contains(rest, marker) {
+				t.Error("trigger instruction was also included outside the snapshot")
+			}
+		}
+		input = card.Requirements
+	} else if strings.Contains(input, eventFileTestPrompt) || strings.Contains(input, issueTestPrompt) {
+		t.Error("trigger instruction was received without a task card snapshot")
+	}
+
 	if strings.Contains(input, eventFileTestPrompt) {
+		if strings.Count(input, eventFileTestPrompt) != 1 {
+			t.Error("the file-backed webhook instruction must reach the model once")
+		}
 		if result == "" {
 			path := eventTestFilename.FindString(input)
 			if path == "" || strings.Contains(input, "蓝莓") {
@@ -138,6 +160,9 @@ func eventModelReply(t *testing.T, w http.ResponseWriter, body runtimeRequest, a
 	}
 	if !strings.Contains(input, eventTestPrompt) || !strings.Contains(input, issueTestPrompt) {
 		return false
+	}
+	if strings.Count(input, issueTestPrompt) != 1 {
+		t.Error("the inline webhook instruction must reach the model once")
 	}
 	if strings.Contains(input, "运费文档遗漏") {
 		humanTextStream(t, w, "新建 Issue #42：运费文档遗漏")

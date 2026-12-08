@@ -81,7 +81,7 @@ Sandbox MCP Token 在环境首次授权绑定时生成，跟随 Sandbox 实例�
 
 **当前实现**　Skill 保持标准目录及 SKILL.md。Engine 根据 Backend 返回的授权版本建立 Session 链接，通过一个 `--skill` 入口供 Pi 加载和显式 `/skill:name` 使用。本机 Runner/builtin 通过同一绝对路径读取正式资产。脚本依赖使用本机已有程序，不自动执行安装脚本；普通 chat 使用相同的员工资源装配，受限轮只加载本轮专用工具。自动选择仍由 Harness / 模型决定，不新增 Input 字段或平台斜杠解析器。
 
-当前 Pi 在禁用 read / bash 后不自动附加 Skill 目录提示。白名单扩展通过公开 before_agent_start 接口，复用 Pi 的已解析 Skill 元数据及 formatSkillsForPrompt，补入名称、描述和位置，并遵守原生 disable-model-invocation。正文按需读取。[上游提示生成](https://github.com/earendil-works/pi/blob/v1.5.2/packages/coding-agent/src/core/system-prompt.ts#L173)
+Engine 从 Backend 授权的固定版本 Skill 入口读取元数据，用 `contracts/prompts` 中的两层目录模板装配文本（正文仍按需读）。主对话和任务复用同一个装配器和会话隔离的路径；仅 Pi 适配器将已渲染文本放入原系统分区，Pi 的 `/skill` 加载能力不变。`disable-model-invocation: true` 仍不进入模型目录。升级 Pi 时重验本地原生对照。
 
 任务命令在所属项目执行。Engine 在节点本地为每个 Session 建立指向固定版本 `files/` 的链接，Pi 以一次 `--skill` 加载该 Session 的 `skills/`。容器内的本地入口和两个只读 Skill 挂载均须与 Engine 同路径。筛选、版本固定时机、升级和撤权留待专项设计。[Skill 版本目录与沙箱](../../docs/architecture/storage-paths.md#skill-版本目录与沙箱)
 

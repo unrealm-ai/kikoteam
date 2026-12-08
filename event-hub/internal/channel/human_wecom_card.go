@@ -301,9 +301,13 @@ func decodeWecomHumanChoices(key string, selected *wecomHumanCardSelected) ([]hu
 // The provider requires a card_action for text_notice even during an update.
 // Use the fixed WeCom homepage (no business-data URL and no action buttons).
 func renderWecomHumanCardUpdate(taskID, actorID, decision string) (map[string]any, bool) {
-	label := map[string]string{"approve": "已同意", "reject": "已拒绝", "information": "已提交"}[decision]
+	label := map[string]string{"approve": "已同意", "reject": "已拒绝", "information": "已提交", "cancelled": "已作废", "replaced": "已作废"}[decision]
 	if label == "" || !validWecomHumanKey(taskID, 128, true) || !validWecomID(actorID) {
 		return nil, false
+	}
+	description := "已经" + strings.TrimPrefix(label, "已") + "，无需再次提交。"
+	if decision == "replaced" {
+		description = "此确认单已作废，请查看新确认单。"
 	}
 	return map[string]any{
 		"response_type": "update_template_card",
@@ -312,7 +316,7 @@ func renderWecomHumanCardUpdate(taskID, actorID, decision string) (map[string]an
 			"card_type":   "text_notice",
 			"task_id":     taskID,
 			"card_action": map[string]any{"type": 1, "url": wecomHumanUpdateAction},
-			"main_title":  map[string]string{"title": label, "desc": "已经" + strings.TrimPrefix(label, "已") + "，无需再次提交。"},
+			"main_title":  map[string]string{"title": label, "desc": description},
 		},
 	}, true
 }

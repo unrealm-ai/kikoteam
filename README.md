@@ -2,7 +2,9 @@
   <h1><img src="web/public/brand/mark.svg" alt="KIKO" height="36" align="absmiddle" />&nbsp; KIKO · KikoTeam</h1>
   <p>开源企业级 AI 员工平台，把岗位职责、Skill 工作方法与业务 MCP 工具配置成团队专属「AI 员工」，在 Web 与飞书、钉钉、企业微信中随时协作。</p>
   <p>
-    <a href="https://kikoteam.com">官方站点</a> ·
+    <a href="https://www.kikoteam.com/">官方站点</a> ·
+    <a href="https://www.kikoteam.com/docs/">在线文档</a> ·
+    <a href="https://www.kikoteam.com/blog/">官方博客</a> ·
     <a href="#截图预览">截图预览</a> ·
     <a href="#真实案例">真实案例</a> ·
     <a href="#快速开始">快速开始</a> ·
@@ -200,7 +202,7 @@ cd kikoteam
 
 首次运行会自动初始化 `.env` 与随机密钥，启动 PostgreSQL、Backend（含 Web 前端）、Event Hub 与 Agent Engine，并自动完成数据库迁移和官方目录同步。启动后打开 **`http://localhost:18080`**：
 
-1. **注册账号**：直接用邮箱和密码注册，**第一个登录的用户会自动成为平台管理员**。
+1. **注册账号**：首次部署后访问即默认进入注册页，直接用邮箱和密码注册，**首次成功注册的账号会自动成为平台管理员**。
 2. **添加模型**：进入「**资源库 → 模型**」，添加模型配置并点击测试连接。
 3. **创建 AI 员工**：进入「**AI 员工市场**」，选择一个内置模板绑定模型，即可发起对话与后台任务。
 

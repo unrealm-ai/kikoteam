@@ -298,6 +298,11 @@ function meta(key: string): CardMeta {
   color: var(--id-accent-primary, #2563eb);
 }
 
+.demo-card--illustrated {
+  border-radius: 14px;
+  border-color: var(--id-border-subtle, #dfe5ec);
+  box-shadow: 0 2px 6px rgba(25, 48, 72, 0.03);
+}
 .demo-card--illustrated .demo-card-body {
   gap: 10px;
 }

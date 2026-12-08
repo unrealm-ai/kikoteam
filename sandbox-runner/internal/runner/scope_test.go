@@ -38,11 +38,12 @@ func TestOwnerDirectories(t *testing.T) {
 	task.ConversationID = ""
 	task.TaskSpaceID = uuid()
 	task.TaskID = uuid()
+	task.SessionID = uuid()
 	one, e := task.directory(root)
 	if e != nil {
 		t.Fatal(e)
 	}
-	task.TaskID = uuid()
+	task.SessionID = uuid()
 	two, e := task.directory(root)
 	if e != nil || two == one {
 		t.Fatal("task projects aliased", two, e)
@@ -79,11 +80,12 @@ func TestInvalidOwnerAndSessionScopes(t *testing.T) {
 		})
 	}
 	id := uuid()
+	task.SessionID = id
 	task.Sessions = []sessionScope{{SessionID: id, TaskID: task.TaskID, TaskSpaceID: task.TaskSpaceID}}
 	if e := task.validateSessions(); e != nil {
 		t.Fatal(e)
 	}
-	for name, edit := range map[string]func(*sessionScope){"foreign task": func(s *sessionScope) { s.TaskID = uuid() }, "foreign space": func(s *sessionScope) { s.TaskSpaceID = uuid() }, "both owners": func(s *sessionScope) { s.ConversationID = uuid() }, "missing task": func(s *sessionScope) { s.TaskID = "" }} {
+	for name, edit := range map[string]func(*sessionScope){"foreign execution": func(s *sessionScope) { s.SessionID = uuid() }, "foreign task": func(s *sessionScope) { s.TaskID = uuid() }, "foreign space": func(s *sessionScope) { s.TaskSpaceID = uuid() }, "both owners": func(s *sessionScope) { s.ConversationID = uuid() }, "missing task": func(s *sessionScope) { s.TaskID = "" }} {
 		t.Run(name, func(t *testing.T) {
 			v := task
 			v.Sessions = append([]sessionScope{}, task.Sessions...)
@@ -103,6 +105,7 @@ func TestFetchPinsOwnerAcrossConfigurationRefresh(t *testing.T) {
 	initial.ConversationID = ""
 	initial.TaskSpaceID = uuid()
 	initial.TaskID = uuid()
+	initial.SessionID = uuid()
 	current := initial
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer test-token" {
@@ -149,6 +152,7 @@ func TestTaskSpaceBashWorkingDirectoriesAndRestart(t *testing.T) {
 	owner.ConversationID = ""
 	owner.TaskSpaceID = uuid()
 	owner.TaskID = uuid()
+	owner.SessionID = uuid()
 	run := func(s scope, script string) {
 		t.Helper()
 		dir, err := s.directory(root)
@@ -168,7 +172,65 @@ func TestTaskSpaceBashWorkingDirectoriesAndRestart(t *testing.T) {
 	run(owner, "printf first > artifact.txt")
 	sibling := owner
 	sibling.TaskID = uuid()
+	sibling.SessionID = uuid()
 	run(sibling, "test ! -e artifact.txt; printf second > artifact.txt")
 	run(owner, "test \"$(cat artifact.txt)\" = first")
 	run(sibling, "test \"$(cat artifact.txt)\" = second")
+}
+
+func TestLegacyTaskDirectoryDoesNotBecomeHandoffDirectory(t *testing.T) {
+	root := t.TempDir()
+	a := testScope()
+	a.ConversationID = ""
+	a.TaskID, a.TaskSpaceID, a.SessionID = uuid(), uuid(), uuid()
+	a.LegacyTaskDirectory = true
+	old, err := a.directory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(old, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(old, "sandbox-check.txt"), []byte("legacy-A"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	b := a
+	b.SessionID, b.AgentID, b.ID, b.LegacyTaskDirectory = uuid(), uuid(), uuid(), false
+	dst, err := b.directory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dst == old || filepath.Base(dst) != "session-"+b.SessionID {
+		t.Fatal("handoff did not get a new project", dst)
+	}
+	if _, err = os.ReadFile(filepath.Join(dst, "sandbox-check.txt")); !os.IsNotExist(err) {
+		t.Fatal("handoff exposed legacy project", err)
+	}
+	if err = os.MkdirAll(dst, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dst, "sandbox-check.txt"), []byte("new-B"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	bRestart := b
+	bRestart.EngineID = uuid()
+	restarted, err := bRestart.directory(root)
+	if err != nil || restarted != dst {
+		t.Fatal("restart changed the project", err)
+	}
+	if data, e := os.ReadFile(filepath.Join(restarted, "sandbox-check.txt")); e != nil || string(data) != "new-B" {
+		t.Fatal("lost B checkpoint", e)
+	}
+	c := b
+	c.SessionID, c.AgentID, c.ID = uuid(), uuid(), uuid()
+	cDir, err := c.directory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.ReadFile(filepath.Join(cDir, "sandbox-check.txt")); !os.IsNotExist(err) {
+		t.Fatal("handoff exposed B project", err)
+	}
+	if data, e := os.ReadFile(filepath.Join(old, "sandbox-check.txt")); e != nil || string(data) != "legacy-A" {
+		t.Fatal("lost original directory", e)
+	}
 }

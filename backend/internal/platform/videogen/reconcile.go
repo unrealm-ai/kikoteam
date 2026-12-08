@@ -14,19 +14,19 @@ import (
 )
 
 type job struct {
-	id, token, status, upstream                              string
-	base, workspace, agent, conversation, space, task, ratio string
-	cipher                                                   []byte
-	seconds                                                  int
-	started                                                  time.Time
+	id, token, status, upstream                                              string
+	base, workspace, agent, conversation, space, task, ratio, sessionSandbox string
+	cipher                                                                   []byte
+	seconds                                                                  int
+	started                                                                  time.Time
 }
 
 func (s *Service) claim(ctx context.Context) (j job, err error) {
 	j.token = service.NewID()
 	err = s.DB.QueryRowContext(ctx, `WITH candidate AS(SELECT id FROM platform_video_generations WHERE NOT notified AND status<>'pending_review' AND next_check_at<=now() ORDER BY next_check_at,id LIMIT 1 FOR UPDATE SKIP LOCKED),
  claimed AS(UPDATE platform_video_generations g SET check_token=$1,next_check_at=now()+interval '2 minutes' FROM candidate WHERE candidate.id=g.id RETURNING g.*)
- SELECT g.id,g.status,coalesce(g.upstream_id,''),c.base_url,c.credential_ciphertext,g.workspace_id,g.agent_id,coalesce(s.conversation_id::text,''),coalesce(s.task_space_id::text,''),coalesce(g.task_id::text,''),g.aspect_ratio,g.seconds,coalesce(g.reviewed_at,g.started_at)
- FROM claimed g JOIN platform_video_generation_configs c ON(c.plugin_id,c.version)=(g.plugin_id,g.config_version) JOIN manager_sessions s ON s.id=g.session_id`, j.token).Scan(&j.id, &j.status, &j.upstream, &j.base, &j.cipher, &j.workspace, &j.agent, &j.conversation, &j.space, &j.task, &j.ratio, &j.seconds, &j.started)
+ SELECT g.id,g.status,coalesce(g.upstream_id,''),c.base_url,c.credential_ciphertext,g.workspace_id,g.agent_id,coalesce(s.conversation_id::text,''),coalesce(s.task_space_id::text,''),coalesce(s.task_id::text,''), CASE WHEN s.task_space_id IS NOT NULL AND NOT s.legacy_task_sandbox THEN s.id::text ELSE '' END,g.aspect_ratio,g.seconds,coalesce(g.reviewed_at,g.started_at)
+ FROM claimed g JOIN platform_video_generation_configs c ON(c.plugin_id,c.version)=(g.plugin_id,g.config_version) JOIN manager_sessions s ON s.id=g.session_id`, j.token).Scan(&j.id, &j.status, &j.upstream, &j.base, &j.cipher, &j.workspace, &j.agent, &j.conversation, &j.space, &j.task, &j.sessionSandbox, &j.ratio, &j.seconds, &j.started)
 	return
 }
 func (s *Service) update(ctx context.Context, j job, status, billing, code string, delay int) error {
@@ -97,7 +97,7 @@ func (s *Service) save(ctx context.Context, j job, b []byte) error {
 	if err := manager.SaveVideoOriginal(s.Root, j.workspace, j.id, b); err != nil {
 		return err
 	}
-	if err := manager.MaterializeVideo(s.Root, j.workspace, j.agent, j.conversation, j.space, j.task, j.id, b); err != nil {
+	if err := manager.MaterializeVideo(s.Root, j.workspace, j.agent, j.conversation, j.space, j.task, j.id, b, j.sessionSandbox); err != nil {
 		return err
 	}
 	digest := sha256.Sum256(b)

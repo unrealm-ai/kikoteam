@@ -4,6 +4,7 @@ import (
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 	"net/http"
 	"slices"
+	"time"
 )
 
 func (s *ChannelServer) triggerScheduleRoutes(mux *http.ServeMux) {
@@ -23,7 +24,7 @@ func (s *ChannelServer) triggerScheduleRoutes(mux *http.ServeMux) {
 			return poll, err
 		}
 		if chat, ok := s.Manager.Store.(service.ChatScheduleStore); ok {
-			items, e := chat.PollChatSchedules(r.Context(), q.Limit)
+			items, e := chat.PollChatSchedules(r.Context(), poll.ServerTime, q.Limit)
 			if e != nil {
 				return poll, e
 			}
@@ -40,15 +41,47 @@ func (s *ChannelServer) triggerScheduleRoutes(mux *http.ServeMux) {
 		if !ok {
 			return nil, service.Fail("dependency_unavailable", 503, "定时服务不可用")
 		}
+		started := time.Now()
+		id := r.PathValue("id")
+		var result service.TriggerScheduleResult
+		var err error
 		switch q.Kind {
 		case "chat":
-			return s.Manager.TickChatSchedule(r.Context(), r.PathValue("id"), q)
+			result, err = s.Manager.TickChatSchedule(r.Context(), id, q)
 		case "":
-			return store.TickTriggerSchedule(r.Context(), r.PathValue("id"), q)
+			result, err = store.TickTriggerSchedule(r.Context(), id, q)
 		default:
 			return nil, service.Fail("invalid_argument", 400, "不支持的定时来源")
 		}
+		s.logScheduleTick(r, id, q, started, result, err)
+		return result, err
 	}))
+}
+
+func (s *ChannelServer) logScheduleTick(r *http.Request, id string, tick service.TriggerScheduleTick, started time.Time, result service.TriggerScheduleResult, err error) {
+	if s.Logger == nil || (err == nil && result.Status != "accepted" && result.Status != "skipped") {
+		return
+	}
+	kind := tick.Kind
+	if kind == "" {
+		kind = "trigger"
+	}
+	fields := []any{"schedule_kind", kind, "version", tick.Version, "request_ms", time.Since(started).Milliseconds()}
+	if service.ValidID(id) {
+		fields = append(fields, "schedule_id", id)
+	}
+	if err != nil {
+		// Never log unvalidated IDs, error bodies, or the original trigger input.
+		s.Logger.WarnContext(r.Context(), "Schedule tick failed", append(fields, "event", "trigger.schedule_tick_failed")...)
+		return
+	}
+	fields = append(fields, "event", "trigger.schedule_tick", "status", result.Status, "expected_due", tick.ExpectedDue,
+		"due_to_receipt_ms", max(0, time.Since(tick.ExpectedDue).Milliseconds()))
+	if receipt := result.Receipt; receipt != nil {
+		fields = append(fields, "event_id", receipt.EventID, "task_id", receipt.TaskID, "session_id", receipt.SessionID,
+			"input_id", receipt.InputID, "duplicate", receipt.Duplicate)
+	}
+	s.Logger.InfoContext(r.Context(), "Schedule occurrence settled", fields...)
 }
 
 func mergeSchedulePoll(p service.TriggerSchedulePoll, chat []service.TriggerScheduleItem, limit int) service.TriggerSchedulePoll {

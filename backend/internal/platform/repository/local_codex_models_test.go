@@ -182,7 +182,7 @@ func TestPostgresLocalCodexModelsRequireProofAndDoNotExecuteViaPi(t *testing.T) 
 }
 
 func TestPostgresEmployeeHarnessBackfill(t *testing.T) {
-	const cutoff = "000132_local_codex_models.sql"
+	const cutoff = "000148_local_codex_models.sql"
 	ctx := context.Background()
 	db, _, workspace, actor := modelFixtureThrough(t, cutoff)
 	for _, row := range []struct{ protocol, base, harness string }{
@@ -197,7 +197,7 @@ func TestPostgresEmployeeHarnessBackfill(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	applyTestMigrations(t, ctx, db, cutoff, "000133_employee_harness.sql")
+	applyTestMigrations(t, ctx, db, cutoff, "000149_employee_harness.sql")
 	for _, row := range []struct{ protocol, harness string }{{"openai_responses", "pi"}} {
 		var model, agent string
 		err := db.QueryRowContext(ctx, `SELECT m.harness,a.harness FROM platform_agents a JOIN platform_model_profiles m ON m.id=a.model_profile_id WHERE a.workspace_id=$1 AND m.protocol=$2`, workspace, row.protocol).Scan(&model, &agent)

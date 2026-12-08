@@ -27,9 +27,19 @@ func SnapshotCapabilities(ctx context.Context, tx *sql.Tx, w, actor, employee st
 		}
 	}
 	evaluator := &packageTx{model: &modelTx{tx: tx, workspace: w}}
+	scope := ctx
+	if service.GroupToolCatalog(ctx) {
+		scope = service.WithoutGroupToolCatalog(ctx)
+	}
 	out.Packages, err = evaluator.admittedPackages(ctx, actor, employee, selectedIDs, debug)
 	if err != nil {
 		return out, err
+	}
+	if service.GroupToolCatalog(ctx) {
+		out.Packages, err = evaluator.groupToolCatalogue(scope, actor, out.Packages)
+		if err != nil {
+			return out, err
+		}
 	}
 	for i, p := range out.Packages {
 		filtered, e := snapshotUsableResources(ctx, evaluator, p)
@@ -63,6 +73,25 @@ func SnapshotCapabilities(ctx context.Context, tx *sql.Tx, w, actor, employee st
 		}
 	}
 	return out, rows.Err()
+}
+
+// GroupToolCatalogue combines separately admitted packages without extending
+// Skill/file access. Only remote tool pins gain group-scoped visibility.
+func (t *packageTx) groupToolCatalogue(ctx context.Context, actor string, packages []service.CapabilityPackage) ([]service.CapabilityPackage, error) {
+	out := make([]service.CapabilityPackage, 0, len(packages))
+	for _, p := range packages {
+		allowed, err := t.PackageScopeAllows(ctx, p, actor)
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			p.Skills = nil
+			p.WechatBindingIDs = nil
+			p.XiaohongshuBindingIDs = nil
+		}
+		out = append(out, p)
+	}
+	return out, nil
 }
 
 // admittedPackages shares the execution scope checks with read-only capability discovery.

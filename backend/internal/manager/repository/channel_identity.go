@@ -23,7 +23,13 @@ func sessionReadBase(ctx context.Context, actor string) string {
 	}
 	a, ok := service.ChannelActorFrom(ctx)
 	if !ok {
-		return memberRead
+		// Recipient executions inherit the card's original read boundary,
+		// not the ownership of the space holding the handoff chain.
+		return `((NOT s.card_handoff_execution AND ` + memberRead + `) OR (s.card_handoff_execution AND EXISTS(
+ SELECT FROM manager_tasks original LEFT JOIN manager_conversations origin ON origin.id=original.conversation_id
+ WHERE original.id=s.task_id AND (manager_web_chat_allowed(origin,$2)
+   OR (original.trigger_id IS NOT NULL AND manager_trigger_admin_allowed(original.trigger_id,$2::uuid::text))))
+ AND EXISTS(SELECT FROM platform_members m WHERE m.workspace_id=s.workspace_id AND m.user_id=$2 AND m.status='active')))`
 	}
 	if a.ID != actor || a.Generation < 1 {
 		return " false "

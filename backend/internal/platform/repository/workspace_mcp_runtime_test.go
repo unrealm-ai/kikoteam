@@ -64,16 +64,16 @@ func workspaceMCPReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) {
 	var args any
 	switch len(tools) {
 	case 0:
-		name = "task_cards__create_task"
+		name = "task_cards__task_card_create"
 		args = map[string]any{"title": "工作区接入验收", "goal": "将验收报告交付给工作区", "request_key": "mcp-delivery", "needs_acceptance": true}
 	case 1:
 		name = "builtin__bash_start"
 		args = map[string]any{"command": "mkdir -p outputs && printf 'workspace MCP verified' > outputs/mcp-report.txt", "yield_time_ms": 1000}
 	case 2:
-		name = "artifacts__artifact_publish"
+		name = "artifacts__save_artifact_to_task_card"
 		args = map[string]string{"task_id": id, "path": "outputs/mcp-report.txt"}
 	case 3:
-		name = "task_cards__submit_task_result"
+		name = "task_cards__task_card_submit_result"
 		args = map[string]string{"task_id": id, "result": "验收报告已交付"}
 	default:
 		humanTextStream(t, w, "请查收工作区验收报告")

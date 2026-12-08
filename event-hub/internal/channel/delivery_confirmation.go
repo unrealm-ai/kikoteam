@@ -17,12 +17,13 @@ func submitDeliveryReceipt(ctx context.Context, b *Backend, endpoint string, rec
 	defer cancel()
 	var last error
 	for attempt := 0; attempt < 3; attempt++ {
+		started := time.Now()
 		last = b.request(finish, "POST", endpoint+"/complete", receipt, nil)
 		outcome := "failed"
 		if last == nil {
 			outcome = "persisted"
 		}
-		b.trace(finish, "channel.delivery.receipt_persist", "delivery_kind", kind, "delivery_id", traceID(id), "attempt", attempt+1, "status", traceID(receipt.Status), "outcome", outcome)
+		b.trace(finish, "channel.delivery.receipt_persist", "delivery_kind", kind, "delivery_id", traceID(id), "attempt", attempt+1, "status", traceID(receipt.Status), "outcome", outcome, "duration_ms", time.Since(started).Milliseconds())
 		if last == nil {
 			return nil
 		}

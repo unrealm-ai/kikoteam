@@ -73,6 +73,16 @@ func TestPlannedTaskAtomicStartAndCancellation(t *testing.T) {
 	if v.State != "planned" || v.Version != 1 {
 		t.Fatal(v)
 	}
+	taskID := v.TaskID
+	getCard := func(id, brief, state string) {
+		t.Helper()
+		var title, requirements, actual string
+		var edition int
+		if e := db.QueryRowContext(ctx, `SELECT k.card_title,ed.requirements,ed.state,ed.edition FROM manager_tasks k JOIN manager_task_card_editions ed ON (ed.task_id,ed.edition)=(k.id,k.card_edition) WHERE k.id=$1`, id).Scan(&title, &requirements, &actual, &edition); e != nil || title == "" || requirements != brief || actual != state || edition != 1 {
+			t.Fatalf("todo %s did not keep a single exact card: %q %q %q %d (%v)", id, title, requirements, actual, edition, e)
+		}
+	}
+	getCard(taskID, create.Instruction, "working")
 	if _, _, err = m.SubmitInput(ctx, scope.WorkspaceID, scope.ActorID, v.SessionID, "bypass", "must not run"); err == nil {
 		t.Fatal("direct Input bypass")
 	}
@@ -86,8 +96,17 @@ func TestPlannedTaskAtomicStartAndCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	v = raw.(manager.PlannedTask)
-	if v.Version != 2 || v.Instruction != updated {
+	if v.Version != 2 || v.Instruction != updated || v.TaskID != taskID {
 		t.Fatal(v)
+	}
+	getCard(taskID, updated, "working")
+	// The legacy fixture is an unscoped generic conversation. Enable the
+	// normal Web-private ownership used to advertise the new card tools.
+	reviewExec(t, db, "UPDATE manager_conversations SET web_user_id=$2 WHERE id=$1", scope.ConversationID, scope.ActorID)
+	reader := m.Store.(*repository.Store)
+	got, e := reader.WorkTool(ctx, manager.WorkScope{Identity: scope.Identity, InputID: scope.InputID}, "list_task_cards", manager.WorkArguments{TaskID: taskID})
+	if pv, ok := got.(manager.PlannedTask); e != nil || !ok || pv.Version != 2 || pv.Instruction != updated {
+		t.Fatal("get_task did not expose exact todo planning version and brief", got, e)
 	}
 	if again, e := d.Call(ctx, scope, "supplement_todo", change); e != nil || !again.(manager.PlannedTask).Duplicate || again.(manager.PlannedTask).Version != 2 {
 		t.Fatal("identical replay changed the plan", e)
@@ -115,7 +134,17 @@ func TestPlannedTaskAtomicStartAndCancellation(t *testing.T) {
 	errs := make(chan error, 5)
 	for range 5 {
 		wg.Add(1)
-		go func() { defer wg.Done(); _, e := d.Call(ctx, scope, "start_todo", args); errs <- e }()
+		go func() {
+			defer wg.Done()
+			started, e := d.Call(ctx, scope, "start_todo", args)
+			if e == nil {
+				out := started.(manager.PlannedTask)
+				if out.TaskID != taskID || out.SessionID != v.SessionID || out.State != "started" || out.InitialInputID == nil {
+					t.Errorf("todo start changed task/session or omitted the initial input: %+v", out)
+				}
+			}
+			errs <- e
+		}()
 	}
 	wg.Wait()
 	close(errs)
@@ -126,6 +155,10 @@ func TestPlannedTaskAtomicStartAndCancellation(t *testing.T) {
 	}
 	if err = db.QueryRow(`SELECT count(*)FROM manager_inputs WHERE session_id=$1`, v.SessionID).Scan(&count); err != nil || count != 1 {
 		t.Fatal("start duplicated", count, err)
+	}
+	getCard(taskID, updated, "working")
+	if err = db.QueryRow(`SELECT count(*) FROM manager_task_card_inputs b JOIN manager_inputs i ON i.id=b.input_id WHERE b.task_id=$1 AND b.edition=1 AND i.session_id=$2`, taskID, v.SessionID).Scan(&count); err != nil || count != 1 {
+		t.Fatal("todo execution is not bound to its own first card", count, err)
 	}
 	agents := &service.AgentService{Store: NewAgentStore(db)}
 	employee, err := agents.Get(ctx, scope.WorkspaceID, scope.ActorID, scope.AgentID)
@@ -151,12 +184,22 @@ func TestPlannedTaskAtomicStartAndCancellation(t *testing.T) {
 	}
 	reviewStartTurn(t, db, scope.WorkspaceID, v.SessionID, input, assignment, generation)
 	cfg, _, err := store.HarnessConfig(ctx, engine, v.SessionID, assignment, generation, input)
-	if err != nil || !cfg.TodoStarted || cfg.Employee.Name != employee.Name || cfg.Configuration.Instruction != employee.Instruction {
+	if err != nil || !cfg.TodoStarted || !cfg.CardEnabled || cfg.SubSessions || cfg.Employee.Name != employee.Name || cfg.Configuration.Instruction != employee.Instruction {
 		t.Fatalf("started todo prompt facts lost frozen decision or employee profile: %v", err)
+	}
+	childScope := scope
+	childScope.InputID = input
+	childScope.Identity = manager.DelegationIdentity{SessionID: v.SessionID, EngineID: engine, AssignmentID: assignment, Generation: generation}
+	if _, err = d.Call(ctx, childScope, "start_sub_session", manager.DelegationArgs{TaskID: taskID, Instruction: "nested not permitted"}); err == nil {
+		t.Fatal("started todo attempted to open another background session")
 	}
 	if _, err = d.Call(ctx, scope, "cancel_todo", manager.DelegationArgs{SessionID: v.SessionID, ExpectedVersion: 3}); err == nil {
 		t.Fatal("cancel_todo affected running work")
 	}
+	if _, err = store.WorkTool(ctx, manager.WorkScope{Identity: childScope.Identity, InputID: input}, "finish_task", manager.WorkArguments{TaskID: taskID, Result: "汇总表已交付"}); err != nil {
+		t.Fatal("started todo could not deliver its original card", err)
+	}
+	getCard(taskID, updated, "delivered")
 	raw, err = d.Call(ctx, scope, "create_todo", manager.DelegationArgs{Instruction: "cancel later"})
 	if err != nil {
 		t.Fatal(err)
@@ -166,6 +209,7 @@ func TestPlannedTaskAtomicStartAndCancellation(t *testing.T) {
 	if err != nil || raw.(manager.PlannedTask).State != "canceled" {
 		t.Fatal(raw, err)
 	}
+	getCard(other.TaskID, other.Instruction, "stopped")
 	if _, err = d.Call(ctx, scope, "start_todo", manager.DelegationArgs{SessionID: other.SessionID, ExpectedVersion: 2}); err == nil {
 		t.Fatal("canceled todo revived")
 	}
@@ -363,10 +407,10 @@ func TestPlannedTaskMCPProtocolAndRemovedTargetTool(t *testing.T) {
 		return w.Body.String()
 	}
 	list := call("tools/list", `{}`)
-	if strings.Contains(list, "task_delegation_list_targets") || strings.Contains(list, `"session_id"`) || !strings.Contains(list, "task_delegation_cancel_todo") {
+	if strings.Contains(list, "task_delegation_list_targets") || strings.Contains(list, `"session_id"`) || !strings.Contains(list, "task_card_todo_cancel") {
 		t.Fatal("wrong tool surface", list)
 	}
-	result := call("tools/call", `{"name":"task_delegation_create_todo","arguments":{"instruction":"deferred"}}`)
+	result := call("tools/call", `{"name":"task_card_todo_create","arguments":{"instruction":"deferred"}}`)
 	if strings.Contains(result, `"isError":true`) || !strings.Contains(result, "planned") || strings.Contains(result, `"accepted":true`) {
 		t.Fatal(result)
 	}
@@ -378,11 +422,11 @@ func TestPlannedTaskMCPProtocolAndRemovedTargetTool(t *testing.T) {
 	if strings.Contains(result, `"isError":true`) || !strings.Contains(result, `"instruction":"deferred"`) {
 		t.Fatal(result)
 	}
-	result = call("tools/call", `{"name":"task_delegation_supplement_todo","arguments":{"task_id":"`+task+`","expected_version":"1","instruction":"replacement"} }`)
+	result = call("tools/call", `{"name":"task_card_todo_update","arguments":{"task_id":"`+task+`","expected_version":"1","instruction":"replacement"} }`)
 	if strings.Contains(result, `"isError":true`) || !strings.Contains(result, `"instruction":"replacement"`) {
 		t.Fatal(result)
 	}
-	result = call("tools/call", `{"name":"task_delegation_start_todo","arguments":{"task_id":"`+task+`","expected_version":"2"}}`)
+	result = call("tools/call", `{"name":"task_card_todo_start","arguments":{"task_id":"`+task+`","expected_version":"2"}}`)
 	if strings.Contains(result, `"isError":true`) || !strings.Contains(result, "started") {
 		t.Fatal(result)
 	}

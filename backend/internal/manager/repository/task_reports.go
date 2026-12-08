@@ -31,12 +31,17 @@ type reportSource struct {
 	generation                                                        int64
 	allowed, privateRecipient                                         bool
 	reasonCode                                                        string
+	cardState, cardResult                                             string
+	cardCurrent                                                       bool
 	confirmation                                                      *reportConfirmation
+	finishedAt                                                        time.Time
 }
 
 func (s *Store) ReportTaskResult(ctx context.Context, r service.TaskResult) (service.TaskReport, error) {
+	started := time.Now()
+	inserted := false
 	var src reportSource
-	err := s.DB.QueryRowContext(ctx, `SELECT i.workspace_id,s.conversation_id,k.source_chat_session_id,i.id,k.id,COALESCE(i.submitted_by::text,i.channel_principal_id::text),i.channel_principal_id,COALESCE(i.channel_generation,0),CASE WHEN t.error->>'code'='awaiting_confirmation' THEN 'awaiting_confirmation' ELSE COALESCE(t.status,i.status) END,COALESCE(t.result_summary,''),COALESCE(t.error->>'code',i.rejection_reason,i.cancel_reason,''),s.background_process_count,COALESCE(t.has_unknown_tool_results,false),(SELECT count(*) FROM manager_inputs pending WHERE pending.session_id=s.id AND pending.status='queued'),manager_input_actor_allowed(i.id) AND i.admission_epoch=a.admission_epoch AND a.enabled FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id JOIN manager_tasks k ON k.id=s.task_id JOIN platform_agents a ON a.id=s.agent_id LEFT JOIN manager_turns t ON t.input_id=i.id WHERE s.mode='task' AND k.source_chat_session_id IS NOT NULL AND i.report_enabled AND `+ordinaryTaskResult+` AND (($1::uuid IS NOT NULL AND t.id=$1 AND t.status IN ('completed','failed','canceled','interrupted')) OR ($2::uuid IS NOT NULL AND i.id=$2 AND i.turn_id IS NULL AND i.status IN ('rejected','canceled')))`, nullID(r.TurnID), nullID(r.InputID)).Scan(&src.workspace, &src.conversation, &src.target, &src.input, &src.task, &src.actor, &src.channel, &src.generation, &src.status, &src.text, &src.reasonCode, &src.background, &src.unknown, &src.queued, &src.allowed)
+	err := s.DB.QueryRowContext(ctx, `SELECT i.workspace_id,k.conversation_id,k.source_chat_session_id,i.id,k.id,COALESCE(origin.submitted_by::text,origin.channel_principal_id::text,i.submitted_by::text,i.channel_principal_id::text),COALESCE(origin.channel_principal_id,i.channel_principal_id),COALESCE(origin.channel_generation,i.channel_generation,0),CASE WHEN t.error->>'code'='awaiting_confirmation' THEN 'awaiting_confirmation' ELSE COALESCE(t.status,i.status) END,COALESCE(t.result_summary,''),COALESCE(t.error->>'code',i.rejection_reason,i.cancel_reason,''),s.background_process_count,COALESCE(t.has_unknown_tool_results,false),(SELECT count(*) FROM manager_inputs pending WHERE pending.session_id=s.id AND pending.status='queued'),manager_input_actor_allowed(i.id) AND i.admission_epoch=a.admission_epoch AND a.enabled,COALESCE(t.finished_at,i.finished_at) FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id JOIN manager_tasks k ON k.id=s.task_id JOIN platform_agents a ON a.id=s.agent_id LEFT JOIN manager_turns t ON t.input_id=i.id LEFT JOIN manager_task_card_handoffs h ON h.id=i.card_handoff_id LEFT JOIN manager_inputs origin ON origin.id=h.authority_input_id WHERE s.mode='task' AND k.source_chat_session_id IS NOT NULL AND i.report_enabled AND `+ordinaryTaskResult+` AND (($1::uuid IS NOT NULL AND t.id=$1 AND t.status IN ('completed','failed','canceled','interrupted')) OR ($2::uuid IS NOT NULL AND i.id=$2 AND i.turn_id IS NULL AND i.status IN ('rejected','canceled')))`, nullID(r.TurnID), nullID(r.InputID)).Scan(&src.workspace, &src.conversation, &src.target, &src.input, &src.task, &src.actor, &src.channel, &src.generation, &src.status, &src.text, &src.reasonCode, &src.background, &src.unknown, &src.queued, &src.allowed, &src.finishedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return service.TaskReport{}, service.Fail("result_not_ready", 409, "任务结果尚未提交或没有可回报来源")
 	}
@@ -49,6 +54,7 @@ func (s *Store) ReportTaskResult(ctx context.Context, r service.TaskResult) (ser
 	var out service.TaskReport
 	err = s.withDispatchSession(ctx, service.Target{Workspace: src.workspace, Actor: src.actor, Session: src.target}, func(value service.SessionTx) error {
 		out = service.TaskReport{}
+		inserted = false
 		tx := value.(*sessionTx)
 		e := tx.tx.QueryRowContext(ctx, `SELECT id,status,target_input_id,reason FROM manager_task_reports WHERE source_input_id=$1`, src.input).Scan(&out.ID, &out.Status, &out.TargetInputID, &out.Reason)
 		if e == nil {
@@ -83,6 +89,9 @@ func (s *Store) ReportTaskResult(ctx context.Context, r service.TaskResult) (ser
 					return e
 				}
 			}
+			if e = loadReportCard(ctx, tx.tx, &src); e != nil {
+				return e
+			}
 			src.privateRecipient, src.confirmation = false, nil
 			if e = loadReportPresentation(ctx, tx.tx, &src, r.TurnID); e != nil {
 				return e
@@ -109,8 +118,19 @@ func (s *Store) ReportTaskResult(ctx context.Context, r service.TaskResult) (ser
 				return e
 			}
 		}
+		inserted = true
 		return nil
 	})
+	if err == nil && inserted {
+		targetInput := ""
+		if out.TargetInputID != nil {
+			targetInput = *out.TargetInputID
+		}
+		s.channelLog(ctx, "task.report_committed", "task_id", src.task, "source_input_id", src.input,
+			"source_turn_id", r.TurnID, "report_id", out.ID, "target_session_id", src.target,
+			"target_input_id", targetInput, "status", out.Status, "input_to_report_ms", time.Since(src.finishedAt).Milliseconds(),
+			"repository_ms", time.Since(started).Milliseconds())
+	}
 	return out, err
 }
 func nullID(v string) any {
@@ -118,6 +138,24 @@ func nullID(v string) any {
 		return nil
 	}
 	return v
+}
+
+// Read only the edition the reporting input executed. Never attach or describe
+// a newer revision's work as this input's result.
+func loadReportCard(ctx context.Context, tx *sql.Tx, src *reportSource) error {
+	err := tx.QueryRowContext(ctx, `SELECT e.state,e.result,k.card_edition=b.edition
+ FROM manager_task_card_inputs b JOIN manager_tasks k ON k.id=b.task_id
+ JOIN manager_task_card_editions e ON (e.task_id,e.edition)=(b.task_id,b.edition)
+ WHERE b.input_id=$1 AND b.task_id=$2`, src.input, src.task).
+		Scan(&src.cardState, &src.cardResult, &src.cardCurrent)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	// An interim or superseded revision must not publish candidate files to IM.
+	if err == nil && (!src.cardCurrent || src.cardState != "delivered") {
+		src.artifacts = nil
+	}
+	return err
 }
 
 const reportPreviewLimit = 3000
@@ -170,10 +208,31 @@ func loadReportPresentation(ctx context.Context, tx *sql.Tx, src *reportSource, 
 }
 
 func taskReportText(src reportSource, r service.TaskResult) string {
-	body := map[string]any{"background_process_count": src.background, "has_unknown_tool_results": src.unknown, "queued_input_count": src.queued, "task_id": src.task, "turn_id": r.TurnID, "input_id": src.input, "outcome": src.status, "artifact_candidates": src.artifacts}
-	switch src.status {
-	case "completed":
-		text := []rune(src.text)
+	body := map[string]any{"background_process_count": src.background, "has_unknown_tool_results": src.unknown, "queued_input_count": src.queued, "task_id": src.task, "turn_id": r.TurnID, "input_id": src.input, "artifact_candidates": src.artifacts}
+	outcome, preview := src.status, src.text
+	if src.cardState != "" {
+		body["card_state"] = src.cardState
+		if !src.cardCurrent {
+			outcome, preview = "card_superseded", "本轮对应的任务卡版本已更新，请查看当前卡片。"
+		} else if src.status == "completed" {
+			switch src.cardState {
+			case "working":
+				outcome, preview = "card_working", "本轮处理已结束，任务卡尚未提交交付。"
+			case "awaiting_files":
+				outcome, preview = "card_awaiting_files", "仍在等待必需文件，任务卡尚未交付。"
+			case "review":
+				outcome, preview = "card_review", "结果已提交，等待验收，尚未交付。"
+			case "stopped":
+				outcome, preview = "card_stopped", "任务卡已停止。"
+			case "delivered":
+				preview = src.cardResult
+			}
+		}
+	}
+	body["outcome"] = outcome
+	switch outcome {
+	case "completed", "card_superseded", "card_working", "card_awaiting_files", "card_review", "card_stopped":
+		text := []rune(preview)
 		if len(text) > reportPreviewLimit {
 			text = text[:reportPreviewLimit]
 			body["result_truncated"] = true

@@ -77,17 +77,28 @@ func packageScopeAllows(ctx context.Context, t PackageTx, p CapabilityPackage, a
 	}
 	return PackageAllowsExecution(ctx, p, actor), nil
 }
-func (s *PackageService) runtimeScopeAllows(ctx context.Context, w, actor, employee string, p CapabilityPackage) (bool, error) {
+
+// Keep the pinned and current grant checks, but resolve the trusted actor
+// and read the current package in a single transaction.
+func (s *PackageService) runtimePackageGrant(ctx context.Context, w, actor, employee string, old CapabilityPackage) (CapabilityPackage, bool, error) {
+	var current CapabilityPackage
 	var allowed bool
 	err := s.Store.WithWorkspace(ctx, w, func(t PackageTx) error {
 		if err := authorizeRuntime(ctx, t, actor, employee, func() error { return packageAuthorize(ctx, t, actor, false) }); err != nil {
 			return err
 		}
-		var err error
-		allowed, err = packageScopeAllows(ctx, t, p, actor)
+		pinned, err := packageScopeAllows(ctx, t, old, actor)
+		if err != nil || !pinned {
+			return err
+		}
+		current, err = t.Get(ctx, employee, old.ID)
+		if err != nil {
+			return err
+		}
+		allowed, err = packageScopeAllows(ctx, t, current, actor)
 		return err
 	})
-	return allowed, err
+	return current, allowed, err
 }
 
 // Existing stale refs may remain for display/removal, but cannot gain new grants.

@@ -13,7 +13,12 @@ func (t *modelTx) AuthorizeWorkExecution(ctx context.Context, v service.WorkExec
  JOIN manager_sessions s ON s.id=i.session_id
  WHERE i.id=$1 AND i.workspace_id=$2 AND a.id=$3 AND a.source_agent_id=$4 AND ($5='' OR s.agent_id::text=$5)
  AND i.status='started' AND i.turn_id=s.active_turn_id AND s.lifecycle='active'
- AND s.stop_revision=s.applied_stop_revision AND manager_work_input_allowed(i.id))`, v.InputID, t.workspace, v.AssignmentID, v.SourceAgentID, employee).Scan(&allowed)
+ AND s.stop_revision=s.applied_stop_revision AND manager_work_input_allowed(i.id)
+ UNION ALL SELECT 1 FROM manager_inputs i JOIN manager_task_card_handoffs h ON h.id=i.card_handoff_id AND h.destination_session_id=i.session_id
+ JOIN manager_sessions s ON s.id=i.session_id
+ WHERE i.id=$1 AND i.workspace_id=$2 AND h.id=$3 AND h.source_agent_id=$4 AND ($5='' OR s.agent_id::text=$5)
+ AND i.status='started' AND i.turn_id=s.active_turn_id AND s.lifecycle='active'
+ AND s.stop_revision=s.applied_stop_revision AND manager_input_actor_allowed(i.id))`, v.InputID, t.workspace, v.AssignmentID, v.SourceAgentID, employee).Scan(&allowed)
 	if err != nil {
 		return err
 	}

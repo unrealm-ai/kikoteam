@@ -1,0 +1,499 @@
+package repository
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	managerrepo "github.com/unrealm-ai/kikoteam/backend/internal/manager/repository"
+	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
+	"github.com/unrealm-ai/kikoteam/backend/internal/platform/integration/skillasset"
+	"github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
+)
+
+func TestTaskCardConfirmationAfterExecutionEnds(t *testing.T) {
+	for _, mode := range []string{"inline", "background", "stopped", "control-stop", "replace-inline", "replace-background-form"} {
+		t.Run(mode, func(t *testing.T) { testCardConfirmation(t, mode) })
+	}
+}
+
+func testCardConfirmation(t *testing.T, mode string) {
+	t.Helper()
+	db, m, _, w, owner, agent, _ := managerFixture(t)
+	store := m.Store.(*managerrepo.Store)
+	ctx := t.Context()
+	rules, err := store.HumanRecipients(ctx, w, owner, agent, &manager.HumanRecipients{Version: 1, Recipients: []manager.HumanRecipient{{
+		Ref: service.SelectionRef{Provider: "web", Kind: "user", WorkspaceID: w, AgentID: agent, ExternalID: owner}, Scope: "复核", IsDefault: true,
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := m.ResolveWebConversation(ctx, w, owner, agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, _, err := m.CreateSession(ctx, w, owner, "confirm-card-chat", manager.CreateSession{ConversationID: c.ID, Mode: "chat", Input: &struct {
+		Text string `json:"text"`
+	}{Text: "请核对报表"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var input string
+	if err = db.QueryRow(`SELECT initial_input_id FROM manager_sessions WHERE id=$1`, chat.ID).Scan(&input); err != nil {
+		t.Fatal(err)
+	}
+	chatID, turn := startHistoryTestTask(t, store, w, chat.ID, input)
+	create := func(key string) string {
+		t.Helper()
+		v, err := store.WorkTool(ctx, manager.WorkScope{Identity: chatID.DelegationIdentity, InputID: input}, "create_task", manager.WorkArguments{RequestKey: key, Title: "复核" + key, Goal: "请核对报表"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var card struct {
+			ID          string          `json:"task_id"`
+			PlanVersion string          `json:"plan_version"`
+			Progress    json.RawMessage `json:"progress"`
+		}
+		if err = json.Unmarshal(v.(json.RawMessage), &card); err != nil || card.ID == "" {
+			t.Fatal(card, err)
+		}
+		if card.PlanVersion != "0" || strings.Contains(string(card.Progress), "steps") {
+			t.Fatalf("new card without steps invented progress: %s", v)
+		}
+		return card.ID
+	}
+	target := create("first")
+	other := create("second")
+	origin := chat.ID
+	active := chatID.DelegationIdentity
+	inline := strings.HasSuffix(mode, "inline")
+	if !inline {
+		scope, err := store.DelegationSource(ctx, active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dg := manager.Delegation{Manager: m, Store: store}
+		child, err := dg.Call(ctx, scope, "start_sub_session", manager.DelegationArgs{TaskID: target, Instruction: "核对报表", SourceFilesUnused: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		origin = child.(map[string]any)["sub_session_id"].(string)
+		if err = db.QueryRow(`SELECT initial_input_id FROM manager_sessions WHERE id=$1`, origin).Scan(&input); err != nil {
+			t.Fatal(err)
+		}
+		id, childTurn := startHistoryTestTask(t, store, w, origin, input)
+		active, turn = id.DelegationIdentity, childTurn
+	}
+	scope := manager.HumanRuntimeScope{Identity: active, InputID: input}
+	yes := true
+	question := manager.HumanQuestion{TaskID: target, CandidateID: rules.Recipients[0].ID, RulesVersion: rules.Version,
+		Goal: "是否同意提交报表？", Background: "报表已核对", KnownFacts: []manager.HumanFact{}, DecisionRequired: &yes,
+		ProposedAction: "提交报表", ImpactScope: "测试工作区", IfNotConfirmed: "暂不提交", CompletionCriteria: []string{"取得明确决定"}}
+	out, err := store.HumanTaskTool(ctx, scope, "request", "", &question)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := out.(manager.HumanRequest)
+	if req.Fenced || req.State != "preparing" {
+		t.Fatalf("receipt reported drain before Engine: %+v", req)
+	}
+
+	var gates int
+	if err = db.QueryRow(`SELECT jsonb_array_length(required_actions) FROM manager_sessions WHERE id=$1`, origin).Scan(&gates); err != nil || gates != 0 {
+		t.Fatal(gates, err)
+	}
+	_, err = store.WorkTool(ctx, manager.WorkScope{Identity: active, InputID: input}, "finish_task", manager.WorkArguments{TaskID: target, Result: "测试"})
+	var denied *manager.Error
+	if !errors.As(err, &denied) || denied.Code != "task_waiting_confirmation" {
+		t.Fatalf("pending task should not be deliverable: %v", err)
+	}
+	if inline {
+		actor := manager.WorkScope{Identity: active, InputID: input}
+		note, e := store.UpdateTaskProgress(ctx, actor, manager.ProgressUpdate{TaskID: target, BaseVersion: "0", Summary: "已核对三份报表"})
+		if e != nil || note.PlanVersion != "0" {
+			t.Fatalf("factual note advanced or failed: %+v %v", note, e)
+		}
+		steps := []manager.ProgressStep{{ID: "submit", Label: "提交", Status: "done"}}
+		_, e = store.UpdateTaskProgress(ctx, actor, manager.ProgressUpdate{TaskID: target, BaseVersion: "0", Summary: "提交了", Steps: &steps})
+		if !errors.As(e, &denied) || denied.Code != "task_waiting_confirmation" {
+			t.Fatalf("waiting card accepted new step state: %v", e)
+		}
+		if _, e = store.WorkTool(ctx, actor, "get_card", manager.WorkArguments{TaskID: other}); e != nil {
+			t.Fatalf("one waiting card gated another card: %v", e)
+		}
+		store.RuntimeRoot = t.TempDir()
+		store.WorkAssets, e = skillasset.NewStore(ctx, skillasset.Config{LocalRoot: t.TempDir()})
+		if e != nil {
+			t.Fatal(e)
+		}
+		dir := filepath.Join(store.RuntimeRoot, "workspaces", w, "projects", "conv-"+c.ID)
+		if e = os.MkdirAll(dir, 0700); e != nil {
+			t.Fatal(e)
+		}
+		if e = os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("verified only"), 0600); e != nil {
+			t.Fatal(e)
+		}
+		material, e := store.WorkTool(ctx, actor, "artifact_publish", manager.WorkArguments{TaskID: target, Path: "notes.txt", Purpose: "supporting_material"})
+		if e != nil {
+			t.Fatal(e)
+		}
+		body, e := json.Marshal(material)
+		if e != nil {
+			t.Fatal(e)
+		}
+		var saved struct {
+			File manager.FileRef `json:"file"`
+		}
+		if e = json.Unmarshal(body, &saved); e != nil || saved.File.Kind != manager.FileCardMaterial || strings.Contains(string(body), "digest") {
+			t.Fatalf("material returned the wrong reference: %s %v", body, e)
+		}
+		if _, e = store.WorkTool(ctx, actor, "file_materialize", manager.WorkArguments{TaskID: target, File: &saved.File}); e != nil {
+			t.Fatal(e)
+		}
+		download, data, e := m.TaskArtifact(ctx, w, owner, target, saved.File.ID)
+		if e != nil || download.Name != "notes.txt" || string(data) != "verified only" {
+			t.Fatalf("supporting material not downloadable from its card: %+v %q %v", download, data, e)
+		}
+		if _, _, e = m.TaskArtifact(ctx, w, owner, other, saved.File.ID); e == nil {
+			t.Fatal("material accessible from an unrelated card")
+		}
+		_, e = store.WorkTool(ctx, actor, "artifact_publish", manager.WorkArguments{TaskID: target, Path: "notes.txt"})
+		if !errors.As(e, &denied) || denied.Code != "task_waiting_confirmation" {
+			t.Fatalf("waiting card published deliverable: %v", e)
+		}
+		var count int
+		if e = db.QueryRow(`SELECT count(*) FROM manager_task_card_artifacts WHERE task_id=$1`, target).Scan(&count); e != nil || count != 0 {
+			t.Fatalf("material counted as deliverable: %d %v", count, e)
+		}
+	}
+	// This call never reaches the provider: even a preflight performed
+	// before receipt must revalidate once it acquires the Session lock.
+	err = store.RecordCapabilityCall(ctx, active, manager.CapabilityCall{ID: manager.NewID(), InputID: input, Status: "authorized"})
+	if !errors.As(err, &denied) || denied.Code != "turn_tool_window_closed" {
+		t.Fatalf("new external side effect authorized after receipt: %v", err)
+	}
+	// End and release the execution process before the human replies.
+	reviewExec(t, db, `UPDATE manager_human_requests SET state='pending',fenced_at=now() WHERE id=$1`, req.ID)
+	reviewExec(t, db, `UPDATE manager_turns SET status='interrupted',finished_at=now() WHERE id=$1`, turn)
+	reviewExec(t, db, `UPDATE manager_inputs SET status='processed',finished_at=now() WHERE id=$1`, input)
+	reviewExec(t, db, `UPDATE manager_sessions SET active_turn_id=NULL,engine_id=NULL,assignment_id=NULL WHERE id=$1`, origin)
+	if mode == "inline" || mode == "background" {
+		comment, err := m.AddWebCardComment(ctx, w, owner, target, "confirmation-held-comment", "补充事实，不修改确认范围")
+		if err != nil || !comment.WaitingConfirmation {
+			t.Fatalf("pending confirmation comment: %+v %v", comment, err)
+		}
+		var held bool
+		if err = db.QueryRow(`SELECT queued_input_id IS NULL AND held_for_confirmation FROM manager_task_card_comments WHERE id=$1`, comment.ID).Scan(&held); err != nil || !held {
+			t.Fatalf("pending comment woke the agent: %v %v", held, err)
+		}
+	}
+	if strings.HasPrefix(mode, "replace-") {
+		sourceInput := input
+		if inline {
+			next, _, err := m.SubmitInput(ctx, w, owner, chat.ID, "confirm-replacement", "改成核对明细")
+			if err != nil {
+				t.Fatal(err)
+			}
+			nextTurn := manager.NewID()
+			reviewExec(t, db, `INSERT INTO manager_turns(id,workspace_id,session_id,input_id,turn_no,assignment_id,generation,status)VALUES($1,$2,$3,$4,2,$5,1,'running')`, nextTurn, w, chat.ID, next.ID, chatID.AssignmentID)
+			reviewExec(t, db, `UPDATE manager_sessions SET active_turn_id=$2,engine_id=$3,assignment_id=$4 WHERE id=$1`, chat.ID, nextTurn, chatID.EngineID, chatID.AssignmentID)
+			reviewExec(t, db, `UPDATE manager_inputs SET status='started',turn_id=$2 WHERE id=$1`, next.ID, nextTurn)
+			sourceInput = next.ID
+		} else if err = db.QueryRow(`SELECT initial_input_id FROM manager_sessions WHERE id=$1`, chat.ID).Scan(&sourceInput); err != nil {
+			t.Fatal(err)
+		}
+		testCardConfirmationReplacement(t, store, manager.HumanRuntimeScope{Identity: chatID.DelegationIdentity, InputID: sourceInput}, question, req, w, owner, origin, mode)
+		return
+	}
+	var repeatScope manager.HumanRuntimeScope
+	if mode == "inline" {
+		next, _, err := m.SubmitInput(ctx, w, owner, chat.ID, "confirm-different-card", "另一张任务")
+		if err != nil {
+			t.Fatal(err)
+		}
+		nextID, nextTurn := chatID, manager.NewID()
+		reviewExec(t, db, `INSERT INTO manager_turns(id,workspace_id,session_id,input_id,turn_no,assignment_id,generation,status)VALUES($1,$2,$3,$4,2,$5,1,'running')`, nextTurn, w, chat.ID, next.ID, nextID.AssignmentID)
+		reviewExec(t, db, `UPDATE manager_sessions SET active_turn_id=$2,engine_id=$3,assignment_id=$4 WHERE id=$1`, chat.ID, nextTurn, nextID.EngineID, nextID.AssignmentID)
+		reviewExec(t, db, `UPDATE manager_inputs SET status='started',turn_id=$2 WHERE id=$1`, next.ID, nextTurn)
+		nextScope := manager.WorkScope{Identity: nextID.DelegationIdentity, InputID: next.ID}
+
+		if _, err = store.WorkTool(ctx, nextScope, "supplement_card", manager.WorkArguments{TaskID: target, Changes: "另发给其他人"}); err == nil || !strings.Contains(err.Error(), "确认范围") {
+			t.Fatalf("approval-changing supplement should be rejected before mutation: %v", err)
+		}
+		for _, patch := range []manager.WorkArguments{
+			{TaskID: target, Deliverables: []manager.Deliverable{{Filename: "changed.pdf"}}, PreserveConfirmation: true},
+			{TaskID: target, NeedsAcceptance: true, PreserveConfirmation: true},
+		} {
+			_, err = store.WorkTool(ctx, nextScope, "supplement_card", patch)
+			var denied *manager.Error
+			if !errors.As(err, &denied) || denied.Code != "task_confirmation_scope_changed" {
+				t.Fatalf("delivery change bypassed the pending confirmation: %v", err)
+			}
+		}
+		note, err := store.WorkTool(ctx, nextScope, "supplement_card", manager.WorkArguments{TaskID: target, Changes: "备注：原始报表归档名为日报", PreserveConfirmation: true})
+		if err != nil || note.(map[string]any)["status"] != "recorded" || note.(map[string]any)["waiting_confirmation"] != true {
+			t.Fatalf("unrelated supplement must preserve existing gate: %+v %v", note, err)
+		}
+		var reqText string
+		if err = db.QueryRow(`SELECT requirements FROM manager_task_card_editions WHERE task_id=$1 AND edition=1`, target).Scan(&reqText); err != nil || !strings.Contains(reqText, "归档名为日报") || strings.Contains(reqText, "另发给其他人") {
+			t.Fatalf("incorrect approved-scope preservation: %s %v", reqText, err)
+		}
+
+		progress, err := store.UpdateTaskProgress(ctx, nextScope, manager.ProgressUpdate{TaskID: other, BaseVersion: "0", Summary: "已核对另一张报表"})
+		if err != nil || progress.PlanVersion != "1" || len(progress.Steps) != 0 {
+			t.Fatalf("a card with no plan must accept its first factual update without inventing steps: %+v %v", progress, err)
+		}
+		if _, err = store.WorkTool(ctx, nextScope, "finish_task", manager.WorkArguments{TaskID: other, Result: "另一张已核对"}); err != nil {
+			t.Fatal(err)
+		}
+		repeatScope = manager.HumanRuntimeScope{Identity: nextID.DelegationIdentity, InputID: next.ID}
+		if _, err = store.HumanTaskTool(ctx, repeatScope, "request", "", &question); err == nil {
+			t.Fatal("duplicate pending confirmation accepted")
+		}
+	}
+	if mode == "stopped" {
+		reviewExec(t, db, `UPDATE manager_sessions SET stop_revision=stop_revision+1,applied_stop_revision=applied_stop_revision+1 WHERE id=$1`, origin)
+	}
+	if mode == "control-stop" {
+		var sourceInput string
+		if err = db.QueryRow(`SELECT initial_input_id FROM manager_sessions WHERE id=$1`, chat.ID).Scan(&sourceInput); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = store.WorkTool(ctx, manager.WorkScope{Identity: chatID.DelegationIdentity, InputID: sourceInput}, "stop_card", manager.WorkArguments{TaskID: target}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stopped := mode == "stopped" || mode == "control-stop"
+	for i := 0; i < 2; i++ {
+		_, err = store.AnswerHumanRequest(ctx, w, owner, req.ID, manager.HumanAnswer{Version: 1, Decision: "approve"})
+		if (err != nil) != stopped {
+			t.Fatalf("mode %s: %v", mode, err)
+		}
+	}
+	var count int
+	if err = db.QueryRow(`SELECT count(*) FROM manager_inputs i JOIN manager_task_card_inputs b ON b.input_id=i.id
+ WHERE i.session_id=$1 AND i.human_request_id=$2 AND i.focus_task_id=$3 AND b.task_id=$3 AND b.edition=1 AND i.status='queued'`, origin, req.ID, target).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if stopped && count != 0 || !stopped && count != 1 {
+		t.Fatalf("mode %s queued %d", mode, count)
+	}
+	if mode == "inline" {
+		question.Goal = "是否同意提交附件？"
+		question.CompletionCriteria = nil // A model must not invent a missing acceptance criterion.
+		second, err := store.HumanTaskTool(ctx, repeatScope, "request", "", &question)
+		if err != nil || second.(manager.HumanRequest).ID == req.ID {
+			t.Fatalf("next confirmation should be distinct: %+v %v", second, err)
+		}
+	}
+}
+
+func testCardConfirmationReplacement(t *testing.T, store *managerrepo.Store, scope manager.HumanRuntimeScope, question manager.HumanQuestion, old manager.HumanRequest, workspace, owner, origin, mode string) {
+	t.Helper()
+	ctx, db := t.Context(), store.DB
+	question.Goal = "确认新的报表明细"
+	answer := manager.HumanAnswer{Version: 1, Decision: "approve"}
+	if strings.HasSuffix(mode, "form") {
+		no, required := false, true
+		question.DecisionRequired = &no
+		question.Questions = []manager.HumanQuestionItem{{ID: "period", Text: "填核对周期", Required: &required, AnswerType: "text"}}
+		answer.Decision = "information"
+		answer.Answers = []manager.HumanAnswerItem{{QuestionID: "period", Value: "本月"}}
+	}
+	if _, err := store.ReplaceCardConfirmation(ctx, scope, old.ID, old.Version+1, &question); err == nil {
+		t.Fatal("accepted wrong predecessor version")
+	}
+	invalid := question
+	invalid.Goal = ""
+	if _, err := store.ReplaceCardConfirmation(ctx, scope, old.ID, old.Version, &invalid); err == nil {
+		t.Fatal("accepted invalid replacement")
+	}
+	var state string
+	if err := db.QueryRow(`SELECT state FROM manager_human_requests WHERE id=$1`, old.ID).Scan(&state); err != nil || state != "pending" {
+		t.Fatalf("invalid replacement mutated predecessor: %q, %v", state, err)
+	}
+	out, err := store.ReplaceCardConfirmation(ctx, scope, old.ID, old.Version, &question)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := out.(manager.HumanRequest)
+	if next.ID == old.ID || next.State != "pending" || next.Question.Goal != question.Goal {
+		t.Fatalf("bad new confirmation: %+v", next)
+	}
+	replay, err := store.ReplaceCardConfirmation(ctx, scope, old.ID, old.Version, &question)
+	if err != nil || replay.(manager.HumanRequest).ID != next.ID {
+		t.Fatalf("retry did not replay original replacement: %v, %v", replay, err)
+	}
+	if _, err = store.AnswerHumanRequest(ctx, workspace, owner, old.ID, manager.HumanAnswer{Version: old.Version, Decision: "approve"}); err == nil {
+		t.Fatal("old confirmation accepted a late decision")
+	}
+	cards, err := store.WorkTool(ctx, manager.WorkScope{Identity: scope.Identity, InputID: scope.InputID}, "get_card", manager.WorkArguments{TaskID: question.TaskID})
+	if err != nil || !strings.Contains(string(cards.(json.RawMessage)), next.ID) {
+		t.Fatalf("active confirmation not discoverable: %v, %v", cards, err)
+	}
+	if _, err = store.ClaimHumanNotices(ctx, 10, false); err != nil {
+		t.Fatal(err)
+	}
+	var notices int
+	if err = db.QueryRow(`SELECT count(*) FROM manager_inputs WHERE source_kind='system' AND text LIKE '%'||$1||'%'`, manager.HumanShortCode(next.ID, next.Version)).Scan(&notices); err != nil || notices != 1 {
+		t.Fatalf("new Web confirmation notice missing: %d, %v", notices, err)
+	}
+	if _, err = store.AnswerHumanRequest(ctx, workspace, owner, next.ID, answer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.ReplaceCardConfirmation(ctx, scope, next.ID, next.Version, &question); err == nil {
+		t.Fatal("accepted replacement of submitted conclusion")
+	}
+	var oldVersion int64
+	var resumed string
+	if err = db.QueryRow(`SELECT o.state,o.version,i.session_id FROM manager_human_requests o JOIN manager_human_requests n ON n.replaces_request_id=o.id
+ JOIN manager_inputs i ON i.id=n.resume_input_id WHERE o.id=$1 AND o.resume_input_id IS NULL AND o.card_gate_released_at IS NOT NULL`, old.ID).Scan(&state, &oldVersion, &resumed); err != nil || state != "cancelled" || oldVersion != old.Version || resumed != origin {
+		t.Fatalf("wrong cancelled or continuation state: %s, %d, %s, %v", state, oldVersion, resumed, err)
+	}
+}
+
+func runtimeCardHumanReply(t *testing.T, w http.ResponseWriter, req runtimeRequest) bool {
+	t.Helper()
+	user := ""
+	var tool string
+	var outputs int
+	for _, m := range req.Messages {
+		if m.Role == "user" {
+			user = reminderText(m.Content)
+			tool = ""
+			outputs = 0
+		}
+		if m.Role == "tool" {
+			tool = reminderText(m.Content)
+			outputs++
+		}
+	}
+	if strings.Contains(user, "已收到本任务的人工答复") {
+		humanTextStream(t, w, "TASK-CARD-RESUMED")
+		return true
+	}
+	if strings.Contains(user, "card-human-create") && !strings.Contains(user, "card-human-run:") {
+		if outputs == 0 {
+			humanToolStream(t, w, []string{"mcp__task_cards__task_card_create"}, []any{map[string]any{"request_key": "card-human", "title": "E2E confirmation", "goal": "card-human-create"}})
+		} else {
+			humanTextStream(t, w, "CARD-CREATED")
+		}
+		return true
+	}
+	if _, tail, ok := strings.Cut(user, "card-human-send:"); ok && !strings.Contains(user, "card-human-run:") {
+		if outputs == 0 {
+			taskID := strings.Fields(tail)[0]
+			humanToolStream(t, w, []string{"mcp__task_delegation__task_card_start_sub_session"}, []any{map[string]any{"task_id": taskID, "instructions": "card-human-run:" + taskID, "source_files_unused": true}})
+		} else {
+			humanTextStream(t, w, "CARD-DELEGATED")
+		}
+		return true
+	}
+	_, tail, background := strings.Cut(user, "card-human-run:")
+	if !background {
+		var ok bool
+		_, tail, ok = strings.Cut(user, "card-human-ask:")
+		if !ok {
+			return false
+		}
+	}
+	taskID := strings.Fields(tail)[0]
+	switch outputs {
+	case 0:
+		candidate := "task_card_confirmation_list_candidates"
+		if background {
+			candidate = "mcp__human_confirmation__task_card_confirmation_list_candidates"
+		}
+		humanToolStream(t, w, []string{candidate}, []any{map[string]any{}})
+	case 1:
+		var list struct {
+			Version string `json:"version"`
+			Default struct {
+				Candidate string `json:"candidateId"`
+			} `json:"default_recipient"`
+		}
+		if e := json.Unmarshal([]byte(tool), &list); e != nil || list.Default.Candidate == "" {
+			t.Errorf("candidate unavailable: %v, %s", e, tool)
+			w.WriteHeader(500)
+			return true
+		}
+		humanToolStream(t, w, []string{"task_card_confirmation_request"}, []any{map[string]any{
+			"task_id": taskID, "candidateId": list.Default.Candidate, "rules_version": list.Version, "type": "approval", "background": "测试确认", "goal": "批准提交报表吗？", "knownFacts": []any{}, "completionCriteria": []string{"明确是否批准"}, "proposedAction": "提交测试报表", "impactScope": "测试", "ifNotConfirmed": "不提交",
+		}})
+	case 2:
+		if !strings.Contains(tool, "accepted") {
+			t.Errorf("card receipt did not reach the model: %s", tool)
+		}
+		humanTextStream(t, w, "CARD-CONFIRMATION-ACK")
+	default:
+		t.Error("provider repeated the confirmation")
+		humanTextStream(t, w, "UNEXPECTED")
+	}
+	return true
+}
+
+func testRuntimeCardHuman(t *testing.T, db *sql.DB, store *managerrepo.Store, base, workspace, actor, agent, path string, background bool, call func(string, string, any, string) map[string]any, wait func(func() bool), stop, restart func()) {
+	t.Helper()
+	_, err := store.HumanRecipients(t.Context(), workspace, actor, agent, &manager.HumanRecipients{Version: 1, Recipients: []manager.HumanRecipient{{
+		Ref: service.SelectionRef{Provider: "web", Kind: "user", WorkspaceID: workspace, AgentID: agent, ExternalID: actor}, Scope: "报表", IsDefault: true,
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call("POST", path+"/inputs", map[string]string{"text": "card-human-create", "delivery_mode": "queue"}, "make-confirm-card")
+	var id string
+	wait(func() bool {
+		return db.QueryRow(`SELECT id FROM manager_tasks WHERE card_title='E2E confirmation'`).Scan(&id) == nil
+	})
+	action := "card-human-ask:"
+	if background {
+		action = "card-human-send:"
+	}
+	call("POST", path+"/inputs", map[string]string{"text": action + id, "delivery_mode": "queue"}, "ask-confirm-card")
+	var request string
+	wait(func() bool {
+		return db.QueryRow(`SELECT r.id FROM manager_human_requests r JOIN manager_sessions s ON s.id=r.session_id WHERE card_task_id=$1 AND r.state='pending' AND s.active_turn_id IS NULL AND s.required_actions='[]'`, id).Scan(&request) == nil
+	})
+	var replied bool
+	if err := db.QueryRow(`SELECT EXISTS(SELECT FROM manager_session_events e JOIN manager_human_requests r ON r.session_id=e.session_id
+ WHERE r.id=$1 AND e.event->>'turn_id'=r.turn_id::text AND e.event->>'type'='agent.message'
+ AND e.event#>>'{content,0,text}'='CARD-CONFIRMATION-ACK')`, request).Scan(&replied); err != nil || !replied {
+		t.Fatalf("card request did not allow a final reply on the initiating turn: %t %v", replied, err)
+	}
+	stop()
+	call("POST", base+"/human-requests/"+request+"/answer", map[string]any{"version": "1", "decision": "approve"}, "")
+	restart()
+	wait(func() bool {
+		var count int
+		return db.QueryRow(`SELECT count(*) FROM manager_human_requests r JOIN manager_inputs i ON i.id=r.resume_input_id JOIN manager_turns t ON t.id=i.turn_id WHERE r.id=$1 AND i.focus_task_id=$2 AND t.status='completed' AND t.result_summary='TASK-CARD-RESUMED'`, request, id).Scan(&count) == nil && count == 1
+	})
+}
+
+// The confirmation rules and channel fixtures exercise the production task-card
+// boundary; a bare legacy Session is intentionally not eligible.
+func attachHumanTestCard(t *testing.T, db *sql.DB, session, input string) {
+	t.Helper()
+	reviewExec(t, db, `UPDATE manager_tasks k SET card_title=COALESCE(k.card_title,'确认测试'),card_goal=COALESCE(k.card_goal,'核对确认事项'),card_edition=COALESCE(k.card_edition,1)
+ FROM manager_sessions s WHERE s.id=$1 AND k.id=s.task_id AND k.card_title IS NULL`, session)
+	reviewExec(t, db, `INSERT INTO manager_task_card_editions(task_id,edition,requirements)
+ SELECT k.id,k.card_edition,'核对确认事项' FROM manager_tasks k JOIN manager_sessions s ON s.task_id=k.id WHERE s.id=$1 ON CONFLICT DO NOTHING`, session)
+	reviewExec(t, db, `INSERT INTO manager_task_card_inputs(input_id,task_id,edition)
+ SELECT i.id,k.id,k.card_edition FROM manager_tasks k JOIN manager_sessions s ON s.task_id=k.id
+ JOIN manager_inputs i ON i.session_id=s.id WHERE s.id=$1 AND i.id=$2 ON CONFLICT DO NOTHING`, session, input)
+}
+
+func bindSeededHumanTestRequest(t *testing.T, db *sql.DB, request string) {
+	t.Helper()
+	var session, input string
+	if err := db.QueryRow(`SELECT session_id,input_id FROM manager_human_requests WHERE id=$1`, request).Scan(&session, &input); err != nil {
+		t.Fatal(err)
+	}
+	attachHumanTestCard(t, db, session, input)
+	reviewExec(t, db, `UPDATE manager_human_requests r SET card_task_id=s.task_id,card_edition=k.card_edition
+ FROM manager_sessions s JOIN manager_tasks k ON k.id=s.task_id WHERE r.id=$1 AND r.session_id=s.id`, request)
+}

@@ -63,8 +63,8 @@ func (s *Store) selectWorkFiles(ctx context.Context, tx *sql.Tx, src workSource,
 			return err
 		}
 	}
-	var conversation, space, task string
-	if err = tx.QueryRowContext(ctx, `SELECT COALESCE(conversation_id::text,''),COALESCE(task_space_id::text,''),task_id FROM manager_sessions WHERE id=$1`, src.session).Scan(&conversation, &space, &task); err != nil {
+	pScope, err := loadWorkProjectScope(ctx, tx, src.session)
+	if err != nil {
 		return err
 	}
 	seenPaths := map[string]bool{}
@@ -73,7 +73,7 @@ func (s *Store) selectWorkFiles(ctx context.Context, tx *sql.Tx, src workSource,
 			return service.Fail("invalid_work_file", 400, "文件选择重复")
 		}
 		seenPaths[p] = true
-		data, e := service.ReadWorkFile(s.RuntimeRoot, src.workspace, src.agent, conversation, space, task, p)
+		data, e := service.ReadWorkFile(s.RuntimeRoot, src.workspace, src.agent, pScope.conversation, pScope.space, pScope.task, p, pScope.session)
 		if e != nil {
 			return e
 		}
@@ -146,4 +146,15 @@ func validateForwardedFiles(ctx context.Context, tx *sql.Tx, boundary string) er
 		return service.Fail("work_file_forbidden", 403, "转交文件的来源授权已失效")
 	}
 	return nil
+}
+
+// Project ownership follows the executing session, not the task card's source
+// conversation or task space, which stay fixed over a handoff chain.
+type workProjectScope struct{ conversation, space, task, session string }
+
+func loadWorkProjectScope(ctx context.Context, tx *sql.Tx, session string) (v workProjectScope, err error) {
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE(conversation_id::text,''),COALESCE(task_space_id::text,''),COALESCE(task_id::text,''),
+ CASE WHEN task_space_id IS NOT NULL AND NOT legacy_task_sandbox THEN id::text ELSE '' END
+ FROM manager_sessions WHERE id=$1`, session).Scan(&v.conversation, &v.space, &v.task, &v.session)
+	return
 }

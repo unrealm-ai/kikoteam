@@ -16,6 +16,7 @@
 | 平台默认插件与官方文生图 | [全员预置与升级、按张扣积分、MCP 与 HTTP 接口及数据库设计](proposal/platform-default-plugins-and-image-generation.md) |
 | 官方图生图 | [参考图授权、跨员工改色、原图下载与单次结算](proposal/platform-image-editing.md) |
 | 官方文生视频 | [异步短片生成、按秒扣积分、播放与下载](proposal/platform-video-generation.md) |
+| 任务卡（拟议） | [跨会话任务卡：后端、前端与验收](proposal/task-cards.md) |
 | 会话与执行底座 | [Agent 会话与执行底座产品需求](product/agent-sessions.md) |
 | 能力包、Skill 与 MCP | [资源与能力包设计](../backend/docs/platform-capabilities.md)、[插件授权与执行](../backend/docs/platform-plugins.md) |
 | CLI 接入与远程 MCP 授权扩展 | [受管 CLI 登录与远程 MCP 授权扩展提案](proposal/managed-cli-and-remote-mcp-auth.md) |

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -15,27 +16,50 @@ import (
 
 type scopeKey struct{}
 
+const saveToolName = "save_artifact_to_task_card"
+const oldSaveToolName = "save_artifact"
+
+// Calls from a cached catalogue can still use the old name. Discovery
+// only shows the new name, and both spellings run the same scoped tool.
+func acceptOldSaveToolName(next sdk.MethodHandler) sdk.MethodHandler {
+	return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+		if call, ok := req.(*sdk.CallToolRequest); ok && method == "tools/call" && call.Params != nil && call.Params.Name == oldSaveToolName {
+			call.Params.Name = saveToolName
+		}
+		return next(ctx, method, req)
+	}
+}
+
 func Register(mux *http.ServeMux, store service.WorkToolStore, secret string) error {
+	return RegisterWithLogger(mux, store, secret, nil)
+}
+
+func RegisterWithLogger(mux *http.ServeMux, store service.WorkToolStore, secret string, log *slog.Logger) error {
 	var specs map[string]*sdk.Tool
 	if err := json.Unmarshal(contract.Tools, &specs); err != nil {
 		return err
 	}
 	artifacts := sdk.NewServer(&sdk.Implementation{Name: "artifacts", Version: "1.0.0"}, nil)
-	addTool(artifacts, specs["artifact_publish"], store, "artifact_publish")
-	mux.Handle("/mcp/work-items/chat-artifacts", handler(artifacts, secret, "chat-artifacts"))
+	artifacts.AddReceivingMiddleware(acceptOldSaveToolName)
+	chatSave := *specs[saveToolName]
+	chatSave.Description = "只把文件保存到任务卡，返回产物引用。不把文件发进对话。用户要发文件到当前对话时，直接用 reply_with_files，无需先保存。若同时要求保存到任务卡和发到对话，可把返回的产物引用交给 reply_with_files。"
+	addTool(artifacts, &chatSave, store, "artifact_publish")
+	mux.Handle("/mcp/work-items/chat-artifacts", stableChatWorkCatalog(handler(artifacts, secret, "chat-artifacts"), artifacts, secret, false))
 	cards := sdk.NewServer(&sdk.Implementation{Name: "task_cards", Version: "1.0.0"}, nil)
-	for _, name := range []string{"begin_task", "finish_task", "list_task_cards", "read_task_artifact"} {
-		addTool(cards, specs[name], store, name)
+	cards.AddReceivingMiddleware(acceptOldSaveToolName)
+	for name, op := range map[string]string{
+		"task_card_create": "create_task", "task_card_get": "get_card", "task_card_supplement": "supplement_card", "task_card_stop": "stop_card", "task_card_list": "list_task_cards",
+		"task_card_submit_result": "finish_task", "file_materialize": "file_materialize", saveToolName: "artifact_publish",
+	} {
+		addCardTool(cards, specs[name], store, op, log, cardBusinessBudget)
 	}
-	for name, op := range map[string]string{"create_task": "create_task", "revise_task": "revise_task", "get_task": "list_task_cards", "list_tasks": "list_task_cards", "submit_task_result": "finish_task"} {
-		addTool(cards, specs[name], store, op)
-	}
-	mux.Handle("/mcp/work-items/task-cards", handler(cards, secret, "task-cards"))
+	mux.Handle("/mcp/work-items/task-cards", stableChatWorkCatalog(cardHandler(cards, secret, log, 5*time.Second), cards, secret, true))
 	for _, role := range []string{"ordinary", "assignee", "review"} {
 		server := sdk.NewServer(&sdk.Implementation{Name: "work_items", Version: "1.0.0"}, nil)
-		addTool(server, specs["artifact_publish"], store, "artifact_publish")
-		addTool(server, specs["work_item_list_handoff_employees"], store, "employees")
+		server.AddReceivingMiddleware(acceptOldSaveToolName)
+		addTool(server, specs[saveToolName], store, "artifact_publish")
 		if role != "ordinary" {
+			addTool(server, specs["work_item_list_handoff_employees"], store, "employees")
 			addTool(server, specs["work_item_get_current"], store, "get")
 			addTool(server, specs["work_item_read_file"], store, "file")
 		}
@@ -55,7 +79,7 @@ func addTool(server *sdk.Server, spec *sdk.Tool, store service.WorkToolStore, op
 		}
 		out, err := store.WorkTool(ctx, scope, op, args)
 		if err == nil {
-			return nil, out, nil
+			return nil, withFileReference(op, out), nil
 		}
 		code, message := "dependency_unavailable", "事项服务暂不可用"
 		var failure *service.Error
@@ -64,6 +88,16 @@ func addTool(server *sdk.Server, spec *sdk.Tool, store service.WorkToolStore, op
 		}
 		return &sdk.CallToolResult{IsError: true}, map[string]any{"error": map[string]string{"code": code, "message": message}}, nil
 	})
+}
+
+func withFileReference(op string, out any) any {
+	if a, ok := out.(service.Artifact); ok && op == "artifact_publish" {
+		return struct {
+			service.Artifact
+			File service.FileRef `json:"file"`
+		}{a, service.FileRef{Kind: service.FileArtifact, ID: a.ID}}
+	}
+	return out
 }
 
 func handler(server *sdk.Server, secret, role string) http.Handler {

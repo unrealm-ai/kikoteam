@@ -14,12 +14,12 @@ const humanRefreshScope = `n.status='sent' AND n.receipt->>'human_confirmation_c
  AND r.version=n.request_version AND r.recipient=n.recipient AND r.workspace_id=n.workspace_id AND r.agent_id=n.agent_id
  AND r.state IN ('approved','rejected','revised','cancelled')
  AND ((n.provider='feishu' AND n.provider_message_id<>'' AND n.provider_chat_id<>'') OR
-      (n.provider='dingtalk' AND n.provider_request_id=n.id::text AND r.state IN ('approved','rejected')))
+      (n.provider='dingtalk' AND n.provider_request_id=n.id::text AND r.state IN ('approved','rejected','cancelled')))
  AND b.enabled AND b.workspace_id=n.workspace_id AND b.agent_id=n.agent_id AND b.provider=n.provider AND b.external_tenant_id=n.tenant_id
  AND b.connection_generation=n.connection_generation AND b.config_revision=n.config_revision AND b.identity_epoch=n.identity_epoch
  AND ` + humanRecipientStillConfigured + ` AND manager_human_recipient_name(r.workspace_id,r.agent_id,r.recipient,false) IS NOT NULL`
 const humanRefreshSelect = `SELECT n.id,n.card_refresh_token,n.binding_id,n.provider,n.tenant_id,n.connection_generation,n.config_revision,
- CASE WHEN n.provider='feishu' THEN n.provider_message_id ELSE n.provider_request_id END,r.state,n.request_version,r.question,COALESCE(n.text,'') FROM `
+ CASE WHEN n.provider='feishu' THEN n.provider_message_id ELSE n.provider_request_id END,` + humanCardDisplayState + `,n.request_version,r.question,COALESCE(n.text,'') FROM `
 
 func scanHumanCardRefresh(row scanner) (service.HumanCardRefresh, error) {
 	var d service.HumanCardRefresh

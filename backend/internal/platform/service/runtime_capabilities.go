@@ -85,15 +85,16 @@ type RuntimeSkill struct {
 	Scope       string `json:"scope"`
 }
 type RuntimePlugin struct {
-	SourceRevision int64             `json:"-"`
-	Source         string            `json:"source,omitempty"`
-	PluginID       string            `json:"plugin_id"`
-	VersionID      string            `json:"version_id"`
-	AccountID      string            `json:"account_id"`
-	AccountVersion int64             `json:"account_version"`
-	Endpoint       string            `json:"endpoint"`
-	Headers        map[string]string `json:"headers"`
-	Tools          []MCPTool         `json:"tools"`
+	catalogValidated bool
+	SourceRevision   int64             `json:"-"`
+	Source           string            `json:"source,omitempty"`
+	PluginID         string            `json:"plugin_id"`
+	VersionID        string            `json:"version_id"`
+	AccountID        string            `json:"account_id"`
+	AccountVersion   int64             `json:"account_version"`
+	Endpoint         string            `json:"endpoint"`
+	Headers          map[string]string `json:"headers"`
+	Tools            []MCPTool         `json:"tools"`
 }
 type RuntimeService struct {
 	Packages *PackageService
@@ -139,21 +140,10 @@ func (s *RuntimeService) Effective(ctx context.Context, w, actor, employee strin
 		return out, nil
 	}
 	for _, old := range snapshot.Packages {
-		allowed, err := s.Packages.runtimeScopeAllows(ctx, w, actor, employee, old)
-		if err != nil {
-			return nil, err
-		}
-		if !allowed {
-			continue
-		}
-		current, err := s.Packages.runtimePackage(ctx, w, actor, employee, old.ID)
+		current, allowed, err := s.Packages.runtimePackageGrant(ctx, w, actor, employee, old)
 		if errors.Is(err, ErrWorkspaceMissing) {
 			continue
 		}
-		if err != nil {
-			return nil, err
-		}
-		allowed, err = s.Packages.runtimeScopeAllows(ctx, w, actor, employee, current)
 		if err != nil {
 			return nil, err
 		}
@@ -194,11 +184,21 @@ func (s *RuntimeService) Effective(ctx context.Context, w, actor, employee strin
 }
 
 func (s *RuntimeService) Resolve(ctx context.Context, w, actor, employee string, snapshot *ExecutionCapabilities, session string, probe bool) (RuntimeResources, error) {
+	return s.resolve(ctx, w, actor, employee, snapshot, session, probe, false)
+}
+
+// ResolveCatalog reuses a validated connector's persisted tools for display.
+// Execution still uses Resolve with live probe and authorization.
+func (s *RuntimeService) ResolveCatalog(ctx context.Context, w, actor, employee string, snapshot *ExecutionCapabilities, session string) (RuntimeResources, error) {
+	return s.resolve(ctx, w, actor, employee, snapshot, session, true, true)
+}
+
+func (s *RuntimeService) resolve(ctx context.Context, w, actor, employee string, snapshot *ExecutionCapabilities, session string, probe, preferSaved bool) (RuntimeResources, error) {
 	packs, err := s.Effective(ctx, w, actor, employee, snapshot)
 	if err != nil {
 		return RuntimeResources{}, err
 	}
-	out, err := s.resolveResources(ctx, w, actor, employee, snapshot, session, packs, probe)
+	out, err := s.resolveResources(ctx, w, actor, employee, snapshot, session, packs, probe, preferSaved)
 	if err != nil {
 		return out, err
 	}
@@ -209,7 +209,7 @@ func (s *RuntimeService) Resolve(ctx context.Context, w, actor, employee string,
 		if err != nil {
 			return RuntimeResources{}, err
 		}
-		current, e := s.resolveResources(ctx, w, actor, employee, snapshot, session, packs, false)
+		current, e := s.resolveResources(ctx, w, actor, employee, snapshot, session, packs, false, preferSaved)
 		if e != nil {
 			return RuntimeResources{}, e
 		}
@@ -243,7 +243,7 @@ func (r RuntimeResources) hasPackageResource(pack CapabilityPackage) bool {
 	return false
 }
 
-func (s *RuntimeService) resolveResources(ctx context.Context, w, actor, employee string, snapshot *ExecutionCapabilities, session string, packs []CapabilityPackage, probe bool) (RuntimeResources, error) {
+func (s *RuntimeService) resolveResources(ctx context.Context, w, actor, employee string, snapshot *ExecutionCapabilities, session string, packs []CapabilityPackage, probe, preferSaved bool) (RuntimeResources, error) {
 	out := RuntimeResources{Skills: []RuntimeSkill{}, Plugins: []RuntimePlugin{}, Problems: []string{}}
 	probeCtx, cancel := context.WithTimeout(ctx, 18*time.Second)
 	defer cancel()
@@ -302,7 +302,7 @@ func (s *RuntimeService) resolveResources(ctx context.Context, w, actor, employe
 			out.Problems = append(out.Problems, "plugin_authorization_missing:"+pin.PluginID)
 			continue
 		}
-		v, e := s.Plugins.RuntimePlugin(ctx, w, actor, employee, account, pin.VersionID)
+		v, e := s.Plugins.runtimePlugin(ctx, w, actor, employee, account, pin.VersionID, preferSaved)
 		if e != nil {
 			if !runtimeUnavailable(e) {
 				return out, e
@@ -310,7 +310,18 @@ func (s *RuntimeService) resolveResources(ctx context.Context, w, actor, employe
 			out.Problems = append(out.Problems, "plugin_authorization_changed:"+pin.PluginID)
 			continue
 		}
-		v.Tools, e = s.Plugins.sessionTools(probeCtx, w, actor, employee, session, snapshot.ID, account, v, probe)
+		tools := v.Tools
+		switch {
+		case preferSaved && v.catalogValidated && probe:
+			tools = append([]MCPTool{}, tools...)
+			e = s.Plugins.Store.WithWorkspace(ctx, w, func(t PluginTx) error {
+				tools, e = t.SessionTools(ctx, session, snapshot.ID, v.VersionID, tools)
+				return e
+			})
+		default:
+			tools, e = s.Plugins.sessionTools(probeCtx, w, actor, employee, session, snapshot.ID, account, v, probe)
+		}
+		v.Tools = tools
 		if e != nil {
 			out.Problems = append(out.Problems, "plugin_probe_failed:"+pin.PluginID)
 			continue
@@ -471,6 +482,10 @@ func (s *SkillService) RuntimeSkill(ctx context.Context, w, actor string, pin Pa
 }
 
 func (s *PluginService) RuntimePlugin(ctx context.Context, w, actor, employee string, pin RuntimeAccountPin, version string) (RuntimePlugin, error) {
+	return s.runtimePlugin(ctx, w, actor, employee, pin, version, false)
+}
+
+func (s *PluginService) runtimePlugin(ctx context.Context, w, actor, employee string, pin RuntimeAccountPin, version string, catalogOnly bool) (RuntimePlugin, error) {
 	var out RuntimePlugin
 	var expiryError error
 	err := s.Store.WithConnection(ctx, w, pin.ID, func(t PluginTx) error {
@@ -499,7 +514,10 @@ func (s *PluginService) RuntimePlugin(ctx context.Context, w, actor, employee st
 		if !a.Enabled || (!a.Validated && p.AuthType != "none") || a.ID != pin.ID || a.Version != pin.Version || a.PluginVersionID != version || pin.PluginVersionID != version {
 			return Fail("plugin_authorization_changed", 403, "插件账号已变更或撤销，原会话不会切换账号")
 		}
-		out = RuntimePlugin{SourceRevision: pin.SourceRevision, Source: a.Source, PluginID: pin.PluginID, VersionID: version, AccountID: a.ID, AccountVersion: a.Version, Endpoint: p.Endpoint, Headers: map[string]string{}, Tools: []MCPTool{}}
+		out = RuntimePlugin{SourceRevision: pin.SourceRevision, Source: a.Source, PluginID: pin.PluginID, VersionID: version, AccountID: a.ID, AccountVersion: a.Version, Endpoint: p.Endpoint, Headers: map[string]string{}, Tools: a.Tools, catalogValidated: a.Validated}
+		if catalogOnly {
+			return nil // The trusted relay acquires real credentials at invocation.
+		}
 		secret, err := s.accessToken(ctx, t, w, p, a)
 		var issue *Error
 		if errors.As(err, &issue) && issue.Code == "oauth_reconnect" {

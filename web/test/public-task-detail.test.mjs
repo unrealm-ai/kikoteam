@@ -161,7 +161,9 @@ test('public task controls are labelled icons, always send steer, and require a 
     m.setState(held); m.emit('task.updated', held, 'held'); await pause();
     m.emit('user.message', eventRow('user.message','2',{message_id:'supplement',status:'queued',content:[{type:'text',text:'旧补充'}]}),'execution-2',true);
     await pause();
-    assert.match(m.host.querySelector('.event.user').textContent, /任务输入.*旧补充.*已排队/);
+    const queuedInput = m.host.querySelector('.event.user');
+    assert.match(queuedInput.textContent, /任务输入.*旧补充/);
+    assert.doesNotMatch(queuedInput.textContent, /已排队/);
     assert.equal(button(m.host, '停止此任务'), undefined);
     enterText(m.host, '挂起时补充'); await nextTick();
     button(m.host, '发送').click(); await pause();

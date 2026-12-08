@@ -196,20 +196,24 @@ test('Public task link mounts the task page without the workbench sidebar',async
  }finally{app.unmount();host.remove();window.history.replaceState(null,'','/');await pause()}
 });
 
-test('Platform administration is the third settings tab for real platform administrators only',async()=>{
+test('Platform administration is a standalone page with top-level user management for real platform administrators only',async()=>{
  const ws={id:'w',name:'Workspace',role:'owner',version:1};
  for(const scenario of [
-  {admin:true,link:'view=settings',failWorkspace:false},
-  {admin:true,link:'view=settings',failWorkspace:true},
-  {admin:true,link:'view=platform-admin',failWorkspace:true},
-  {admin:true,link:'view=settings&sub=platform-admin',failWorkspace:false},
-  {admin:false,link:'view=platform-admin',failWorkspace:false},
-  {admin:false,link:'view=settings&sub=platform-admin',failWorkspace:false}
+  {admin:true,link:'view=settings',failWorkspace:false,expectedHash:'#/?ws=w&view=settings'},
+  {admin:true,link:'view=settings',failWorkspace:true,expectedHash:'#/?ws=w&view=settings'},
+  {admin:true,link:'view=platform-admin',failWorkspace:true,expectedHash:'#/?ws=w&view=platform-admin'},
+  {admin:true,link:'view=settings&sub=platform-admin',failWorkspace:false,expectedHash:'#/?ws=w&view=platform-admin'},
+  {admin:true,link:'view=platform-admin&sub=registration',failWorkspace:false,expectedHash:'#/?ws=w&view=platform-admin&sub=registration'},
+  {admin:true,link:'view=platform-admin&sub=accounts',failWorkspace:false,expectedHash:'#/?ws=w&view=platform-admin'},
+  {admin:false,link:'view=platform-admin',failWorkspace:false,expectedHash:'#/?ws=w&view=settings'},
+  {admin:false,link:'view=settings&sub=platform-admin',failWorkspace:false,expectedHash:'#/?ws=w&view=settings'}
  ]) {
   const canOpen=scenario.admin;
   const opensAdminDirectly=canOpen&&scenario.link!=='view=settings';
+  const opensRegistrationDirectly=scenario.link==='view=platform-admin&sub=registration';
   const requests=[];
-  const adminRequests=()=>requests.filter(url=>url.includes('/accounts?')||url.endsWith('/credit-settings'));
+  const accountRequests=()=>requests.filter(url=>url.includes('/accounts?'));
+  const creditSettingRequests=()=>requests.filter(url=>url.endsWith('/credit-settings'));
   globalThis.fetch=async url=>{
    requests.push(url);
    if(url==='/api/v1/me')return Response.json({user:{id:'u',name:'Owner',email:'owner@example.test',is_platform_admin:scenario.admin}});
@@ -217,6 +221,7 @@ test('Platform administration is the third settings tab for real platform admini
    if(url==='/api/v1/workspaces/w'&&!scenario.failWorkspace)return Response.json(ws);
    if(url.includes('/accounts?'))return Response.json({items:[],total:0});
    if(url.endsWith('/credit-settings'))return Response.json({signup_bonus:'0',version:1});
+   if(url.endsWith('/platform/referral-settings'))return Response.json({enabled:false,version:0});
    if(url.endsWith('/platform/mail-settings'))return Response.json({
     version:0,source:'unset',enabled:false,registration_verification_required:false,
     address:'',host:'',username:'',from:'',implicit_tls:false,password_configured:false
@@ -227,47 +232,110 @@ test('Platform administration is the third settings tab for real platform admini
   const host=document.createElement('div');document.body.appendChild(host);
   const errors=[];
   const app=createApp(RootApp);app.config.errorHandler=e=>errors.push(String(e));app.mount(host);
+  const button=(root,label)=>[...root.querySelectorAll('button')].find(node=>node.textContent.trim()===label);
   try{
    await pause();await pause();
-   assert.equal(host.querySelector('nav[aria-label="主导航"] [aria-label="平台管理"]'),null);
-   const tabs=[...host.querySelectorAll('.settings-main-tabs .n-tabs-tab')];
-   const expected=['工作区设置','成员与权限'];
-   if(canOpen)expected.push('平台管理');
-   assert.deepEqual(tabs.map(tab=>tab.textContent.trim()),expected);
-   assert.equal(window.location.hash,opensAdminDirectly?'#/?ws=w&view=settings&sub=platform-admin':'#/?ws=w&view=settings');
+   const adminRailBtn=host.querySelector('nav[aria-label="主导航"] [aria-label="平台管理"]');
+   const settingsRailBtn=host.querySelector('nav[aria-label="主导航"] [aria-label="设置"]');
+   assert.equal(Boolean(adminRailBtn),canOpen);
+   assert.ok(settingsRailBtn);
+   assert.equal(window.location.hash,scenario.expectedHash);
    if(!canOpen){
+    assert.deepEqual([...host.querySelectorAll('.settings-main-tabs .n-tabs-tab')].map(t=>t.textContent.trim()),['工作区设置','成员与权限']);
     assert.equal(host.querySelector('.accounts'),null);
-    assert.deepEqual(adminRequests(),[]);
+    assert.deepEqual(accountRequests(),[]);
+    assert.deepEqual(creditSettingRequests(),[]);
+    window.history.replaceState(null,'','/#/?ws=w&view=settings&sub=platform-admin');
+    window.dispatchEvent(new window.Event('hashchange'));await pause();
+    assert.equal(window.location.hash,'#/?ws=w&view=settings');
+    assert.equal(host.querySelector('.accounts'),null);
    }else{
     if(!opensAdminDirectly){
-     if(scenario.failWorkspace)assert.match(host.textContent,/无法加载工作区设置/);
-     assert.deepEqual(adminRequests(),[]);
-     tabs[2].click();await pause();
-     assert.equal(window.location.hash,'#/?ws=w&view=settings&sub=platform-admin');
+     if(scenario.failWorkspace){
+      assert.match(host.textContent,/无法加载工作区设置/);
+      assert.equal(host.querySelectorAll('.settings-main-tabs .n-tabs-tab').length,0);
+     }else{
+      assert.deepEqual([...host.querySelectorAll('.settings-main-tabs .n-tabs-tab')].map(t=>t.textContent.trim()),['工作区设置','成员与权限']);
+     }
+     assert.deepEqual(accountRequests(),[]);
+     assert.deepEqual(creditSettingRequests(),[]);
+     adminRailBtn.click();await pause();
+     assert.equal(window.location.hash,'#/?ws=w&view=platform-admin');
+    }else if(scenario.failWorkspace){
+     assert.equal(requests.includes('/api/v1/workspaces/w'),false);
     }
-    assert.equal(host.querySelector('.d2-page-header h1')?.textContent,'设置');
-    assert.equal(host.querySelector('.accounts h2')?.textContent,'平台管理');
-    assert.ok(host.querySelector('.accounts nav')?.textContent.includes('官方模型'));
-    assert.equal(adminRequests().length,2);
+    assert.equal(host.querySelector('.d2-page-header h1')?.textContent,'平台管理');
+    assert.match(document.title,/^平台管理 · Workspace/);
+    assert.equal(adminRailBtn.getAttribute('aria-current'),'page');
+    const sectionLabels=[...host.querySelectorAll('.admin-subnav button')].map(node=>node.textContent.trim());
+    assert.equal(sectionLabels[0],'用户管理');
+    assert.equal(sectionLabels[1],'注册与邀请');
+    assert.equal(sectionLabels.includes('账户与注册'),false);
+    if(opensRegistrationDirectly){
+     assert.equal(accountRequests().length,0);
+     assert.equal(creditSettingRequests().length,1);
+     button(host,'用户管理').click();await pause();
+     assert.equal(window.location.hash,'#/?ws=w&view=platform-admin');
+     assert.equal(accountRequests().length,1);
+    }else{
+     assert.equal(accountRequests().length,1);
+     assert.equal(creditSettingRequests().length,0);
+    }
     if(scenario.link==='view=settings'&&!scenario.failWorkspace){
-     const button=(root,label)=>[...root.querySelectorAll('button')].find(node=>node.textContent.trim()===label);
+     // Verify avatar popover also exposes synced entry for platform admin.
+     host.querySelector('.unified-account-card').click();await pause();
+     const menu=document.querySelector('.account-popover-menu');
+     assert.deepEqual([...menu.querySelectorAll('.popover-nav-list button')].map(b=>b.textContent.trim()),['工作区设置','平台管理','我的积分','退出登录']);
+     host.querySelector('.unified-account-card').click();await pause();
+
+     // Dirty edits survive section switching and hashchange within platform-admin, and trigger shell guard on view leave.
      button(host,'注册与邀请').click();await pause();
+     assert.equal(window.location.hash,'#/?ws=w&view=platform-admin&sub=registration');
+     assert.equal(creditSettingRequests().length,1);
      const customSMTP=[...host.querySelectorAll('.n-radio')].find(node=>node.textContent.trim()==='自定义 SMTP');
      assert.ok(customSMTP);
      customSMTP.click();await pause();
      const field=host.querySelector('#platform-smtp-address');
      assert.ok(field);
      field.value='smtp.example.test:587';field.dispatchEvent(new window.Event('input',{bubbles:true}));await pause();
-     tabs[0].click();await pause();
-     assert.match(document.body.textContent,/平台配置尚未保存/);
+     assert.equal(button(host,'注册与邀请').classList.contains('has-unsaved-dot'),true);
+
+     // Switching back to top-level 用户管理 keeps draft without modal.
+     window.history.replaceState(null,'','/#/?ws=w&view=platform-admin');
+     window.dispatchEvent(new window.Event('hashchange'));await pause();
+     assert.doesNotMatch(document.body.textContent,/存在未保存的配置/);
+     assert.equal(button(host,'注册与邀请').classList.contains('has-unsaved-dot'),true);
+
+     // Leaving platform-admin triggers unified shell unsaved guard.
+     settingsRailBtn.click();await pause();
+     assert.match(document.body.textContent,/存在未保存的配置/);
+     assert.match(document.body.textContent,/「平台管理」/);
      assert.ok(host.querySelector('.accounts'));
-     assert.equal(window.location.hash,'#/?ws=w&view=settings&sub=platform-admin');
-     button(document,'继续编辑').click();await pause();
-     assert.equal(field.value,'smtp.example.test:587');
-     tabs[0].click();await pause();
-     button(document,'放弃并切换').click();await pause();
+     assert.equal(window.location.hash,'#/?ws=w&view=platform-admin');
+     button(document,'取消 (继续编辑)').click();await pause();
+     button(host,'注册与邀请').click();await pause();
+     assert.equal(host.querySelector('#platform-smtp-address').value,'smtp.example.test:587');
+     settingsRailBtn.click();await pause();
+     button(document,'放弃修改并离开').click();await pause();
+     assert.equal(host.querySelector('.accounts'),null);
+     assert.equal(window.location.hash,'#/?ws=w&view=settings');
+
+     // Legacy hashchange link redirects admin to standalone platform-admin page.
+     window.history.replaceState(null,'','/#/?ws=w&view=settings&sub=platform-admin');
+     window.dispatchEvent(new window.Event('hashchange'));await pause();
+     assert.equal(window.location.hash,'#/?ws=w&view=platform-admin');
+     assert.ok(host.querySelector('.accounts'));
+
+     // Avatar menu entry also navigates cleanly from settings to platform-admin.
+     settingsRailBtn.click();await pause();
+     host.querySelector('.unified-account-card').click();await pause();
+     const popoverAdminBtn=button(document.querySelector('.account-popover-menu'),'平台管理');
+     assert.ok(popoverAdminBtn);
+     popoverAdminBtn.click();await pause();
+     assert.equal(window.location.hash,'#/?ws=w&view=platform-admin');
+     settingsRailBtn.click();await pause();
     }else{
-     tabs[0].click();await pause();
+     settingsRailBtn.click();await pause();
     }
     assert.equal(host.querySelector('.accounts'),null);
     assert.equal(window.location.hash,'#/?ws=w&view=settings');
@@ -488,7 +556,7 @@ test('topbar highlight switches exclusively between referral invite and pending 
   if (url === '/api/v1/me') return Response.json({ user: { id: 'u', name: 'Owner', email: 'owner@example.test' } });
   if (url.includes('/api/v1/workspaces?')) return Response.json({ items: [ws], total: 1 });
   if (url === '/api/v1/workspaces/w') return Response.json(ws);
-  if (url === '/api/v1/workspaces/w/human-requests/summary') return Response.json({ pending });
+  if (url === '/api/v1/workspaces/w/human-requests/summary?scope=mine') return Response.json({ pending });
   if (url === '/api/v1/referrals/me') return Response.json({ enabled: true, code: 'ref123' });
   if (url.includes('agent-templates') || url.includes('/agents?') || url.includes('/conversations?')) {
    return Response.json({ items: [], total: 0, page: 1, page_size: 20, next_cursor: null });

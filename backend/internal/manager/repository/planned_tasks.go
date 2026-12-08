@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
@@ -75,7 +76,7 @@ func (s *Store) PlannedTaskCommand(ctx context.Context, scope service.Delegation
 func readPlannedTask(ctx context.Context, tx *sql.Tx, task string) (service.PlannedTask, error) {
 	var v service.PlannedTask
 	var raw []byte
-	err := tx.QueryRowContext(ctx, `SELECT k.id,s.id,k.planning_state,k.planning_version,COALESCE(k.planned_instruction,''),s.initial_input_id,s.lifecycle,k.planned_attachments FROM manager_tasks k JOIN manager_sessions s ON s.task_id=k.id WHERE k.id=$1`, task).Scan(&v.TaskID, &v.SessionID, &v.State, &v.Version, &v.Instruction, &v.InitialInputID, &v.Lifecycle, &raw)
+	err := tx.QueryRowContext(ctx, `SELECT k.id,s.id,k.planning_state,k.planning_version,COALESCE(k.planned_instruction,''),s.initial_input_id,s.lifecycle,k.planned_attachments FROM manager_tasks k JOIN manager_sessions s ON s.task_id=k.id AND s.card_released_at IS NULL WHERE k.id=$1`, task).Scan(&v.TaskID, &v.SessionID, &v.State, &v.Version, &v.Instruction, &v.InitialInputID, &v.Lifecycle, &raw)
 	if err == nil {
 		err = json.Unmarshal(raw, &v.Attachments)
 	}
@@ -99,8 +100,42 @@ func (t *sessionTx) createPlanned(scope service.DelegationScope, q service.Plann
 	if _, err = t.tx.ExecContext(t.ctx, `UPDATE manager_tasks SET planning_state='planned',planned_instruction=$2,planned_attachments=$3 WHERE id=$1`, task, q.Instruction, attachments); err != nil {
 		return err
 	}
+	if err = t.syncPlannedCard(task, q.Title, q.Instruction, "planned"); err != nil {
+		return err
+	}
 	return t.InsertSession(service.Session{ID: service.NewID(), WorkspaceID: scope.WorkspaceID, AgentID: scope.AgentID, ConversationID: scope.ConversationID, TaskID: &task, CreatedBy: scope.ActorID, Mode: "task", Title: q.Title, Lifecycle: "active", Revision: 1, CreatedAt: time.Now().UTC()})
 }
+
+// A planned Task already reserves its stable placement but has no execution
+// input. Its card shares that identity and its first edition tracks the exact
+// current brief, not a generated plan. Also adopt old pending todos on mutation.
+func (t *sessionTx) syncPlannedCard(task string, title *string, brief, planningState string) error {
+	label := ""
+	if title != nil {
+		label = strings.TrimSpace(*title)
+	}
+	if label == "" {
+		label = strings.TrimSpace(strings.SplitN(brief, "\n", 2)[0])
+	}
+	runes := []rune(label)
+	label = string(runes[:min(len(runes), 80)])
+	if label == "" {
+		label = "待办"
+	}
+	var edition int
+	if err := t.tx.QueryRowContext(t.ctx, `UPDATE manager_tasks
+ SET card_title=COALESCE(card_title,$2), card_goal=$3 WHERE id=$1 RETURNING card_edition`, task, label, brief).Scan(&edition); err != nil {
+		return err
+	}
+	state := "working"
+	if planningState == "canceled" {
+		state = "stopped"
+	}
+	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO manager_task_card_editions(task_id,edition,requirements,state)VALUES($1,$2,$3,$4)
+ ON CONFLICT (task_id,edition) DO UPDATE SET requirements=EXCLUDED.requirements,state=EXCLUDED.state`, task, edition, brief, state)
+	return err
+}
+
 func (t *sessionTx) mutatePlanned(scope service.DelegationScope, q service.PlannedTaskRequest, files []service.Attachment) error {
 	var locked string
 	if err := t.tx.QueryRowContext(t.ctx, `SELECT id FROM manager_tasks WHERE id=$1 FOR UPDATE`, *t.state.Session.TaskID).Scan(&locked); err != nil {
@@ -155,8 +190,11 @@ func (t *sessionTx) mutatePlanned(scope service.DelegationScope, q service.Plann
 	if _, err = t.tx.ExecContext(t.ctx, `UPDATE manager_tasks SET planning_state=$2,planned_instruction=$3,planned_attachments=$4,planning_version=planning_version+1 WHERE id=$1`, v.TaskID, next, body, attachments); err != nil {
 		return err
 	}
+	if err = t.syncPlannedCard(v.TaskID, t.state.Session.Title, body, next); err != nil {
+		return err
+	}
 	if next != "started" {
-		return nil
+		return cardVersion(t.ctx, t.tx, cardBinding{ID: v.TaskID})
 	}
 	cfg, err := t.Configuration("task")
 	if err != nil {

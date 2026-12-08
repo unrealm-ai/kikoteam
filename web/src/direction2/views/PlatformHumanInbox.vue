@@ -15,6 +15,7 @@ import {
 const props = defineProps<{
   workspace: string;
   readOnly?: boolean;
+  embedded?: boolean;
   selectedId?: string | undefined;
   initialFilter?: HistoryFilter;
   workspacePending?: number | undefined;
@@ -73,6 +74,10 @@ let controller = new AbortController(),
 
 function detailVisible(item: DisplayItem) {
   return !props.readOnly || item.detail_visible === true;
+}
+
+function canAnswer(item: DisplayItem) {
+  return !props.readOnly && item.state === 'pending' && !!item.question;
 }
 
 function numbered(item: DisplayItem) {
@@ -171,6 +176,8 @@ async function load(silent = false) {
     if (authError(cause)) {
       denied.value = true;
       drafts.value = {};
+      structuredDrafts.value = {};
+      multiDrafts.value = {};
       notice.value = '';
       emit('count', 0);
     }
@@ -215,7 +222,7 @@ function showAnswer(item: DisplayItem, answer: HumanAnswerItem): string {
   return answer.optionIds?.map(label).join('、') ?? (answer.value ? label(answer.value) : '');
 }
 async function answer(item: DisplayItem, decision: HumanDecision) {
-  if (props.readOnly || !item.question || answering.value || loading.value) return;
+  if (!canAnswer(item) || !item.question || answering.value || loading.value) return;
   const { signal } = controller;
   answering.value = item.id;
   notice.value = '';
@@ -291,6 +298,8 @@ watch(
     historyCounts.value = { pending: 0, resolved: 0, all: 0 };
     total.value = 0;
     drafts.value = {};
+    structuredDrafts.value = {};
+    multiDrafts.value = {};
     items.value = [];
     answering.value = '';
     notice.value = '';
@@ -298,31 +307,31 @@ watch(
   },
   { immediate: true },
 );
-function refreshVisibleHistory() {
-  if (props.readOnly && !document.hidden && !reading) void load(true);
+function refreshVisibleInbox() {
+  if (!document.hidden && !reading && !answering.value) void load(true);
 }
 watch(() => props.workspacePending, count => {
-  if (count !== undefined && count !== historyCounts.value.pending) refreshVisibleHistory();
+  if (props.readOnly && count !== undefined && count !== historyCounts.value.pending) refreshVisibleInbox();
 });
 onMounted(() => {
-  pollTimer = setInterval(refreshVisibleHistory, 10_000);
-  document.addEventListener('visibilitychange', refreshVisibleHistory);
+  pollTimer = setInterval(refreshVisibleInbox, 10_000);
+  document.addEventListener('visibilitychange', refreshVisibleInbox);
 });
 onUnmounted(() => {
   controller.abort();
   reading?.abort();
   if (pollTimer) clearInterval(pollTimer);
-  document.removeEventListener('visibilitychange', refreshVisibleHistory);
+  document.removeEventListener('visibilitychange', refreshVisibleInbox);
 });
 </script>
 
 <template>
   <section
     class="approvals-container"
-    :aria-label="readOnly ? '人工确认' : '待人工确认'"
+    :aria-label="readOnly ? '人工确认' : '待我确认'"
   >
-    <header v-if="!readOnly" class="inbox-header">
-      <h2>待人工确认</h2>
+    <header v-if="!readOnly && !embedded" class="inbox-header">
+      <h2>待我确认</h2>
       <NButton :loading="loading" :disabled="!!answering" @click="load()"
         >刷新</NButton
       >
@@ -364,7 +373,7 @@ onUnmounted(() => {
       {{
         readOnly
           ? '当前筛选下没有可见的确认记录。'
-          : '目前没有分配给你的确认请求。'
+          : '目前没有分配给你的待确认任务卡。'
       }}
     </p>
     <article
@@ -382,13 +391,14 @@ onUnmounted(() => {
               item.question.answer_type === 'decision' ? 'warning' : 'info'
             "
             ><span class="status-dot" />{{
-              item.question.answer_type === 'decision' ? '决策确认' : '信息待补充'
+              item.question.answer_type === 'decision' ? '决策确认' : '补充信息'
             }}</span
           >
           <div v-if="readOnly" class="appr-title" role="heading" aria-level="3">
             <SessionMarkdown :text="item.question.question" />
           </div>
           <h3 v-else class="appr-title">{{ item.question.question }}</h3>
+          <small v-if="item.question.task_id" :title="item.question.task_id">任务卡 #{{ item.question.task_id.slice(0, 8) }}</small>
         </div>
       </div>
       <h3 v-else class="appr-title">人工确认</h3>
@@ -420,7 +430,7 @@ onUnmounted(() => {
         <p v-if="item.question?.proposedAction">拟执行 {{ item.question.proposedAction }}</p>
         <p v-if="item.question?.impactScope">影响范围 {{ item.question.impactScope }}</p>
       </div>
-      <div v-if="!readOnly && item.question?.questions?.length" class="appr-reason-box">
+      <div v-if="canAnswer(item) && item.question?.questions?.length" class="appr-reason-box">
         <label v-for="question in item.question.questions" :key="question.id">
           <span>{{ question.text }}<template v-if="question.required">（必答）</template></span>
           <NSelect
@@ -444,7 +454,7 @@ onUnmounted(() => {
             v-else
             :value="structuredDrafts[item.id]?.[question.id] || ''"
             :placeholder="question.constraints?.join('、') ?? ''"
-            :aria-label="question.text"
+            :input-props="{ 'aria-label': question.text }"
             :disabled="!!answering"
             maxlength="2000"
             @update:value="(value) => {
@@ -476,8 +486,11 @@ onUnmounted(() => {
         }}</time>
       </section>
       <small>确认编号 {{ item.id }}</small>
+      <p v-if="!readOnly && item.state === 'cancelled'" class="reason-text" role="status">
+        此确认单已作废，无法答复。如果有新的确认单，请在待我确认中处理。
+      </p>
       <NInput
-        v-if="!readOnly && item.question"
+        v-if="canAnswer(item) && item.question"
         :value="drafts[item.id] || ''"
         @update:value="
           (value) => {
@@ -493,10 +506,10 @@ onUnmounted(() => {
               ? '说明（选填）；退回修改或补问时请填写内容'
               : '填写答复、退回理由或补问内容'
         "
-        aria-label="答复内容"
+        :input-props="{ 'aria-label': '答复内容' }"
         :disabled="!!answering"
       />
-      <div v-if="!readOnly && item.question" class="answers">
+      <div v-if="canAnswer(item) && item.question" class="answers">
         <NButton
           :disabled="!!answering || loading"
           @click="answer(item, 'reject')"

@@ -9,15 +9,17 @@ import HomeDashboard from './views/HomeDashboard.vue';
 import ConversationsView from './views/ConversationsView.vue';
 import PlatformConversationsView from './views/PlatformConversationsView.vue';
 import WorkforceView from './views/WorkforceView.vue';
-import { assistantApi, type AssistantEntry, type AssistantCard } from './api/assistant';
+import { assistantApi, type AssistantEntry, type AssistantCard, type MarketOnboardingCollapseResult } from './api/assistant';
 import AgentMarketView from './views/AgentMarketView.vue';
 import MyCreditsView from './views/MyCreditsView.vue';
 
 import { humanRequestsApi } from './api/human-requests';
 import TasksAndCollaborationView from './views/TasksAndCollaborationView.vue';
+import TaskDetailPanel from './components/TaskDetailPanel.vue';
 import ResourcesView from './views/ResourcesView.vue';
 import WorkspaceMcpDrawer from './components/WorkspaceMcpDrawer.vue';
 import SettingsView from './views/SettingsView.vue';
+import PlatformAdminView from './views/PlatformAdminView.vue';
 import AuthView from './views/AuthView.vue';
 import InvitationView from './views/InvitationView.vue';
 import ReferralInvite from './views/ReferralInvite.vue';
@@ -78,6 +80,14 @@ const railNavItems: RailNavItem[] = [
     paths: [
       'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z'
     ]
+  },
+  {
+    view: 'platform-admin',
+    label: '平台管理',
+    paths: [
+      'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z',
+      'm9 12 2 2 4-4'
+    ]
   }
 ];
 
@@ -86,6 +96,7 @@ const currentView = ref<RailView>(defaultView);
 const referralEntry = ref(realPlatform && window.location.pathname.startsWith('/r/'));
 const referralCode = computed(() => referralEntry.value ? referralCodeFromPath(window.location.pathname) : '');
 const registerEntry = ref(realPlatform && /^\/register\/?$/.test(window.location.pathname));
+const loginEntry = ref(realPlatform && /^\/login\/?$/.test(window.location.pathname));
 const invitationToken = ref(referralEntry.value ? '' : readInvitationToken());
 function leaveReferralEntry() {
   if (!referralEntry.value) return;
@@ -96,6 +107,7 @@ function leaveAuthEntryPath() {
   if (!/^\/(login|register)\/?$/.test(window.location.pathname)) return;
   window.history.replaceState(null, '', '/' + window.location.search + window.location.hash);
   registerEntry.value = false;
+  loginEntry.value = false;
 }
 const showCreateWorkspace = ref(false);
 const newWorkspaceName = ref('');
@@ -133,12 +145,24 @@ const isRailCollapsed = computed(() => !isMobileViewport.value);
 const shellStatus = ref<'loading' | 'unauthenticated' | 'ready' | 'error'>('loading');
 const shellError = ref('');
 const currentUser = ref<UserProfile | null>(null);
-const canOpenPlatformAdminTab = computed(() => realPlatform && currentUser.value?.isPlatformAdmin === true);
+const canOpenPlatformAdmin = computed(() => realPlatform && currentUser.value?.isPlatformAdmin === true);
 const assistantEntry = ref<AssistantEntry>();
 const assistantOpenRequest = ref(0);
 const assistantDemo = ref<{card: AssistantCard; workspace: string; agent: string; key: string}>();
 const assistantNavActive = computed(() => !!assistantEntry.value?.agent_id && currentView.value === 'chat' && !subParam.value && targetEmployeeId.value === assistantEntry.value.agent_id);
-const visibleRailNavItems = computed(() => railNavItems.filter(item => item.view !== 'market' || realPlatform));
+const visibleRailNavItems = computed(() =>
+  railNavItems.filter(item => {
+    if (item.view === 'market') return realPlatform;
+    if (item.view === 'platform-admin') return canOpenPlatformAdmin.value;
+    return true;
+  })
+);
+watch(canOpenPlatformAdmin, allowed => {
+  if (!allowed && shellStatus.value === 'ready' && currentView.value === 'platform-admin') {
+    applyNavigation('settings', undefined, undefined, undefined, false);
+    syncUrlHash(true);
+  }
+});
 watch([activeWorkspaceId, shellStatus, () => currentUser.value?.id, currentView], ([workspace, status], _old, onCleanup) => {
   const controller = new AbortController();
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -159,6 +183,16 @@ watch([activeWorkspaceId, shellStatus, () => currentUser.value?.id, currentView]
 }, {immediate:true});
 const showWorkspaceMcp = ref(false);
 watch(activeWorkspaceId, () => { showWorkspaceMcp.value = false; });
+function handleOnboardingCollapsed(result: MarketOnboardingCollapseResult) {
+  if (!assistantEntry.value) return;
+  const currentReset = assistantEntry.value.onboarding_reset_version ?? 0;
+  if (result.reset_version < currentReset) return;
+  assistantEntry.value = {
+    ...assistantEntry.value,
+    onboarding_collapsed: result.collapsed,
+    onboarding_reset_version: result.reset_version,
+  };
+}
 const workspaces = ref<WorkspaceInfo[]>([]);
 const currentWorkspace = computed(() => workspaces.value.find(w => w.id === activeWorkspaceId.value) ?? workspaces.value[0] ?? null);
 const isLoggingOut = ref(false);
@@ -244,6 +278,7 @@ async function enterAuthenticatedShell(me: UserProfile, wsList: WorkspaceInfo[],
     leaveAuthEntryPath();
   }
   workspaces.value = wsList;
+  setCrossWorkspaceTask(routeState);
   if (routeState.ws && wsList.some(w => w.id === routeState.ws)) {
     activeWorkspaceId.value = routeState.ws;
   } else if (!wsList.some(w => w.id === activeWorkspaceId.value)) {
@@ -328,6 +363,7 @@ async function performLogout() {
     if (realPlatform && !window.location.pathname.startsWith('/invite/') && !window.location.pathname.startsWith('/r/')) {
       window.history.replaceState(null, '', '/login');
       registerEntry.value = false;
+      loginEntry.value = true;
     }
     isLoggingOut.value = false;
   }
@@ -358,8 +394,8 @@ function onSearchInput(val: string) {
     try {
       const res = await dashboardApi.search(q, wsId, request.signal);
       if (!current()) return;
-      searchResults.value = res.items;
-      searchUnavailable.value = res.unavailable ?? [];
+      searchResults.value = res.items.filter(item => item.kind !== "work_item");
+      searchUnavailable.value = (res.unavailable ?? []).filter(kind => kind !== "work_item");
     } catch (error) {
       if (current()) searchError.value = error instanceof D2ApiError && [401,403,404].includes(error.status)
         ? '当前无法搜索这个工作区' : '搜索失败，请稍后重试';
@@ -392,7 +428,8 @@ const d2ViewTitleMap: Record<string, string> = {
   tasks: '任务',
   resources: '资源库',
   credits: '我的积分',
-  settings: '设置'
+  settings: '设置',
+  'platform-admin': '平台管理'
 };
 
 watch(
@@ -417,7 +454,7 @@ async function refreshHumanCount() {
   const request = ++humanCountRequest, workspace = activeWorkspaceId.value;
   if (!realPlatform || !workspace || shellStatus.value !== 'ready') return;
   try {
-    const result = await humanRequestsApi.summary(workspace);
+    const result = await humanRequestsApi.summary(workspace, 'mine');
     if (request === humanCountRequest && workspace === activeWorkspaceId.value && shellStatus.value === 'ready') {
       pendingApprovalsCount.value = typeof result?.pending === 'number' && Number.isFinite(result.pending) ? result.pending : 0;
     }
@@ -545,6 +582,7 @@ const targetEmployeeId = ref<string | undefined>(undefined);
 const targetTrace = ref<string | undefined>();
 const canTrace = computed(() => ['owner', 'admin'].includes(currentWorkspace.value?.role || ''));
 const targetTaskId = ref<string | undefined>(undefined);
+const crossWorkspaceTask = ref('');
 const targetWorkItemId = ref<string | undefined>(undefined);
 const targetApprovalId = ref<string | undefined>(undefined);
 const targetResourceId = ref<string | undefined>(undefined);
@@ -592,7 +630,8 @@ function readStateFromHash(): {
 function syncUrlHash(replace = false) {
   if (isApplyingHash || shellStatus.value !== 'ready') return;
   const params = new URLSearchParams();
-  if (activeWorkspaceId.value) params.set('ws', activeWorkspaceId.value);
+  const ws = currentView.value === 'tasks' && targetTaskId.value && crossWorkspaceTask.value || activeWorkspaceId.value;
+  if (ws) params.set('ws', ws);
   params.set('view', currentView.value);
   if (subParam.value && subParam.value !== 'create') params.set('sub', subParam.value);
   if (targetEmployeeId.value) params.set('emp', targetEmployeeId.value);
@@ -611,12 +650,38 @@ function syncUrlHash(replace = false) {
   }
 }
 
+const platformAdminSections = new Set(['registration', 'models', 'sharing', 'integrations', 'images', 'scheduling', 'landing', 'onboarding']);
+
+function resolveNavigationTarget(view: string, param?: string): { view: string; param?: string | undefined } {
+  if (view === 'settings' && param === 'platform-admin') {
+    return canOpenPlatformAdmin.value
+      ? { view: 'platform-admin', param: undefined }
+      : { view: 'settings', param: undefined };
+  }
+  if (view === 'platform-admin') {
+    if (!canOpenPlatformAdmin.value) return { view: 'settings', param: undefined };
+    return {
+      view: 'platform-admin',
+      param: param && platformAdminSections.has(param) ? param : undefined
+    };
+  }
+  return { view, param };
+}
+
+function setCrossWorkspaceTask(route: ReturnType<typeof readStateFromHash>) {
+  crossWorkspaceTask.value = currentUser.value?.isPlatformAdmin && route.view === 'tasks' &&
+    route.extraType === 'task' && route.ws && !workspaces.value.some(w => w.id === route.ws)
+    ? route.ws : '';
+}
+
 function handleHashChange() {
   if (shellStatus.value !== 'ready') return;
   const routeState = readStateFromHash();
+  const resolved = resolveNavigationTarget(routeState.view, routeState.sub);
   const applyFromHash = () => {
     isApplyingHash = true;
     try {
+      setCrossWorkspaceTask(routeState);
       if (routeState.ws && workspaces.value.some(w => w.id === routeState.ws) && routeState.ws !== activeWorkspaceId.value) {
         activeWorkspaceId.value = routeState.ws;
       }
@@ -624,9 +689,16 @@ function handleHashChange() {
     } finally {
       isApplyingHash = false;
     }
-    if (routeState.view === 'platform-admin' || (routeState.view === 'settings' && routeState.sub === 'platform-admin' && !subParam.value)) syncUrlHash(true);
+    const normalizedAdminRoute =
+      (routeState.view === 'platform-admin' || (routeState.view === 'settings' && routeState.sub === 'platform-admin')) &&
+      (routeState.view !== currentView.value || routeState.sub !== subParam.value);
+    if (normalizedAdminRoute) syncUrlHash(true);
   };
-  if (activeDraftGuard.value?.hasUnsaved()) {
+  const stayingInPlatformAdmin =
+    currentView.value === 'platform-admin' &&
+    resolved.view === 'platform-admin' &&
+    (!routeState.ws || routeState.ws === activeWorkspaceId.value);
+  if (!stayingInPlatformAdmin && activeDraftGuard.value?.hasUnsaved()) {
     syncUrlHash(true);
     runWithUnsavedGuard(applyFromHash);
   } else {
@@ -635,11 +707,8 @@ function handleHashChange() {
 }
 
 function applyNavigation(view: string, param?: string, targetId?: string, extraType?: string, updateUrl = true) {
-  if (view === 'platform-admin') {
-    view = 'settings';
-    param = 'platform-admin';
-  }
-  if (view === 'settings' && param === 'platform-admin' && !canOpenPlatformAdminTab.value) param = undefined;
+  ({ view, param } = resolveNavigationTarget(view, param));
+  if (updateUrl) crossWorkspaceTask.value = '';
   closeSearchPopover(false);
   isMobileSidebarOpen.value = false;
   showAccountPopover.value = false;
@@ -648,6 +717,7 @@ function applyNavigation(view: string, param?: string, targetId?: string, extraT
   else if (view === 'tasks') currentView.value = 'tasks';
   else if (view === 'resources') currentView.value = 'resources';
   else if (view === 'settings') currentView.value = 'settings';
+  else if (view === 'platform-admin') currentView.value = 'platform-admin';
   else if (view === 'market') currentView.value = 'market';
   else if (view === 'credits') currentView.value = 'credits';
   else if (view === 'home') currentView.value = 'home';
@@ -708,16 +778,17 @@ function openAssistant(card?: AssistantCard) {
 }
 
 function navigate(view: string, param?: string, targetId?: string, extraType?: string) {
+  const resolved = resolveNavigationTarget(view, param);
   const isSameEmpDetailSwitch =
     currentView.value === 'employees' &&
-    view === 'employees' &&
+    resolved.view === 'employees' &&
     Boolean(targetId) &&
     targetEmployeeId.value !== targetId;
-  const isLeavingCurrentView = view !== currentView.value || isSameEmpDetailSwitch;
+  const isLeavingCurrentView = resolved.view !== currentView.value || isSameEmpDetailSwitch;
   if (isLeavingCurrentView) {
-    runWithUnsavedGuard(() => applyNavigation(view, param, targetId, extraType));
+    runWithUnsavedGuard(() => applyNavigation(resolved.view, resolved.param, targetId, extraType));
   } else {
-    applyNavigation(view, param, targetId, extraType);
+    applyNavigation(resolved.view, resolved.param, targetId, extraType);
   }
 }
 
@@ -744,7 +815,7 @@ function openApproval(id: string) {
       <InvitationView v-if="realPlatform && invitationToken" :token="invitationToken" :user="currentUser" @authenticated="handleAuthenticated" @session-invalidated="invalidateLocalSession" @completed="invitationCompleted" @signout="performLogout" />
       <AuthView
         v-else-if="shellStatus === 'unauthenticated'"
-        :initial-tab="referralEntry || registerEntry ? 'register' : 'login'"
+        :initial-tab="referralEntry || registerEntry ? 'register' : (loginEntry ? 'login' : undefined)"
         :referral-code="referralCode"
         @authenticated="handleAuthenticated"
       />
@@ -856,7 +927,7 @@ function openApproval(id: string) {
               type="button"
               v-if="realPlatform"
               class="reminder-pill-btn"
-              :aria-label="`当前工作区待人工确认 ${pendingApprovalsCount} 项`"
+              :aria-label="`待我确认 ${pendingApprovalsCount} 项`"
               :class="{ 'has-pending': pendingApprovalsCount > 0 }"
               @click="navigate('tasks', 'approvals')"
             >
@@ -866,7 +937,7 @@ function openApproval(id: string) {
                   <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
                 </svg>
               </span>
-              <span class="reminder-text">待人工确认</span>
+              <span class="reminder-text">待我确认</span>
               <span v-if="pendingApprovalsCount > 0" class="badge-count tabular-num">{{ pendingApprovalsCount }}</span>
             </button>
           </div>
@@ -1015,7 +1086,10 @@ function openApproval(id: string) {
 
                     <div class="popover-nav-list" role="group" aria-label="账号与工作区操作">
                       <button type="button" class="pop-nav-item pop-nav-item--btn" @click="navigate('settings')">工作区设置</button>
+                      <button v-if="canOpenPlatformAdmin" type="button" class="pop-nav-item pop-nav-item--btn" @click="navigate('platform-admin')">平台管理</button>
                       <button v-if="realPlatform" type="button" class="pop-nav-item pop-nav-item--btn" @click="navigate('credits')">我的积分</button>
+                      <a href="/docs/" class="pop-nav-item pop-nav-item--link" target="_blank" rel="noopener noreferrer" @click="showAccountPopover = false">文档中心 ↗</a>
+                      <a href="/blog/" class="pop-nav-item pop-nav-item--link" target="_blank" rel="noopener noreferrer" @click="showAccountPopover = false">博客 ↗</a>
                       <button
                         type="button"
                         class="pop-nav-item pop-nav-item--btn pop-nav-item--danger"
@@ -1097,7 +1171,7 @@ function openApproval(id: string) {
                 :selected-employee-id="targetEmployeeId"
                 @navigate="navigate"
               />
-              <AgentMarketView v-else-if="realPlatform && currentView === 'market'" :key="'market-'+activeWorkspaceId" :initial-tab="subParam" :platform-admin="currentUser?.isPlatformAdmin===true" :assistant-agent-id="assistantEntry?.agent_id" :assistant-cards="assistantEntry?.cards" @assistant-demo="openAssistant" @open-assistant="openAssistant()" @navigate="navigate"/>
+              <AgentMarketView v-else-if="realPlatform && currentView === 'market'" :key="'market-' + (currentUser?.id || '') + '-' + activeWorkspaceId" :initial-tab="subParam" :platform-admin="currentUser?.isPlatformAdmin===true" :assistant-agent-id="assistantEntry?.agent_id" :assistant-cards="assistantEntry?.cards" :onboarding-collapsed="assistantEntry?.onboarding_collapsed" :onboarding-reset-version="assistantEntry?.onboarding_reset_version" @onboarding-collapsed="handleOnboardingCollapsed" @assistant-demo="openAssistant" @open-assistant="openAssistant()" @navigate="navigate"/>
               <MyCreditsView v-else-if="realPlatform && currentView === 'credits' && currentUser" :key="currentUser.id" :account-id="currentUser.id" />
               <WorkforceView
                 v-else-if="currentView === 'employees'"
@@ -1106,12 +1180,15 @@ function openApproval(id: string) {
                 :selected-employee-id="targetEmployeeId"
                 @navigate="navigate"
               />
+              <TaskDetailPanel v-else-if="realPlatform && currentView === 'tasks' && currentUser?.isPlatformAdmin && crossWorkspaceTask && targetTaskId"
+                :key="crossWorkspaceTask + ':' + targetTaskId" :workspace-id="crossWorkspaceTask" :task-id="targetTaskId"
+                presentation="page" @close="navigate('tasks')" />
               <TasksAndCollaborationView v-else-if="realPlatform && currentView === 'tasks'" :key="'tasks-' + activeWorkspaceId"
-                :workspace="activeWorkspaceId" :can-trace="canTrace" :trace-target="targetTrace" :workspace-pending="pendingApprovalsCount" :initial-tab="subParam"
-                :selected-work-id="targetWorkItemId" :selected-task-id="targetTaskId" :selected-approval-id="targetApprovalId"
+                :workspace="activeWorkspaceId" :can-trace="canTrace" :trace-target="targetTrace" :initial-tab="subParam"
+                :selected-task-id="targetTaskId" :selected-approval-id="targetApprovalId"
                 :selected-employee-id="targetEmployeeId" @count="updateHumanCount" @navigate="navigate" />
-              <NAlert v-else-if="currentView === 'tasks'" type="info" title="任务与协同中心需要真实后端">
-                本地演示不提供任务、事项、人工确认或任务空间数据。请连接真实后端后重新打开此页面。
+              <NAlert v-else-if="currentView === 'tasks'" type="info" title="任务卡需要真实后端">
+                本地演示不提供任务卡或人工确认数据。请连接真实后端后重新打开此页面。
               </NAlert>
               <ResourcesView
                 :platform-admin="currentUser?.isPlatformAdmin === true"
@@ -1130,6 +1207,12 @@ function openApproval(id: string) {
                 @open-workspace-mcp="showWorkspaceMcp = true"
                 @tab-changed="tab => { subParam = tab === 'workspace' ? undefined : tab; syncUrlHash() }"
                 @renamed="ws => { workspaces = workspaces.map(w => w.id === ws.id ? workspaceFromWire(ws) : w) }"
+              />
+              <PlatformAdminView
+                v-else-if="canOpenPlatformAdmin && currentView === 'platform-admin'"
+                :key="'platform-admin-' + currentUser?.id"
+                :initial-section="subParam"
+                @section-changed="section => { subParam = section === 'users' ? undefined : section; syncUrlHash() }"
               />
             </template>
           </main>
@@ -1903,6 +1986,9 @@ function openApproval(id: string) {
   width: 100%;
   text-align: left;
   font-family: inherit;
+}
+.pop-nav-item--link {
+  text-decoration: none;
 }
 .pop-nav-item:hover {
   background: var(--id-bg-muted);

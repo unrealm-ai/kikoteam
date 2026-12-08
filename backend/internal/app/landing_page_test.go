@@ -53,8 +53,15 @@ func TestWebFilesServesConfiguredLandingPage(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(spaShell), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "robots.txt"), []byte("User-agent: *\n"), 0o600); err != nil {
-		t.Fatal(err)
+	for name, body := range map[string]string{
+		"robots.txt":    "User-agent: *\nAllow: /\n",
+		"sitemap.xml":   "<?xml version=\"1.0\" encoding=\"UTF-8\"?><urlset/>",
+		"llms.txt":      "# KIKO\n",
+		"llms-full.txt": "# KIKO Full\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	resolver := &stubLandingResolver{
@@ -111,11 +118,36 @@ func TestWebFilesServesConfiguredLandingPage(t *testing.T) {
 		t.Fatalf("GET /landing/ = %d Location=%q", w.Code, w.Header().Get("Location"))
 	}
 
-	// Non-matching route falls through to SPA shell.
+	// Unknown non-SPA routes return HTTP 404 instead of a Soft-404 SPA shell.
+	for _, unknown := range []string{"/other", "/docs", "/blog", "/invite/"} {
+		w = httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, unknown, nil))
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("GET %s = %d %q, want 404", unknown, w.Code, w.Body.String())
+		}
+	}
+
+	// Static SEO/GEO files are served with HTTP 200 and never query ResolvePublic.
+	resolver.calls = nil
+	for _, seoPath := range []string{"/robots.txt", "/sitemap.xml", "/llms.txt", "/llms-full.txt"} {
+		w = httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, seoPath, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200", seoPath, w.Code)
+		}
+		if len(resolver.calls) != 0 {
+			t.Fatalf("path %q unexpectedly queried suffix resolver: %v", seoPath, resolver.calls)
+		}
+	}
+
+	// Invite entries serve the SPA shell uncached with no-referrer and noindex headers.
 	w = httptest.NewRecorder()
-	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/other", nil))
-	if w.Code != http.StatusOK || w.Body.String() != spaShell {
-		t.Fatalf("GET /other = %d %q", w.Code, w.Body.String())
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/invite/tok", nil))
+	if w.Code != http.StatusOK || w.Body.String() != spaShell ||
+		w.Header().Get("Cache-Control") != "no-store" ||
+		w.Header().Get("Referrer-Policy") != "no-referrer" ||
+		!strings.Contains(w.Header().Get("X-Robots-Tag"), "noindex") {
+		t.Fatalf("GET /invite/tok = %d headers=%v body=%q", w.Code, w.Header(), w.Body.String())
 	}
 
 	// Static assets, auth entries, and reserved SPA routes must never query ResolvePublic.
@@ -225,12 +257,12 @@ func TestRootLandingPageRoutesBySession(t *testing.T) {
 		t.Fatalf("invitation GET / = %d %q rootCalls=%d", w.Code, w.Body.String(), resolver.rootCalls)
 	}
 
-	// /login and /register always serve SPA shell for unauthenticated visitors.
+	// /login and /register always serve SPA shell with noindex for unauthenticated visitors.
 	for _, authPath := range []string{"/login", "/login/", "/register", "/register/"} {
 		w = httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, authPath, nil))
-		if w.Code != http.StatusOK || w.Body.String() != spaShell {
-			t.Fatalf("GET %s = %d %q, want SPA shell", authPath, w.Code, w.Body.String())
+		if w.Code != http.StatusOK || w.Body.String() != spaShell || !strings.Contains(w.Header().Get("X-Robots-Tag"), "noindex") {
+			t.Fatalf("GET %s = %d headers=%v %q, want noindex SPA shell", authPath, w.Code, w.Header(), w.Body.String())
 		}
 	}
 
@@ -285,5 +317,126 @@ func TestLandingPageWorksWithoutStaticWebDir(t *testing.T) {
 	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/unknown", nil))
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("GET /unknown without web dir = %d, want 404", w.Code)
+	}
+}
+
+func TestWebFilesServesStaticDocsAndBlogPages(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"index.html":                 "<!doctype html><title>KIKO SPA</title>",
+		"sitemap.xml":                `<?xml version="1.0" encoding="UTF-8"?><urlset/>`,
+		"docs/index.html":            "<!doctype html><h1>KIKO Docs</h1>",
+		"docs/quickstart/index.html": "<!doctype html><h1>Quickstart</h1>",
+		"docs/quickstart.md":         "# Quickstart\n\nBody.\n",
+		"blog/index.html":            "<!doctype html><h1>KIKO Blog</h1>",
+		"blog/rss.xml":               `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"/>`,
+		"en/docs/index.html":         "<!doctype html><h1>KIKO Docs EN</h1>",
+		"en/blog/index.html":         "<!doctype html><h1>KIKO Blog EN</h1>",
+		"content-assets/site.css":    "body { margin: 0; }",
+		"brand/mark.svg":             "<svg/>",
+	}
+	for rel, body := range files {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	resolver := &stubLandingResolver{}
+	handler := webFilesWithLanding(dir, resolver, nil, nil)
+
+	// Directory paths without trailing slash and explicit /index.html 301 to canonical trailing-slash URL.
+	for _, tc := range []struct {
+		req  string
+		want string
+	}{
+		{"/docs", "/docs/"},
+		{"/docs?utm_source=zhihu", "/docs/?utm_source=zhihu"},
+		{"/docs/index.html", "/docs/"},
+		{"/docs/index.html?ref=nav", "/docs/?ref=nav"},
+		{"/docs/quickstart", "/docs/quickstart/"},
+		{"/docs//quickstart", "/docs/quickstart/"},
+		{"/en/docs", "/en/docs/"},
+		{"/en/blog", "/en/blog/"},
+	} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.req, nil))
+		if w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != tc.want {
+			t.Fatalf("GET %s = %d Location=%q, want 301 %q", tc.req, w.Code, w.Header().Get("Location"), tc.want)
+		}
+	}
+
+	// Canonical directory index pages serve HTML with 200, no-cache, nosniff, and no noindex tag.
+	for _, tc := range []struct {
+		path string
+		body string
+	}{
+		{"/docs/", "<!doctype html><h1>KIKO Docs</h1>"},
+		{"/docs/quickstart/", "<!doctype html><h1>Quickstart</h1>"},
+		{"/blog/", "<!doctype html><h1>KIKO Blog</h1>"},
+		{"/en/docs/", "<!doctype html><h1>KIKO Docs EN</h1>"},
+		{"/en/blog/", "<!doctype html><h1>KIKO Blog EN</h1>"},
+	} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if w.Code != http.StatusOK || w.Body.String() != tc.body {
+			t.Fatalf("GET %s = %d %q, want 200 %q", tc.path, w.Code, w.Body.String(), tc.body)
+		}
+		if ct := w.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+			t.Fatalf("GET %s Content-Type = %q", tc.path, ct)
+		}
+		if cc := w.Header().Get("Cache-Control"); cc != "no-cache" {
+			t.Fatalf("GET %s Cache-Control = %q", tc.path, cc)
+		}
+		if xr := w.Header().Get("X-Robots-Tag"); xr != "" {
+			t.Fatalf("GET %s unexpected X-Robots-Tag = %q", tc.path, xr)
+		}
+	}
+
+	// HEAD on static doc page succeeds with empty body.
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodHead, "/docs/", nil))
+	if w.Code != http.StatusOK || w.Body.Len() != 0 {
+		t.Fatalf("HEAD /docs/ = %d len=%d", w.Code, w.Body.Len())
+	}
+
+	// Markdown mirrors and XML feeds carry explicit UTF-8 media types even without OS mime.types.
+	for _, tc := range []struct {
+		path   string
+		wantCT string
+	}{
+		{"/docs/quickstart.md", "text/markdown; charset=utf-8"},
+		{"/blog/rss.xml", "application/rss+xml; charset=utf-8"},
+		{"/sitemap.xml", "application/xml; charset=utf-8"},
+	} {
+		w = httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if w.Code != http.StatusOK || w.Header().Get("Content-Type") != tc.wantCT {
+			t.Fatalf("GET %s = %d Content-Type=%q, want 200 %q", tc.path, w.Code, w.Header().Get("Content-Type"), tc.wantCT)
+		}
+	}
+
+	// Static CSS asset serves cleanly with 200.
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/content-assets/site.css", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Header().Get("Content-Type"), "text/css") {
+		t.Fatalf("GET /content-assets/site.css = %d ct=%q", w.Code, w.Header().Get("Content-Type"))
+	}
+
+	// Missing docs/blog/en routes and directories without index.html return HTTP 404 without hitting DB.
+	for _, missing := range []string{"/docs/missing", "/blog/missing/", "/en/", "/en/docs/missing", "/brand/", "/brand"} {
+		w = httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, missing, nil))
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("GET %s = %d, want 404", missing, w.Code)
+		}
+	}
+
+	// None of the reserved content paths should ever query ResolvePublic.
+	if len(resolver.calls) != 0 {
+		t.Fatalf("static/reserved paths unexpectedly queried ResolvePublic: %v", resolver.calls)
 	}
 }

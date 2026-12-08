@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -21,7 +23,7 @@ func cardVideoReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) bool 
 			results = append(results, fmt.Sprint(m.Content))
 		}
 	}
-	if strings.Contains(user, "平台内部任务回报") {
+	if strings.Contains(user, "[系统消息] 任务回告") {
 		humanTextStream(t, w, "已收到成片进度。")
 		return true
 	}
@@ -39,13 +41,13 @@ func cardVideoReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) bool 
 	switch {
 	case strings.Contains(user, "CLIP-REVISION"):
 		if n == 0 {
-			call("task_cards__revise_task", map[string]any{"task_id": id, "new_edition": true, "goal": "另做第二版短片"})
+			call("task_cards__task_card_supplement", map[string]any{"task_id": id, "changes": "另做第二版短片"})
 		} else {
 			text()
 		}
 	case strings.Contains(user, "视频生成已完成") && strings.Contains(user, "CLIP-ADOPT"):
 		if n == 0 {
-			call("task_cards__submit_task_result", map[string]string{"task_id": id, "result": "后台已核对原生成请求交付的成片。"})
+			call("task_cards__task_card_submit_result", map[string]string{"task_id": id, "result": "后台已核对原生成请求交付的成片。"})
 		} else {
 			text()
 		}
@@ -59,14 +61,14 @@ func cardVideoReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) bool 
 		}
 		switch n {
 		case 0:
-			call("task_cards__create_task", map[string]any{"request_key": "clip", "title": title, "goal": user, "deliverables": []map[string]string{{"media_type": "video/mp4"}}})
+			call("task_cards__task_card_create", map[string]any{"request_key": "clip", "title": title, "goal": user, "deliverables": []map[string]string{{"media_type": "video/mp4"}}})
 		case 1:
 			call("video_generation__generate_video", map[string]any{"task_id": id, "prompt": "A blue teacup on a plain table.", "aspect_ratio": "landscape", "seconds": 1, "request_key": "clip-v1"})
 		case 2:
 			if adopt {
-				call("task_delegation__start_sub_session", map[string]string{"task_id": id, "instructions": "CLIP-WORK 等待主聊已提交的成片再核验。"})
+				call("task_delegation__task_card_start_sub_session", map[string]string{"task_id": id, "instructions": "CLIP-WORK 等待主聊已提交的成片再核验。"})
 			} else {
-				call("task_cards__submit_task_result", map[string]string{"task_id": id, "result": "等待本版成片。"})
+				call("task_cards__task_card_submit_result", map[string]string{"task_id": id, "result": "等待本版成片。"})
 			}
 		default:
 			text()
@@ -81,7 +83,11 @@ func verifyCardVideo(t *testing.T, call func(string, string, any, string) map[st
 	base := "/api/v1/workspaces/" + w
 	var chat string
 	if err := db.QueryRow("SELECT s.id FROM manager_sessions s JOIN manager_conversations c ON c.id=s.conversation_id WHERE s.agent_id=$1 AND s.mode='chat' AND c.web_user_id IS NOT NULL", agent).Scan(&chat); err != nil {
-		t.Fatal(err)
+		if !errors.Is(err, sql.ErrNoRows) {
+			t.Fatal(err)
+		}
+		conversation := call("POST", base+"/conversations/web-direct", map[string]any{"agent_id": agent}, "")["id"].(string)
+		chat = call("POST", base+"/sessions", map[string]any{"conversation_id": conversation, "mode": "chat"}, "card-video-chat")["id"].(string)
 	}
 	send := func(marker, id string) {
 		body := map[string]any{"text": marker, "delivery_mode": "queue"}

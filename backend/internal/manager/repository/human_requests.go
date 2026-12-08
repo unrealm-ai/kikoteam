@@ -192,11 +192,12 @@ const runtimeActorQuery = ` FROM manager_sessions s
  AND s.stop_revision=s.applied_stop_revision AND i.status='started' AND i.admission_epoch=a.admission_epoch
  AND (manager_input_actor_allowed(i.id) OR manager_human_chat_input_allowed(i.id))`
 
-const humanActorQuery = runtimeActorQuery + ` AND (s.mode='task' OR ` + privateHumanInput + `)`
+// Unlike the confirmation-only DM path, an external group message must
+// already have ordinary chat admission. This does not grant access to any request.
+const groupHumanInput = `(c.channel_binding_id IS NOT NULL AND c.channel_chat_type='group'
+ AND i.channel_principal_id IS NOT NULL AND manager_ordinary_chat_input(i.id))`
 
-func lockHumanRuntime(ctx context.Context, tx *sql.Tx, v service.HumanRuntimeScope) (service.HumanRuntimeScope, error) {
-	return lockRuntimeActor(ctx, tx, v, humanActorQuery)
-}
+const humanActorQuery = runtimeActorQuery + ` AND s.mode='chat' AND (` + privateHumanInput + ` OR ` + groupHumanInput + `)`
 
 func lockRuntimeActor(ctx context.Context, tx *sql.Tx, v service.HumanRuntimeScope, query string) (service.HumanRuntimeScope, error) {
 	id := v.Identity
@@ -214,11 +215,17 @@ func (s *Store) HumanTaskTool(ctx context.Context, scope service.HumanRuntimeSco
 		return nil, err
 	}
 	defer tx.Rollback() //nolint:errcheck // Commit handles success.
-	scope, err = lockHumanRuntime(ctx, tx, scope)
+	scope, err = lockRuntimeActor(ctx, tx, scope, runtimeActorQuery+` AND ((s.mode='task' AND EXISTS(SELECT FROM manager_tasks k WHERE k.id=s.task_id AND k.card_title IS NOT NULL)) OR manager_ordinary_chat_input(i.id) OR `+webCardCommentInput+`
+ OR EXISTS(SELECT FROM manager_human_requests r WHERE r.id=i.human_request_id AND r.resume_input_id=i.id AND r.card_task_id IS NOT NULL))`)
 	if err != nil {
 		return nil, err
 	}
-	if scope.Mode != "task" {
+	if scope.Mode == "chat" && operation == "request" && question != nil && question.TaskID == "" && scope.CorrectionRequestID != "" {
+		if err = tx.QueryRowContext(ctx, `SELECT COALESCE(card_task_id::text,'') FROM manager_human_requests WHERE id=$1`, scope.CorrectionRequestID).Scan(&question.TaskID); err != nil {
+			return nil, err
+		}
+	}
+	if scope.Mode != "task" && (scope.Mode != "chat" || (operation == "request" && (question == nil || question.TaskID == ""))) {
 		return nil, service.Fail("human_tool_forbidden", 403, "此操作仅供后台任务执行")
 	}
 	switch operation {
@@ -236,7 +243,7 @@ func (s *Store) HumanTaskTool(ctx context.Context, scope service.HumanRuntimeSco
 		return request, tx.Commit()
 	case "fenced":
 		return scanHumanRequest(tx.QueryRowContext(ctx, `SELECT id,version,state,question,fenced_at IS NOT NULL FROM manager_human_requests
- WHERE id=$1 AND session_id=$2 AND turn_id=$3`, requestID, scope.Identity.SessionID, scope.Turn))
+ WHERE id=$1 AND session_id=$2 AND turn_id=$3 AND card_task_id IS NOT NULL`, requestID, scope.Identity.SessionID, scope.Turn))
 	default:
 		return nil, service.Fail("invalid_human_operation", 400, "确认工具操作无效")
 	}
@@ -282,13 +289,22 @@ func createHumanRequest(ctx context.Context, tx *sql.Tx, scope service.HumanRunt
 	if question == nil {
 		return out, service.Fail("invalid_human_question", 400, "确认问题不能为空")
 	}
+	if scope.Mode == "task" && question.TaskID == "" {
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT k.id::text FROM manager_tasks k JOIN manager_sessions s ON s.task_id=k.id WHERE s.id=$1 AND k.card_title IS NOT NULL),'')`, scope.Identity.SessionID).Scan(&question.TaskID); err != nil {
+			return out, err
+		}
+	}
+	if !service.ValidID(question.TaskID) {
+		return out, service.Fail("task_card_required", 409, "人工确认必须绑定当前任务卡")
+	}
 	if err := question.Validate(); err != nil {
 		return out, err
 	}
 	if scope.CorrectionRequestID != "" && question.AnswerType != "decision" {
 		return out, service.Fail("human_reapproval_required", 409, "请为修改后的方案提交需要明确批准的问题")
 	}
-	existing, err := scanHumanRequest(tx.QueryRowContext(ctx, `SELECT id,version,state,question,fenced_at IS NOT NULL FROM manager_human_requests WHERE turn_id=$1`, scope.Turn))
+
+	existing, err := scanHumanRequest(tx.QueryRowContext(ctx, `SELECT id,version,state,question,fenced_at IS NOT NULL FROM manager_human_requests WHERE turn_id=$1 AND replaces_request_id IS NULL`, scope.Turn))
 	if err == nil {
 		comparison := *question
 		// The new tool omits scope. For an exact preparing replay, reuse the
@@ -304,6 +320,46 @@ func createHumanRequest(ctx context.Context, tx *sql.Tx, scope service.HumanRunt
 	}
 	if !isMissing(err) {
 		return out, err
+	}
+	if err = ensureTurnToolCallsOpen(ctx, tx, scope.Turn); err != nil {
+		return out, err
+	}
+	var card cardBinding
+	if scope.CorrectionRequestID != "" && question.TaskID != "" {
+		var previous string
+		if err = tx.QueryRowContext(ctx, `SELECT COALESCE(card_task_id::text,'') FROM manager_human_requests WHERE id=$1`, scope.CorrectionRequestID).Scan(&previous); err != nil {
+			return out, err
+		}
+		if previous != question.TaskID {
+			return out, cardConflict()
+		}
+	}
+
+	if question.TaskID != "" {
+		card, err = boundCard(ctx, tx, workSource{input: scope.InputID, session: scope.Identity.SessionID, role: scope.Mode}, question.TaskID)
+		if err != nil {
+			return out, err
+		}
+		if card.ID == "" {
+			return out, cardConflict()
+		}
+		if scope.CorrectionRequestID != "" {
+			result, releaseErr := tx.ExecContext(ctx, `UPDATE manager_human_requests SET card_gate_released_at=now()
+ WHERE id=$1 AND card_task_id=$2 AND card_edition=$3 AND state='revised' AND card_gate_released_at IS NULL`, scope.CorrectionRequestID, card.ID, card.Edition)
+			if releaseErr != nil {
+				return out, releaseErr
+			}
+			n, releaseErr := result.RowsAffected()
+			if releaseErr != nil {
+				return out, releaseErr
+			}
+			if n != 1 {
+				return out, cardConflict()
+			}
+		}
+		if err = ensureCardNotWaiting(ctx, tx, card.ID); err != nil {
+			return out, err
+		}
 	}
 	if err = question.ValidateNewMode(); err != nil {
 		return out, err
@@ -329,30 +385,14 @@ func createHumanRequest(ctx context.Context, tx *sql.Tx, scope service.HumanRunt
 	}
 	out = service.HumanRequest{ID: service.NewID(), Version: 1, State: "preparing", Question: *question}
 	session := scope.Identity.SessionID
-	_, err = tx.ExecContext(ctx, `INSERT INTO manager_human_requests(id,workspace_id,agent_id,session_id,turn_id,input_id,authority_input_id,recipient,rules_version,question,stop_revision)
- SELECT $1,s.workspace_id,s.agent_id,s.id,$3,i.id,COALESCE(prior.authority_input_id,i.id),$5,$6,$7,s.stop_revision
+	_, err = tx.ExecContext(ctx, `INSERT INTO manager_human_requests(id,workspace_id,agent_id,session_id,turn_id,input_id,authority_input_id,recipient,rules_version,question,stop_revision,card_task_id,card_edition)
+ SELECT $1,s.workspace_id,s.agent_id,s.id,$3,i.id,COALESCE(prior.authority_input_id,i.id),$5,$6,$7,s.stop_revision,NULLIF($8,'')::uuid,NULLIF($9,0)
  FROM manager_sessions s JOIN manager_inputs i ON i.id=$4 LEFT JOIN manager_human_requests prior ON prior.id=i.human_request_id WHERE s.id=$2`,
-		out.ID, session, scope.Turn, scope.InputID, recipient, rules.Version, encodedQuestion)
+		out.ID, session, scope.Turn, scope.InputID, recipient, rules.Version, encodedQuestion, card.ID, card.Edition)
 	if err != nil {
 		return out, err
 	}
-	// Transfer only the gate belonging to this revision. Both the replacement
-	// and the new request commit together so queued work never sees an open gate.
-	var updated string
-	err = tx.QueryRowContext(ctx, `UPDATE manager_sessions SET required_actions=COALESCE((
- SELECT jsonb_agg(q ORDER BY ord) FROM jsonb_array_elements(required_actions) WITH ORDINALITY x(q,ord)
- WHERE q->>'type' IS DISTINCT FROM 'human_confirmation' OR q->>'request_id' IS DISTINCT FROM $4
- ),'[]') || jsonb_build_array(jsonb_build_object('type','human_confirmation','request_id',$2::text,'turn_id',$3::text,'title','找人确认','message','正在停稳'))
- WHERE id=$1 AND ($4='' OR required_actions @> jsonb_build_array(jsonb_build_object('type','human_confirmation','request_id',$4::text)))
- RETURNING id`, session, out.ID, scope.Turn, scope.CorrectionRequestID).Scan(&updated)
-	if isMissing(err) {
-		return out, service.Fail("human_reapproval_changed", 409, "原整改的确认门禁已变化")
-	}
-	if err != nil {
-		return out, err
-	}
-	st := sessionTx{ctx: ctx, tx: tx, target: service.Target{Workspace: scope.Workspace, Session: session}}
-	return out, st.SnapshotEvent()
+	return out, cardVersion(ctx, tx, card)
 }
 
 func selectHumanRecipient(rules service.HumanRecipients, q service.HumanQuestion) (service.HumanRecipient, error) {

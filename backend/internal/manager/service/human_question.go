@@ -11,7 +11,7 @@ func (q *HumanQuestion) normalizeStructured() error {
 	invalid := Fail("invalid_human_question", 400, "请填写有效的结构化问题、必答项、完成标准、拟执行动作和影响范围")
 	if !ValidID(q.CandidateID) || q.RecipientID != "" && q.RecipientID != q.CandidateID ||
 		(q.QuestionScope != "" && !humanText(strings.TrimSpace(q.QuestionScope), 1000)) || q.KnownFacts == nil || len(q.KnownFacts) > 20 ||
-		len(q.Questions) > 12 || len(q.CompletionCriteria) < 1 ||
+		len(q.Questions) > 12 || (q.TaskID == "" && len(q.CompletionCriteria) < 1) ||
 		!humanQuestionTexts(q.CompletionCriteria, 16) {
 		return invalid
 	}

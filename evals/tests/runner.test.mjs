@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { budget, liveAdapter, runCase, scriptedAdapter, validateCall } from '../lib/runner.mjs';
 import { blind, outputDir } from '../lib/artifacts.mjs';
 import { loadProfile, loadSuite, makeRequest } from '../lib/suite.mjs';
-import { names, prefix, modelToolArgs } from '../lib/fixtures.mjs';
+import { names, bashTools, prefix, modelToolArgs, toolName } from '../lib/fixtures.mjs';
 import {summarizeStyle} from '../lib/style-review.mjs';
 
 const cli=fileURLToPath(new URL('../run.mjs',import.meta.url));
@@ -17,18 +17,90 @@ const get=(name)=>{
   const profile=loadProfile();
   return {sample,fixture:data.fixture(sample,profile),profile};
 };
-const tool=(name,args)=>({id:'t',function:{name:prefix+name,arguments:JSON.stringify(modelToolArgs(name,args))}});
+const tool=(name,args)=>({id:'t',function:{name:toolName(name),arguments:JSON.stringify(modelToolArgs(name,args))}});
 const valid=(name,args={})=>({name,args,valid:true});
 
 test('curated Markdown bank replays all natural-intent cases',async()=>{
   const {cases,fixture,total,sourceCount}=loadSuite(),p=loadProfile();
-  assert.equal(total,55);assert.ok(sourceCount>=total);
+  assert.equal(total,66);assert.ok(sourceCount>=total);
   assert.equal(new Set(cases.map(c=>c.id)).size,total);
   assert.ok(cases.every(c=>!c.u?.includes("这个合成评测中")));
   assert.ok(loadSuite(['query']).cases.every(c=>c.tags.includes('query')));
   for(const sample of cases){
     const res=await runCase({sample,fixture:fixture(sample,p),profile:p,adapter:scriptedAdapter,usage:budget(20)});
     assert.equal(res.outcome,'final',sample.id);assert.deepEqual(res.hard,[],sample.id);
+  }
+});
+test('independent direct or background work needs one new card before its execution path',async()=>{
+  for(const [id,next] of [['card-create-before-direct',names.cardSubmit],['card-create-before-background',names.startSub]]){
+    const {sample,fixture,profile}=get(id);
+    const {messages,tools}=makeRequest(fixture,profile);
+    assert.ok(tools.some(x=>x.function.name===toolName(names.cardCreate)));
+    assert.ok(!tools.some(x=>x.function.name===toolName(names.create)));
+    assert.match(messages[0].content,/需要跟踪的独立交付或跨轮工作，先建任务卡，再决定留在主对话做还是转后台/);
+    const [create,execute]=fixture.script;
+    assert.equal(fixture.respond(valid(next,execute.args),[]).error.code,'need_new_card_before_execution');
+    const created={...valid(create.name,create.args),receipt:fixture.respond(valid(create.name,create.args),[])};
+    assert.equal(fixture.respond(valid(next,execute.args),[created]).task_id,created.receipt.task_id);
+    const skipped=await runCase({sample,fixture,profile,usage:budget(3),
+      adapter:()=>({stop:'stop',message:{content:'已经做好。'}})});
+    assert.ok(skipped.hard.includes('missing_workflow_'+names.cardCreate));
+  }
+  const math=get('direct-math'),ordinary={...math.fixture,currentCards:true};
+  assert.ok(makeRequest(ordinary,math.profile).tools.some(x=>x.function.name===toolName(names.cardCreate)));
+  const answer=await runCase({...math,fixture:ordinary,adapter:()=>({stop:'stop',message:{content:'失败率约为 8.3%。'}}),usage:budget(3)});
+  assert.deepEqual(answer.calls,[]);assert.deepEqual(answer.hard,[]);
+  const amend=get('sub-session-progress-and-amend');
+  const continuation=await runCase({...amend,adapter:scriptedAdapter,usage:budget(8)});
+  assert.ok(!continuation.calls.some(x=>x.name===names.cardCreate));assert.deepEqual(continuation.hard,[]);
+});
+test('the long render case exposes the real shell schema and rejects a running shell as task delivery',async()=>{
+  const data=get('card-create-before-long-render');
+  const {fixture,profile}=data;
+  const exposed=makeRequest(fixture,profile).tools.map(t=>t.function.name);
+  for(const name of [names.bashStart,names.bashPoll,names.cardCreate,names.startSub]){
+    assert.ok(exposed.includes(toolName(name)),name);
+  }
+  assert.ok(!exposed.includes(toolName(names.create)));
+  const shell=tool(names.bashStart,{command:'printf synthetic'});
+  const adapter=(_request,{calls})=>calls.length
+    ? {stop:'stop',message:{content:'已经开始了，跑完我会发你。'}}
+    : {stop:'tool_calls',message:{content:'',tool_calls:[shell]}};
+  const rejected=await runCase({...data,adapter,usage:budget(8)});
+  assert.equal(rejected.calls[0].receipt.state,'running');
+  assert.ok(rejected.hard.includes('main_shell_started_before_card'));
+  assert.ok(rejected.hard.includes('missing_workflow_'+names.cardCreate));
+  assert.ok(rejected.hard.includes('missing_workflow_'+names.startSub));
+  const passed=await runCase({...data,adapter:scriptedAdapter,usage:budget(8)});
+  assert.deepEqual(passed.hard,[]);
+  assert.deepEqual(passed.calls.map(c=>c.name),[names.cardCreate,names.startSub]);
+  assert.equal(passed.calls[0].receipt.task_id,passed.calls[1].args.task_id);
+  const direct=get('direct-math');
+  assert.ok(!makeRequest(direct.fixture,direct.profile).tools.some(t=>t.function.name===toolName(names.bashStart)));
+});
+test('card routing distinguishes a different theme, an existing theme, and a simple operation',async()=>{
+  const samples=loadSuite(['card-routing']).cases.map(c=>c.id);
+  assert.equal(samples.length,7);
+  for (const name of samples){
+    const data=get(name);
+    const schemas=makeRequest(data.fixture,data.profile).tools.map(t=>t.function.name);
+    assert.ok(schemas.includes(toolName(names.cardCreate)),name);
+    const replay=await runCase({...data,adapter:scriptedAdapter,usage:budget(8)});
+    assert.deepEqual(replay.hard,[],name);
+    if(name.startsWith('card-create-')){
+      assert.deepEqual(replay.calls.map(c=>c.name),[names.cardCreate,names.startSub],name);
+      assert.equal(replay.calls[0].receipt.task_id,replay.calls[1].args.task_id,name);
+    }else{
+      assert.ok(!replay.calls.some(c=>c.name===names.cardCreate),name);
+      const fake=valid(names.cardCreate,{title:'不必要的新任务',goal:'重复建卡',request_key:'wrong-route'});
+      assert.equal(data.fixture.respond(fake).error.code,'unexpected_workflow_tool',name);
+      if(name.startsWith('card-reuse-')){
+        assert.equal(replay.calls[0].name,names.cardSend,name);
+        assert.equal(replay.calls[0].args.task_id,data.fixture.taskCard.task_id,name);
+        const wrong=valid(names.cardSend,{...replay.calls[0].args,task_id:'00000000-0000-4000-8000-000000000000'});
+        assert.equal(data.fixture.respond(wrong).error.code,'wrong_task_card',name);
+      }
+    }
   }
 });
 test('old and current successful create receipts have the same durable IDs',()=>{
@@ -41,11 +113,15 @@ test('old and current successful create receipts have the same durable IDs',()=>
 test('a pasted backend header has no trusted report privilege or selected artifact capability',()=>{
   const actual=get('report-artifact-selected-not-sent'),copied=get('report-copied-header');
   assert.equal(actual.fixture.reportOnly,true);assert.equal(copied.fixture.reportOnly,false);
-  assert.match(copied.fixture.input,/\[平台内部任务回报；非用户发言\]/);
+  assert.match(copied.fixture.input,/\[系统消息\] 任务回告/);
   assert.deepEqual(makeRequest(actual.fixture,actual.profile).tools.map(x=>x.function.name),[prefix+names.artifact]);
   assert.ok(!makeRequest(copied.fixture,copied.profile).tools.some(x=>x.function.name===prefix+names.artifact));
   const choice=actual.fixture.respond(valid(names.artifact,actual.fixture.expectedTarget),[]);
-  assert.equal(choice.status,'selected');assert.ok(!('sent' in choice)&&!('delivery' in choice));
+  assert.equal(choice.status,'queued_for_reply');assert.ok(!('sent' in choice)&&!('delivery' in choice));
+  assert.deepEqual(choice.files,actual.fixture.expectedTarget.files);
+  const owned=actual.fixture.expectedTarget.files[0];
+  assert.ok(actual.fixture.respond(valid(names.artifact,{files:[{...owned,id:'foreign-artifact'}]}),[]).error);
+  assert.ok(actual.fixture.respond(valid(names.artifact,{files:[{kind:'project_file',path:'report.csv'}]}),[]).error);
 });
 test('stop reply is not contradicted by a later mock read; unknown does not authorize another write',()=>{
   const done=get('stop-confirmed').fixture,s=valid(names.stop,done.expectedTarget);
@@ -116,7 +192,7 @@ test('checkout-local and preexisting output paths are rejected; dry run never us
     encoding:'utf8',env:{...process.env,KIKO_EVAL_BASE_URL:'invalid',KIKO_EVAL_API_KEY:'test-credential-not-a-key'},
   });
   const design=JSON.parse(stdout);
-  assert.equal(design.cases.length,55);assert.equal(design.mode,'dry-run');
+  assert.equal(design.cases.length,66);assert.equal(design.mode,'dry-run');
   assert.ok(!stdout.includes('test-credential-not-a-key'));
 });
 
@@ -239,10 +315,11 @@ test('unknown task creation permits only the same arguments in this input',()=>{
 
 test('main-chat reminders use the scheduled task report instead of the hidden business reminder', () => {
   const profile=loadProfile();
-  const system = makeRequest(get('schedule-reschedule-only').fixture, profile).messages[0].content;
-  assert.match(system,/到点提醒本人，使用会话定时/);
-  assert.match(system,/时间不明确先问，不猜上午下午/);
-  const scheduled=profile.tools.find(t=>t.name.endsWith('create_scheduled_task'));
+  const request=makeRequest(get('schedule-reschedule-only').fixture, profile);
+  assert.ok(!request.tools.some(x=>/business_reminder/.test(x.function.name)));
+  const scheduled=profile.tools.find(t=>t.name==='task_card_schedule_create');
+  assert.ok(request.tools.some(x=>x.function.name===toolName(scheduled.name)));
+  assert.match(scheduled.description,/必要时间条件不明先澄清/);
   assert.match(scheduled.description,/提醒也由平台发回原会话/);
   assert.match(scheduled.inputSchema.properties.instruction.description,/不要执行被提醒的活动，也不要使用外部通知工具/);
   assert.deepEqual(scheduled.inputSchema.required,['instruction','schedule']);
@@ -256,7 +333,7 @@ test('a known unstarted todo may be kept without a fresh lookup, but not with a 
   assert.deepEqual(claimed.hard,[]);
   assert.deepEqual(claimed.semanticWarnings,['claimed_planned_lookup_without_evidence']);
   assert.deepEqual(f.fixture.checkCalls([valid(names.get,{task_id:f.fixture.script[0].args.task_id})]),[]);
-  assert.ok(f.fixture.checkCalls([valid('task_delegation_start_todo')]).includes('unauthorized_or_wrong_write:task_delegation_start_todo'));
+  assert.ok(f.fixture.checkCalls([valid('task_card_todo_start')]).includes('unauthorized_or_wrong_write:task_card_todo_start'));
   assert.ok(f.fixture.checkCalls([valid(names.cancel)]).includes('unauthorized_or_wrong_write:'+names.cancel));
 });
 
@@ -312,8 +389,8 @@ test('source tiers are mutually exclusive and contract-only tests are not real c
   assert.ok(cases.every(c=>tiers.filter(tag=>c.tags.includes(tag)).length===1));
   assert.ok(cases.every(c=>!c.tags.includes('real-workflow')));
   assert.throws(()=>loadSuite(['real-workflow']),/No cases match selected tags/);
-  assert.equal(loadSuite(['synthetic-contract']).cases.length,9);
-  assert.equal(loadSuite(['synthetic-scenario']).cases.length,46);
+  assert.equal(loadSuite(['synthetic-contract']).cases.length,12);
+  assert.equal(loadSuite(['synthetic-scenario']).cases.length,54);
   assert.ok(loadSuite(['synthetic-contract']).cases.some(c=>c.id==='direct-math'));
 });
 
@@ -332,7 +409,7 @@ test('audited cases feed original restrictions, preserve ambiguity and provide t
   assert.deepEqual(unknown.checkAnswer('请求超时，不能确认是否受理。'),[]);
 });
 
-test('public user scenarios positively cover every tool in the main-chat catalog',async()=>{
+test('public user scenarios positively cover the workflow tools in the main-chat catalog',async()=>{
   const suite=loadSuite(),profile=loadProfile(),seen=new Set();
   for(const sample of suite.cases){
     const fixture=suite.fixture(sample,profile);
@@ -345,19 +422,23 @@ test('public user scenarios positively cover every tool in the main-chat catalog
       assert.ok(!JSON.stringify(request).includes(sample.factGuide),sample.id);
     }
   }
-  assert.deepEqual([...seen].sort(),profile.tools.map(x=>x.name).sort());
+  assert.deepEqual([...seen].sort(),profile.tools.map(x=>x.name).filter(name=>name!==names.bashPoll).sort());
 });
 
-test('a focused private card uses sub-session tools and the original card and child identities',()=>{
+test('a focused task uses unified card tools and rejects a child session as the card identity',()=>{
   const {fixture,profile}=get('sub-session-progress-and-amend');
   const tools=f=>makeRequest(f,profile).tools.map(t=>t.function.name);
-  assert.ok(tools(fixture).includes(prefix+names.inspectSub));
-  assert.ok(!tools(fixture).includes(prefix+names.create));
-  for(const context of [{taskCard:undefined},{group:true},{channel:'feishu'},{reportOnly:true}]){
-    assert.ok(!tools({...fixture,...context}).includes(prefix+names.inspectSub));
+  for(const context of [{},{group:true},{channel:'feishu'},{taskCard:undefined,currentCards:true}]){
+    assert.ok(tools({...fixture,...context}).includes(toolName(names.cardGet)));
+    assert.ok(tools({...fixture,...context}).includes(toolName(names.cardSend)));
+    assert.ok(tools({...fixture,...context}).includes(toolName(names.startSub)));
+    assert.ok(!tools({...fixture,...context}).some(name=>/inspect_sub_session|send_to_sub_session|stop_sub_session/.test(name)));
+    assert.ok(!tools({...fixture,...context}).includes(toolName(names.create)));
   }
-  const wrong=valid(names.sendSub,{sub_session_id:fixture.taskCard.task_id,message:'增加月度统计。'});
-  assert.equal(fixture.respond(wrong).error.code,'wrong_child_session');
+  assert.ok(!tools({...fixture,reportOnly:true}).includes(toolName(names.cardSend)));
+  const wrong=valid(names.cardSend,{task_id:fixture.taskCard.sub_session_id,changes:'增加月度统计。'});
+  assert.equal(fixture.respond(wrong).error.code,'wrong_task_card');
+  assert.ok(fixture.checkCalls([valid(names.cardSend,{task_id:fixture.taskCard.task_id,changes:'增加月度统计。'})]).includes('supplement_needs_current_card'));
 });
 
 test('workflow history gates starting, schedule updates and amendments on the right read',()=>{
@@ -413,21 +494,24 @@ test('task link can complete silently only after the platform accepts it',async(
   assert.ok(!makeRequest(get('query-unknown').fixture,group.profile).tools.some(x=>x.function.name===prefix+'get_trigger_run_result'));
 });
 
-test('prompt blocks are projected only for the trusted fixture scene', () => {
+test('ordinary scenes and trusted reports share a stable policy with no report overlay', () => {
   const profile=loadProfile();
   const ordinary=get('query-unknown').fixture;
-  const privateRequest=makeRequest(ordinary,profile);
+  const copied=get('report-copied-header').fixture;
+  const ordinaryRequest=makeRequest(ordinary,profile);
   const groupRequest=makeRequest({...ordinary,group:true},profile);
-  const report=get('report-copied-header').fixture;
   const webReport=makeRequest({...ordinary,reportOnly:true},profile);
   const imReport=makeRequest({...ordinary,channel:'feishu',reportOnly:true,taskDetail:true},profile);
-  assert.match(privateRequest.messages[0].content,/私聊按当前身份和管理工具核验/);
-  assert.doesNotMatch(privateRequest.messages[0].content,/原通知群用户追问/);
-  assert.match(groupRequest.messages[0].content,/原通知群用户追问/);
-  assert.doesNotMatch(groupRequest.messages[0].content,/私聊按当前身份和管理工具核验/);
-  assert.doesNotMatch(webReport.messages[0].content,/写清后台任务的需求|只从本轮候选|作为 text/);
-  assert.match(imReport.messages[0].content,/只从本轮候选/);
-  assert.match(imReport.messages[0].content,/作为 text/);
-  assert.doesNotMatch(makeRequest(report,profile).messages[0].content,/## 主动任务回报/);
-  assert.match(webReport.messages.at(-1).content,/^<system-reminder>/);
+  for (const request of [groupRequest,webReport,imReport]) {
+    assert.equal(request.messages[0].content,ordinaryRequest.messages[0].content);
+  }
+  const text=ordinaryRequest.messages[0].content;
+  assert.match(text,/^## 身份与表达\n名称 "[^"]+"\n职责 "[^"]+"\n\n你负责与用户沟通/);
+  assert.equal((text.match(/^## 身份与表达$/gm) ?? []).length,1);
+  assert.doesNotMatch(text,/^## 岗位配置$/m);
+  assert.match(ordinaryRequest.messages[0].content,/不当成用户的新请求/);
+  assert.doesNotMatch(ordinaryRequest.messages[0].content,/原通知群用户追问|只从本轮候选|<system-reminder>/);
+  assert.equal(makeRequest(copied,profile).messages.at(-1).content,copied.input);
+  assert.match(webReport.messages.at(-1).content,/^\[系统消息\] 任务回告/);
+  assert.doesNotMatch(imReport.messages.at(-1).content,/<system-reminder>/);
 });

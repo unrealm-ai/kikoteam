@@ -52,6 +52,7 @@ func TestWebHumanNoticeRecordsOnePassiveInputForAssignee(t *testing.T) {
 	if err = db.QueryRow("SELECT id FROM manager_inputs WHERE session_id=$1 AND seq=1", task.ID).Scan(&input); err != nil {
 		t.Fatal(err)
 	}
+	attachHumanTestCard(t, db, task.ID, input)
 	turn := service.NewID()
 	reviewExec(t, db, `INSERT INTO manager_turns(id,workspace_id,session_id,input_id,turn_no,assignment_id,generation,status) VALUES($1,$2,$3,$4,1,$5,1,'running')`, turn, workspace, task.ID, input, identity.AssignmentID)
 	reviewExec(t, db, `UPDATE manager_inputs SET status='started',turn_id=$2 WHERE id=$1`, input, turn)
@@ -101,4 +102,25 @@ func TestWebHumanNoticeRecordsOnePassiveInputForAssignee(t *testing.T) {
 	if err != nil || !strings.Contains(fmt.Sprint(events.Items), code) {
 		t.Fatalf("assignee's chat did not get confirmation event: %+v %v", events, err)
 	}
+	// Replacing a confirmation removes it from pending, but the authorized
+	// assignee can follow its old direct link and see the terminal status.
+	reviewExec(t, db, `UPDATE manager_human_requests SET state='cancelled',card_gate_released_at=now() WHERE id=$1`, request.ID)
+	exact := func(actor, id string) []manager.HumanRequest {
+		t.Helper()
+		items, count, e := store.HumanInboxPage(ctx, workspace, actor, 0, id)
+		if e != nil || count != len(items) {
+			t.Fatalf("failed reading Web inbox: count=%d items=%+v err=%v", count, items, e)
+		}
+		return items
+	}
+	if items := exact(member, ""); len(items) != 0 {
+		t.Fatalf("cancelled request remained in pending inbox: %+v", items)
+	}
+	if items := exact(member, request.ID); len(items) != 1 || items[0].ID != request.ID || items[0].State != "cancelled" {
+		t.Fatalf("cancelled state absent from assigned direct link: %+v", items)
+	}
+	if items := exact(owner, request.ID); len(items) != 0 {
+		t.Fatalf("cancelled direct link visible to unassigned initiator: %+v", items)
+	}
+
 }

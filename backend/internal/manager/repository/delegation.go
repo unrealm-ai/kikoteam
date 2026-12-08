@@ -16,8 +16,10 @@ func (s *Store) CardSourceAttachments(ctx context.Context, scope service.Delegat
  SELECT FROM manager_inputs i WHERE i.session_id=k.source_chat_session_id AND i.submitted_by=$3 AND i.source_kind='user'
  AND i.attachments @> jsonb_build_array(jsonb_build_object('path',f.path)))
  FROM manager_tasks k JOIN manager_task_card_artifacts ca ON ca.task_id=k.id JOIN manager_task_artifacts f ON f.id=ca.artifact_id
- WHERE k.id=$1 AND k.source_chat_session_id=$2 AND k.workspace_id=$4 AND (f.id::text=ANY($5::text[]) OR f.path=ANY($6::text[]))`,
-		task, scope.Identity.SessionID, scope.ActorID, scope.WorkspaceID, ids, paths)
+ JOIN manager_inputs authority ON authority.id=$7
+ WHERE k.id=$1 AND k.source_chat_session_id=$2 AND k.workspace_id=$4 AND (f.id::text=ANY($5::text[]) OR f.path=ANY($6::text[]))
+ AND (authority.channel_principal_id IS NULL OR EXISTS(SELECT FROM manager_inputs original WHERE original.id=k.source_chat_input_id AND original.channel_principal_id=authority.channel_principal_id AND original.channel_generation=authority.channel_generation))`,
+		task, scope.Identity.SessionID, scope.ActorID, scope.WorkspaceID, ids, paths, scope.InputID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -61,6 +63,9 @@ func (s *Store) DelegationSource(ctx context.Context, v service.DelegationIdenti
 	if principal != nil {
 		out.Channel = &service.ChannelActor{ID: *principal, Generation: generation}
 	}
+	if err == nil && v.InputID != "" && out.InputID != v.InputID {
+		return out, service.Fail("delegation_input_changed", 409, "本次委派的来源输入已改变")
+	}
 	return out, visibleError(err)
 }
 func (s *Store) lockDelegationSource(ctx context.Context, tx *sql.Tx, target service.Target) error {
@@ -80,8 +85,16 @@ func (s *Store) lockDelegationSource(ctx context.Context, tx *sql.Tx, target ser
 }
 func (s *Store) checkDelegationTx(ctx context.Context, tx *sql.Tx, target service.Target) error {
 	var id string
-	err := tx.QueryRowContext(ctx, `SELECT s.id FROM manager_sessions s JOIN manager_tasks t ON t.id=s.task_id WHERE s.id=$1 AND s.workspace_id=$2 AND s.mode='task' AND t.source_chat_session_id=$3
- AND NOT EXISTS(SELECT FROM manager_inputs i WHERE i.id=NULLIF($4,'')::uuid AND i.focus_task_id IS NOT NULL AND i.focus_task_id<>t.id)`, target.Session, target.Workspace, target.Source.SessionID, target.SourceInputID).Scan(&id)
+	var principal *string
+	var generation int64
+	if ch, ok := service.ChannelActorFrom(ctx); ok {
+		principal, generation = &ch.ID, ch.Generation
+	}
+	err := tx.QueryRowContext(ctx, `SELECT s.id FROM manager_sessions s JOIN manager_tasks t ON t.id=s.task_id WHERE s.id=$1 AND s.workspace_id=$2 AND s.mode='task' AND s.card_released_at IS NULL AND t.source_chat_session_id=$3
+ AND NOT EXISTS(SELECT FROM manager_inputs i WHERE i.id=NULLIF($4,'')::uuid AND i.focus_task_id IS NOT NULL AND i.focus_task_id<>t.id)
+ AND (t.card_title IS NULL OR $5::uuid IS NULL OR EXISTS(
+ SELECT FROM manager_inputs original WHERE original.id=t.source_chat_input_id AND original.channel_principal_id=$5 AND original.channel_generation=$6))`,
+		target.Session, target.Workspace, target.Source.SessionID, target.SourceInputID, principal, generation).Scan(&id)
 	return visibleError(err)
 }
 func (s *Store) DelegatedSession(ctx context.Context, scope service.DelegationScope, id string) (service.Session, error) {
@@ -98,7 +111,15 @@ func (s *Store) delegatedSessionByIdentity(ctx context.Context, scope service.De
 	if taskID {
 		column = "t.id"
 	}
-	err := s.DB.QueryRowContext(ctx, `SELECT s.id FROM manager_sessions s JOIN manager_tasks t ON t.id=s.task_id WHERE s.workspace_id=$1 AND s.conversation_id=$2 AND s.mode='task' AND t.source_chat_session_id=$4 AND `+column+`=$3`, scope.WorkspaceID, scope.ConversationID, id, scope.Identity.SessionID).Scan(&found)
+	var channelActor *string
+	var channelGeneration int64
+	if scope.Channel != nil {
+		channelActor, channelGeneration = &scope.Channel.ID, scope.Channel.Generation
+	}
+	err := s.DB.QueryRowContext(ctx, `SELECT s.id FROM manager_sessions s JOIN manager_tasks t ON t.id=s.task_id WHERE s.workspace_id=$1 AND s.conversation_id=$2 AND s.mode='task' AND s.card_released_at IS NULL AND t.source_chat_session_id=$4 AND `+column+`=$3
+ AND (NOT $5 OR (t.card_title IS NOT NULL AND t.planning_state='started' AND ($6::uuid IS NULL OR EXISTS(
+ SELECT FROM manager_inputs original WHERE original.id=t.source_chat_input_id AND original.channel_principal_id=$6 AND original.channel_generation=$7))))`,
+		scope.WorkspaceID, scope.ConversationID, id, scope.Identity.SessionID, scope.CardOnly, channelActor, channelGeneration).Scan(&found)
 	if err != nil {
 		return service.Session{}, visibleError(err)
 	}

@@ -71,11 +71,31 @@ func (s *Store) UpdateTaskProgress(ctx context.Context, scope service.WorkScope,
 	if err != nil {
 		return nil, err
 	}
+	check := ensureTurnToolCallsOpen
+	if service.ValidID(update.TaskID) {
+		check = ensureExplicitCardTool
+	}
+	if err = check(ctx, tx, src.turn); err != nil {
+		return nil, err
+	}
 	card, err := boundCard(ctx, tx, src, update.TaskID)
 	if err != nil {
 		return nil, err
 	}
 	if card.ID != "" {
+		if err = ensureCardNoPendingHandoff(ctx, tx, card.ID); err != nil {
+			return nil, err
+		}
+		waiting, err := cardWaitingForConfirmation(ctx, tx, card.ID)
+		if err != nil {
+			return nil, err
+		}
+		if waiting {
+			if update.Steps != nil {
+				return nil, service.Fail("task_waiting_confirmation", 409, "任务正在等待确认，只能追加已发生的事实，不能改变步骤或状态")
+			}
+			return appendWaitingCardFact(ctx, tx, card, src, update.Summary)
+		}
 		return updateCardProgress(ctx, tx, src, card, update, next)
 	}
 	if src.role == "chat" {
@@ -172,8 +192,36 @@ func saveCardProgress(ctx context.Context, tx *sql.Tx, card cardBinding, p *prog
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE manager_task_card_editions SET progress=$3 WHERE task_id=$1 AND edition=$2", card.ID, card.Edition, body)
+	_, err = tx.ExecContext(ctx, `UPDATE manager_task_card_editions SET progress=$3::jsonb ||
+ jsonb_strip_nulls(jsonb_build_object('supporting_facts',progress->'supporting_facts','supporting_files',progress->'supporting_files'))
+ WHERE task_id=$1 AND edition=$2`, card.ID, card.Edition, body)
 	return err
+}
+
+func appendWaitingCardFact(ctx context.Context, tx *sql.Tx, card cardBinding, src workSource, summary string) (*service.ReportedProgress, error) {
+	var raw []byte
+	var duplicate bool
+	err := tx.QueryRowContext(ctx, `SELECT progress,COALESCE(progress->'supporting_facts','[]') @>
+ jsonb_build_array(jsonb_build_object('turn_id',$3::text,'summary',$4::text))
+ FROM manager_task_card_editions WHERE task_id=$1 AND edition=$2`, card.ID, card.Edition, src.turn, summary).Scan(&raw, &duplicate)
+	if err != nil {
+		return nil, err
+	}
+	p := service.ReportedProgress{PlanVersion: "0", Steps: []service.ProgressStep{}}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+	}
+	if !duplicate {
+		t := time.Now().UTC()
+		if err := cardSupportField(ctx, tx, card, "supporting_facts", map[string]any{"turn_id": src.turn, "summary": summary, "occurred_at": t}); err != nil {
+			return nil, err
+		}
+		p.UpdatedAt = t
+	}
+	p.Summary, p.TurnID = summary, src.turn
+	return &p, tx.Commit()
 }
 
 func (r progressRecord) activeStep(id string) bool {

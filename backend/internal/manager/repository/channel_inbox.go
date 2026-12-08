@@ -158,14 +158,23 @@ type inboxWork struct {
 	Text                                                                       string
 }
 
-func (s *Store) ProcessChannelInbox(ctx context.Context, m *service.Service) (retErr error) {
+func (s *Store) ProcessChannelInbox(ctx context.Context, m *service.Service) error {
+	_, err := s.ProcessChannelInboxOne(ctx, m, true)
+	return err
+}
+
+// ProcessChannelInboxOne tells the worker when there is no work, and runs
+// deadline recovery only once per drain, not once for every empty probe.
+func (s *Store) ProcessChannelInboxOne(ctx context.Context, m *service.Service, deadlines bool) (handled bool, retErr error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = tx.Rollback() }() //nolint:errcheck // Preserve operation error.
-	if _, err = tx.ExecContext(ctx, `WITH expired AS (UPDATE manager_channel_history_jobs SET status='completed',snapshot='{"status":"unavailable","items":[],"error_code":"history_deadline"}' WHERE status<>'completed' AND deadline<now() RETURNING inbox_id) UPDATE manager_channel_inbox n SET status='pending',updated_at=now() FROM expired WHERE n.id=expired.inbox_id AND n.status='history'`); err != nil {
-		return err
+	if deadlines {
+		if _, err = tx.ExecContext(ctx, `WITH expired AS (UPDATE manager_channel_history_jobs SET status='completed',snapshot='{"status":"unavailable","items":[],"error_code":"history_deadline"}' WHERE status<>'completed' AND deadline<now() RETURNING inbox_id) UPDATE manager_channel_inbox n SET status='pending',updated_at=now() FROM expired WHERE n.id=expired.inbox_id AND n.status='history'`); err != nil {
+			return false, err
+		}
 	}
 	var w inboxWork
 	defer func() {
@@ -177,12 +186,12 @@ func (s *Store) ProcessChannelInbox(ctx context.Context, m *service.Service) (re
 	var mentioned, directed bool
 	err = tx.QueryRowContext(ctx, `SELECT id,binding_id,connection_generation,external_tenant_id,external_chat_id,chat_type,sender_id,text,message_type,bot_mentioned,thread_id,provider_directed,created_at FROM manager_channel_inbox n WHERE NOT EXISTS(SELECT 1 FROM manager_channel_groups g WHERE n.chat_type='group' AND g.binding_id=n.binding_id AND g.identity_epoch=n.identity_epoch AND g.external_tenant_id=n.external_tenant_id AND g.external_chat_id=n.external_chat_id AND g.state='pending') AND ((n.status='pending' AND (n.lease_until IS NULL OR n.lease_until<now())) OR (n.status='processing' AND n.lease_until<now())) AND NOT EXISTS(SELECT 1 FROM manager_channel_inbox prior WHERE prior.binding_id=n.binding_id AND prior.identity_epoch=n.identity_epoch AND prior.external_tenant_id=n.external_tenant_id AND prior.external_chat_id=n.external_chat_id AND prior.chat_type=n.chat_type AND prior.thread_id=n.thread_id AND (prior.created_at,prior.id)<(n.created_at,n.id) AND prior.status IN ('pending','processing','history')) ORDER BY n.created_at,n.id FOR UPDATE OF n SKIP LOCKED LIMIT 1`).Scan(&w.ID, &w.Binding, &w.Generation, &tenant, &chat, &kind, &sender, &w.Text, &w.MessageType, &mentioned, &thread, &directed, &w.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
-	return s.processClaimedInbox(ctx, tx, m, w, kind, tenant, chat, sender, thread, mentioned, directed)
+	return true, s.processClaimedInbox(ctx, tx, m, w, kind, tenant, chat, sender, thread, mentioned, directed)
 }
 func (s *Store) processClaimedInbox(ctx context.Context, tx *sql.Tx, m *service.Service, w inboxWork, kind, tenant, chat, sender, thread string, mentioned, directed bool) error {
 	var err error
@@ -296,6 +305,7 @@ func (s *Store) finishChannelAccessDenied(ctx context.Context, tx *sql.Tx, w inb
 }
 
 func (s *Store) submitChannelInput(ctx context.Context, m *service.Service, w inboxWork) error {
+	started := time.Now()
 	var err error
 	var history struct {
 		Enabled bool `json:"enabled"`
@@ -329,7 +339,8 @@ func (s *Store) submitChannelInput(ctx context.Context, m *service.Service, w in
 		}
 		return s.finishChannelFailure(ctx, w, e.Code)
 	}
-	s.channelInboxLog(ctx, w, "channel.input_persisted", "input_id", input.ID, "session_id", session, "input_seq", input.Seq, "delivery_mode", input.DeliveryMode, "replayed", replayed)
+	s.channelInboxLog(ctx, w, "channel.input_persisted", "input_id", input.ID, "session_id", session, "input_seq", input.Seq, "delivery_mode", input.DeliveryMode, "replayed", replayed, "submit_ms", time.Since(started).Milliseconds(),
+		"inbox_to_input_ms", max(0, time.Since(w.CreatedAt).Milliseconds()))
 	_, err = s.DB.ExecContext(ctx, `UPDATE manager_channel_inbox SET status='accepted',input_id=$3,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2 AND status='processing'`, w.ID, w.Lease, input.ID)
 	return err
 }

@@ -28,7 +28,7 @@ type Sandboxes struct {
 	Root, Binary, Builtin string
 	Log                   *slog.Logger
 	mu                    sync.Mutex
-	processes             map[string]*sandboxProcess
+	slots                 map[string]*sandboxSlot
 }
 
 var errSandboxNotAssigned = errors.New("sandbox not registered for this Engine")
@@ -45,49 +45,91 @@ func randomToken() (string, error) {
 	_, err := rand.Read(b)
 	return hex.EncodeToString(b), err
 }
-func (s *Sandboxes) For(ctx context.Context, work repository.Work) (*integration.Runner, error) {
+
+// A cold start may block for seconds. Only participants in the same Sandbox
+// are serialized; reclaimed slots remain as in-process tombstones for stale listings.
+type sandboxSlot struct {
+	gate    chan struct{}
+	process *sandboxProcess
+	retired bool
+}
+
+func (s *Sandboxes) slot(id string) *sandboxSlot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	items, err := s.Backend.Sandboxes(ctx)
-	if err != nil {
-		return nil, err
+	if s.slots == nil {
+		s.slots = make(map[string]*sandboxSlot)
 	}
-	for _, v := range items {
-		if sandboxMatches(v, work) {
-			if p := s.processes[v.ID]; p != nil {
-				if p.runner == nil {
-					return nil, errors.New("runner startup unresolved; inspect environment before retry")
+	if s.slots[id] == nil {
+		s.slots[id] = &sandboxSlot{gate: make(chan struct{}, 1)}
+	}
+	return s.slots[id]
+}
+
+type sandboxLaunch func(context.Context, integration.Sandbox, *sandboxSlot) (*sandboxProcess, error)
+
+type sandboxPreparation struct {
+	path   string
+	lookup time.Duration
+}
+
+func (s *Sandboxes) forWork(ctx context.Context, work repository.Work) (*integration.Runner, sandboxPreparation, error) {
+	start := time.Now()
+	items, err := s.Backend.Sandboxes(ctx)
+	prep := sandboxPreparation{path: "lookup", lookup: time.Since(start)}
+	if err != nil {
+		return nil, prep, err
+	}
+	for _, item := range items {
+		if sandboxMatches(item, work) {
+			runner, path, err := s.forSandbox(ctx, item, s.start, func() {
+				if err := s.Backend.SandboxState(ctx, item.ID, "ready"); err != nil {
+					s.Log.Warn("Sandbox ready report pending", "event", "sandbox.report_pending", "sandbox_id", item.ID)
 				}
-				select {
-				case <-p.done:
-					return nil, errors.New("runner exited unexpectedly; environment unresolved")
-				default:
-					return p.runner, nil
-				}
-			}
-			if v.Lifecycle != "active" {
-				return nil, errors.New("parent archived")
-			}
-			if s.processes == nil {
-				s.processes = map[string]*sandboxProcess{}
-			}
-			p, err := s.start(ctx, v)
-			if err != nil {
-				return nil, err
-			}
-			if s.processes == nil {
-				s.processes = map[string]*sandboxProcess{}
-			}
-			s.processes[v.ID] = p
-			if err = s.Backend.SandboxState(ctx, v.ID, "ready"); err != nil {
-				s.Log.Warn("Sandbox ready report pending", "event", "sandbox.report_pending", "sandbox_id", v.ID)
-			}
-			return p.runner, nil
+			})
+			prep.path = path
+			return runner, prep, err
 		}
 	}
-	return nil, errSandboxNotAssigned
+	prep.path = "unassigned"
+	return nil, prep, errSandboxNotAssigned
 }
-func (s *Sandboxes) start(ctx context.Context, v integration.Sandbox) (*sandboxProcess, error) {
+
+func (s *Sandboxes) forSandbox(ctx context.Context, item integration.Sandbox, launch sandboxLaunch, reportReady func()) (*integration.Runner, string, error) {
+	slot := s.slot(item.ID)
+	select {
+	case slot.gate <- struct{}{}:
+	case <-ctx.Done():
+		return nil, "wait", ctx.Err()
+	}
+	defer func() { <-slot.gate }()
+	if err := ctx.Err(); err != nil {
+		return nil, "wait", err
+	}
+	if item.Lifecycle != "active" || slot.retired {
+		return nil, "archived", errors.New("parent archived")
+	}
+	if p := slot.process; p != nil {
+		if p.runner == nil {
+			return nil, "unresolved", errors.New("runner startup unresolved; inspect environment before retry")
+		}
+		select {
+		case <-p.done:
+			return nil, "exited", errors.New("runner exited unexpectedly; environment unresolved")
+		default:
+			return p.runner, "warm", nil
+		}
+	}
+	p, err := launch(ctx, item, slot)
+	if err != nil {
+		return nil, "cold", err
+	}
+	slot.process = p
+	reportReady()
+	return p.runner, "cold", nil
+}
+
+func (s *Sandboxes) start(ctx context.Context, v integration.Sandbox, slot *sandboxSlot) (*sandboxProcess, error) {
 	temp, err := nodeDirectory("temp")
 	if err != nil {
 		return nil, err
@@ -138,7 +180,7 @@ func (s *Sandboxes) start(ctx context.Context, v integration.Sandbox) (*sandboxP
 	}
 	started = true
 	p := &sandboxProcess{cmd: cmd, done: make(chan struct{}), dir: dir}
-	s.processes[v.ID] = p // Retain startup failures; never race a second Runner.
+	slot.process = p // Retain startup failures; never race a second Runner.
 	ready := make(chan string, 1)
 	go func() {
 		scan := bufio.NewScanner(out)
@@ -179,52 +221,59 @@ func (s *Sandboxes) start(ctx context.Context, v integration.Sandbox) (*sandboxP
 	return nil, errors.New("runner startup timed out")
 }
 func (s *Sandboxes) Reap(ctx context.Context) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	items, err := s.Backend.Sandboxes(ctx)
 	if err != nil {
 		return err
 	}
-	for _, v := range items {
-		if !v.ReclaimAllowed || v.State == "stopped" {
-			continue
-		}
-		p := s.processes[v.ID]
-		if p != nil {
-			if err = s.close(ctx, p, true); err != nil {
-				return err
-			}
-			delete(s.processes, v.ID)
-		}
-		if err = s.Backend.SandboxState(ctx, v.ID, "stopped"); err != nil {
-			return err
+	var result error
+	for _, item := range items {
+		if item.ReclaimAllowed && item.State != "stopped" && ctx.Err() == nil {
+			result = errors.Join(result, s.reapOne(ctx, item.ID))
 		}
 	}
-	return nil
+	return result
 }
+
+func (s *Sandboxes) reapOne(ctx context.Context, id string) error {
+	slot := s.slot(id)
+	select {
+	case slot.gate <- struct{}{}:
+		defer func() { <-slot.gate }()
+	default: // Other archived sandboxes need not wait for this slot's startup.
+		return nil
+	}
+	if slot.process != nil {
+		if err := s.close(ctx, slot.process, true); err != nil {
+			return err
+		}
+		slot.process = nil
+	}
+	slot.retired = true
+	return s.Backend.SandboxState(ctx, id, "stopped")
+}
+
+// Close runs only after Session workers and reclamation have both stopped.
 func (s *Sandboxes) Close(ctx context.Context) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	var result error
 	// Registration can assign an environment without ever spawning its Runner.
 	// Include these in the handoff even when a previous Close report was lost.
 	items, listErr := s.Backend.Sandboxes(ctx)
 	result = errors.Join(result, listErr)
 	for _, item := range items {
-		if s.processes[item.ID] == nil && item.State == "preparing" {
+		if s.slot(item.ID).process == nil && item.State == "preparing" {
 			result = errors.Join(result, s.Backend.SandboxState(ctx, item.ID, "stopped"))
 		}
 	}
-	for id, p := range s.processes {
+	for id, slot := range s.slots {
+		if slot.process == nil {
+			continue
+		}
 		state := "stopped"
-		err := s.close(ctx, p, false)
-		if err != nil {
+		if err := s.close(ctx, slot.process, false); err != nil {
 			state = "unknown"
 			result = errors.Join(result, err)
 		}
-		if err = s.Backend.SandboxState(ctx, id, state); err != nil {
-			result = errors.Join(result, err)
-		}
+		result = errors.Join(result, s.Backend.SandboxState(ctx, id, state))
 	}
 	return result
 }
@@ -253,7 +302,7 @@ func sandboxMatches(v integration.Sandbox, w repository.Work) bool {
 		return false
 	}
 	if w.TaskSpaceID != "" {
-		return w.ConversationID == "" && w.TaskID != "" && v.ConversationID == "" && v.TaskSpaceID == w.TaskSpaceID && v.TaskID == w.TaskID
+		return w.ConversationID == "" && w.TaskID != "" && v.ConversationID == "" && v.TaskSpaceID == w.TaskSpaceID && v.TaskID == w.TaskID && v.SessionID == w.SessionID && v.LegacyTaskDirectory == w.LegacyTaskSandbox
 	}
-	return w.ConversationID != "" && v.ConversationID == w.ConversationID && v.TaskSpaceID == "" && v.TaskID == ""
+	return w.ConversationID != "" && v.ConversationID == w.ConversationID && v.TaskSpaceID == "" && v.TaskID == "" && v.SessionID == "" && !v.LegacyTaskDirectory
 }

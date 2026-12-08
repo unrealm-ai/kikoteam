@@ -49,6 +49,14 @@ export interface ProcessSummary extends ProcessSnapshot {
   stop_reason: StopReason | null;
 }
 
+// Private Runner management evidence. Never include command text, paths, or output.
+export interface ProcessCompletion {
+  process_id: string;
+  origin_turn_id: string;
+  outcome: 'succeeded' | 'failed' | 'timed_out' | 'cancelled' | 'unknown';
+  exit_code: number | null;
+}
+
 export interface ProcessRecord extends ProcessSummary {
   owner_boot: string;
   executor_boot_id: string;

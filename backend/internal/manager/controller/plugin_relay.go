@@ -136,6 +136,9 @@ func (s *Server) serveRelayRPC(w http.ResponseWriter, r *http.Request, store rel
 			return
 		}
 	}
+	if rpc.Method == "tools/list" && cfg.Mode == "chat" && cfg.ChatCatalogGroup {
+		ctx = platform.WithGroupToolCatalog(ctx)
+	}
 	resources, e := s.Runtime.Resolve(ctx, cfg.WorkspaceID, actor, cfg.AgentID, cfg.Configuration.Capabilities.ForPlugin(plugin), cfg.SessionID, rpc.Method == "tools/call")
 	if e != nil {
 		fail(-32001, "Connection unavailable")

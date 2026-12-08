@@ -409,6 +409,9 @@ func (t *sessionTx) InsertTask(id string, source *string) error {
 		if err != nil {
 			return err
 		}
+		if err = ensureCardNotWaiting(t.ctx, t.tx, id); err != nil {
+			return err
+		}
 		return cardVersion(t.ctx, t.tx, card)
 	}
 	if t.target.TaskSpaceID != "" {
@@ -416,8 +419,7 @@ func (t *sessionTx) InsertTask(id string, source *string) error {
 		return err
 	}
 	if t.target.ChatSchedule != nil {
-		_, err := t.tx.ExecContext(t.ctx, `INSERT INTO manager_tasks(id,workspace_id,conversation_id,source_chat_session_id,source_chat_input_id,agent_id) VALUES($1,$2,$3,$4,$5,$6)`, id, t.target.Workspace, t.target.Conversation, source, t.target.SourceInputID, t.state.AgentID)
-		return err
+		return t.insertScheduledTaskCard(id, source)
 	}
 	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO manager_tasks(id,workspace_id,conversation_id,source_chat_session_id,source_chat_input_id,agent_id) VALUES($1,$2,$3,$4,(SELECT COALESCE((SELECT u.id FROM manager_inputs u WHERE u.turn_id=t.id AND u.source_kind='user' AND u.trigger_agent_loop AND u.context_state='committed' ORDER BY u.seq DESC LIMIT 1),t.input_id) FROM manager_sessions s JOIN manager_turns t ON t.id=s.active_turn_id WHERE s.id=$4),$5)`, id, t.target.Workspace, t.target.Conversation, source, t.state.AgentID)
 	return err
@@ -639,7 +641,10 @@ func (t *sessionTx) Stop(archive bool) error {
 		return err
 	}
 
-	if _, err = t.tx.ExecContext(t.ctx, `UPDATE manager_human_requests SET state='cancelled' WHERE session_id=$1 AND state IN ('preparing','pending','blocked')`, t.target.Session); err != nil {
+	if _, err = t.tx.ExecContext(t.ctx, `UPDATE manager_human_requests SET
+ state=CASE WHEN state='revised' THEN state ELSE 'cancelled' END,
+ card_gate_released_at=CASE WHEN card_task_id IS NOT NULL THEN now() ELSE card_gate_released_at END
+ WHERE session_id=$1 AND (state IN ('preparing','pending','blocked') OR card_task_id IS NOT NULL AND state='revised' AND card_gate_released_at IS NULL)`, t.target.Session); err != nil {
 		return err
 	}
 	_, err = t.tx.ExecContext(t.ctx, `UPDATE manager_turns SET status='stopping' WHERE session_id=$1 AND status='running'`, t.target.Session)

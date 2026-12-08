@@ -154,7 +154,9 @@ summary:
     - $ref: '#/workspace'
   get:
     operationId: getHumanRequestSummary
-    description: Counts all open human requests in the workspace, with the same states as the history pending filter.
+    description: Counts actionable requests assigned to the current user, or returns the legacy workspace-wide count.
+    parameters:
+      - {name: scope, in: query, schema: {type: string, enum: [workspace, mine], default: workspace}, description: Use mine for the current user's actionable task-card confirmations.}
     responses:
       '200':
         description: Workspace pending count

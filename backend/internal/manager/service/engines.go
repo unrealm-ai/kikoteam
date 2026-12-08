@@ -26,6 +26,7 @@ type HarnessConfig struct {
 	ImageEditEnabled           bool                      `json:"image_edit_enabled,omitempty"`
 	ImageGenerationToken       string                    `json:"image_generation_token,omitempty"`
 	EmployeeManagementToken    string                    `json:"employee_management_token,omitempty"`
+	PreserveAssistantCatalogue bool                      `json:"preserve_assistant_catalogue,omitempty"`
 	EmployeeManagementEligible bool                      `json:"-"`
 	KikoAssistant              bool                      `json:"-"`
 	AssistantToolSet           string                    `json:"assistant_tool_set,omitempty"`
@@ -35,6 +36,7 @@ type HarnessConfig struct {
 	ReportOnly                 bool                      `json:"report_only,omitempty"`
 	WebhookFile                *WebhookFile              `json:"webhook_file,omitempty"`
 	Employee                   EmployeePrompt            `json:"-"`
+	ChatScene                  ChatScenePrompt           `json:"-"`
 	TodoStarted                bool                      `json:"-"`
 	WorkRole                   string                    `json:"work_role,omitempty"`
 	WorkLocalToken             string                    `json:"work_local_token,omitempty"`
@@ -76,6 +78,8 @@ type HarnessConfig struct {
 	ChatHumanCatalogToken      string  `json:"chat_human_catalog_token,omitempty"`
 	TaskDetailCardEnabled      bool    `json:"task_detail_card_enabled,omitempty"`
 	ChatCatalogChannel         bool    `json:"chat_catalog_channel"`
+	FixedChatCatalog           bool    `json:"fixed_chat_catalog,omitempty"`
+	ChatCatalogTaskCards       bool    `json:"chat_catalog_task_cards,omitempty"`
 	ChatCatalogPrivate         bool    `json:"-"`
 	ChatCatalogGroup           bool    `json:"-"`
 	ChatPromptSections         bool    `json:"-"`
@@ -84,7 +88,7 @@ type HarnessConfig struct {
 
 func (c *HarnessConfig) ConfigureClientFeatures(cards, promptSections, subSessions bool) {
 	c.ChatPromptSections = promptSections
-	c.CardEnabled = c.CardEnabled && cards
+	c.CardEnabled = c.CardEnabled && cards && (!c.ChatCatalogChannel || subSessions)
 	c.SubSessions = c.CardEnabled && subSessions
 	if !c.CardEnabled {
 		c.CardContext = ""
@@ -114,18 +118,20 @@ type EngineStore interface {
 
 // Sandbox is a limited Runner configuration; it never contains model keys.
 type Sandbox struct {
-	ID             string           `json:"sandbox_id"`
-	WorkspaceID    string           `json:"workspace_id"`
-	AgentID        string           `json:"agent_id"`
-	ConversationID string           `json:"conversation_id,omitempty"`
-	TaskSpaceID    string           `json:"task_space_id,omitempty"`
-	TaskID         string           `json:"task_id,omitempty"`
-	EngineID       string           `json:"engine_id"`
-	Lifecycle      string           `json:"lifecycle"`
-	State          string           `json:"state"`
-	ReclaimAllowed bool             `json:"reclaim_allowed"`
-	ConfigToken    string           `json:"config_token,omitempty"`
-	Sessions       []SandboxSession `json:"sessions"`
+	ID                  string           `json:"sandbox_id"`
+	WorkspaceID         string           `json:"workspace_id"`
+	AgentID             string           `json:"agent_id"`
+	ConversationID      string           `json:"conversation_id,omitempty"`
+	TaskSpaceID         string           `json:"task_space_id,omitempty"`
+	TaskID              string           `json:"task_id,omitempty"`
+	SessionID           string           `json:"sandbox_session_id,omitempty"`
+	LegacyTaskDirectory bool             `json:"legacy_task_directory,omitempty"`
+	EngineID            string           `json:"engine_id"`
+	Lifecycle           string           `json:"lifecycle"`
+	State               string           `json:"state"`
+	ReclaimAllowed      bool             `json:"reclaim_allowed"`
+	ConfigToken         string           `json:"config_token,omitempty"`
+	Sessions            []SandboxSession `json:"sessions"`
 }
 type SandboxSession struct {
 	Chat           bool    `json:"chat,omitempty"`

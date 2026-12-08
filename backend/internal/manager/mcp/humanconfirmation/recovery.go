@@ -9,9 +9,9 @@ import (
 )
 
 const (
-	submitTool  = "submit_human_confirmation"
-	receiptTool = "get_human_confirmation_receipt"
-	listTool    = "list_pending_human_confirmations"
+	submitTool  = "task_card_confirmation_answer"
+	receiptTool = "task_card_confirmation_receipt"
+	listTool    = "task_card_confirmation_list"
 )
 
 var recoveryOperationID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)

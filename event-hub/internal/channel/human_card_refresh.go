@@ -176,8 +176,10 @@ func (j humanCardRefresh) decision() (string, bool) {
 		return "information", true
 	case "rejected":
 		return "reject", true
-	case "revised", "cancelled":
+	case "revised":
 		return "", true
+	case "cancelled", "replaced":
+		return j.State, true
 	default:
 		return "", false
 	}

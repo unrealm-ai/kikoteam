@@ -27,30 +27,34 @@ type Model struct {
 }
 
 type Config struct {
-	Lifetime            *os.File `json:"-"`
-	HumanToolsExtension string
-	HumanTools          HumanToolsConfig `json:"-"`
-	WorkMCPRole         string           `json:",omitempty"`
-	Directory           string
-	RuntimeDirectory    string
-	PiCommand           string
-	Launcher            string
-	Instruction         string
-	Model               Model
-	MCP                 map[string]any
-	Chat                bool
-	PlanOnly            bool
-	Skills              []string
-	PolicyExtension     string
-	Policy              any
-	Environment         map[string]string            `json:"-"`
-	RelayServers        map[string]RelayServer       `json:",omitempty"`
-	RelayHeaders        map[string]map[string]string `json:"-"`
-	ChatPromptManaged   bool                         `json:",omitempty"`
-	ChatMCP             map[string]ChatMCPServer     `json:"-"`
+	Lifetime              *os.File `json:"-"`
+	HumanToolsExtension   string
+	HumanTools            HumanToolsConfig `json:"-"`
+	WorkMCPRole           string           `json:",omitempty"`
+	Directory             string
+	RuntimeDirectory      string
+	PiCommand             string
+	Launcher              string
+	Instruction           string
+	Model                 Model
+	MCP                   map[string]any
+	Chat                  bool
+	PlanOnly              bool
+	Skills                []string
+	SkillCatalogue        string
+	PolicyExtension       string
+	Policy                any
+	TurnCapabilityPlugins any                          `json:"-"`
+	Environment           map[string]string            `json:"-"`
+	RelayServers          map[string]RelayServer       `json:",omitempty"`
+	RelayHeaders          map[string]map[string]string `json:"-"`
+	ChatPromptManaged     bool                         `json:",omitempty"`
+	ChatMCP               map[string]ChatMCPServer     `json:"-"`
 }
 
 type RelayServer struct {
+	Tools        []MCPDefinition   `json:"tools,omitempty"`
+	Revision     string            `json:"revision,omitempty"`
 	Timeout      int               `json:"timeout,omitempty"`
 	URL          string            `json:"url"`
 	ToolExposure map[string]string `json:"toolExposure"`
@@ -68,8 +72,8 @@ func (c Config) systemPromptPath() string {
 }
 
 func (c Config) validPlanTools() bool {
-	return len(c.MCP) == 0 && len(c.ChatMCP) == 0 && len(c.RelayServers) == 0 && len(c.RelayHeaders) == 0 && len(c.Skills) == 0 &&
-		len(c.Environment) == 0 && c.PolicyExtension == "" && c.WorkMCPRole == "" && c.HumanTools.validForPlan(c.HumanToolsExtension != "")
+	return len(c.MCP) == 0 && len(c.ChatMCP) == 0 && len(c.RelayServers) == 0 && len(c.RelayHeaders) == 0 && len(c.Skills) == 0 && c.SkillCatalogue == "" &&
+		len(c.Environment) == 0 && c.PolicyExtension == "" && c.TurnCapabilityPlugins == nil && c.WorkMCPRole == "" && c.HumanTools.validForPlan(c.HumanToolsExtension != "")
 }
 
 func checkChatCompactionAssets(engineRoot, extension string) error {
@@ -137,6 +141,9 @@ func (c Config) prepare() ([]string, error) {
 	if err := os.WriteFile(filepath.Join(agent, "skills.list"), []byte(strings.Join(c.Skills, "\n")+"\n"), 0600); err != nil {
 		return nil, err
 	}
+	if err := os.WriteFile(filepath.Join(agent, "skill-catalogue.txt"), []byte(c.SkillCatalogue), 0600); err != nil {
+		return nil, err
+	}
 	policy, err := json.Marshal(c.Policy)
 	if err != nil {
 		return nil, err
@@ -145,12 +152,12 @@ func (c Config) prepare() ([]string, error) {
 		return nil, err
 	}
 	env := []string{"TMPDIR=" + c.RuntimeDirectory, "HOME=" + filepath.Join(c.RuntimeDirectory, "home"), "PI_CODING_AGENT_DIR=" + agent, "PI_CODING_AGENT_SESSION_DIR=" + filepath.Join(c.Directory, "sessions"), "PI_OFFLINE=1", "PI_SKIP_VERSION_CHECK=1", "KIKO_PI_BINARY=" + c.PiCommand, "KIKO_MODEL_KEY=" + c.Model.Key}
-	env = append(env, "KIKO_SKILL_PATHS_FILE="+filepath.Join(agent, "skills.list"), "KIKO_CAPABILITY_POLICY="+filepath.Join(agent, "capability-policy.json"), "KIKO_POLICY_EXTENSION="+c.PolicyExtension)
-	if c.Chat {
+	env = append(env, "KIKO_SKILL_PATHS_FILE="+filepath.Join(agent, "skills.list"), "KIKO_SKILL_CATALOGUE_FILE="+filepath.Join(agent, "skill-catalogue.txt"), "KIKO_CAPABILITY_POLICY="+filepath.Join(agent, "capability-policy.json"), "KIKO_POLICY_EXTENSION="+c.PolicyExtension)
+	if c.Chat || c.SkillCatalogue != "" {
 		env = append(env, "KIKO_CHAT_CONTEXT_EXTENSION="+filepath.Join(engineRoot, "extensions/chat-context.mjs"))
-		if !c.PlanOnly {
-			env = append(env, "KIKO_CHAT_TOOL_SEARCH=1")
-		}
+	}
+	if c.Chat {
+		env = append(env, "KIKO_CONTEXT_HIDE_CWD=1")
 	}
 	if chatCompaction {
 		env = append(env, "KIKO_CHAT_COMPACTION_EXTENSION="+compactionExtension)

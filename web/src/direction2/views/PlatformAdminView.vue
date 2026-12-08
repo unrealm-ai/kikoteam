@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue';
+import { inject, markRaw, onMounted, onUnmounted, ref, watch } from 'vue';
 import { NAlert, NButton, NDrawer, NDrawerContent, NEmpty, NForm, NFormItem, NInput, NModal, NPagination, NPopconfirm, NTag } from 'naive-ui';
+import D2PageHeader from '../components/D2PageHeader.vue';
 import { platformRequest } from '../api/platform';
 import { D2ApiError } from '../api/client';
 import { creditsApi, type Settings } from '../api/credits';
@@ -14,6 +15,7 @@ import PlatformTaskLinkSettings from './PlatformTaskLinkSettings.vue';
 import PlatformChannelDownloadSettings from './PlatformChannelDownloadSettings.vue';
 import PlatformTimezoneSettings from './PlatformTimezoneSettings.vue';
 import PlatformLandingPageSettings from './PlatformLandingPageSettings.vue';
+import PlatformOnboardingSettings from './PlatformOnboardingSettings.vue';
 
 
 interface Account { id:string; name:string; email:string; is_platform_admin:boolean; platform_admin_version:number; credit_balance:string }
@@ -26,37 +28,69 @@ function selectGeneration(kind: 'image' | 'video') {
   generationTab.value = kind;
   if (kind === 'video') videosOpened.value = true;
 }
-type AdminSection = 'images' | 'accounts' | 'models' | 'sharing' | 'integrations' | 'scheduling' | 'landing';
-const tab = ref<AdminSection>('accounts');
-const accountTab = ref<'users' | 'registration'>('users');
-const registrationOpened = ref(false), integrationsOpened = ref(false), sharingOpened = ref(false);
-function selectRegistration() {
-  registrationOpened.value = true;
-  accountTab.value = 'registration';
+type AdminSection = 'users' | 'registration' | 'images' | 'models' | 'sharing' | 'integrations' | 'scheduling' | 'landing' | 'onboarding';
+const validSections = new Set<AdminSection>(['users', 'registration', 'models', 'sharing', 'integrations', 'images', 'scheduling', 'landing', 'onboarding']);
+function normalizeSection(section?: string): AdminSection {
+  return section && validSections.has(section as AdminSection) ? (section as AdminSection) : 'users';
 }
+const props = defineProps<{ initialSection?: string | undefined }>();
+const emit = defineEmits<{ (e: 'section-changed', section: AdminSection): void }>();
+const tab = ref<AdminSection>(normalizeSection(props.initialSection));
+const registrationOpened = ref(false), integrationsOpened = ref(false), sharingOpened = ref(false);
+let usersLoaded = false;
 const mailEditor = ref<InstanceType<typeof PlatformMailSettings>>();
 const githubEditor = ref<InstanceType<typeof PlatformGithubOAuthSettings>>();
 const downloadsEditor = ref<InstanceType<typeof PlatformChannelDownloadSettings>>();
 const schedulingOpened = ref(false), timezoneEditor = ref<InstanceType<typeof PlatformTimezoneSettings>>();
 const landingOpened = ref(false), landingEditor = ref<InstanceType<typeof PlatformLandingPageSettings>>();
 const wechatDraftEditor = ref<InstanceType<typeof PlatformWechatDraftSettings>>();
+const onboardingOpened = ref(false);
 const taskLinksEditor = ref<InstanceType<typeof PlatformTaskLinkSettings>>();
-function selectSection(section: AdminSection) {
+function openSection(section: AdminSection) {
+  if (section === 'users' && !usersLoaded) {
+    usersLoaded = true;
+    void load();
+  }
+  if (section === 'registration' && !registrationOpened.value) {
+    registrationOpened.value = true;
+    void readSettings();
+  }
   if (section === 'integrations') integrationsOpened.value = true;
   if (section === 'sharing') sharingOpened.value = true;
   if (section === 'scheduling') schedulingOpened.value = true;
   if (section === 'landing') landingOpened.value = true;
+  if (section === 'onboarding') onboardingOpened.value = true;
   if (section === 'images') imagesOpened.value = true;
-  tab.value = section;
 }
+function selectSection(section: AdminSection) {
+  openSection(section);
+  if (tab.value !== section) {
+    tab.value = section;
+    emit('section-changed', section);
+  }
+}
+watch(() => props.initialSection, section => {
+  const next = normalizeSection(section);
+  openSection(next);
+  tab.value = next;
+});
 const hasUnsaved = () => mailEditor.value?.dirty === true || githubEditor.value?.dirty === true || downloadsEditor.value?.dirty === true || wechatDraftEditor.value?.dirty === true || taskLinksEditor.value?.dirty === true || videoEditor.value?.dirty === true || imageEditor.value?.dirty === true || timezoneEditor.value?.dirty === true || landingEditor.value?.dirty === true;
 async function save() {
-  for (const editor of [mailEditor.value, githubEditor.value, downloadsEditor.value, taskLinksEditor.value, wechatDraftEditor.value, imageEditor.value, videoEditor.value, timezoneEditor.value, landingEditor.value]) {
-    if (editor?.dirty && !await editor.save()) {
-      if (editor === imageEditor.value || editor === videoEditor.value) {
-        selectSection('images');
-        selectGeneration(editor === imageEditor.value ? 'image' : 'video');
-      }
+  const entries: Array<{ editor: { dirty?: boolean; save: () => Promise<boolean> } | undefined; section: AdminSection; generation?: 'image' | 'video' }> = [
+    { editor: mailEditor.value, section: 'registration' },
+    { editor: githubEditor.value, section: 'integrations' },
+    { editor: downloadsEditor.value, section: 'sharing' },
+    { editor: taskLinksEditor.value, section: 'sharing' },
+    { editor: wechatDraftEditor.value, section: 'sharing' },
+    { editor: imageEditor.value, section: 'images', generation: 'image' },
+    { editor: videoEditor.value, section: 'images', generation: 'video' },
+    { editor: timezoneEditor.value, section: 'scheduling' },
+    { editor: landingEditor.value, section: 'landing' },
+  ];
+  for (const entry of entries) {
+    if (entry.editor?.dirty && !await entry.editor.save()) {
+      selectSection(entry.section);
+      if (entry.generation) selectGeneration(entry.generation);
       return false;
     }
   }
@@ -73,6 +107,14 @@ function discard() {
   timezoneEditor.value?.discard();
   landingEditor.value?.discard();
 }
+const draft = markRaw({
+  hasUnsaved,
+  getLabel: () => '平台管理',
+  save,
+  discard,
+});
+const guard = inject<{ register: (value: typeof draft) => void; unregister: (value: typeof draft) => void } | undefined>('d2DraftGuard', undefined);
+guard?.register(draft);
 defineExpose({ hasUnsaved, save, discard });
 const items = ref<Account[]>([]), page = ref(1), total = ref(0), q = ref('');
 const busy = ref(false), loading = ref(false), error = ref('');
@@ -137,30 +179,34 @@ async function sendGrant() {
   } catch(e) { grantError.value=e instanceof Error?e.message:'赠送失败'; }
   finally { busy.value=false; }
 }
-onMounted(()=>{void load();void readSettings();});
-onUnmounted(()=>{mounted=false;controller?.abort();});
+onMounted(() => { openSection(tab.value); });
+onUnmounted(() => { guard?.unregister(draft); mounted = false; controller?.abort(); });
 </script>
 
 <template>
   <section class="accounts">
-    <header class="platform-admin-banner">
-      <div class="admin-banner-copy">
-        <h2>平台管理</h2>
-        <p class="sub-desc">管理平台账户、官方模型、任务分享、插件集成与落地页。</p>
-      </div>
+    <div class="platform-admin-header">
+      <D2PageHeader title="平台管理">
+        <template #actions>
+          <span class="role-badge role-badge--admin">平台管理员 · 全局配置</span>
+        </template>
+      </D2PageHeader>
       <nav class="admin-subnav" aria-label="平台管理分区">
-        <NButton size="small" :quaternary="tab !== 'accounts'" :type="tab==='accounts'?'primary':'default'" :class="{ 'has-unsaved-dot': mailEditor?.dirty }" @click="selectSection('accounts')">账户与注册</NButton>
-        <NButton size="small" :quaternary="tab !== 'models'" :type="tab==='models'?'primary':'default'" @click="selectSection('models')">官方模型</NButton>
-        <NButton size="small" :quaternary="tab !== 'sharing'" :type="tab==='sharing'?'primary':'default'" :class="{ 'has-unsaved-dot': downloadsEditor?.dirty || taskLinksEditor?.dirty || wechatDraftEditor?.dirty }" @click="selectSection('sharing')">任务分享与附件</NButton>
-        <NButton size="small" :quaternary="tab !== 'integrations'" :type="tab==='integrations'?'primary':'default'" :class="{ 'has-unsaved-dot': githubEditor?.dirty }" @click="selectSection('integrations')">插件集成</NButton>
-        <NButton size="small" :quaternary="tab !== 'images'" :type="tab==='images'?'primary':'default'" :class="{ 'has-unsaved-dot': imageEditor?.dirty || videoEditor?.dirty }" @click="selectSection('images')">默认插件</NButton>
-        <NButton size="small" :quaternary="tab !== 'scheduling'" :type="tab==='scheduling'?'primary':'default'" :class="{ 'has-unsaved-dot': timezoneEditor?.dirty }" @click="selectSection('scheduling')">定时设置</NButton>
-        <NButton size="small" :quaternary="tab !== 'landing'" :type="tab==='landing'?'primary':'default'" :class="{ 'has-unsaved-dot': landingEditor?.dirty }" @click="selectSection('landing')">落地页</NButton>
+        <NButton size="small" :aria-pressed="tab==='users'" :quaternary="tab !== 'users'" :type="tab==='users'?'primary':'default'" @click="selectSection('users')">用户管理</NButton>
+        <NButton size="small" :aria-pressed="tab==='registration'" :quaternary="tab !== 'registration'" :type="tab==='registration'?'primary':'default'" :class="{ 'has-unsaved-dot': mailEditor?.dirty }" @click="selectSection('registration')">注册与邀请</NButton>
+        <NButton size="small" :aria-pressed="tab==='models'" :quaternary="tab !== 'models'" :type="tab==='models'?'primary':'default'" @click="selectSection('models')">官方模型</NButton>
+        <NButton size="small" :aria-pressed="tab==='sharing'" :quaternary="tab !== 'sharing'" :type="tab==='sharing'?'primary':'default'" :class="{ 'has-unsaved-dot': downloadsEditor?.dirty || taskLinksEditor?.dirty || wechatDraftEditor?.dirty }" @click="selectSection('sharing')">任务分享与附件</NButton>
+        <NButton size="small" :aria-pressed="tab==='integrations'" :quaternary="tab !== 'integrations'" :type="tab==='integrations'?'primary':'default'" :class="{ 'has-unsaved-dot': githubEditor?.dirty }" @click="selectSection('integrations')">插件集成</NButton>
+        <NButton size="small" :aria-pressed="tab==='images'" :quaternary="tab !== 'images'" :type="tab==='images'?'primary':'default'" :class="{ 'has-unsaved-dot': imageEditor?.dirty || videoEditor?.dirty }" @click="selectSection('images')">默认插件</NButton>
+        <NButton size="small" :aria-pressed="tab==='scheduling'" :quaternary="tab !== 'scheduling'" :type="tab==='scheduling'?'primary':'default'" :class="{ 'has-unsaved-dot': timezoneEditor?.dirty }" @click="selectSection('scheduling')">定时设置</NButton>
+        <NButton size="small" :aria-pressed="tab==='landing'" :quaternary="tab !== 'landing'" :type="tab==='landing'?'primary':'default'" :class="{ 'has-unsaved-dot': landingEditor?.dirty }" @click="selectSection('landing')">落地页</NButton>
+        <NButton size="small" :aria-pressed="tab==='onboarding'" :quaternary="tab !== 'onboarding'" :type="tab==='onboarding'?'primary':'default'" @click="selectSection('onboarding')">体验引导</NButton>
       </nav>
-    </header>
+    </div>
 
     <PlatformTimezoneSettings v-if="schedulingOpened" v-show="tab==='scheduling'" ref="timezoneEditor" />
     <PlatformLandingPageSettings v-if="landingOpened" v-show="tab==='landing'" ref="landingEditor" />
+    <PlatformOnboardingSettings v-if="onboardingOpened" v-show="tab==='onboarding'" />
     <OfficialModelsView v-if="tab==='models'"/>
     <nav v-if="tab==='images'" class="account-subnav" aria-label="默认插件类型">
       <NButton size="small" :aria-pressed="generationTab==='image'" :type="generationTab==='image'?'primary':'default'" :class="{ 'has-unsaved-dot': imageEditor?.dirty }" @click="selectGeneration('image')">文生图</NButton>
@@ -175,11 +221,7 @@ onUnmounted(()=>{mounted=false;controller?.abort();});
     </div>
     <PlatformGithubOAuthSettings v-if="integrationsOpened" v-show="tab==='integrations'" ref="githubEditor" />
 
-    <nav v-if="tab==='accounts'" class="account-subnav" aria-label="账户与注册子分区">
-      <NButton size="small" :type="accountTab==='users'?'primary':'default'" @click="accountTab='users'">用户管理</NButton>
-      <NButton size="small" :type="accountTab==='registration'?'primary':'default'" @click="selectRegistration">注册与邀请</NButton>
-    </nav>
-    <section v-if="registrationOpened" v-show="tab==='accounts' && accountTab==='registration'" class="accounts-panel-stack registration-panel">
+    <section v-if="registrationOpened" v-show="tab==='registration'" class="accounts-panel-stack registration-panel">
       <form v-if="settings" class="registration-setting-card" @submit.prevent="saveSettings">
         <div class="signup-bonus-copy">
           <label for="signup-bonus">新用户注册赠送积分</label>
@@ -198,7 +240,7 @@ onUnmounted(()=>{mounted=false;controller?.abort();});
       <PlatformMailSettings ref="mailEditor" />
     </section>
 
-    <section v-if="tab==='accounts' && accountTab==='users'" class="accounts-panel-stack">
+    <section v-if="tab==='users'" class="accounts-panel-stack">
       <div class="members-table-card">
         <div class="accounts-toolbar">
           <div class="search">
@@ -294,27 +336,11 @@ onUnmounted(()=>{mounted=false;controller?.abort();});
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding-top: 12px;
 }
-.platform-admin-banner {
-  background: var(--id-bg-surface);
-  border: 1px solid var(--id-border-subtle);
-  border-radius: var(--id-radius-lg);
-  padding: 16px 20px;
+.platform-admin-header {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-}
-.admin-banner-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.admin-banner-copy h2 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--id-text-primary);
+  gap: 12px;
 }
 .admin-subnav {
   display: flex;
@@ -485,11 +511,6 @@ onUnmounted(()=>{mounted=false;controller?.abort();});
   }
   .account-row .table-action-btns {
     justify-content: flex-start;
-  }
-}
-@media (max-width: 760px) {
-  .platform-admin-banner {
-    padding: 14px 16px;
   }
 }
 </style>

@@ -6,6 +6,18 @@ export const videoStates: Record<string, string> = {
   ready: '已保存', failed: '生成失败', pending_review: '待核对',
 };
 
+// The persisted runtime space of a chat handoff is not a product-level
+// task space. Only an explicitly projected trigger card can show it.
+export function triggerCardSpace(task?: TaskRecord | null): string | undefined {
+  return task?.card && task.source.kind === 'trigger' ? task.task_space_id || undefined : undefined;
+}
+
+export function taskOriginLabel(task: TaskRecord): string {
+  if (task.source.kind === 'trigger') return '由触发器发起';
+  if (task.source.kind === 'chat_delegation' || task.source.chat_session_id) return '由主对话触发';
+  return task.card ? '独立任务卡' : '独立任务';
+}
+
 const cardStates = { working: '办理中', awaiting_files: '等待文件', review: '待你验收', delivered: '已交付', stopped: '已取消' };
 export function taskCardState(task: TaskRecord) {
   const { execution, latest_turn: turn, reported_progress: progress } = task;
@@ -14,13 +26,16 @@ export function taskCardState(task: TaskRecord) {
   if (task.lifecycle === 'archived') state = 'archived';
   else if (task.planning_state === 'planned') state = 'planned';
   else if (task.planning_state === 'canceled') state = 'todo_canceled';
+  else if (task.card?.waiting_confirmation && state !== 'stopping') {
+    return { label: '等待确认', state: 'waiting_confirmation', showProgress: !!progress, message: '这张任务卡将在收到答复后继续。' };
+  }
   else if (pending && state !== 'stopping') state = 'waiting_confirmation';
   else if (state === 'idle') {
     state = execution.background_process_count ? 'background_active' : turn?.status || 'idle';
     if (turn?.has_unknown_tool_results) state = 'unknown';
   }
 
-  if (task.card && !pending) {
+  if (task.card && !pending && !['archived', 'planned', 'todo_canceled', 'stopping'].includes(state)) {
     const card = task.card;
     const executionNeedsAttention = ['blocked', 'failed', 'stopping', 'stopped', 'interrupted', 'unknown', 'archived', 'canceled', 'rejected'].includes(state);
     if (card.state !== 'working' || !executionNeedsAttention && !task.video_generation_status) {
@@ -93,7 +108,7 @@ export function taskPhaseLabel(phase?: string): string {
 }
 
 export function sessionStatus(value?: string): string {
-  return ({ engine_recovery_pending: '正在恢复执行环境，等待旧引擎交还执行权', awaiting_confirmation: '等待用户确认', queued: '已排队', started: '处理中', processed: '已处理', canceled: '已取消', rejected: '已拒绝', running: '运行中', stopping: '正在停止', stopped: '已停止', waiting_for_action: '等待确认或交接', waiting_for_confirmation: '等待确认', waiting_for_handoff: '等待交接结果', input_applied: '执行轮已接收', completed: '本轮完成', failed: '失败', interrupted: '已中断', idle: '等待输入', blocked: '受阻', unknown: '结果未知', active: '可继续', planned: '待办', todo_canceled: '待办已取消', background_active: '后台仍在运行', archived: '已归档' } as Record<string, string>)[value || ''] || value || '等待状态';
+  return ({ engine_recovery_pending: '正在恢复执行环境，等待旧引擎交还执行权', awaiting_confirmation: '等待用户确认', card_working: '尚未提交', card_awaiting_files: '等待文件', card_review: '待验收', card_stopped: '任务已停止', card_superseded: '版本已更新', queued: '已排队', started: '处理中', processed: '已处理', canceled: '已取消', rejected: '已拒绝', running: '运行中', stopping: '正在停止', stopped: '已停止', waiting_for_action: '等待确认或交接', waiting_for_confirmation: '等待确认', waiting_for_handoff: '等待交接结果', input_applied: '执行轮已接收', completed: '本轮完成', failed: '失败', interrupted: '已中断', idle: '等待输入', blocked: '受阻', unknown: '结果未知', active: '可继续', planned: '待办', todo_canceled: '待办已取消', background_active: '后台仍在运行', archived: '已归档' } as Record<string, string>)[value || ''] || value || '等待状态';
 }
 export function availability(value?: string): string {
   return ({ pending: '尚未提供', unavailable: '暂不可用', forbidden: '无权查看', redacted: '内容已隐藏', omitted: '内容未提供', truncated: '内容过大，未完整提供' } as Record<string, string>)[value || ''] || '暂不可用';
@@ -126,7 +141,7 @@ export function isTaskDetailLinkTool(name: string | undefined): boolean { return
 export function taskAction(event: SessionEvent): string { return taskActions[event.name || ''] || ''; }
 export function toolName(event: SessionEvent): string {
   const name = event.name?.split('__').at(-1) || '';
-  return taskAction(event) || ({ read: '读取文件', write: '写入文件', edit: '编辑文件', ls: '浏览目录', find: '查找文件', grep: '搜索内容', bash_start: '执行命令', bash_poll: '查看命令输出', bash_write: '输入命令内容', bash_stop: '停止命令', bash_list: '查看后台进程', artifact_publish:'发布文件', read_task_artifact:'读取交付版本', submit_task_result:'提交交付', update_task_progress:'更新步骤', start_sub_session:'交接给子会话', inspect_sub_session:'查看执行实况' } as Record<string, string>)[name] || name || '工具调用';
+  return taskAction(event) || ({ read: '读取文件', write: '写入文件', edit: '编辑文件', ls: '浏览目录', find: '查找文件', grep: '搜索内容', bash_start: '执行命令', bash_poll: '查看命令输出', bash_write: '输入命令内容', bash_stop: '停止命令', bash_list: '查看后台进程', save_artifact_to_task_card:'保存产物', save_artifact:'保存产物', artifact_publish:'保存产物', reply_with_files:'附送文件', reply_attach_files:'附送文件', read_task_artifact:'读取交付版本', submit_task_result:'提交交付', update_task_progress:'更新步骤', start_sub_session:'交接给子会话', inspect_sub_session:'查看执行实况' } as Record<string, string>)[name] || name || '工具调用';
 }
 export function toolFailed(event: SessionEvent): boolean {
   if (event.output_state === 'available') {

@@ -91,9 +91,16 @@ func (s *HostedAssistantStore) Entry(ctx context.Context, workspace, actor strin
 		return out, err
 	}
 	ok, err := s.ToolAllowed(ctx, workspace, actor, out.AgentID, "demo", nil)
+	if err != nil {
+		return out, err
+	}
 	if ok {
 		out.Cards = service.AssistantCards()
 	}
+	err = s.DB.QueryRowContext(ctx, `SELECT s.reset_version, COALESCE(a.market_onboarding_collapsed_version >= s.reset_version, false)
+ FROM platform_market_onboarding_settings s
+ JOIN platform_accounts a ON a.id=$1
+ WHERE s.singleton`, actor).Scan(&out.OnboardingResetVersion, &out.OnboardingCollapsed)
 	return out, err
 }
 

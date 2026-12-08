@@ -4,9 +4,9 @@
 
 | MCP | 必填 | 用途 |
 | --- | --- | --- |
-| `task_delegation_create_scheduled_task` | `instruction`、`schedule` | 创建计划，返回计划 ID、规则及未来执行时间；不立即建任务 |
-| `task_delegation_list_scheduled_tasks` | 无 | 当前用户在当前对话的计划；传 `schedule_id` 查询单条及最近 20 次执行回执 |
-| `task_delegation_update_scheduled_task` | `schedule_id` | 提供改动字段，使用 `enabled` 启停，或单独传 `cancel=true` 取消未来执行；已生成的任务不受影响 |
+| `task_card_schedule_create` | `instruction`、`schedule` | 创建计划，返回计划 ID、规则及未来执行时间；不立即建任务 |
+| `task_card_schedule_list` | 无 | 当前用户在当前对话的计划；传 `schedule_id` 查询单条及最近 20 次执行回执 |
+| `task_card_schedule_update` | `schedule_id` | 提供改动字段，使用 `enabled` 启停，或单独传 `cancel=true` 取消未来执行；已生成的任务不受影响 |
 
 `instruction` 与普通任务一致，保存必要上下文、目标、约束、独立审批前提和交付物，不夹带调度指令或依赖整段历史。可选标题和来自该对话的已授权附件引用；创建时检查，执行时重新校验。修改任务内容或时间不暗中替换附件。模型不提供身份、工作区、会话或去重键。
 
@@ -33,3 +33,5 @@
 平台管理员在「平台管理 → 定时设置」维护 IANA 时区，数据库默认值为 `Asia/Shanghai`，不读取环境变量。业务定时统一使用平台时区，包括 Cron 和周期业务键。高级 Cron 仍按原样保存；默认表单的每小时、每天、每周和每月选项生成标准五字段 Cron，并在前端给出含义。旧客户端传来的业务定时时区不再覆盖平台配置。
 
 迁移 117 将已有业务定时统一到北京时间。平台设置变更与重置业务定时下次时间同事务提交，下一次 Hub 扫描从设置生效时间重新计算，不按旧时区补跑，不更改触发器版本或已创建任务的访问权。新会话计划缺省使用平台时区；用户明确指定的版本保存在该计划，修改平台设置不重排既有会话计划。管理页面改会话规则时，省略时区会保留原值。任务时间戳、渠道协议时间及配额边界不变。
+
+修改计划先按当前会话和发起人用 `task_card_schedule_list` 确认原计划及 `schedule_id`。只改时间时传合并后的完整 `schedule`、省略 `instruction`；只改业务内容时传合并后的完整 `instruction`、省略 `schedule`。修改影响未来发生项，不修改或停止已经创建的执行与任务卡。

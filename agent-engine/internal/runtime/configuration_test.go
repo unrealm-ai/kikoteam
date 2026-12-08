@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -22,7 +23,7 @@ func TestTaskMCPInputCredentialsDoNotReplacePi(t *testing.T) {
 		AgentID: current.AgentID, Mode: current.Mode,
 		TaskID: current.TaskID, ConversationID: current.ConversationID,
 		WorkRole: "ordinary", WorkMCPToken: "test-first", WorkLocalToken: "test-first-local",
-		HumanMCPToken: "human-first", HumanToolsToken: "ask-first",
+		HumanMCPToken: "human-first", HumanToolsToken: "ask-first", CardToken: "card",
 	}
 	cfg.Resources.Plugins = []integration.Plugin{{PluginID: "test", AccountID: "account", Endpoint: "/mcp/plugin-connections/account",
 		Headers: map[string]string{"Authorization": "Bearer relay-first"}, Tools: []integration.PluginTool{{Name: "lookup"}}}}
@@ -50,17 +51,16 @@ func TestTaskMCPInputCredentialsDoNotReplacePi(t *testing.T) {
 		second.RelayServers["plugin_test"].ToolExposure["lookup"] != "direct" {
 		t.Fatal("signed plugin relay must use the current grant and retain its tool allowlist")
 	}
-	if first.HumanTools.Input == second.HumanTools.Input || second.HumanTools.WorkMCPToken != "test-second" ||
-		second.HumanTools.WorkMCPURL != "http://manager.invalid/mcp/work-items/ordinary" {
-		t.Fatal("latest Work MCP authority was not refreshed in turn configuration")
+	if first.HumanTools.Input == second.HumanTools.Input || second.HumanTools.WorkMCPToken != "" || second.HumanTools.WorkToken != "" {
+		t.Fatal("task-card grants changed or legacy Work tools still mounted")
 	}
 	cfg.WorkRole = "review"
 	_, reviewSignature, err := w.prepareConfiguration(t.Context(), current, turn, cfg, integration.Endpoint{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if secondSignature == reviewSignature {
-		t.Fatal("a change of Work tool definitions must still change the signature")
+	if secondSignature != reviewSignature {
+		t.Fatal("legacy work role must not change the task-card tool shape")
 	}
 }
 
@@ -94,18 +94,13 @@ func TestReportChatOnlyUsesSelectionEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, ok := out.MCP["task_delegation"].(map[string]any)
-	if !ok || len(out.MCP) != 1 || len(out.ChatMCP) != 0 || server["url"] != "http://manager.invalid/mcp/task-delegation?mode=report" {
-		t.Fatal("legacy report exposed other tools", out.MCP)
+	if len(out.MCP) != 0 || len(out.ChatMCP) != 0 {
+		t.Fatal("legacy report must not mount legacy tools", out)
 	}
 	cfg.ReportOnly = false
 	ordinary, _, err := w.prepareConfiguration(t.Context(), chat, turn, cfg, integration.Endpoint{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacy := ordinary.ChatMCP["task_delegation"]
-	if legacy.ToolExposure["start_sub_session"] != "hidden" || !slices.Equal(legacy.RequiredTools, []string{"task_delegation_create_session"}) {
-		t.Fatal("legacy chat must retain delegation and hide sub-session tools", legacy.ToolExposure)
+	if err != nil || ordinary.ChatMCP["task_delegation"].URL != "" {
+		t.Fatal("current Engine must not fall back to legacy delegation", err)
 	}
 	if out.Instruction != ordinary.Instruction || strings.Contains(out.Instruction, "<system-reminder>") {
 		t.Fatal("task report changed the stable system instruction")
@@ -159,8 +154,8 @@ func TestAttachmentToolUsesStableAssignmentCredentialForConversationTasks(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(first.Instruction, "没有实际读取文件，不要声称已看到内容") || strings.Contains(first.Instruction, "attachment_get") {
-		t.Fatal("keep truthful reporting in the prompt and attachment lookup guidance in the tool")
+	if !strings.Contains(first.Instruction, "本轮模型未验证视觉输入") || strings.Contains(first.Instruction, "没有实际读取文件") || strings.Contains(first.Instruction, "attachment_get") {
+		t.Fatal("keep the conditional vision warning, not duplicated attachment guidance")
 	}
 	server, ok := first.MCP[attachmentMCPServer].(map[string]any)
 	if !ok || server["url"] != "http://manager.invalid/mcp/input-attachments" || server["exposure"] != "direct" {
@@ -215,7 +210,7 @@ func TestChatBusinessToolsRotateAtTheTurnBoundary(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for server, tool := range map[string]string{"input_attachments": "attachment_get", "group_history": "group_history_list_contexts", "artifacts": "artifact_publish", "image_generation": "edit_image", "video_generation": "generate_video", "xiaohongshu": "publish_note"} {
+		for server, tool := range map[string]string{"input_attachments": "file_materialize", "group_history": "group_history_list_contexts", "artifacts": "save_artifact_to_task_card", "image_generation": "edit_image", "video_generation": "generate_video", "xiaohongshu": "publish_note"} {
 			spec, ok := out.ChatMCP[server]
 			if ok != (kind == "ordinary") || (ok && !slices.Contains(spec.RequiredTools, tool)) {
 				t.Errorf("%s %s: %+v", kind, server, spec)
@@ -231,7 +226,7 @@ func TestChatPassesAttachmentReferencesToTaskWithoutExposingReader(t *testing.T)
 	t.Setenv("KIKO_RUNTIME_TEMP_ROOT", t.TempDir())
 	w := Worker{Root: t.TempDir(), Backend: &integration.Backend{URL: "http://manager.invalid"}}
 	chat := repository.Work{Assignment: repository.Assignment{SessionID: NewID()}, WorkspaceID: "w", AgentID: "a", ConversationID: "conv", Mode: "chat"}
-	cfg := integration.HarnessConfig{WorkspaceID: "w", AgentID: "a", SessionID: chat.SessionID, ConversationID: "conv", Mode: "chat", DelegationToken: "delegation"}
+	cfg := integration.HarnessConfig{WorkspaceID: "w", AgentID: "a", SessionID: chat.SessionID, ConversationID: "conv", Mode: "chat", DelegationToken: "delegation", FixedChatCatalog: true, ChatCatalogTaskCards: true}
 	out, _, err := w.prepareConfiguration(t.Context(), chat, repository.Turn{}, cfg, integration.Endpoint{})
 	if err != nil || len(out.MCP) != 0 || out.ChatMCP["task_delegation"].URL == "" ||
 		!strings.Contains(out.Instruction, "只转交所需的文件引用") || strings.Contains(out.Instruction, "attachment_ids") || strings.Contains(out.Instruction, "attachment_paths") {
@@ -243,7 +238,7 @@ func TestStableChatCatalogKeepsCredentialsSeparate(t *testing.T) {
 	t.Setenv("KIKO_RUNTIME_TEMP_ROOT", t.TempDir())
 	w := Worker{Root: t.TempDir(), Backend: &integration.Backend{URL: "http://manager.invalid"}}
 	chat := repository.Work{Assignment: repository.Assignment{SessionID: NewID()}, WorkspaceID: "w", AgentID: "a", ConversationID: "conv", Mode: "chat"}
-	cfg := integration.HarnessConfig{WorkspaceID: "w", AgentID: "a", SessionID: chat.SessionID, ConversationID: "conv", Mode: "chat",
+	cfg := integration.HarnessConfig{WorkspaceID: "w", AgentID: "a", SessionID: chat.SessionID, ConversationID: "conv", Mode: "chat", FixedChatCatalog: true,
 		ChatDelegationCatalogToken: "delegate-catalog", DelegationToken: "delegate-live",
 		ChatHumanCatalogToken: "human-catalog", HumanMCPToken: "human-live", HumanToolsToken: "human-local"}
 	turn := repository.Turn{Input: repository.Input{ID: "this-input"}}
@@ -270,14 +265,15 @@ func TestStableChatCatalogKeepsCredentialsSeparate(t *testing.T) {
 				t.Fatal(err)
 			}
 			delegation := out.ChatMCP["task_delegation"]
-			expect := "http://manager.invalid/mcp/task-delegation?catalog=stable"
-			if tc.report {
-				expect += "&mode=report"
-			}
+			expect := "http://manager.invalid/mcp/task-delegation?profile=conversation"
 			if delegation.URL != expect {
 				t.Fatal("stable catalog did not retain report routing restriction")
 			}
-			assertCatalogHeaders(t, delegation, tc.delegation, turn.Input.ID)
+			if delegation.Headers["X-Kiko-Chat-Catalog"] != "delegate-catalog" || delegation.Headers["X-Kiko-Catalog-Input"] != turn.Input.ID ||
+				(c.DelegationToken == "" && delegation.Headers["Authorization"] != "") ||
+				(c.DelegationToken != "" && delegation.Headers["Authorization"] != "Bearer "+c.DelegationToken) {
+				t.Fatal("delegation discovery was confused with execution authority")
+			}
 			human, exists := out.ChatMCP[humanMCPServer]
 			if exists != tc.private {
 				t.Fatal("human tool family depends on conversation, not current turn")
@@ -304,18 +300,17 @@ func assertCatalogHeaders(t *testing.T, m pi.ChatMCPServer, token, input string)
 func TestNegotiatedTaskVocabulary(t *testing.T) {
 	w := Worker{Backend: &integration.Backend{URL: "http://manager.invalid"}}
 	for _, modern := range []bool{false, true} {
-		cfg := integration.HarnessConfig{Mode: "chat", CardToken: "card", DelegationToken: "delegate", SubSessions: modern}
+		cfg := integration.HarnessConfig{Mode: "chat", CardToken: "card", DelegationToken: "delegate", SubSessions: modern, FixedChatCatalog: true, ChatCatalogTaskCards: modern}
 		out := pi.Config{ChatMCP: map[string]pi.ChatMCPServer{}}
 		w.configureChatDelegation(&out, "input", cfg)
 		w.configureCardTools(&out, cfg)
 		cards := out.ChatMCP["task_cards"]
-		if cards.Exposure != "hidden" || (cards.ToolExposure["revise_task"] == "direct") != modern ||
-			(cards.ToolExposure["begin_task"] == "direct") == modern {
+		if cards.Exposure != "hidden" || cards.ToolExposure["task_card_supplement"] != "direct" || cards.ToolExposure["begin_task"] != "" {
 			t.Fatalf("wrong card vocabulary for modern=%v: %+v", modern, cards)
 		}
 		delegation := out.ChatMCP["task_delegation"]
-		if (delegation.ToolExposure["task_delegation_create_session"] == "hidden") != modern ||
-			slices.Contains(delegation.RequiredTools, "start_sub_session") != modern {
+		if delegation.Exposure != "hidden" || delegation.ToolExposure["reply_now"] != "" || delegation.ToolExposure["task_delegation_create_session"] == "direct" ||
+			slices.Contains(delegation.RequiredTools, "task_card_start_sub_session") != modern {
 			t.Fatalf("wrong delegation vocabulary for modern=%v: %+v", modern, delegation)
 		}
 		cfg.Mode = "task"
@@ -323,9 +318,38 @@ func TestNegotiatedTaskVocabulary(t *testing.T) {
 		out.RelayHeaders = map[string]map[string]string{}
 		w.configureCardTools(&out, cfg)
 		tools := out.RelayServers["task_cards"].ToolExposure
-		if len(tools) != 2 || (tools["submit_task_result"] == "direct") != modern || (tools["finish_task"] == "direct") == modern {
+		if len(tools) != 4 || tools["save_artifact_to_task_card"] != "direct" || tools["file_materialize"] != "direct" || tools["reply_now"] != "" || tools["task_card_get"] != "direct" || tools["task_card_supplement"] != "" || tools["task_card_stop"] != "" || tools["task_card_submit_result"] != "direct" || tools["finish_task"] != "" {
 			t.Fatalf("wrong worker vocabulary for modern=%v: %v", modern, tools)
 		}
+	}
+}
+
+func TestCardDelegationVisibleInOrdinaryIM(t *testing.T) {
+	w := Worker{Backend: &integration.Backend{URL: "http://manager.invalid"}}
+	channel := true
+	cfg := integration.HarnessConfig{Mode: "chat", CardToken: "card", DelegationToken: "delegate", SubSessions: true, ChatCatalogChannel: &channel, ChatDelegationCatalogToken: "schema", FixedChatCatalog: true, ChatCatalogTaskCards: true}
+	out := pi.Config{ChatMCP: map[string]pi.ChatMCPServer{}}
+	w.configureChatDelegation(&out, "input", cfg)
+	m := out.ChatMCP["task_delegation"]
+	if !strings.Contains(m.URL, "profile=conversation") ||
+		!slices.Equal(m.RequiredTools, []string{"task_card_start_sub_session"}) {
+		t.Fatalf("wrong IM card delegation catalog: %+v", m)
+	}
+	for _, name := range []string{"create_session", "list_sessions", "get_session", "supplement_task", "stop_session"} {
+		if m.Exposure != "hidden" || m.ToolExposure["task_delegation_"+name] == "direct" {
+			t.Fatalf("legacy delegate tool still exposed: %s", name)
+		}
+	}
+	for _, name := range []string{"task_card_todo_create", "task_card_todo_list", "task_card_todo_start", "task_card_todo_cancel", "task_card_todo_update", "task_card_schedule_create", "task_card_schedule_list", "task_card_schedule_update", "task_card_schedule_cancel"} {
+		if m.ToolExposure[name] != "direct" {
+			t.Fatalf("independent tool no longer searchable: %s", name)
+		}
+	}
+	cfg.ReportOnly = true
+	w.configureChatDelegation(&out, "input", cfg)
+	m = out.ChatMCP["task_delegation"]
+	if !strings.Contains(m.URL, "profile=conversation") || !slices.Equal(m.RequiredTools, []string{"task_card_start_sub_session"}) {
+		t.Fatalf("fixed tool definitions changed in report-only turn: %+v", m)
 	}
 }
 
@@ -407,7 +431,7 @@ func TestChatSignatureOnlyChangesForStartupConfiguration(t *testing.T) {
 	t.Setenv("KIKO_RUNTIME_TEMP_ROOT", t.TempDir())
 	w := Worker{Root: t.TempDir(), Backend: &integration.Backend{URL: "http://manager.invalid"}}
 	chat := repository.Work{Assignment: repository.Assignment{SessionID: NewID()}, WorkspaceID: "w", AgentID: "a", ConversationID: "conv", Mode: "chat"}
-	cfg := integration.HarnessConfig{WorkspaceID: "w", AgentID: "a", SessionID: chat.SessionID, ConversationID: "conv", Mode: "chat"}
+	cfg := integration.HarnessConfig{WorkspaceID: "w", AgentID: "a", SessionID: chat.SessionID, ConversationID: "conv", Mode: "chat", FixedChatCatalog: true}
 	var prior string
 	for i, input := range []string{"user-1", "user-2", "report", "user-3"} {
 		cfg.ReportOnly = input == "report"
@@ -426,7 +450,7 @@ func TestChatSignatureOnlyChangesForStartupConfiguration(t *testing.T) {
 		prior = signature
 		human := out.ChatMCP[humanMCPServer]
 		if cfg.ReportOnly {
-			if human.Headers["Authorization"] != "" || human.Headers["X-Kiko-Catalog-Input"] != input || !strings.Contains(out.ChatMCP["task_delegation"].URL, "mode=report") {
+			if human.Headers["Authorization"] != "" || human.Headers["X-Kiko-Catalog-Input"] != input || !strings.Contains(out.ChatMCP["task_delegation"].URL, "profile=conversation") {
 				t.Fatal("wrong report permissions")
 			}
 		} else if human.Headers["Authorization"] != "Bearer human-"+input || human.Headers["X-Kiko-Human-Input"] != input {
@@ -444,7 +468,9 @@ func TestTaskSignatureSeparatesRoundGrantsFromStartupModes(t *testing.T) {
 	t.Setenv("KIKO_RUNTIME_TEMP_ROOT", t.TempDir())
 	w := Worker{Root: t.TempDir(), Backend: &integration.Backend{URL: "http://manager.invalid"}}
 	work := repository.Work{Assignment: repository.Assignment{SessionID: NewID()}, WorkspaceID: "w", AgentID: "a", TaskID: NewID(), TaskSpaceID: NewID(), Mode: "task"}
-	cfg := integration.HarnessConfig{WorkspaceID: "w", AgentID: "a", SessionID: work.SessionID, TaskID: work.TaskID, TaskSpaceID: work.TaskSpaceID, Mode: "task", WorkRole: "assignee"}
+	cfg := integration.HarnessConfig{WorkspaceID: "w", AgentID: "a", SessionID: work.SessionID, TaskID: work.TaskID, TaskSpaceID: work.TaskSpaceID, Mode: "task", WorkRole: "assignee", CardToken: "card"}
+	cfg.CardContext = `{"task_id":"` + work.TaskID + `","task_space_id":"` + work.TaskSpaceID + `"}`
+
 	var original string
 	for _, input := range []string{"first", "next"} {
 		cfg.HumanToolsToken = "ask-" + input
@@ -458,16 +484,23 @@ func TestTaskSignatureSeparatesRoundGrantsFromStartupModes(t *testing.T) {
 			t.Fatalf("per-turn task grants changed the startup signature: %v", err)
 		}
 		if out.HumanTools.Input != input || out.HumanTools.RecipientsMCPToken != cfg.HumanMCPToken ||
-			out.HumanTools.WorkMCPToken != cfg.WorkMCPToken || out.HumanTools.TaskSpaceHistoryToken != cfg.TaskSpaceHistoryToken ||
+			out.HumanTools.WorkMCPToken != "" || out.HumanTools.TaskSpaceHistoryToken != cfg.TaskSpaceHistoryToken ||
 			out.RelayHeaders["task_progress"]["Authorization"] != "Bearer "+cfg.TaskProgressToken {
 			t.Fatal("task snapshot did not carry this Turn's grants")
 		}
 		original = signature
 	}
+
+	noBusiness := cfg
+	noBusiness.CardContext = `{"task_id":"` + work.TaskID + `"}`
+	without, _, err := w.prepareConfiguration(t.Context(), work, repository.Turn{Input: repository.Input{ID: "handoff"}}, noBusiness, integration.Endpoint{})
+	if err != nil || without.HumanTools.TaskSpaceHistoryURL != "" || without.HumanTools.TaskSpaceHistoryToken != "" {
+		t.Fatalf("internal handoff grouping advertised history: %v", err)
+	}
 	cfg.WorkRole = "review"
 	_, reviewSignature, err := w.prepareConfiguration(t.Context(), work, repository.Turn{Input: repository.Input{ID: "review"}}, cfg, integration.Endpoint{})
-	if err != nil || reviewSignature == original {
-		t.Fatal("a changed work role must reload tool definitions", err)
+	if err != nil || reviewSignature != original {
+		t.Fatal("retired work role changed current tool definitions", err)
 	}
 	correction, signature, err := w.prepareConfiguration(t.Context(), work, repository.Turn{Input: repository.Input{ID: "correction", CorrectionOnly: true}}, cfg, integration.Endpoint{})
 	if err != nil || signature == original || signature == reviewSignature || !correction.PlanOnly || len(correction.ChatMCP) != 0 || len(correction.RelayServers) != 0 {
@@ -481,46 +514,41 @@ func TestChatDiscoveryTracksCurrentAuthorityWithoutChangingPi(t *testing.T) {
 	chat := repository.Work{Assignment: repository.Assignment{SessionID: NewID()}, WorkspaceID: "w", AgentID: "a", ConversationID: "conv", Mode: "chat"}
 	for _, channel := range []bool{false, true} {
 		var startup string
-		for _, mode := range []string{"ordinary", "report", "confirmation", "new user"} {
+		var exposure map[string]string
+		for _, mode := range []string{"ordinary", "report", "restricted guest", "new user"} {
 			cfg := integration.HarnessConfig{
 				WorkspaceID: "w", AgentID: "a", SessionID: chat.SessionID, ConversationID: "conv", Mode: "chat",
-				ChatCatalogChannel: &channel, ChatDelegationCatalogToken: "schema", ChatHumanCatalogToken: "schema-human",
+				FixedChatCatalog: true, ChatCatalogTaskCards: true, ChatCatalogChannel: &channel,
+				ChatDelegationCatalogToken: "schema", ChatHumanCatalogToken: "schema-human",
 				DelegationToken: "live", HumanMCPToken: "confirmation-live", TaskDetailCardEnabled: channel,
+				ReportOnly: mode == "report", ConfirmationOnly: mode == "restricted guest",
 			}
-			if mode == "report" {
-				cfg.ReportOnly = true
-			}
-			if mode == "confirmation" {
+			if cfg.ConfirmationOnly {
 				cfg.DelegationToken = ""
-				cfg.TaskDetailCardEnabled = false
 			}
 			out, signature, err := w.prepareConfiguration(t.Context(), chat, repository.Turn{Input: repository.Input{ID: mode}}, cfg, integration.Endpoint{})
-			if err != nil || startup != "" && startup != signature {
-				t.Fatalf("channel=%v %s unexpectedly triggered a restart: %v", channel, mode, err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.ConfirmationOnly {
+				if len(out.ChatMCP) != 1 || out.ChatMCP[humanMCPServer].URL == "" ||
+					!out.HumanTools.ConfirmationOnly || out.HumanTools.CataloguePath != "" || signature == startup ||
+					out.Directory == w.nativeDirectory(chat) || len(out.Skills) != 0 {
+					t.Fatalf("restricted guest must have a separate journal and only answer tools: %+v", out)
+				}
+				continue
+			}
+			if startup != "" && startup != signature {
+				t.Fatalf("channel=%v %s unexpectedly triggered a restart", channel, mode)
 			}
 			startup = signature
-			delegation, hasDelegation := out.ChatMCP["task_delegation"]
-			_, hasHuman := out.ChatMCP[humanMCPServer]
-			switch mode {
-			case "report":
-				if hasHuman || hasDelegation != channel {
-					t.Fatal("report offered more than authorized channel tools")
-				}
-				if channel && (delegation.Exposure != "hidden" || len(delegation.ToolExposure) != 2 ||
-					delegation.ToolExposure["select_artifacts_for_delivery"] != "direct" || delegation.ToolExposure["send_task_detail_link"] != "direct") {
-					t.Fatal("IM report must only see eligible delivery tools")
-				}
-			case "confirmation":
-				if hasDelegation || !hasHuman {
-					t.Fatal("confirmation-only offered ordinary tasks or hid the confirmation tools")
-				}
-			default:
-				if !hasHuman || !hasDelegation || delegation.ToolExposure["task_delegation_create_session"] != "" ||
-					delegation.ToolExposure["task_delegation_create_scheduled_task"] != "deferred" ||
-					delegation.ToolExposure["get_trigger_run_result"] != "deferred" || delegation.ToolExposure["send_task_detail_link"] != "deferred" {
-					t.Fatal("ordinary turn must directly expose core tools and defer optional operations")
-				}
+			delegation := out.ChatMCP["task_delegation"]
+			if delegation.Exposure != "hidden" || delegation.ToolExposure["work_item_get_current"] == "direct" ||
+				delegation.ToolExposure["task_delegation_create_session"] == "direct" || delegation.ToolExposure["task_card_schedule_create"] != "direct" ||
+				(exposure != nil && !reflect.DeepEqual(exposure, delegation.ToolExposure)) {
+				t.Fatalf("%s: tool catalogue missing, varied or exposed legacy tools: %+v", mode, delegation)
 			}
+			exposure = delegation.ToolExposure
 		}
 	}
 }
@@ -556,6 +584,56 @@ func TestScopedChatInstructionDoesNotChangePiSignature(t *testing.T) {
 			initial = signature
 		} else if signature != initial {
 			t.Fatalf("turn %s would restart Pi", tc.input)
+		}
+	}
+}
+
+func TestFixedChatTaskAndHumanDirectoryKeepsShapeAcrossRounds(t *testing.T) {
+	w := Worker{Backend: &integration.Backend{URL: "http://manager.invalid"}}
+	for _, isChannel := range []bool{false, true} {
+		var first map[string]pi.ChatMCPServer
+		for _, kind := range []string{"ordinary", "report", "confirmation"} {
+			cfg := integration.HarnessConfig{
+				FixedChatCatalog: true, ChatCatalogTaskCards: true, ChatCatalogChannel: &isChannel,
+				ChatDelegationCatalogToken: kind + "-catalog", ChatHumanCatalogToken: kind + "-human",
+				ReportOnly: kind == "report", ConfirmationOnly: kind == "confirmation",
+			}
+			if !cfg.ConfirmationOnly {
+				cfg.DelegationToken = kind + "-exec"
+				if !cfg.ReportOnly {
+					cfg.CardToken, cfg.TaskProgressToken, cfg.WorkMCPToken = "card", "progress", "artifact"
+				}
+			}
+			if !cfg.ReportOnly {
+				cfg.HumanMCPToken = kind + "-answer"
+			}
+			out := pi.Config{}
+			w.configureChatTurnMCP(&out, kind, cfg)
+			w.configureFixedChatWorkCatalogue(&out, cfg)
+			if len(out.ChatMCP) != 5 {
+				t.Fatalf("expected all core directory families on %s: %v", kind, out.ChatMCP)
+			}
+			if _, hasExec := out.ChatMCP["task_delegation"].Headers["Authorization"]; hasExec == cfg.ConfirmationOnly {
+				t.Fatal("confirmation gained delegation authority")
+			}
+			if _, hasExec := out.ChatMCP[humanMCPServer].Headers["Authorization"]; hasExec == cfg.ReportOnly {
+				t.Fatal("report gained human answer authority")
+			}
+			for _, name := range []string{"task_cards", "task_progress", "artifacts"} {
+				_, active := out.ChatMCP[name].Headers["Authorization"]
+				if active != (kind == "ordinary") {
+					t.Fatalf("%s authority for %s", name, kind)
+				}
+			}
+			for key, spec := range out.ChatMCP {
+				spec.Headers = nil
+				out.ChatMCP[key] = spec
+			}
+			if first == nil {
+				first = out.ChatMCP
+			} else if !reflect.DeepEqual(first, out.ChatMCP) {
+				t.Fatalf("%s changed the public catalogue layout", kind)
+			}
 		}
 	}
 }

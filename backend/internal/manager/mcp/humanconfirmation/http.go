@@ -54,22 +54,22 @@ type answerArgs struct {
 
 func registerTool(server *sdk.Server, spec *sdk.Tool, store Store) error {
 	switch spec.Name {
-	case "list_pending_human_confirmations":
+	case "task_card_confirmation_list":
 		addTool(server, spec, func(ctx context.Context, scope service.HumanRuntimeScope, args service.HumanListQuery) (any, error) {
 			return store.HumanChatList(ctx, scope, args)
 		})
-	case "submit_human_confirmation":
+	case "task_card_confirmation_answer":
 		addTool(server, spec, func(ctx context.Context, scope service.HumanRuntimeScope, args answerArgs) (any, error) {
 			if !service.ValidID(args.RequestID) {
 				return nil, service.Fail("invalid_reference", 400, "确认请求标识无效")
 			}
 			return store.HumanChatSubmitValues(ctx, scope, args.RequestID, args.OperationID, args.HumanAnswer, args.Answers)
 		})
-	case "get_human_confirmation_receipt":
+	case "task_card_confirmation_receipt":
 		addTool(server, spec, func(ctx context.Context, scope service.HumanRuntimeScope, args operationArgs) (any, error) {
 			return store.HumanChatSubmission(ctx, scope, args.RequestID, args.OperationID, nil)
 		})
-	case "list_human_confirmation_scopes":
+	case "task_card_confirmation_list_candidates":
 		addTool(server, spec, func(ctx context.Context, scope service.HumanRuntimeScope, _ struct{}) (any, error) {
 			return store.HumanTaskTool(ctx, scope, "recipients", "", nil)
 		})

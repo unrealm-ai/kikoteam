@@ -12,6 +12,8 @@ import (
 // Tasks are read projections of existing Task/Session facts. All commands still
 // enter the Session use cases; this projection owns no execution state.
 type Task struct {
+	AdminCardRead         bool                  `json:"-"`
+	CardFactsOnly         bool                  `json:"card_facts_only,omitempty"`
 	Card                  *TaskCard             `json:"card,omitempty"`
 	Inline                bool                  `json:"inline,omitempty"`
 	VideoGenerationStatus *string               `json:"video_generation_status,omitempty"`
@@ -90,7 +92,7 @@ type TaskResultPreview struct {
 }
 type TaskFilter struct {
 	WorkItem                                                                      string
-	IncludeCounts                                                                 bool
+	IncludeCounts, CardsOnly                                                      bool
 	TaskSpace                                                                     string
 	Q, Agent, Conversation, ExecutionState, LatestTurnStatus, Lifecycle, BeforeID string
 	BeforeTime                                                                    time.Time
@@ -160,6 +162,9 @@ func (s *Service) ListTasks(ctx context.Context, w, actor, raw string, f TaskFil
 	parts := []string{w, actor, f.Q, f.Agent, f.Conversation, f.ExecutionState, f.LatestTurnStatus, f.Lifecycle, f.TaskSpace}
 	if f.WorkItem != "" {
 		parts = append(parts, f.WorkItem)
+	}
+	if f.CardsOnly {
+		parts = append(parts, "cards-only")
 	}
 	encoded, err := json.Marshal(parts)
 	if err != nil {

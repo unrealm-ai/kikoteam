@@ -45,12 +45,29 @@ type Client struct {
 	waitErr  error
 }
 
+// StartupTimings partitions the local Pi startup; it never carries provider or user data.
+type StartupTimings struct {
+	Config, History, Spawn, RPCState, SessionMetadata time.Duration
+}
+
 func Start(ctx context.Context, cfg Config, session string) (*Client, error) {
+	return StartObserved(ctx, cfg, session, nil)
+}
+
+func StartObserved(ctx context.Context, cfg Config, session string, timings *StartupTimings) (*Client, error) {
+	at := time.Now()
 	env, err := cfg.prepare()
+	if timings != nil {
+		timings.Config = time.Since(at)
+	}
 	if err != nil {
 		return nil, err
 	}
+	at = time.Now()
 	record, err := prepareSession(cfg.Directory, session)
+	if timings != nil {
+		timings.History = time.Since(at)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -78,14 +95,19 @@ func Start(ctx context.Context, cfg Config, session string) (*Client, error) {
 	}
 	cmd.Stderr = io.Discard // Provider diagnostics can contain prompts or credentials.
 	c := &Client{cmd: cmd, in: in, pending: map[string]chan reply{}, updates: make(chan Update, 1024), readDone: make(chan struct{}), done: make(chan struct{}), closing: make(chan struct{})}
-	if err = cmd.Start(); err != nil {
+	at = time.Now()
+	err = cmd.Start()
+	if timings != nil {
+		timings.Spawn = time.Since(at)
+	}
+	if err != nil {
 		return nil, err
 	}
 	go c.read(out)
 	go func() { <-c.readDone; c.waitErr = cmd.Wait(); close(c.done) }()
 	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if err = c.bindSession(startup, cfg.Directory, record); err != nil {
+	if err = c.bindSession(startup, cfg.Directory, record, timings); err != nil {
 		return nil, errors.Join(err, c.Close())
 	}
 	return c, nil

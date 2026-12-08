@@ -22,6 +22,9 @@ func (s *Store) ProposeXiaohongshu(ctx context.Context, scope service.HumanRunti
 	if err != nil {
 		return out, err
 	}
+	if err = ensureTurnToolCallsOpen(ctx, tx, scope.Turn); err != nil {
+		return out, err
+	}
 	reviewHash := sha256.Sum256([]byte(review))
 	err = tx.QueryRowContext(ctx, `INSERT INTO manager_xiaohongshu_dispatches AS d(id,workspace_id,agent_id,session_id,input_id,turn_id,binding_id,action,review,payload,review_hash)
 	SELECT $1,$2,$3,$4,$5,$6,b.id,$8,$9,$10,$11 FROM platform_xiaohongshu_employee_bindings b
@@ -47,6 +50,9 @@ func (s *Store) ClaimXiaohongshu(ctx context.Context, scope service.HumanRuntime
 	defer tx.Rollback() //nolint:errcheck // Commit handles success.
 	scope, err = lockRuntimeActor(ctx, tx, scope, xiaohongshuActorQuery)
 	if err != nil {
+		return out, false, err
+	}
+	if err = ensureTurnToolCallsOpen(ctx, tx, scope.Turn); err != nil {
 		return out, false, err
 	}
 	if len(allowedBindings) == 0 {

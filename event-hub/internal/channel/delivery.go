@@ -81,17 +81,25 @@ type deliverySender func(context.Context, Binding, Delivery) deliveryReceipt
 
 // RunDeliveries never retries an external send after ambiguity. Only receipt
 // persistence may use a bounded cleanup context after cancellation.
-func RunDeliveries(ctx context.Context, b *Backend, lookup func(string) (Binding, bool)) error {
-	if b.humanNoticeDelivery || b.notificationDelivery || b.dingReplies == nil {
+func RunDeliveries(ctx context.Context, b *Backend, lookup func(string) (Binding, bool), wake ...<-chan struct{}) error {
+	if b.humanNoticeDelivery || b.notificationDelivery {
 		return runDeliveries(ctx, b, lookup, sendProviderDelivery)
 	}
-	client := newDingSessionHTTP()
-	return runDeliveries(ctx, b, lookup, func(ctx context.Context, binding Binding, d Delivery) deliveryReceipt {
-		if binding.Provider == "dingtalk" {
-			return sendDingSessionReply(ctx, binding, d, b.dingReplies, client, sendDingTalkDelivery)
+	send := sendProviderDelivery
+	if b.dingReplies != nil {
+		client := newDingSessionHTTP()
+		send = func(ctx context.Context, binding Binding, d Delivery) deliveryReceipt {
+			if binding.Provider == "dingtalk" {
+				return sendDingSessionReply(ctx, binding, d, b.dingReplies, client, sendDingTalkDelivery)
+			}
+			return sendProviderDelivery(ctx, binding, d)
 		}
-		return sendProviderDelivery(ctx, binding, d)
-	})
+	}
+	var signals <-chan struct{}
+	if len(wake) != 0 {
+		signals = wake[0]
+	}
+	return runReplyDeliveries(ctx, b, lookup, send, signals)
 }
 func runDeliveries(ctx context.Context, b *Backend, lookup func(string) (Binding, bool), send deliverySender) error {
 	ticker := time.NewTicker(time.Second)
@@ -99,9 +107,6 @@ func runDeliveries(ctx context.Context, b *Backend, lookup func(string) (Binding
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
-		}
-		if b.dingReplies != nil && !b.humanNoticeDelivery && !b.notificationDelivery {
-			b.dingReplies.prune(time.Now())
 		}
 		var batch struct {
 			Items []Delivery `json:"items"`
@@ -116,11 +121,6 @@ func runDeliveries(ctx context.Context, b *Backend, lookup func(string) (Binding
 		}
 		if err := reconcileDeliveryQueries(ctx, b, lookup, queryDingTalkDelivery); err != nil {
 			return err
-		}
-		if b.humanNoticeDelivery {
-			if err := refreshTerminalHumanCards(ctx, b, lookup, refreshHumanCardProvider); err != nil && b.Logger != nil && ctx.Err() == nil {
-				b.Logger.Warn("Human confirmation card refresh pending", "event", "human.card_refresh_retry")
-			}
 		}
 		select {
 		case <-ctx.Done():
@@ -147,6 +147,7 @@ func deliver(ctx context.Context, b *Backend, lookup func(string) (Binding, bool
 		Delivery
 		Allowed bool `json:"allowed"`
 	}
+	authorizeStarted := time.Now()
 	b.traceDelivery(ctx, "channel.delivery.authorize", d, "started")
 	if err := b.request(ctx, "POST", path+"/authorize", map[string]string{"lease_token": d.LeaseToken}, &authorized); err != nil {
 		b.traceDelivery(ctx, "channel.delivery.authorize_result", d, "failed")
@@ -162,7 +163,7 @@ func deliver(ctx context.Context, b *Backend, lookup func(string) (Binding, bool
 		b.traceDelivery(ctx, "channel.delivery.authorize_result", d, "mismatch")
 		return errors.New("channel delivery authorization mismatch")
 	}
-	b.traceDelivery(ctx, "channel.delivery.authorize_result", d, "allowed")
+	b.traceDeliveryTiming(ctx, "channel.delivery.authorize_result", d, "allowed", authorizeStarted)
 	binding, ok := deliveryBinding(ctx, lookup, current)
 	if !ok {
 		return submitDeliveryReceipt(ctx, b, path, deliveryReceipt{LeaseToken: d.LeaseToken, TargetDigest: current.TargetDigest, Status: "failed", EvidenceType: "not_dispatched", ErrorCode: "binding_unavailable_before_send"})
@@ -181,6 +182,7 @@ func deliver(ctx context.Context, b *Backend, lookup func(string) (Binding, bool
 		}
 		return ctx.Err()
 	}
+	sendStarted := time.Now()
 	b.traceDelivery(ctx, "channel.delivery.send", current, "started")
 	if current.ArtifactID != "" {
 		media, e := b.deliveryMedia(ctx, path, current)
@@ -197,12 +199,16 @@ func deliver(ctx context.Context, b *Backend, lookup func(string) (Binding, bool
 		receipt = sendWithTaskDetail(ctx, binding, current, b.notificationDelivery, send)
 	}
 	if receipt.humanCardFallback != "" {
-		b.trace(ctx, "human.feishu_card_fallback", "delivery_id", traceID(d.ID), "reason", receipt.humanCardFallback, "provider_error_code", receipt.providerErrorCode)
+		event := "human.card_fallback"
+		if binding.Provider == "feishu" {
+			event = "human.feishu_card_fallback" // Existing probe consumers.
+		}
+		b.trace(ctx, event, "delivery_id", traceID(d.ID), "provider", binding.Provider, "reason", receipt.humanCardFallback, "provider_error_code", receipt.providerErrorCode)
 	}
 	if receipt.providerErrorCode != 0 {
 		b.trace(ctx, "channel.delivery.provider_error", "delivery_id", traceID(d.ID), "provider_error_code", receipt.providerErrorCode, "provider_request_id", traceID(receipt.rejectedRequestID))
 	}
-	b.traceDelivery(ctx, "channel.delivery.send_result", current, receipt.Status)
+	b.traceDeliveryTiming(ctx, "channel.delivery.send_result", current, receipt.Status, sendStarted)
 	b.trace(ctx, "channel.delivery.provider_receipt", "delivery_id", traceID(d.ID), "provider", binding.Provider, "provider_message_id", traceID(receipt.MessageID), "provider_request_id", traceID(receipt.ProviderRequestID), "status", traceID(receipt.Status), "error_code", traceID(receipt.ErrorCode))
 	receipt.LeaseToken = d.LeaseToken
 	receipt.TargetDigest = current.TargetDigest

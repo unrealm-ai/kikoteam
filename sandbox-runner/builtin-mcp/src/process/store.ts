@@ -14,7 +14,13 @@ import {
 import { isAbsolute, join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { CallToolResult } from '@modelcontextprotocol/server';
-import type { OperationRecord, ProcessConfig, ProcessRecord, Stream } from './model.js';
+import type {
+  OperationRecord,
+  ProcessCompletion,
+  ProcessConfig,
+  ProcessRecord,
+  Stream,
+} from './model.js';
 import { resultObject } from './result.js';
 
 const SCHEMA = `
@@ -29,6 +35,28 @@ CREATE TABLE output (
   PRIMARY KEY(process_id, seq)
 );
 `;
+
+export const COMPLETIONS_LIMIT = 16;
+const COMPLETED =
+  "(json_extract(p.body, '$.state') = 'lost' OR (json_extract(p.body, '$.state') = 'exited' AND json_extract(p.body, '$.group_quiescent') = 1 AND json_extract(p.body, '$.output_closed') = 1))";
+
+function completion(record: ProcessRecord): ProcessCompletion {
+  // A recovered lost process never has a verified result, even if the old
+  // leader's exit code had already been written before its group drained.
+  let outcome: ProcessCompletion['outcome'] = 'unknown';
+  if (record.state === 'exited') {
+    if (record.stop_reason === 'deadline_reached') outcome = 'timed_out';
+    else if (record.stop_reason) outcome = 'cancelled';
+    else if (record.exit_code !== null || record.termination_signal !== null)
+      outcome = record.exit_code === 0 && !record.termination_signal ? 'succeeded' : 'failed';
+  }
+  return {
+    process_id: record.process_id,
+    origin_turn_id: record.origin_turn_id,
+    outcome,
+    exit_code: outcome === 'unknown' ? null : record.exit_code,
+  };
+}
 
 export class StoreFailure extends Error {
   constructor() {
@@ -154,6 +182,11 @@ export class ProcessStore {
           this.run('INSERT INTO meta VALUES (?, ?)', 'activity_revision', '0');
           this.run('UPDATE meta SET value=? WHERE key=?', '2', 'version');
         }
+        // Additive private table: old Runner versions can still open this
+        // ledger, but only receipts committed by a new Runner register reports.
+        this.db.exec(`CREATE TABLE IF NOT EXISTS pending_process_completions (
+          process_id TEXT PRIMARY KEY REFERENCES processes(id)
+        )`);
         this.run('UPDATE meta SET value=value WHERE key=?', 'version');
       });
       if (this.get('PRAGMA integrity_check')?.integrity_check !== 'ok') throw new StoreFailure();
@@ -395,7 +428,41 @@ export class ProcessStore {
     const saved = operation.output_reference
       ? { ...result, structuredContent: { ...resultObject(result), chunks: [] } }
       : result;
-    this.transaction(() => this.putOperation({ ...operation, phase: 'complete', result: saved }));
+    this.transaction(() => {
+      this.putOperation({ ...operation, phase: 'complete', result: saved });
+      if (
+        this.config.activity_source &&
+        operation.tool === 'bash_start' &&
+        operation.process_id &&
+        !result.isError &&
+        resultObject(result).state === 'running'
+      ) {
+        this.run(
+          'INSERT INTO pending_process_completions(process_id) VALUES (?) ON CONFLICT DO NOTHING',
+          operation.process_id,
+        );
+      }
+    });
+  }
+
+  pendingCompletions(): ProcessCompletion[] {
+    return this.all(
+      `SELECT p.body FROM pending_process_completions c JOIN processes p ON p.id=c.process_id
+        WHERE ${COMPLETED} ORDER BY p.created_at,p.id LIMIT ?`,
+      COMPLETIONS_LIMIT,
+    ).map((row) => completion(decode<ProcessRecord>(row)!));
+  }
+
+  acknowledgeCompletions(ids: string[]): void {
+    this.transaction(() => {
+      for (const id of ids)
+        this.run(
+          `DELETE FROM pending_process_completions WHERE process_id=?
+            AND EXISTS(SELECT 1 FROM processes p WHERE p.id=? AND ${COMPLETED})`,
+          id,
+          id,
+        );
+    });
   }
 
   expirable(before: string): ProcessRecord[] {

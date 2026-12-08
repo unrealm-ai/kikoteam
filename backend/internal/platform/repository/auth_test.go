@@ -169,14 +169,14 @@ func TestPasswordSessionRejectsPreResetHash(t *testing.T) {
 	if e = s.ResetPassword(ctx, a.Email, sink.code, c.ID, "new-password"); e != nil {
 		t.Fatal(e)
 	}
-	if e = store.PasswordSession(ctx, a.Email, old.PasswordHash, service.HashToken("old"), time.Now().Add(time.Hour)); e == nil {
+	if _, e = store.PasswordSession(ctx, a.Email, old.PasswordHash, service.HashToken("old"), time.Now().Add(time.Hour)); e == nil {
 		t.Fatal("old password signed session after reset")
 	}
 	fresh, e := store.FindAccount(ctx, a.Email)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e = store.PasswordSession(ctx, a.Email, fresh.PasswordHash, service.HashToken("new"), time.Now().Add(time.Hour)); e != nil {
+	if _, e = store.PasswordSession(ctx, a.Email, fresh.PasswordHash, service.HashToken("new"), time.Now().Add(time.Hour)); e != nil {
 		t.Fatal(e)
 	}
 }
@@ -224,7 +224,7 @@ func TestUnverifiedMailboxRecoveryRevokesPreclaimCredentials(t *testing.T) {
 	if _, _, e = s.Login(ctx, a.Email, "password", "attacker-password", "", "", "test"); e == nil {
 		t.Fatal("old password survived verification")
 	}
-	if e = store.PasswordSession(ctx, a.Email, oldHash, service.HashToken("late-old-session"), time.Now().Add(time.Hour)); e == nil {
+	if _, e = store.PasswordSession(ctx, a.Email, oldHash, service.HashToken("late-old-session"), time.Now().Add(time.Hour)); e == nil {
 		t.Fatal("racing preclaim hash issued session")
 	}
 	if _, _, e = s.Login(ctx, a.Email, "password", "owner-new-password", "", "", "test"); e != nil {

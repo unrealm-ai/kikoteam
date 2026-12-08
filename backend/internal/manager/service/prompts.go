@@ -8,25 +8,13 @@ import (
 )
 
 // PlatformChatInstruction is the stable shared policy stored with chat Sessions.
-var PlatformChatInstruction = prompts.Text("session/chat-base")
+var PlatformChatInstruction = strings.Join([]string{
+	platformChatBaseInstruction,
+	prompts.Text("session/chat-routing"),
+	prompts.Text("session/chat-task-flow"),
+}, "\n\n")
 
-var chatDelegationInstruction = prompts.Text("turn/chat-delegation")
-
-var chatAttachmentInstruction = prompts.Text("turn/chat-attachments")
-
-var chatPrivateDelegationInstruction = prompts.Text("turn/chat-private")
-
-var chatGroupInstruction = prompts.Text("turn/chat-channel-group")
-
-var chatHumanInstruction = prompts.Text("turn/chat-human-confirmation")
-
-var chatConfirmationOnlyInstruction = prompts.Text("turn/chat-confirmation-only")
-
-var chatReportInstruction = prompts.Text("turn/chat-report")
-
-var chatReportArtifactsInstruction = prompts.Text("turn/chat-report-artifacts")
-
-var chatReportLinkInstruction = prompts.Text("turn/chat-report-link")
+var platformChatBaseInstruction = prompts.Text("session/chat-base")
 
 var platformTaskInstruction = prompts.Text("session/task-base")
 
@@ -38,36 +26,31 @@ type EmployeePrompt struct {
 	Instruction string
 }
 
-// Older Engines use the original card tools, including a task-scoped finish tool.
-func cardInstructions(subSessions bool) (chat, delivery string) {
-	if subSessions {
-		return prompts.Text("turn/chat-task-card"), prompts.Text("turn/task-card-progress") +
-			prompts.Fill("turn/task-card-delivery", map[string]string{"submit_tool": "submit_task_result"})
-	}
-	return prompts.Text("turn/chat-task-card-legacy"),
-		prompts.Fill("turn/task-card-delivery", map[string]string{"submit_tool": "finish_task"})
-}
-
 // ApplyHarnessPrompt renders once for the authorized Engine response. It does
 // not update persisted Session configuration or task inputs.
 func ApplyHarnessPrompt(cfg *HarnessConfig) {
 	switch cfg.Mode {
 	case "chat":
-		cfg.Configuration.Instruction = employeePrompt(cfg.Employee) + "\n\n" + PlatformChatInstruction
-		turn := chatTurnInstruction(*cfg)
+		instruction := PlatformChatInstruction
+		if cfg.ConfirmationOnly {
+			instruction = platformChatBaseInstruction + "\n\n" + prompts.Text("turn/chat-confirmation-only")
+		}
+		cfg.Configuration.Instruction = employeeSection("session/chat-identity-heading", cfg.Employee) + "\n\n" + instruction
+		if scene := cfg.ChatScene.instruction(); !cfg.ConfirmationOnly && scene != "" {
+			cfg.Configuration.Instruction += "\n\n" + scene
+		}
 		if cfg.ChatPromptSections {
-			cfg.ChatTurnInstruction = &turn
-		} else {
-			// Older Engines consume the single system instruction.
-			cfg.Configuration.Instruction += "\n\n" + turn
+			// Negotiate the dedicated system reminder section without
+			// forwarding another copy of the stable chat policy.
+			empty := ""
+			cfg.ChatTurnInstruction = &empty
 		}
 	case "task":
 		employee := cfg.Employee
 		employee.Instruction = cfg.Configuration.Instruction
-		sections := []string{employeePrompt(employee), platformTaskInstruction}
+		sections := []string{employeeSection("session/employee", employee), platformTaskInstruction}
 		if cfg.CardToken != "" {
-			_, delivery := cardInstructions(cfg.SubSessions)
-			sections = append(sections, delivery)
+			sections = append(sections, prompts.Text("turn/task-card-delivery"))
 		}
 		if cfg.TodoStarted {
 			sections = append(sections, todoStartedInstruction)
@@ -83,50 +66,8 @@ func ApplyHarnessPrompt(cfg *HarnessConfig) {
 	}
 }
 
-func chatTurnInstruction(cfg HarnessConfig) string {
-	if cfg.ReportOnly {
-		sections := []string{chatReportInstruction}
-		if cfg.DelegationToken != "" && cfg.ChatCatalogChannel {
-			sections = append(sections, chatReportArtifactsInstruction)
-			if cfg.TaskDetailCardEnabled {
-				sections = append(sections, chatReportLinkInstruction)
-			}
-		}
-		return strings.Join(sections, "\n\n")
-	}
-	var sections []string
-	if cfg.CardToken != "" && !cfg.ConfirmationOnly {
-		chat, delivery := cardInstructions(cfg.SubSessions)
-		sections = append(sections, chat, delivery)
-	}
-	if cfg.DelegationToken != "" && !cfg.ConfirmationOnly {
-		sections = append(sections, chatAttachmentInstruction, chatDelegationInstruction)
-		if cfg.ChatCatalogPrivate {
-			sections = append(sections, chatPrivateDelegationInstruction)
-		}
-		if cfg.ChatCatalogGroup {
-			sections = append(sections, chatGroupInstruction)
-		}
-		if cfg.WebGroup {
-			sections = append(sections, prompts.Text("turn/chat-web-group"))
-		}
-	}
-	if cfg.ChatExecution && !cfg.ConfirmationOnly {
-		for _, p := range cfg.Resources.PackageSummaries {
-			sections = append(sections, prompts.Fill("turn/chat-capability-pack", map[string]string{"name": strconv.Quote(p.Name), "description": strconv.Quote(p.Description)}))
-		}
-	}
-	if cfg.HumanMCPToken != "" {
-		sections = append(sections, chatHumanInstruction)
-	}
-	if cfg.ConfirmationOnly {
-		sections = append(sections, chatConfirmationOnlyInstruction)
-	}
-	return strings.Join(sections, "\n\n")
-}
-
-func employeePrompt(employee EmployeePrompt) string {
-	lines := []string{prompts.Text("session/employee")}
+func employeeSection(heading string, employee EmployeePrompt) string {
+	lines := []string{prompts.Text(heading)}
 	if employee.Name != "" {
 		lines = append(lines, prompts.Fill("session/employee-name", map[string]string{"employee_name": strconv.Quote(employee.Name)}))
 	}

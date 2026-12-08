@@ -37,6 +37,6 @@ func RegisterProgress(mux *http.ServeMux, store service.ProgressStore, secret st
 		}
 		return &sdk.CallToolResult{IsError: true}, map[string]any{"error": map[string]string{"code": code, "message": message}, "current": current}, nil
 	})
-	mux.Handle("/mcp/task-progress", scopedHandler(server, secret, service.ProgressAudience, service.ProgressInputHeader))
+	mux.Handle("/mcp/task-progress", stableChatWorkCatalog(scopedHandler(server, secret, service.ProgressAudience, service.ProgressInputHeader), server, secret, true))
 	return nil
 }

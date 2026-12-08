@@ -9,7 +9,6 @@ import {
 import { settingsApi } from '../api';
 import { D2ApiError } from '../api/client';
 import WorkspaceInvitations from '../components/WorkspaceInvitations.vue';
-import PlatformAdminView from './PlatformAdminView.vue';
 import {workspaceSettings, memberFromWire} from '../api/workspace-settings';
 import {realPlatform, type WorkspaceWire} from '../api/platform';
 import type {UserProfile} from '../types';
@@ -21,7 +20,7 @@ const props = defineProps<{
   user: UserProfile | null;
 }>();
 
-type SettingsTab = 'workspace' | 'members' | 'platform-admin';
+type SettingsTab = 'workspace' | 'members';
 const emit = defineEmits<{
   (e: 'open-workspace-mcp'): void;
   (e: 'renamed', ws: WorkspaceWire): void;
@@ -33,33 +32,15 @@ const canManage = computed(() => !realPlatform || owner.value || workspace.value
 const controller = new AbortController();
 const signal = controller.signal;
 const message = useMessage();
-const canManagePlatform = computed(() => realPlatform && props.user?.isPlatformAdmin === true);
 function visibleTab(tab: string | number | undefined): SettingsTab {
-  if (tab === 'members') return 'members';
-  if (tab === 'platform-admin' && canManagePlatform.value) return 'platform-admin';
-  return 'workspace';
+  return tab === 'members' ? 'members' : 'workspace';
 }
 const activeTab = ref<SettingsTab>(visibleTab(props.initialTab));
-watch([() => props.initialTab, canManagePlatform], ([tab]) => { activeTab.value = visibleTab(tab); });
-const platformAdmin = ref<InstanceType<typeof PlatformAdminView>>();
-const pendingSettingsTab = ref<SettingsTab>();
-function applyTab(tab: SettingsTab) {
-  activeTab.value = tab;
-  emit('tab-changed', tab);
-}
+watch(() => props.initialTab, tab => { activeTab.value = visibleTab(tab); });
 function selectTab(tab: string | number) {
   const next = visibleTab(tab);
-  if (activeTab.value === 'platform-admin' && next !== 'platform-admin' && platformAdmin.value?.hasUnsaved()) {
-    pendingSettingsTab.value = next;
-    return;
-  }
-  applyTab(next);
-}
-function discardAdminAndSwitch() {
-  const next = pendingSettingsTab.value;
-  pendingSettingsTab.value = undefined;
-  platformAdmin.value?.discard();
-  if (next) applyTab(next);
+  activeTab.value = next;
+  emit('tab-changed', next);
 }
 
 // 1. 工作区设置状态
@@ -175,16 +156,10 @@ async function saveWorkspaceSettings() {
 }
 
 const draft = markRaw({
-  hasUnsaved: () => dirty.value || platformAdmin.value?.hasUnsaved() === true,
-  getLabel: () => platformAdmin.value?.hasUnsaved() ? '工作区或平台设置' : '工作区设置',
-  async save() {
-    if (dirty.value && await saveWorkspaceSettings() !== true) return false;
-    return platformAdmin.value?.save() ?? true;
-  },
-  discard() {
-    resetFields();
-    platformAdmin.value?.discard();
-  },
+  hasUnsaved: () => dirty.value,
+  getLabel: () => '工作区设置',
+  save: () => saveWorkspaceSettings(),
+  discard: () => resetFields(),
 });
 const guard = inject<{register:(value:typeof draft)=>void;unregister:(value:typeof draft)=>void}>('d2DraftGuard');
 if (realPlatform) guard?.register(draft);
@@ -315,8 +290,7 @@ async function confirmMemberAction() {
     <D2PageHeader title="设置">
       <template #actions>
       <div class="settings-context-pills">
-        <span v-if="activeTab === 'platform-admin'" class="role-badge role-badge--admin">平台管理员 · 全局配置</span>
-        <template v-else-if="workspace">
+        <template v-if="workspace">
           <span
             class="role-badge"
             :class="owner ? 'role-badge--owner' : workspace.role === 'admin' ? 'role-badge--admin' : 'role-badge--member'"
@@ -330,7 +304,7 @@ async function confirmMemberAction() {
     </D2PageHeader>
 
     <!-- 1. 首次加载骨架屏 -->
-    <div v-if="activeTab !== 'platform-admin' && isLoading && !hasLoadedOnce" class="settings-skeleton">
+    <div v-if="isLoading && !hasLoadedOnce" class="settings-skeleton">
       <div class="sk-card">
         <NSkeleton text style="width: 160px; height: 18px;" />
         <div class="sk-grid-2">
@@ -346,7 +320,7 @@ async function confirmMemberAction() {
     </div>
 
     <!-- 2. 首次加载失败恢复卡片 -->
-    <div v-else-if="activeTab !== 'platform-admin' && !hasLoadedOnce && loadError" class="settings-error-card">
+    <div v-else-if="!hasLoadedOnce && loadError" class="settings-error-card">
       <div class="err-copy">
         <strong>无法加载工作区设置</strong>
         <span>{{ loadError }}</span>
@@ -355,10 +329,10 @@ async function confirmMemberAction() {
     </div>
 
     <!-- 3. 正常态内容 -->
-    <NTabs :value="activeTab" @update:value="selectTab" type="line" class="settings-main-tabs">
+    <NTabs v-else :value="activeTab" @update:value="selectTab" type="line" class="settings-main-tabs">
       <!-- 1. 工作区设置 -->
       <NTabPane name="workspace" tab="工作区设置">
-        <div v-if="hasLoadedOnce || (!isLoading && !loadError)" class="tab-panel-body">
+        <div class="tab-panel-body">
           <div v-if="loadError" class="stale-banner">
             <span>部分配置刷新失败：{{ loadError }}</span>
             <NButton size="tiny" secondary @click="loadAllSettingsData">重试刷新</NButton>
@@ -424,7 +398,7 @@ async function confirmMemberAction() {
 
       <!-- 2. 团队成员与权限 (支持角色调整、禁用恢复与邀请链接) -->
       <NTabPane name="members" tab="成员与权限">
-        <div v-if="hasLoadedOnce || (!isLoading && !loadError)" class="tab-panel-body">
+        <div class="tab-panel-body">
           <div class="scope-notice-strip">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="notice-icon" aria-hidden="true">
               <circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>
@@ -519,21 +493,7 @@ async function confirmMemberAction() {
           <WorkspaceInvitations v-if="realPlatform && canManage" v-model:open="showInviteModal" :workspace="workspaceId" :owner="owner" />
         </div>
       </NTabPane>
-
-      <NTabPane v-if="canManagePlatform" name="platform-admin" tab="平台管理">
-        <PlatformAdminView v-if="activeTab === 'platform-admin'" ref="platformAdmin" />
-      </NTabPane>
     </NTabs>
-    <NModal :show="Boolean(pendingSettingsTab)" preset="card" title="平台配置尚未保存"
-      style="width: min(440px, 94vw)" @update:show="show => { if (!show) pendingSettingsTab = undefined }">
-      <p class="modal-body-copy">请在平台管理内保存，或放弃本次修改后再切换页签。</p>
-      <template #footer>
-        <div class="modal-footer-actions">
-          <NButton @click="pendingSettingsTab = undefined">继续编辑</NButton>
-          <NButton type="error" @click="discardAdminAndSwitch">放弃并切换</NButton>
-        </div>
-      </template>
-    </NModal>
 
     <!-- 邀请成员弹窗 (生成专属邀请 Token 链接) -->
     <NModal v-if="!realPlatform" v-model:show="showInviteModal" preset="card" title="邀请团队成员加入工作区" style="width: min(520px, 94vw);">

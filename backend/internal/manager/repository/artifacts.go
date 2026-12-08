@@ -12,11 +12,11 @@ import (
 
 func (s *Store) publishArtifact(ctx context.Context, tx *sql.Tx, src workSource, p string, card cardBinding) (service.Artifact, error) {
 	var a service.Artifact
-	var conv, space, task string
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(conversation_id::text,''),COALESCE(task_space_id::text,''),COALESCE(task_id::text,'') FROM manager_sessions WHERE id=$1`, src.session).Scan(&conv, &space, &task); err != nil {
+	pScope, err := loadWorkProjectScope(ctx, tx, src.session)
+	if err != nil {
 		return a, err
 	}
-	data, err := service.ReadWorkFile(s.RuntimeRoot, src.workspace, src.agent, conv, space, task, p)
+	data, err := service.ReadWorkFile(s.RuntimeRoot, src.workspace, src.agent, pScope.conversation, pScope.space, pScope.task, p, pScope.session)
 	if err != nil {
 		return a, err
 	}
@@ -106,12 +106,39 @@ const artifactSelectionTurn = `SELECT t.id` + delegationFrom + ` AND i.channel_p
 
 // Use the same eligible set for selection and its recovery list. The active
 // source is resolved again in the same query snapshot as the candidate rows.
+// $8 enables an exact, explicitly requested historical chat artifact, never
+// enumeration from recovery. Its owner is attested by the original user turn.
 const artifactSelectionScope = `WITH active AS (` + artifactSelectionTurn + ` AND manager_input_actor_allowed($7)),
  eligible AS (
  SELECT f.id AS artifact_id,n.id AS inbox_id,NULL::uuid AS report_id
  FROM active JOIN manager_task_artifacts f ON f.turn_id=active.id
  JOIN manager_channel_inbox n ON n.input_id=$7 AND n.conversation_id=(SELECT conversation_id FROM manager_sessions WHERE id=$1)
  WHERE n.principal_id=$5 AND n.connection_generation=$6 AND manager_ordinary_chat_input(n.input_id)
+ UNION ALL SELECT f.id,n.id,NULL::uuid
+ FROM active JOIN manager_task_artifacts f ON f.turn_id=active.id
+ JOIN manager_inputs completion ON completion.id=$7 AND completion.session_id=$1 AND completion.turn_id=active.id
+ JOIN manager_process_completions p ON (p.session_id,p.process_id)=(completion.session_id,completion.process_completion_id)
+ JOIN manager_channel_inbox n ON n.input_id=p.reply_origin_input_id
+ JOIN manager_sessions chat ON chat.id=completion.session_id AND chat.conversation_id=n.conversation_id
+ WHERE n.principal_id=$5 AND n.connection_generation=$6 AND n.status='accepted'
+ AND manager_ordinary_chat_input(n.input_id) AND manager_input_actor_allowed(n.input_id)
+ UNION ALL SELECT f.id,n.id,NULL::uuid
+ FROM active JOIN manager_task_artifacts f ON f.id=$8::uuid
+ JOIN manager_turns src ON src.id=f.turn_id AND src.session_id=$1
+ JOIN manager_inputs owner ON owner.id=src.input_id
+ JOIN manager_channel_inbox original ON original.input_id=owner.id
+ JOIN manager_channel_inbox n ON n.input_id=$7 AND n.conversation_id=original.conversation_id
+ JOIN manager_sessions chat ON chat.id=$1 AND chat.conversation_id=n.conversation_id
+ WHERE src.status='completed' AND src.turn_no<(SELECT turn_no FROM manager_turns WHERE id=active.id)
+ AND owner.session_id=chat.id AND owner.channel_principal_id=$5 AND owner.channel_generation=$6
+ AND original.principal_id=$5 AND original.connection_generation=$6 AND original.status='accepted'
+ AND n.principal_id=$5 AND n.connection_generation=$6 AND n.status='accepted'
+ AND (n.binding_id,n.external_tenant_id,n.external_chat_id,n.chat_type,n.thread_id)
+     IS NOT DISTINCT FROM (original.binding_id,original.external_tenant_id,original.external_chat_id,original.chat_type,original.thread_id)
+ AND manager_ordinary_chat_input(owner.id) AND manager_ordinary_chat_input(n.input_id)
+ AND NOT EXISTS(SELECT FROM manager_inputs u WHERE u.turn_id=src.id AND u.context_state='committed'
+   AND u.source_kind='user' AND (u.channel_principal_id IS DISTINCT FROM owner.channel_principal_id
+     OR u.channel_generation IS DISTINCT FROM owner.channel_generation))
  UNION ALL SELECT ra.artifact_id,n.id AS inbox_id,r.id AS report_id
  FROM active JOIN manager_inputs received ON received.turn_id=active.id
  JOIN manager_task_reports r ON r.target_input_id=received.id JOIN manager_report_artifacts ra ON ra.report_id=r.id
@@ -120,7 +147,11 @@ const artifactSelectionScope = `WITH active AS (` + artifactSelectionTurn + ` AN
  JOIN manager_inputs origin ON origin.id=r.source_input_id JOIN manager_sessions task ON task.id=origin.session_id
  JOIN manager_tasks k ON k.id=task.task_id JOIN manager_channel_inbox n ON n.input_id=k.source_chat_input_id
  WHERE (received.id=(SELECT input_id FROM manager_turns WHERE id=active.id) OR received.context_state='committed')
- AND chat.id=$1 AND task.conversation_id=chat.conversation_id AND n.conversation_id=chat.conversation_id AND n.principal_id=$5 AND n.connection_generation=$6
+ AND chat.id=$1 AND k.source_chat_session_id=chat.id AND k.conversation_id=chat.conversation_id
+ AND (task.conversation_id=chat.conversation_id OR (task.card_handoff_execution
+     AND EXISTS(SELECT FROM manager_task_card_handoffs h WHERE h.task_id=k.id AND h.destination_session_id=task.id AND h.state='committed')
+     AND EXISTS(SELECT FROM manager_task_card_artifacts ca WHERE ca.task_id=k.id AND ca.artifact_id=f.id)))
+ AND n.conversation_id=chat.conversation_id AND n.principal_id=$5 AND n.connection_generation=$6
  AND manager_input_actor_allowed(origin.id) AND manager_channel_actor_allowed(n.principal_id,n.conversation_id,n.connection_generation)
  UNION ALL SELECT o.artifact_id,n.id,NULL::uuid
  FROM active JOIN manager_artifact_offers o ON o.chat_turn_id=active.id
@@ -142,7 +173,7 @@ func artifactSelectionScopeArgs(scope service.DelegationScope) []any {
 func artifactSelectionRecovery(ctx context.Context, tx *sql.Tx, args []any, original error) error {
 	rows, err := tx.QueryContext(ctx, artifactSelectionScope+`
  SELECT a.id,a.name FROM manager_task_artifacts a JOIN (SELECT DISTINCT artifact_id FROM eligible) x ON x.artifact_id=a.id
- ORDER BY a.created_at,a.id LIMIT 32`, args...)
+ ORDER BY a.created_at,a.id LIMIT 32`, append(args, nil)...)
 	if err != nil {
 		return original
 	}
@@ -162,7 +193,22 @@ func artifactSelectionRecovery(ctx context.Context, tx *sql.Tx, args []any, orig
 }
 
 func (s *Store) SelectArtifacts(ctx context.Context, scope service.DelegationScope, ids []string) (any, error) {
-	if scope.Channel == nil || len(ids) == 0 || len(ids) > 32 {
+	files := make([]service.FileRef, 0, len(ids))
+	for _, id := range ids {
+		files = append(files, service.FileRef{Kind: service.FileArtifact, ID: id})
+	}
+	return s.selectReplyFiles(ctx, scope, files, true)
+}
+
+func (s *Store) AttachReplyFiles(ctx context.Context, scope service.DelegationScope, files []service.FileRef) (any, error) {
+	if scope.Channel == nil && !scope.Group && scope.WebGroup == nil {
+		return s.attachWebReplyFiles(ctx, scope, files)
+	}
+	return s.selectReplyFiles(ctx, scope, files, false)
+}
+
+func (s *Store) selectReplyFiles(ctx context.Context, scope service.DelegationScope, files []service.FileRef, legacy bool) (any, error) {
+	if scope.Channel == nil || len(files) == 0 || len(files) > 32 {
 		return nil, service.Fail("invalid_artifact_selection", 400, "需要渠道回复和候选产物")
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -176,22 +222,44 @@ func (s *Store) SelectArtifacts(ctx context.Context, scope service.DelegationSco
 	if err != nil {
 		return nil, visibleError(err)
 	}
-	seen := map[string]bool{}
-	for _, a := range ids {
-		if seen[a] {
-			return nil, service.Fail("invalid_artifact_selection", 400, "候选 ID 无效或重复")
+	if err = ensureTurnToolCallsOpen(ctx, tx, chatTurn); err != nil {
+		return nil, err
+	}
+	seen := map[service.FileRef]bool{}
+	selected := make([]service.FileRef, 0, len(files))
+	ids := make([]string, 0, len(files))
+	for _, f := range files {
+		if seen[f] {
+			return nil, service.Fail("invalid_artifact_selection", 400, "候选文件不能重复")
 		}
-		if !service.ValidID(a) {
-			err = service.Fail("invalid_artifact_selection", 400, "候选 ID 无效或重复")
+		if !f.Valid() || f.Kind != service.FileArtifact && f.Kind != service.FileProject {
+			err = service.Fail("invalid_artifact_selection", 400, "回复仅可附送本轮可交付产物或当前项目中的文件")
 			return nil, artifactSelectionRecovery(ctx, tx, args, err)
 		}
-		seen[a] = true
+		seen[f] = true
+		a := f.ID
+		if f.Kind == service.FileProject {
+			if scope.ReportOnly {
+				return nil, service.Fail("user_authorization_required", 403, "回报轮仅可附送已发布的获准产物")
+			}
+			item, e := s.publishArtifact(ctx, tx, workSource{workspace: scope.WorkspaceID, agent: scope.AgentID, turn: chatTurn, session: scope.Identity.SessionID}, f.Path, cardBinding{})
+			if e != nil {
+				return nil, e
+			}
+			a = item.ID
+		}
+		ids = append(ids, a)
+		selected = append(selected, service.FileRef{Kind: service.FileArtifact, ID: a})
 		var inbox string
 		var report sql.NullString
+		var prior any
+		if !legacy && !scope.ReportOnly && f.Kind == service.FileArtifact {
+			prior = a
+		}
 		// Each report retains its own original inbox even when multiple reports steer the same chat Turn.
 		err = tx.QueryRowContext(ctx, artifactSelectionScope+`
- SELECT inbox_id,report_id FROM eligible WHERE artifact_id=$8 ORDER BY report_id NULLS FIRST LIMIT 1`,
-			append(args, a)...).Scan(&inbox, &report)
+ SELECT inbox_id,report_id FROM eligible WHERE artifact_id=$9 ORDER BY report_id NULLS FIRST LIMIT 1`,
+			append(args, prior, a)...).Scan(&inbox, &report)
 		if errors.Is(err, sql.ErrNoRows) {
 			err = service.Fail("artifact_forbidden", 403, "产物不属于这次回复的候选清单")
 			return nil, artifactSelectionRecovery(ctx, tx, args, err)
@@ -204,7 +272,10 @@ func (s *Store) SelectArtifacts(ctx context.Context, scope service.DelegationSco
 			return nil, err
 		}
 	}
-	return map[string]any{"status": "selected", "artifact_ids": ids}, tx.Commit()
+	if legacy {
+		return map[string]any{"status": "selected", "artifact_ids": ids}, tx.Commit()
+	}
+	return map[string]any{"status": "queued_for_reply", "files": selected}, tx.Commit()
 }
 
 func (s *Store) materializeArtifactReplies(ctx context.Context) error {
@@ -215,6 +286,7 @@ func (s *Store) materializeArtifactReplies(ctx context.Context) error {
  JOIN manager_channel_inbox n ON n.id=sel.inbox_id WHERE (reply.status='completed' OR (reply.status IN ('failed','interrupted') AND EXISTS (
  SELECT FROM platform_video_generations g JOIN manager_sessions s ON s.id=g.session_id WHERE g.input_id=reply.input_id AND g.task_id IS NULL AND g.status='ready' AND g.notified
  AND s.stop_revision=g.stop_revision AND a.turn_id=reply.id AND a.path='outputs/videos/'||g.id||'.mp4' AND a.version=g.asset_version)))
+ AND NOT EXISTS(SELECT FROM manager_chat_intermediate_replies p WHERE p.turn_id=reply.id)
  AND NOT EXISTS(SELECT FROM manager_channel_deliveries d WHERE d.inbox_id=n.id AND d.kind='artifact:'||sel.chat_turn_id||':'||a.id)
  ORDER BY sel.position ON CONFLICT(inbox_id,kind) DO NOTHING`)
 	return err

@@ -14,6 +14,8 @@ func (s *Server) taskRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+base+"/{task_id}/artifacts/{artifact_id}/content", s.wrap("getTaskArtifactContent", s.taskArtifact))
 	mux.HandleFunc("GET "+base, s.wrap("listTasks", s.listTasks))
 	mux.HandleFunc("GET "+base+"/{task_id}", s.wrap("getTask", s.getTask))
+	mux.HandleFunc("GET "+base+"/{task_id}/comments", s.wrap("listWebCardComments", s.listWebCardComments))
+	mux.HandleFunc("POST "+base+"/{task_id}/comments", s.wrap("addWebCardComment", s.addWebCardComment))
 	mux.HandleFunc("GET "+base+"/{task_id}/reports", s.wrap("listTaskReports", s.listTaskReports))
 	mux.HandleFunc("GET "+base+"/{task_id}/artifacts/{artifact_id}", s.wrap("downloadTaskArtifact", s.downloadTaskArtifact))
 }
@@ -48,7 +50,7 @@ func taskQuery(r *http.Request, allowed ...string) error {
 	return nil
 }
 func (s *Server) listTasks(r *http.Request, a string) (any, int, error) {
-	if err := taskQuery(r, "q", "agent_id", "conversation_id", "task_space_id", "work_item_id", "include_counts", "execution_state", "latest_turn_status", "lifecycle", "cursor", "limit"); err != nil {
+	if err := taskQuery(r, "q", "agent_id", "conversation_id", "task_space_id", "work_item_id", "include_counts", "cards_only", "execution_state", "latest_turn_status", "lifecycle", "cursor", "limit"); err != nil {
 		return nil, 400, err
 	}
 	n, err := limit(r)
@@ -60,14 +62,33 @@ func (s *Server) listTasks(r *http.Request, a string) (any, int, error) {
 	if err != nil {
 		return nil, 400, err
 	}
-	v, err := s.Service.ListTasks(r.Context(), workspace(r), a, q.Get("cursor"), service.TaskFilter{WorkItem: q.Get("work_item_id"), IncludeCounts: counts, TaskSpace: q.Get("task_space_id"), Q: q.Get("q"), Agent: q.Get("agent_id"), Conversation: q.Get("conversation_id"), ExecutionState: q.Get("execution_state"), LatestTurnStatus: q.Get("latest_turn_status"), Lifecycle: q.Get("lifecycle"), Limit: n})
+	cardsOnly := q.Get("cards_only")
+	if cardsOnly != "" && cardsOnly != "true" && cardsOnly != "false" {
+		return nil, 400, service.Fail("invalid_argument", 400, "cards_only 应为 true 或 false")
+	}
+	v, err := s.Service.ListTasks(r.Context(), workspace(r), a, q.Get("cursor"), service.TaskFilter{CardsOnly: cardsOnly == "true", WorkItem: q.Get("work_item_id"), IncludeCounts: counts, TaskSpace: q.Get("task_space_id"), Q: q.Get("q"), Agent: q.Get("agent_id"), Conversation: q.Get("conversation_id"), ExecutionState: q.Get("execution_state"), LatestTurnStatus: q.Get("latest_turn_status"), Lifecycle: q.Get("lifecycle"), Limit: n})
+	if err == nil && s.Logger != nil {
+		count := 0
+		for _, item := range v.Items {
+			if item.AdminCardRead {
+				count++
+			}
+		}
+		if count > 0 {
+			s.Logger.InfoContext(r.Context(), "Platform administrator listed task cards", "event", "audit.task_card.admin_list", "actor_id", a, "workspace_id", workspace(r), "cards", count)
+		}
+	}
 	return v, 200, err
 }
 func (s *Server) getTask(r *http.Request, a string) (any, int, error) {
 	if err := taskQuery(r); err != nil {
 		return nil, 400, err
 	}
-	v, err := s.Service.GetTask(r.Context(), workspace(r), a, r.PathValue("task_id"))
+	id := r.PathValue("task_id")
+	v, err := s.Service.GetTask(r.Context(), workspace(r), a, id)
+	if err == nil && v.AdminCardRead && s.Logger != nil {
+		s.Logger.InfoContext(r.Context(), "Platform administrator read task card", "event", "audit.task_card.admin_read", "actor_id", a, "workspace_id", workspace(r), "task_id", id)
+	}
 	return v, 200, err
 }
 func (s *Server) listTaskReports(r *http.Request, a string) (any, int, error) {
@@ -103,4 +124,40 @@ func includeCounts(r *http.Request) (bool, error) {
 	default:
 		return false, service.Fail("invalid_argument", 400, "include_counts 必须为布尔值")
 	}
+}
+
+func (s *Server) listWebCardComments(r *http.Request, actor string) (any, int, error) {
+	if err := taskQuery(r); err != nil {
+		return nil, 400, err
+	}
+	id := r.PathValue("task_id")
+	v, err := s.Service.WebCardComments(r.Context(), workspace(r), actor, id)
+	if err == nil && v.AdminRead && s.Logger != nil {
+		s.Logger.InfoContext(r.Context(), "Platform administrator read task card", "event", "audit.task_card.admin_read", "actor_id", actor, "workspace_id", workspace(r), "task_id", id)
+	}
+	return v, 200, err
+}
+func (s *Server) addWebCardComment(r *http.Request, actor string) (any, int, error) {
+	if err := taskQuery(r); err != nil {
+		return nil, 400, err
+	}
+	var v struct {
+		Text           string `json:"text"`
+		RestartEdition *int   `json:"restart_edition"`
+	}
+	if err := decode(r, &v); err != nil {
+		return nil, 400, err
+	}
+	if len(r.Header.Values("Idempotency-Key")) != 1 {
+		return nil, 400, service.Fail("invalid_argument", 400, "请提供一个请求标识")
+	}
+	var edition int
+	if v.RestartEdition != nil {
+		edition = *v.RestartEdition
+		if edition < 1 {
+			return nil, 400, service.Fail("invalid_argument", 400, "无效的停止版本")
+		}
+	}
+	out, err := s.Service.AddWebCardComment(r.Context(), workspace(r), actor, r.PathValue("task_id"), r.Header.Get("Idempotency-Key"), v.Text, edition)
+	return out, 200, err
 }

@@ -68,6 +68,11 @@ func quotedHumanTarget(ctx context.Context, tx *sql.Tx, viewer humanViewer, quot
 
 func quotedHumanAnswer(request service.HumanRequest, raw string) (service.HumanAnswer, bool) {
 	q := request.Question
+	// A quote identifies the task-card question, not the meaning of the reply.
+	// Keep the quote as evidence and let the confirmation turn read the reply.
+	if q.TaskID != "" {
+		return service.HumanAnswer{}, false
+	}
 	text := strings.TrimSpace(raw)
 	answer := service.HumanAnswer{Version: request.Version, Text: raw}
 	if q.AnswerType == "decision" && len(q.Questions) == 0 && len(service.NumberedHumanQuestions(q.Question)) == 0 {

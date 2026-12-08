@@ -57,7 +57,7 @@ func handoffImageReply(t *testing.T, w http.ResponseWriter, req runtimeRequest, 
 			call("generate_image", map[string]string{"prompt": "水彩翠鸟商品海报", "request_key": "handoff-poster"})
 		case 1:
 			if path := generatedPath.FindString(results[0]); path != "" && strings.Contains(results[0], "settled") {
-				call("artifact_publish", map[string]string{"path": path})
+				call("save_artifact_to_task_card", map[string]string{"path": path})
 				return
 			}
 			t.Errorf("assignee image did not settle: %.600s", results[0])
@@ -121,7 +121,7 @@ func handoffImageReply(t *testing.T, w http.ResponseWriter, req runtimeRequest, 
 					humanTextStream(t, w, "缺少上传附件 ID")
 					return
 				}
-				call("attachment_get", map[string]string{"attachment_id": match[1]})
+				call("file_materialize", map[string]any{"file": map[string]string{"kind": "input_attachment", "id": match[1]}})
 				return
 			}
 			var attachment struct{ Status, Path string }

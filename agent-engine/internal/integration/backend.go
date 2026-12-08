@@ -20,44 +20,45 @@ type Backend struct {
 	HTTP                 *http.Client
 }
 type HarnessConfig struct {
-	ReasoningEffort         string       `json:"reasoning_effort,omitempty"`
-	XiaohongshuToken        string       `json:"xiaohongshu_token,omitempty"`
-	ScheduleTimezone        string       `json:"schedule_timezone,omitempty"`
-	EmployeeManagementToken string       `json:"employee_management_token"`
-	AssistantToolSet        string       `json:"assistant_tool_set"`
-	AssistantMCPToken       string       `json:"assistant_mcp_token"`
-	TaskDetailCardEnabled   bool         `json:"task_detail_card_enabled,omitempty"`
-	ChatExecution           bool         `json:"chat_execution,omitempty"`
-	ConfirmationOnly        bool         `json:"confirmation_only,omitempty"`
-	ReportOnly              bool         `json:"report_only,omitempty"`
-	WorkRole                string       `json:"work_role"`
-	WorkLocalToken          string       `json:"work_local_token"`
-	WorkMCPToken            string       `json:"work_mcp_token"`
-	HumanToolsToken         string       `json:"human_tools_token"`
-	HumanMCPToken           string       `json:"human_mcp_token"`
-	GroupHistoryToken       string       `json:"group_history_token"`
-	TaskSpaceHistoryToken   string       `json:"task_space_history_token"`
-	CardToken               string       `json:"task_card_token,omitempty"`
-	SubSessions             bool         `json:"sub_sessions,omitempty"`
-	CardContext             string       `json:"task_card_context,omitempty"`
-	TaskProgressToken       string       `json:"task_progress_token,omitempty"`
-	VideoGenerationToken    string       `json:"video_generation_token,omitempty"`
-	ImageEditEnabled        bool         `json:"image_edit_enabled,omitempty"`
-	ImageGenerationToken    string       `json:"image_generation_token,omitempty"`
-	AttachmentToken         string       `json:"attachment_token"`
-	CapabilityToken         string       `json:"capability_token"`
-	Resources               Resources    `json:"resources"`
-	DelegationToken         string       `json:"delegation_token"`
-	SessionID               string       `json:"session_id"`
-	WorkspaceID             string       `json:"workspace_id"`
-	AgentID                 string       `json:"agent_id"`
-	TaskSpaceID             string       `json:"task_space_id,omitempty"`
-	TaskID                  string       `json:"task_id,omitempty"`
-	ConversationID          string       `json:"conversation_id"`
-	Mode                    string       `json:"mode"`
-	APIKey                  string       `json:"api_key"`
-	WebhookFile             *WebhookFile `json:"webhook_file,omitempty"`
-	Configuration           struct {
+	ReasoningEffort            string       `json:"reasoning_effort,omitempty"`
+	XiaohongshuToken           string       `json:"xiaohongshu_token,omitempty"`
+	ScheduleTimezone           string       `json:"schedule_timezone,omitempty"`
+	PreserveAssistantCatalogue bool         `json:"preserve_assistant_catalogue,omitempty"`
+	EmployeeManagementToken    string       `json:"employee_management_token"`
+	AssistantToolSet           string       `json:"assistant_tool_set"`
+	AssistantMCPToken          string       `json:"assistant_mcp_token"`
+	TaskDetailCardEnabled      bool         `json:"task_detail_card_enabled,omitempty"`
+	ChatExecution              bool         `json:"chat_execution,omitempty"`
+	ConfirmationOnly           bool         `json:"confirmation_only,omitempty"`
+	ReportOnly                 bool         `json:"report_only,omitempty"`
+	WorkRole                   string       `json:"work_role"`
+	WorkLocalToken             string       `json:"work_local_token"`
+	WorkMCPToken               string       `json:"work_mcp_token"`
+	HumanToolsToken            string       `json:"human_tools_token"`
+	HumanMCPToken              string       `json:"human_mcp_token"`
+	GroupHistoryToken          string       `json:"group_history_token"`
+	TaskSpaceHistoryToken      string       `json:"task_space_history_token"`
+	CardToken                  string       `json:"task_card_token,omitempty"`
+	SubSessions                bool         `json:"sub_sessions,omitempty"`
+	CardContext                string       `json:"task_card_context,omitempty"`
+	TaskProgressToken          string       `json:"task_progress_token,omitempty"`
+	VideoGenerationToken       string       `json:"video_generation_token,omitempty"`
+	ImageEditEnabled           bool         `json:"image_edit_enabled,omitempty"`
+	ImageGenerationToken       string       `json:"image_generation_token,omitempty"`
+	AttachmentToken            string       `json:"attachment_token"`
+	CapabilityToken            string       `json:"capability_token"`
+	Resources                  Resources    `json:"resources"`
+	DelegationToken            string       `json:"delegation_token"`
+	SessionID                  string       `json:"session_id"`
+	WorkspaceID                string       `json:"workspace_id"`
+	AgentID                    string       `json:"agent_id"`
+	TaskSpaceID                string       `json:"task_space_id,omitempty"`
+	TaskID                     string       `json:"task_id,omitempty"`
+	ConversationID             string       `json:"conversation_id"`
+	Mode                       string       `json:"mode"`
+	APIKey                     string       `json:"api_key"`
+	WebhookFile                *WebhookFile `json:"webhook_file,omitempty"`
+	Configuration              struct {
 		Harness     string `json:"harness"`
 		Vision      bool   `json:"supports_images"`
 		Protocol    string `json:"protocol"`
@@ -68,6 +69,8 @@ type HarnessConfig struct {
 
 	ChatDelegationCatalogToken string  `json:"chat_delegation_catalog_token"`
 	ChatHumanCatalogToken      string  `json:"chat_human_catalog_token"`
+	FixedChatCatalog           bool    `json:"fixed_chat_catalog,omitempty"`
+	ChatCatalogTaskCards       bool    `json:"chat_catalog_task_cards,omitempty"`
 	ChatCatalogChannel         *bool   `json:"chat_catalog_channel"`
 	ChatTurnInstruction        *string `json:"chat_turn_instruction"`
 }
@@ -126,6 +129,7 @@ func (b *Backend) Config(ctx context.Context, w repository.Work, input string) (
 	q := url.Values{"engine_id": {b.EngineID}, "assignment_id": {w.AssignmentID}, "generation": {strconv.FormatInt(w.Generation, 10)}, "input_id": {input}}
 	q.Set("task_cards", "1")
 	q.Set("sub_sessions", "1")
+	q.Set("fixed_chat_catalog", "1")
 	if w.Mode == "chat" {
 		q.Set("chat_prompt_sections", "1")
 	}

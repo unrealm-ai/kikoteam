@@ -35,6 +35,9 @@ func (s *ChannelServer) lifecycleRoutes(mux *http.ServeMux) {
 			return nil, err
 		}
 		err := store.CompleteChannelGroupCheck(r.Context(), r.PathValue("id"), v)
+		if err == nil {
+			s.WakeInbox()
+		}
 		return map[string]bool{"accepted": err == nil}, err
 	}))
 }

@@ -40,7 +40,7 @@ func TestAttachmentLookupDoesNotSuggestOnAuthOrDependencyError(t *testing.T) {
 		{"infrastructure error", validToken, "", http.StatusOK, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := httptest.NewRequest(http.MethodPost, "/mcp/input-attachments", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"attachment_get","arguments":{"attachment_id":"invalid"}}}`))
+			r := httptest.NewRequest(http.MethodPost, "/mcp/input-attachments", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"file_materialize","arguments":{"file":{"kind":"input_attachment","id":"invalid"}}}}`))
 			r.Header.Set("Authorization", "Bearer "+tc.token)
 			r.Header.Set("Content-Type", "application/json")
 			r.Header.Set("Accept", "application/json, text/event-stream")

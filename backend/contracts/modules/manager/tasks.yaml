@@ -14,6 +14,7 @@ collection:
       - {name: lifecycle, in: query, schema: {enum: [active, archived]}}
       - $ref: '#/parameters/cursor'
       - $ref: '#/parameters/limit'
+      - {name: cards_only, in: query, schema: {type: boolean}, description: Only include task cards.}
       - {name: include_counts, in: query, schema: {type: boolean}, description: Include authorized counts across all pages.}
       - {name: work_item_id, in: query, schema: {type: string, format: uuid}, description: Visible root or assignment tasks of a visible item.}
     responses:
@@ -69,6 +70,71 @@ item:
                         text: {type: string, maxLength: 1600}
                         truncated: {type: boolean}
       default: {$ref: './sessions.yaml#/responses/Error'}
+comments:
+  parameters:
+    - $ref: './conversations.yaml#/parameters/workspace'
+    - $ref: '#/parameters/task'
+  get:
+    operationId: listWebCardComments
+    description: Web session only. Read the newest 100 comments with current card authorization.
+    responses:
+      '200':
+        description: Comments and current posting availability.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items, can_comment, can_stop]
+              properties:
+                can_comment: {type: boolean}
+                can_stop: {type: boolean}
+                restart_edition: {type: integer, minimum: 1, description: Present only when the caller can restart the settled stopped edition.}
+                stop_pending: {type: boolean, description: The stopped card is not yet eligible to restart.}
+                items:
+                  type: array
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [id, author, text, status, created_at]
+                    properties:
+                      id: {type: string, format: uuid}
+                      author: {type: string}
+                      text: {type: string}
+                      status: {enum: [submitted, waiting_confirmation, not_delivered]}
+                      created_at: {type: string, format: date-time}
+      default: {$ref: './sessions.yaml#/responses/Error'}
+  post:
+    operationId: addWebCardComment
+    description: Web session with CSRF. Use card supplement authority, not visibility. Waiting approval records the comment without admission. Only an explicit restart_edition may reopen the same stopped and settled card with new input. The idempotency key belongs to the actor, card and operation (including restart edition).
+    parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, pattern: '^[A-Za-z0-9_-]{1,128}$'}
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [text]
+            additionalProperties: false
+            properties:
+              text: {type: string, minLength: 1, maxLength: 16000}
+              restart_edition: {type: integer, minimum: 1}
+    responses:
+      '200':
+        description: Stored comment or the original receipt of a replay.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, waiting_confirmation]
+              properties:
+                id: {type: string, format: uuid}
+                waiting_confirmation: {type: boolean}
+      default: {$ref: './sessions.yaml#/responses/Error'}
+
 reports:
   parameters:
     - $ref: './conversations.yaml#/parameters/workspace'
@@ -128,6 +194,7 @@ decision:
     - $ref: '#/parameters/task'
   post:
     operationId: decideTaskCard
+    description: Stopping uses Web task card write authority and is fenced by edition. Acceptance retains its existing conversation authority.
     parameters:
       - $ref: './conversations.yaml#/parameters/csrf'
     requestBody:
@@ -142,7 +209,7 @@ decision:
               edition: {type: integer, minimum: 1}
               state: {enum: [delivered, stopped]}
     responses:
-      '200': {description: The specified edition was accepted or canceled.}
+      '200': {description: The specified edition was accepted or its stop was recorded. Execution may still be winding down.}
       default: {$ref: './sessions.yaml#/responses/Error'}
 parameters:
   task: {name: task_id, in: path, required: true, schema: {type: string, format: uuid}}
@@ -219,8 +286,14 @@ schemas:
       - required: [conversation_id]
         not: {required: [task_space_id]}
       - required: [task_space_id]
+        not: {anyOf: [{required: [conversation_id]}, {required: [card_facts_only]}]}
+      - required: [card]
+        not: {anyOf: [{required: [card_facts_only]}, {required: [conversation_id]}, {required: [task_space_id]}]}
+      - required: [card_facts_only]
+        properties: {card_facts_only: {const: true}}
         not: {required: [conversation_id]}
     properties:
+      card_facts_only: {type: boolean, description: Card facts are visible without private Session access.}
       inline: {type: boolean, description: This task is being handled in the source chat.}
       card:
         type: object
@@ -237,6 +310,40 @@ schemas:
           result: {type: string}
           required_files: {type: array, items: {type: string}}
           needs_acceptance: {type: boolean}
+          handoffs:
+            type: array
+            items:
+              type: object
+              required: [id, from, to, facts, state]
+              properties:
+                id: {type: string, format: uuid}
+                from: {type: string}
+                to: {type: string}
+                facts: {type: string}
+                state: {enum: [preparing, safe, committed, blocked, cancelled]}
+          supporting_facts:
+            type: array
+            items:
+              type: object
+              required: [summary, occurred_at]
+              properties:
+                summary: {type: string}
+                occurred_at: {type: string, format: date-time}
+          supporting_materials:
+            type: array
+            description: Immutable supporting material, separate from task delivery and confirmation contents.
+            items:
+              type: object
+              required: [file, name, size_bytes]
+              properties:
+                file:
+                  type: object
+                  required: [kind, id]
+                  properties:
+                    kind: {const: card_material}
+                    id: {type: string, format: uuid}
+                name: {type: string}
+                size_bytes: {type: integer}
           files:
             type: array
             items:
@@ -262,7 +369,7 @@ schemas:
       task_id: {type: string, format: uuid}
       session_id: {oneOf: [{type: string, format: uuid}, {const: ''}], description: Empty until the task has a dedicated execution session.}
       conversation_id: {type: string, format: uuid}
-      task_space_id: {type: string, format: uuid}
+      task_space_id: {type: string, format: uuid, description: For a task card this is only the business Space persisted by its trigger, never the internal handoff group.}
       title: {type: [string, 'null']}
       agent:
         type: object
@@ -275,7 +382,7 @@ schemas:
         type: object
         required: [kind, chat_session_id, chat_input_id]
         properties:
-          kind: {enum: [chat, chat_delegation, unspecified]}
+          kind: {enum: [chat, chat_delegation, trigger, unspecified]}
           chat_session_id: {type: [string, 'null'], format: uuid}
           chat_input_id: {type: [string, 'null'], format: uuid}
       lifecycle: {enum: [active, archived]}

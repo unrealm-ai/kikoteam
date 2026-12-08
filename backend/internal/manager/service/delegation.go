@@ -19,6 +19,7 @@ type DelegationIdentity struct {
 }
 type DelegationScope struct {
 	CardTaskID                                                string
+	CardOnly                                                  bool
 	SourceFilesUnused                                         bool
 	WebGroup                                                  *WebGroupExecution
 	Group                                                     bool
@@ -77,6 +78,7 @@ type Delegation struct {
 	Store   DelegationStore
 	Secret  string
 }
+
 type DelegationArgs struct {
 	SubSessionID      string `json:"sub_session_id,omitempty"`
 	AfterCursor       string `json:"after_cursor,omitempty"`
@@ -88,27 +90,28 @@ type DelegationArgs struct {
 	Cancel            bool              `json:"cancel,omitempty"`
 	SourceFilesUnused bool              `json:"source_files_unused,omitempty"`
 
-	AmendmentBasis   string   `json:"amendment_basis,omitempty"`
-	ArtifactIDs      []string `json:"artifact_ids,omitempty"`
-	TaskID           string   `json:"task_id,omitempty"`
-	Content          string   `json:"content,omitempty"`
-	AttachmentIDs    []string `json:"attachment_ids,omitempty"`
-	AttachmentPaths  []string `json:"attachment_paths,omitempty"`
-	PlanningState    string   `json:"planning_state,omitempty"`
-	ExecutionState   string   `json:"execution_state,omitempty"`
-	LatestTurnStatus string   `json:"latest_turn_status,omitempty"`
-	InputID          string   `json:"input_id,omitempty"`
-	NotificationID   string   `json:"notification_id,omitempty"`
-	ExpectedVersion  int64    `json:"expected_version,string,omitempty"`
-	Instruction      string   `json:"instruction,omitempty"`
-	RequestKey       string   `json:"request_key,omitempty"`
-	EmployeeID       string   `json:"employee_id,omitempty"`
-	Title            *string  `json:"title,omitempty"`
-	SessionID        string   `json:"session_id,omitempty"`
-	Text             string   `json:"text,omitempty"`
-	TurnID           string   `json:"turn_id,omitempty"`
-	Cursor           string   `json:"cursor,omitempty"`
-	Limit            int      `json:"limit,omitempty"`
+	AmendmentBasis   string    `json:"amendment_basis,omitempty"`
+	Files            []FileRef `json:"files,omitempty"`
+	ArtifactIDs      []string  `json:"artifact_ids,omitempty"`
+	TaskID           string    `json:"task_id,omitempty"`
+	Content          string    `json:"content,omitempty"`
+	AttachmentIDs    []string  `json:"attachment_ids,omitempty"`
+	AttachmentPaths  []string  `json:"attachment_paths,omitempty"`
+	PlanningState    string    `json:"planning_state,omitempty"`
+	ExecutionState   string    `json:"execution_state,omitempty"`
+	LatestTurnStatus string    `json:"latest_turn_status,omitempty"`
+	InputID          string    `json:"input_id,omitempty"`
+	NotificationID   string    `json:"notification_id,omitempty"`
+	ExpectedVersion  int64     `json:"expected_version,string,omitempty"`
+	Instruction      string    `json:"instruction,omitempty"`
+	RequestKey       string    `json:"request_key,omitempty"`
+	EmployeeID       string    `json:"employee_id,omitempty"`
+	Title            *string   `json:"title,omitempty"`
+	SessionID        string    `json:"session_id,omitempty"`
+	Text             string    `json:"text,omitempty"`
+	TurnID           string    `json:"turn_id,omitempty"`
+	Cursor           string    `json:"cursor,omitempty"`
+	Limit            int       `json:"limit,omitempty"`
 }
 
 func (d *Delegation) Authorize(ctx context.Context, raw string) (DelegationScope, error) {
@@ -133,12 +136,25 @@ func (d *Delegation) Call(ctx context.Context, scope DelegationScope, name strin
 	if current.ActorID != scope.ActorID {
 		return nil, Fail("access_revoked", 403, "当前输入主体已改变")
 	}
-	if current.InputID != scope.InputID && pinsDelegationInput(name, args) {
+	if current.InputID != scope.InputID && (scope.Identity.InputID != "" || pinsDelegationInput(name, args)) {
 		return nil, Fail("delegation_input_changed", 409, "本次委派的来源输入已改变")
 	}
-	scope = current
+	return d.callAuthorized(ctx, current, name, args)
+}
+
+// CallAuthorizedModel accepts the live scope resolved by the authenticated MCP
+// request. Writes still validate the originating input and target transactionally.
+func (d *Delegation) CallAuthorizedModel(ctx context.Context, scope DelegationScope, name string, args DelegationArgs) (any, error) {
+	args.modelQuery = true
+	if scope.Identity.InputID == "" {
+		return d.Call(ctx, scope, name, args)
+	}
+	return d.callAuthorized(ctx, scope, name, args)
+}
+
+func (d *Delegation) callAuthorized(ctx context.Context, scope DelegationScope, name string, args DelegationArgs) (any, error) {
 	scope.SourceFilesUnused = args.SourceFilesUnused
-	if scope.ReportOnly && name != "select_artifacts_for_delivery" && name != "send_task_detail_link" {
+	if scope.ReportOnly && name != "reply_with_files" && name != "select_artifacts_for_delivery" && name != "send_task_detail_link" {
 		return nil, Fail("user_authorization_required", 403, "任务回报只能说明结果或询问用户，业务操作需要用户输入")
 	}
 	if scope.WebGroup != nil {
@@ -146,6 +162,25 @@ func (d *Delegation) Call(ctx context.Context, scope DelegationScope, name strin
 	}
 	if scope.Channel != nil {
 		ctx = WithChannelActor(ctx, *scope.Channel)
+	}
+	if name == "reply_with_files" {
+		artifacts, ok := d.Store.(interface {
+			AttachReplyFiles(context.Context, DelegationScope, []FileRef) (any, error)
+		})
+		if !ok {
+			return nil, Fail("artifacts_unavailable", 503, "产物存储不可用")
+		}
+		return artifacts.AttachReplyFiles(ctx, scope, args.Files)
+	}
+	if args.Files != nil {
+		if len(args.AttachmentIDs)+len(args.AttachmentPaths) != 0 {
+			return nil, Fail("invalid_file_ref", 400, "不要同时使用新旧文件字段")
+		}
+		ids, paths, err := SplitInputFiles(args.Files)
+		if err != nil {
+			return nil, err
+		}
+		args.AttachmentIDs, args.AttachmentPaths, args.Files = ids, paths, nil
 	}
 	switch name {
 	case "start_sub_session", "inspect_sub_session", "send_to_sub_session", "stop_sub_session":
@@ -242,7 +277,7 @@ func pinsDelegationInput(name string, args DelegationArgs) bool {
 	if name == "start_sub_session" || name == "send_to_sub_session" || name == "stop_sub_session" {
 		return true
 	}
-	return len(args.AttachmentIDs) > 0 || (strings.HasSuffix(name, "_todo") || strings.HasSuffix(name, "_scheduled_task")) || name == "create_session" || name == "supplement_task" || name == "select_artifacts_for_delivery" || name == "get_trigger_run_result" || name == "send_task_detail_link"
+	return len(args.Files) > 0 || len(args.AttachmentIDs) > 0 || (strings.HasSuffix(name, "_todo") || strings.HasSuffix(name, "_scheduled_task")) || name == "create_session" || name == "supplement_task" || name == "reply_with_files" || name == "select_artifacts_for_delivery" || name == "get_trigger_run_result" || name == "send_task_detail_link"
 }
 
 func (d *Delegation) supplementTask(ctx context.Context, scope DelegationScope, v Session, args DelegationArgs) (any, error) {
@@ -301,7 +336,7 @@ func (d *Delegation) createTask(ctx context.Context, scope DelegationScope, args
 		return nil, Fail("delegation_input_changed", 409, "无法核实本次委派的来源输入")
 	}
 	if args.TaskID != "" {
-		if !ValidID(args.TaskID) || scope.Channel != nil || scope.Group {
+		if !ValidID(args.TaskID) || scope.WebGroup != nil || scope.Group && scope.Channel == nil {
 			return nil, Fail("invalid_card", 400, "任务标识或来源无效")
 		}
 		scope.CardTaskID = args.TaskID
@@ -310,7 +345,7 @@ func (d *Delegation) createTask(ctx context.Context, scope DelegationScope, args
 	req.Input = &struct {
 		Text string `json:"text"`
 	}{Text: args.Instruction}
-	v, _, err := d.Manager.createSession(ctx, scope.WorkspaceID, scope.ActorID, "", req, &scope)
+	v, _, err := d.Manager.createSessionResult(ctx, scope.WorkspaceID, scope.ActorID, "", req, &scope, nil, args.modelQuery)
 	return map[string]any{"task_id": v.TaskID, "session_id": v.ID, "input_id": v.InitialInputID, "execution": v.Execution}, err
 }
 

@@ -36,7 +36,7 @@ func TestRegistrationCreatesOnePersonalWorkspaceAtomically(t *testing.T) {
 	}
 	failed := service.Account{ID: service.NewID(), Email: "rollback@example.test", Name: "Rollback"}
 	workspace := service.Workspace{ID: service.NewID(), Name: "Rollback"}
-	if err = store.RegisterPassword(ctx, failed, workspace, existingHash, time.Now().Add(time.Hour)); err == nil {
+	if _, err = store.RegisterPassword(ctx, failed, workspace, existingHash, time.Now().Add(time.Hour)); err == nil {
 		t.Fatal("duplicate session unexpectedly inserted")
 	}
 	for _, table := range []string{"platform_accounts", "platform_workspaces"} {

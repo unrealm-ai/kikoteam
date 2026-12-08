@@ -24,7 +24,9 @@ const webHumanNoticeCandidates = `SELECT r.id,r.version,r.question,c.id,chat.id,
  JOIN platform_agents a ON a.id=r.agent_id AND a.enabled
  WHERE r.recipient->>'provider'='web' AND r.state='pending' AND r.fenced_at IS NOT NULL AND r.proactive_notice_enabled
  AND task.lifecycle='active' AND COALESCE(source.lifecycle,space.lifecycle)='active'
- AND task.active_turn_id IS NULL AND task.stop_revision=task.applied_stop_revision AND task.stop_revision=r.stop_revision
+ AND (r.card_task_id IS NOT NULL OR task.active_turn_id IS NULL)
+ AND (r.card_task_id IS NULL OR manager_task_card_confirmation_current(r,task))
+ AND task.stop_revision=task.applied_stop_revision AND task.stop_revision=r.stop_revision
  AND manager_input_actor_allowed(r.authority_input_id)
  AND manager_human_recipient_name(r.workspace_id,r.agent_id,r.recipient,true) IS NOT NULL AND ` + humanRecipientStillConfigured + `
  AND NOT EXISTS (SELECT FROM manager_inputs i

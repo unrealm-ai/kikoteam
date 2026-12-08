@@ -49,8 +49,8 @@ func TestHumanConfirmationMCPScopes(t *testing.T) {
 		mode, token string
 		names       []string
 	}{
-		{"chat", chat, []string{"get_human_confirmation_receipt", "list_pending_human_confirmations", "submit_human_confirmation"}},
-		{"task", task, []string{"list_human_confirmation_scopes"}},
+		{"chat", chat, []string{"task_card_confirmation_answer", "task_card_confirmation_list", "task_card_confirmation_receipt"}},
+		{"task", task, []string{"task_card_confirmation_list_candidates"}},
 	} {
 		res := list(c.mode, c.token, input, nil)
 		var reply struct {

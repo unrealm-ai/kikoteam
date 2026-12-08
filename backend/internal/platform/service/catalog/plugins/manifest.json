@@ -20,7 +20,7 @@
     "public_tools": [
       {
         "name": "generate_video",
-        "description": "提交一条短片，返回生成记录。任务将在成片保存后收到项目路径。重复查询沿用原 request_key。",
+        "description": "提交一条短片，返回生成记录。主对话收到受理回执可先回复，平台处理成片回传；不要称视频已完成。任务将在成片保存后收到项目路径。待核对时不要重复创建，查询沿用原 request_key。",
         "input_schema": {
           "type": "object",
           "additionalProperties": false,
@@ -81,7 +81,7 @@
     "public_tools": [
       {
         "name": "generate_image",
-        "description": "根据提示生成一张 PNG 图片。相同请求重试沿用 request_key，用户要求另一版时使用新键。用 artifact_publish 发布返回的路径。接手其他员工转派的事项时，提交成果还要将该路径加入 work_item_submit_result 的 file_paths。",
+        "description": "根据提示生成一张 PNG 图片。相同请求重试沿用 request_key，用户要求另一版时使用新键。生成后返回项目路径。任务交付用 save_artifact_to_task_card 后再用 task_card_submit_result；随主对话回复附送用 reply_with_files。结果待核对时不要重复生成。",
         "input_schema": {
           "type": "object",
           "additionalProperties": false,
@@ -114,7 +114,7 @@
       },
       {
         "name": "edit_image",
-        "description": "使用一个已授权的 PNG 参考图编辑一张方形 PNG，按输出张数计费。传当前输入的附件 ID、当前任务已发布的产物 ID 或当前事项 files 中的文件 ID。重试沿用 request_key。发布结果并在转派成果的 file_paths 中附上返回路径。",
+        "description": "用当前获准的 PNG 参考图编辑一张方形 PNG。source 传带类型的文件引用：input_attachment 为用户附件，artifact 为发布产物，handoff_file 为显式交接附件。用相同 request_key 重试。结果返回项目路径；留档或任务交付用 save_artifact_to_task_card，随当前主对话回复附送用 reply_with_files。",
         "input_schema": {
           "type": "object",
           "additionalProperties": false,
@@ -126,9 +126,9 @@
                 "kind": {
                   "type": "string",
                   "enum": [
-                    "attachment",
+                    "input_attachment",
                     "artifact",
-                    "work_file"
+                    "handoff_file"
                   ]
                 },
                 "id": {
@@ -165,7 +165,7 @@
             "request_key"
           ]
         },
-        "schema_digest": "d91a3e1163686f0605b8a5c9d55374c1dc811d262859466330884dd5e226faf2"
+        "schema_digest": "3f285b89617519828b022b5c89d4d4c07b722902f9fa4a6a8815daab2df23b4c"
       }
     ]
   },

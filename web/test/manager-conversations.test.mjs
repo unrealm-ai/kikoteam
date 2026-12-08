@@ -53,6 +53,48 @@ async function mount({chat='chat',override,props={}}={}) {
 test('fixed direct conversation uses cookie CSRF and latest history; no new/archive entry',async()=>{
  const m=await mount();try{assert.match(m.host.textContent,/最近消息/);assert.equal(button('新建会话'),undefined);assert.equal(button('归档'),undefined);assert.ok(m.calls.some(c=>c.url.includes('direction=backward')));const c=m.calls.find(c=>c.url.endsWith('/web-direct'));assert.equal(c.init.headers.get('X-CSRF-Protection'),'1');assert.equal(c.init.credentials,'include');assert.equal(c.init.headers.has('Authorization'),false);assert.equal(FakeSource.all.length,1);assert.match(FakeSource.all[0].url,/after=resume-chat/);}finally{await m.cleanup()}assert.ok(FakeSource.all.every(s=>s.closed));
 });
+test('conversation shows text without per-message processing labels',async()=>{
+ const queued={...event(11,'chat','补充：请使用 PDF'),type:'user.message',input_id:'input-11',status:'queued',delivery_mode:'steer'};
+ const interrupted={...event(12,'chat','已经保存原文件'),status:'interrupted'};
+ const m=await mount({override:url=>url.includes('/chat/events?')?Response.json({items:[queued,interrupted],next_cursor:null,resume_cursor:'chat-state'}):null});
+ try{
+  assert.match(m.host.textContent,/请使用 PDF/);
+  assert.match(m.host.textContent,/已经保存原文件/);
+  assert.equal(m.host.querySelector('.msg-state-tag'),null);
+  assert.doesNotMatch(m.host.textContent,/待引导|已中断|输入已受理/);
+ }finally{await m.cleanup()}
+});
+test('private reply files appear after earlier text, both live and after loading history',async()=>{
+ const turnEvent=(seq,turn,status,files)=>({type:'turn.updated',seq:String(seq),session_id:'chat',turn_id:turn,status,...(files?{published_artifacts:files}:{})});
+ const file=(name)=>({artifact_id:name,session_id:'chat',version:'v1',name,size_bytes:34,media_type:'text/plain'});
+ const opening=[turnEvent(10,'turn1','running'),{...event(11,'chat','我先准备资料。'),turn_id:'turn1',source_kind:'chat_intermediate'}];
+ const terminal=turnEvent(13,'turn1','completed',[file('一号.txt'),file('二号.txt')]);
+ const tail=[{...event(12,'chat','资料已经整理好。'),turn_id:'turn1'},terminal,turnEvent(14,'turn2','running'),
+   turnEvent(15,'turn2','completed',[file('仅附件.txt')]),event(16,'chat','下一条回复。')];
+ let history=opening;
+ const override=url=>url.includes('/chat/events?')?Response.json({items:history,next_cursor:null,resume_cursor:'reply-cursor'}):null;
+ function displayOrder(host) {
+   return [...host.querySelectorAll('.chat-column .event')].flatMap(row =>
+     [...row.querySelectorAll('.body, .session-markdown, .published-artifacts strong')]
+       .map(el=>el.textContent.trim())
+       .filter(text=>['我先准备资料。','资料已经整理好。','一号.txt','二号.txt','仅附件.txt','下一条回复。'].includes(text)));
+ }
+ const expected=['我先准备资料。','资料已经整理好。','一号.txt','二号.txt','仅附件.txt','下一条回复。'];
+ let m=await mount({override});
+ try{
+   assert.equal(m.host.querySelectorAll('.published-artifacts').length,0);
+   const stream=FakeSource.all[0];
+   for(const item of tail){
+     stream.emit(item,'reply-'+item.seq);
+     if(item===terminal)stream.emit(item,'reply-'+item.seq);
+   }
+   await pause();
+   assert.deepEqual(displayOrder(m.host),expected);
+ }finally{await m.cleanup()}
+ history=[...opening,...tail];
+ m=await mount({override});
+ try{ assert.deepEqual(displayOrder(m.host),expected); }finally{await m.cleanup()}
+});
 test('returning to a source Conversation reads its exact identity without creating a fixed replacement',async()=>{
  const m=await mount({props:{selectedEmployeeId:'a',selectedConversationId:'source-conversation'},override:url=>url.endsWith('/conversations/source-conversation')?Response.json({id:'source-conversation',agent_id:'a',chat_session_id:'original-chat',lifecycle:'active'}):null});
  try{assert.ok(m.calls.some(c=>c.url.endsWith('/conversations/source-conversation')));assert.ok(m.calls.some(c=>c.url.includes('/original-chat/events?')));assert.ok(!m.calls.some(c=>c.url.endsWith('/web-direct')));}finally{await m.cleanup()}
@@ -1003,4 +1045,27 @@ test('assistant missing a model in an existing conversation preserves text and g
   assert.equal(m.host.querySelector('.assistant-model-required'),null);
   assert.equal(input.value,'');
  }finally{await m.cleanup()}
+});
+
+test('card separates completed evidence from an optional execution plan', async () => {
+ const id='business-task1';
+ const progress={turn_id:'turn',seq:'1',occurred_at:'2026-10-01T00:00:00Z',plan_version:'2',summary:'已核对原始报表',
+   steps:[{id:'a',label:'核对原始报表',status:'done'},{id:'b',label:'准备导出报表',status:'pending'}],metric:null};
+ const card={title:'核对销售报表',edition:1,version:'2',state:'working',requirements:'只核对上周报表',required_files:[],files:[],progress};
+ const m=await mount({override:url=>{
+   if(url.includes('/tasks?')) return Response.json({items:[{...taskDetail(id),card,reported_progress:progress}],next_cursor:null});
+   if(url.includes('/chat/events?')) return Response.json({items:[{type:'task.card_created',seq:'10',session_id:'chat',task_id:id,title:card.title}],next_cursor:null,resume_cursor:'H'});
+ }});
+ try {
+   button('查看任务 · 核对销售报表').click();await pause();
+   const el=m.host.querySelector('[data-task-card]');
+   const area=el.querySelector('.card-progress');
+   assert.match(area.querySelector('.facts').textContent,/已核对原始报表/);
+   assert.doesNotMatch(area.querySelector('.record').textContent,/准备导出报表/);
+   const plan=area.querySelector('details');
+   assert.equal(plan.open,false);
+   assert.match(plan.querySelector('summary').textContent,/执行计划/);
+   assert.match(plan.querySelector('.timeline').textContent,/准备导出报表/);
+   assert.match(el.textContent,/用户要求.*只核对上周报表/s);
+ } finally {await m.cleanup()}
 });

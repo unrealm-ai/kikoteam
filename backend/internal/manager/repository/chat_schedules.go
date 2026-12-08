@@ -178,7 +178,7 @@ func (s *Store) ListChatSchedules(ctx context.Context, scope service.DelegationS
 const chatScheduleRunsProjection = `SELECT r.due,r.status,r.task_id,r.reason,
  NULLIF(COALESCE(t.status,i.status,''),'') AS execution_status
  FROM manager_chat_schedule_runs r
- LEFT JOIN manager_sessions s ON s.task_id=r.task_id
+ LEFT JOIN manager_sessions s ON s.task_id=r.task_id AND s.card_released_at IS NULL
  LEFT JOIN manager_inputs i ON i.id=s.initial_input_id
  LEFT JOIN manager_turns t ON t.id=i.turn_id
  WHERE r.schedule_id=`
@@ -202,8 +202,8 @@ func listChatScheduleRuns(ctx context.Context, tx *sql.Tx, id string) ([]service
 	return out, rows.Err()
 }
 
-func (s *Store) PollChatSchedules(ctx context.Context, limit int) ([]service.TriggerScheduleItem, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id,version,next_due FROM manager_chat_schedules WHERE status='active' ORDER BY next_due,id LIMIT $1`, limit)
+func (s *Store) PollChatSchedules(ctx context.Context, cutoff time.Time, limit int) ([]service.TriggerScheduleItem, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,version,next_due FROM manager_chat_schedules WHERE status='active' AND next_due<=$1 ORDER BY next_due,id LIMIT $2`, cutoff, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -268,6 +268,21 @@ func (s *Store) lockChatScheduleRun(ctx context.Context, tx *sql.Tx, t service.T
 	if err == nil && !valid {
 		return service.Fail("access_revoked", 403, "原对话已不可用或原授权已失效")
 	}
+	return err
+}
+
+// The current plan/version is locked before creating the session. Use its
+// authorized instruction for the card and keep the occurrence in the same transaction.
+func (t *sessionTx) insertScheduledTaskCard(id string, source *string) error {
+	var instruction string
+	err := t.tx.QueryRowContext(t.ctx, `INSERT INTO manager_tasks(id,workspace_id,conversation_id,source_chat_session_id,source_chat_input_id,agent_id,card_title,card_goal)
+ SELECT $1,$2,$3,$4,$5,$6,COALESCE(NULLIF(p.title,''),'对话定时任务'),p.instruction
+ FROM manager_chat_schedules p WHERE p.id=$7 AND p.version=$8 RETURNING card_goal`,
+		id, t.target.Workspace, t.target.Conversation, source, t.target.SourceInputID, t.state.AgentID, t.target.ChatSchedule.ID, t.target.ChatSchedule.Tick.Version).Scan(&instruction)
+	if err != nil {
+		return err
+	}
+	_, err = startCardEdition(t.ctx, t.tx, id, 1, service.WorkArguments{Goal: instruction}, true)
 	return err
 }
 

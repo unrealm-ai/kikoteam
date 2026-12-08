@@ -51,11 +51,17 @@ export class FileWorker {
     };
   }
 
-  async connect(tools: FileTool[]): Promise<void> {
+  async connect(tools: FileTool[]): Promise<{ connectMs: number; listToolsMs: number }> {
+    const started = performance.now();
     await this.client.connect(this.transport, { timeout: 10000 });
+    const connected = performance.now();
     const actual = (await this.client.listTools()).tools;
     if (!isDeepStrictEqual(actual, tools.map(describeTool)))
       throw new Error('File worker catalog differs from pinned factories.');
+    return {
+      connectMs: Math.round(connected - started),
+      listToolsMs: Math.round(performance.now() - connected),
+    };
   }
 
   async call(name: string, args: Record<string, unknown>, context: LogFields, signal: AbortSignal) {

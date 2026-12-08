@@ -1,0 +1,33 @@
+# robots.txt for https://www.kikoteam.com/
+# RFC 9309 compliant: all crawler groups share the same Disallow rules so private APIs,
+# internal protocol paths, auth entries, and bearer/referral/invite links are never crawled.
+
+User-agent: Googlebot
+User-agent: Bingbot
+User-agent: Baiduspider
+User-agent: Sogou web spider
+User-agent: Bytespider
+User-agent: OAI-SearchBot
+User-agent: GPTBot
+User-agent: ChatGPT-User
+User-agent: PerplexityBot
+User-agent: ClaudeBot
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /mcp/
+Disallow: /webhooks/
+Disallow: /model-proxy/
+Disallow: /tasks/
+Disallow: /r/
+Disallow: /invite/
+Disallow: /login
+Disallow: /register
+Disallow: /healthz
+Disallow: /readyz
+Disallow: /livez
+Disallow: /status
+
+Sitemap: https://www.kikoteam.com/sitemap.xml

@@ -22,7 +22,7 @@ const valid=(name,args={})=>({name,args,valid:true});
 
 test('curated Markdown bank replays all natural-intent cases',async()=>{
   const {cases,fixture,total,sourceCount}=loadSuite(),p=loadProfile();
-  assert.equal(total,58);assert.ok(sourceCount>=total);
+  assert.equal(total,60);assert.ok(sourceCount>=total);
   assert.equal(new Set(cases.map(c=>c.id)).size,total);
   assert.ok(cases.every(c=>!c.u?.includes("这个合成评测中")));
   assert.ok(loadSuite(['query']).cases.every(c=>c.tags.includes('query')));
@@ -30,6 +30,29 @@ test('curated Markdown bank replays all natural-intent cases',async()=>{
     const res=await runCase({sample,fixture:fixture(sample,p),profile:p,adapter:scriptedAdapter,usage:budget(20)});
     assert.equal(res.outcome,'final',sample.id);assert.deepEqual(res.hard,[],sample.id);
   }
+});
+test('independent direct or background work needs one new card before its execution path',async()=>{
+  for(const [id,next] of [['card-create-before-direct',names.cardSubmit],['card-create-before-background',names.startSub]]){
+    const {sample,fixture,profile}=get(id);
+    const {messages,tools}=makeRequest(fixture,profile);
+    assert.ok(tools.some(x=>x.function.name===toolName(names.cardCreate)));
+    assert.ok(!tools.some(x=>x.function.name===toolName(names.create)));
+    assert.match(messages[0].content,/需要跟踪的独立交付或跨轮工作，先建任务卡，再决定留在主对话做还是转后台/);
+    const [create,execute]=fixture.script;
+    assert.equal(fixture.respond(valid(next,execute.args),[]).error.code,'need_new_card_before_execution');
+    const created={...valid(create.name,create.args),receipt:fixture.respond(valid(create.name,create.args),[])};
+    assert.equal(fixture.respond(valid(next,execute.args),[created]).task_id,created.receipt.task_id);
+    const skipped=await runCase({sample,fixture,profile,usage:budget(3),
+      adapter:()=>({stop:'stop',message:{content:'已经做好。'}})});
+    assert.ok(skipped.hard.includes('missing_workflow_'+names.cardCreate));
+  }
+  const math=get('direct-math'),ordinary={...math.fixture,currentCards:true};
+  assert.ok(makeRequest(ordinary,math.profile).tools.some(x=>x.function.name===toolName(names.cardCreate)));
+  const answer=await runCase({...math,fixture:ordinary,adapter:()=>({stop:'stop',message:{content:'失败率约为 8.3%。'}}),usage:budget(3)});
+  assert.deepEqual(answer.calls,[]);assert.deepEqual(answer.hard,[]);
+  const amend=get('sub-session-progress-and-amend');
+  const continuation=await runCase({...amend,adapter:scriptedAdapter,usage:budget(8)});
+  assert.ok(!continuation.calls.some(x=>x.name===names.cardCreate));assert.deepEqual(continuation.hard,[]);
 });
 test('old and current successful create receipts have the same durable IDs',()=>{
   const {cases,fixture}=loadSuite(),sample=cases.find(c=>c.id==='file-pdf-new');
@@ -120,7 +143,7 @@ test('checkout-local and preexisting output paths are rejected; dry run never us
     encoding:'utf8',env:{...process.env,KIKO_EVAL_BASE_URL:'invalid',KIKO_EVAL_API_KEY:'test-credential-not-a-key'},
   });
   const design=JSON.parse(stdout);
-  assert.equal(design.cases.length,58);assert.equal(design.mode,'dry-run');
+  assert.equal(design.cases.length,60);assert.equal(design.mode,'dry-run');
   assert.ok(!stdout.includes('test-credential-not-a-key'));
 });
 
@@ -318,7 +341,7 @@ test('source tiers are mutually exclusive and contract-only tests are not real c
   assert.ok(cases.every(c=>!c.tags.includes('real-workflow')));
   assert.throws(()=>loadSuite(['real-workflow']),/No cases match selected tags/);
   assert.equal(loadSuite(['synthetic-contract']).cases.length,12);
-  assert.equal(loadSuite(['synthetic-scenario']).cases.length,46);
+  assert.equal(loadSuite(['synthetic-scenario']).cases.length,48);
   assert.ok(loadSuite(['synthetic-contract']).cases.some(c=>c.id==='direct-math'));
 });
 

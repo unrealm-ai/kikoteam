@@ -36,6 +36,9 @@ func ApplyHarnessPrompt(cfg *HarnessConfig) {
 			instruction = platformChatBaseInstruction + "\n\n" + prompts.Text("turn/chat-confirmation-only")
 		}
 		cfg.Configuration.Instruction = employeeSection("session/chat-identity-heading", cfg.Employee) + "\n\n" + instruction
+		if scene := cfg.ChatScene.instruction(); !cfg.ConfirmationOnly && scene != "" {
+			cfg.Configuration.Instruction += "\n\n" + scene
+		}
 		if cfg.ChatPromptSections {
 			// Negotiate the dedicated system reminder section without
 			// forwarding another copy of the stable chat policy.

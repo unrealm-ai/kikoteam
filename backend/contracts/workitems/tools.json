@@ -1,7 +1,7 @@
 {
   "task_card_create": {
     "name": "task_card_create",
-    "description": "把用户已明确交办、需要跟踪的工作记录为任务卡，返回稳定 task_id 和 plan_version；未提供步骤时为 \"0\"。建卡不等于启动后台；不必先拟执行计划或验收标准。多个明确独立、需要分别推进和回告的对象分开建卡；续办原任务不另建。",
+    "description": "对已交办、需要跟踪的独立交付或跨轮工作，在开工前建卡，不论之后由主对话直办还是转后台。返回稳定 task_id 和 plan_version；未提供步骤时为 \"0\"。不必先拟执行计划或验收标准。多个明确独立、需要分别推进和回告的对象分开建卡；续办原任务不另建。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,

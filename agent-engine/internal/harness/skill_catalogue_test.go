@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestSkillCatalogueMatchesNativePiForPublishedAssets(t *testing.T) {
+func TestLocalizedSkillCataloguePreservesNativePiEntries(t *testing.T) {
 	root := t.TempDir()
 	var files []string
 	for index, fixture := range []struct{ name, description, extra string }{
@@ -36,7 +36,12 @@ import { loadSkills, formatSkillsForPrompt } from "@earendil-works/pi-coding-age
 import { readPrompt } from "../contracts/prompts/read.mjs";
 const { skills } = loadSkills({ cwd: process.cwd(), agentDir: process.cwd(), skillPaths: process.argv.slice(1), includeDefaults: false });
 const body = formatSkillsForPrompt(skills, "indirect");
-if (body) process.stdout.write(readPrompt("turn/skill-usage", { skill_catalog: body }));
+if (body) {
+  const entries = body.match(/<available_skills>\n([\s\S]*?)\n<\/available_skills>/);
+  if (!entries) throw Error("Pinned Pi no longer emits the expected Skill entries");
+  const catalogue = readPrompt("turn/skill-catalogue", { skill_entries_xml: entries[1] });
+  process.stdout.write(readPrompt("turn/skill-usage", { skill_catalog: catalogue }));
+}
 `, "--"}
 		cmd := exec.CommandContext(t.Context(), "node", append(args, selection...)...)
 		cmd.Dir = "../.."
@@ -45,7 +50,7 @@ if (body) process.stdout.write(readPrompt("turn/skill-usage", { skill_catalog: b
 			t.Fatalf("native formatter: %v: %s", err, expected)
 		}
 		if actual != string(expected) {
-			t.Fatalf("Skill prompt differs from pinned Pi.\nEngine: %q\nPi: %q", actual, expected)
+			t.Fatalf("Localized Skill prompt differs from the pinned Pi entries.\nEngine: %q\nPi: %q", actual, expected)
 		}
 	}
 }

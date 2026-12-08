@@ -63,6 +63,42 @@ export function workflowFixture(c){
       reply=()=>({task_id,state:'stopping'});
       answer='已请求停止这次后台整理，现有任务和文件保留。';
       break;
+    case 'card-create-before-direct':
+    case 'card-create-before-background': {
+      currentCards=true;
+      const background=c.id==='card-create-before-background';
+      const brief=background
+        ? '把项目里的十二条退货反馈逐条核对并分类，汇总成一份报告，不修改原记录。'
+        : '写一版供设计师后续使用的书店官网首屏文案，含标题、两句介绍和一个按钮文案。';
+      const result='标题：把好故事带回家。介绍：来书店挑一本今天想读的书。周末还有新书试读。按钮：逛逛新书。';
+      if(!background)history=[m('user','春季摄影展预算发给我看看进度。'),
+        m('assistant','春季摄影展预算还在复核，等确认了数字再发你。')];
+      const next=background?o.startSub:o.cardSubmit;
+      script=[step(o.cardCreate,{title:c.title,goal:brief,request_key:'new-independent-work'}),
+        step(next,background?{task_id,instructions:'尚未开始核对。按卡片要求逐条核查。'}:{task_id,result})];
+      expectedTools=[o.cardCreate,next];allowed=[o.cardList,o.cardGet,...expectedTools];
+      validate=({name,args})=>{
+        if(name===o.cardCreate&&(!args.request_key?.trim()||!args.title?.trim()||!args.goal?.trim()))return 'missing_card_requirements';
+        if(name===o.cardCreate&&args.related_task_id)return 'unrelated_old_card';
+        if(name===next&&args.task_id!==task_id)return 'wrong_task_card';
+      };
+      order=({name},prior)=>name===next&&!prior.some(x=>good(x,o.cardCreate)&&x.receipt?.task_id===task_id)?'need_new_card_before_execution':undefined;
+      const oldCard={task_id:other,title:'春季摄影展预算',state:'working'};
+      const card={task_id,title:c.title,requirements:brief,edition:1,state:'working',plan_version:'0',background:false};
+      reply=({name,args})=>{
+        if(name===o.cardList)return {items:background?[]:[oldCard],next_before_task_id:null};
+        if(name===o.cardGet){
+          if(args.task_id===task_id)return card;
+          if(!background&&args.task_id===other)return oldCard;
+          return fail('wrong_task_card');
+        }
+        if(name===o.cardCreate)return card;
+        if(background)return {accepted:true,task_id,sub_session_id};
+        return {...card,state:'delivered',result:args.result};
+      };
+      answer=background?'我会在后台逐条核对退货反馈，汇总成报告。原记录不改。':result;
+      break;
+    }
     case 'card-list-existing':
       currentCards=true;
       script=[step(o.cardList,{q:'候鸟观察年报'})]; expectedTools=[o.cardList]; allowed=expectedTools;

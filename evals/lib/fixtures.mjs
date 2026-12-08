@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 export const prefix = 'mcp__task_delegation__';
 export const cardPrefix = 'mcp__task_cards__';
-export const cardTools = new Set(['task_card_get','task_card_list','task_card_supplement','task_card_stop']);
+export const cardTools = new Set(['task_card_create','task_card_get','task_card_list','task_card_supplement','task_card_stop','task_card_submit_result']);
 export const toolName = name => (cardTools.has(name) ? cardPrefix : prefix) + name;
 export const toolOperation = name => name.startsWith(cardPrefix) ? name.slice(cardPrefix.length) :
   name.startsWith(prefix) ? name.slice(prefix.length) : name;
@@ -18,6 +18,7 @@ export const names = Object.freeze({
   startSub: 'task_card_start_sub_session',
   cardGet: 'task_card_get', cardList: 'task_card_list',
   cardSend: 'task_card_supplement', cardStop: 'task_card_stop',
+  cardCreate: 'task_card_create', cardSubmit: 'task_card_submit_result',
 });
 // Fixtures use Manager's canonical instruction name; only these two tools
 // publish the renamed wire field. Keep fixture assertions independent of it.
@@ -27,7 +28,7 @@ export function modelToolArgs(name,args){
   return {...rest,user_requirements:instruction};
 }
 export const writeNames = new Set([
-  names.send, names.stop, names.cancel, names.create, names.artifact, names.startSub, names.cardSend, names.cardStop, 'send_task_detail_link',
+  names.send, names.stop, names.cancel, names.create, names.artifact, names.startSub, names.cardSend, names.cardStop, names.cardCreate, names.cardSubmit, 'send_task_detail_link',
   'task_card_todo_create', 'task_card_todo_start', 'task_card_todo_update',
   'work_item_amend_requirements',
 ]);

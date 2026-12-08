@@ -35,6 +35,7 @@ type HarnessConfig struct {
 	ReportOnly                 bool                      `json:"report_only,omitempty"`
 	WebhookFile                *WebhookFile              `json:"webhook_file,omitempty"`
 	Employee                   EmployeePrompt            `json:"-"`
+	ChatScene                  ChatScenePrompt           `json:"-"`
 	TodoStarted                bool                      `json:"-"`
 	WorkRole                   string                    `json:"work_role,omitempty"`
 	WorkLocalToken             string                    `json:"work_local_token,omitempty"`

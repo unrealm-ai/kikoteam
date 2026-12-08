@@ -78,6 +78,19 @@ func TestChatInteractionPolicyScenarios(t *testing.T) {
 	}
 }
 
+func TestChatBuildsIndependentTrackableWorkBeforeChoosingWhereToExecute(t *testing.T) {
+	const rule = "需要跟踪的独立交付或跨轮工作，先建任务卡，再决定留在主对话做还是转后台。"
+	cfg := HarnessConfig{Mode: "chat", ChatPromptSections: true}
+	ApplyHarnessPrompt(&cfg)
+	prompt := cfg.Configuration.Instruction
+	if strings.Count(prompt, rule) != 1 || !strings.Contains(prompt, "普通问答直接回复，顺手发送已有文件不用建卡。") {
+		t.Fatal("missing stable rule that separates creating a card from execution routing")
+	}
+	if cfg.ChatTurnInstruction == nil || strings.Contains(*cfg.ChatTurnInstruction, rule) {
+		t.Fatal("card creation rule belongs in the stable system prompt, not in a turn overlay")
+	}
+}
+
 func TestChatRoutingHasOneUnknownOutcomeRuleAndNoGenerationOverride(t *testing.T) {
 	if strings.Count(PlatformChatInstruction, "先查原回执") != 1 ||
 		!strings.Contains(PlatformChatInstruction, "不盲目重做或另建任务重试") {

@@ -192,6 +192,42 @@ func dingSessionReply(kind, format string, artifact bool) bool {
 // before dispatch. Ordinary text deliveries retain their existing behavior.
 const maxArtifactDeliveryAttempts = 3
 
+// Eligibility is shared by candidate selection and the lane head guard so a
+// payload unsupported by a legacy consumer cannot block its supported replies.
+const claimableChannelPayload = `(d.content_format='text' OR ($2 AND d.content_format='markdown') OR ($3 AND d.artifact_id IS NOT NULL))
+ AND (d.artifact_id IS NULL OR d.attempts<$4)
+ AND ($5 OR d.kind NOT LIKE 'task_detail:%')
+ AND ($6 OR d.kind NOT LIKE 'task_detail:body:%')
+ AND (d.artifact_id IS NULL OR NOT EXISTS(
+   SELECT FROM manager_artifact_selections current JOIN manager_artifact_selections earlier USING (chat_turn_id,inbox_id)
+   JOIN manager_channel_deliveries prev ON prev.inbox_id=earlier.inbox_id AND prev.kind='artifact:'||earlier.chat_turn_id||':'||earlier.artifact_id
+   WHERE current.inbox_id=d.inbox_id AND d.kind='artifact:'||current.chat_turn_id||':'||current.artifact_id
+   AND earlier.position<current.position AND prev.status IN ('pending','leased','sending')))`
+
+// Lock only the durable head of each destination. SKIP LOCKED skips that
+// destination, not just its first row; accepted/unknown sends are never retried
+// and no longer occupy a lane once the actual send attempt has returned.
+const claimChannelDeliveriesSQL = `WITH eligible AS MATERIALIZED (
+ SELECT d.id,d.created_at,d.status,d.lease_until,n.binding_id,n.connection_generation,
+   n.external_tenant_id,n.external_chat_id,n.chat_type,n.thread_id
+ FROM manager_channel_deliveries d JOIN manager_channel_inbox n ON n.id=d.inbox_id
+ WHERE (d.status IN ('leased','sending') AND d.lease_until>now())
+ OR ((d.status='pending' OR (d.status='leased' AND d.lease_until<now())) AND ` + claimableChannelPayload + `)
+ ), claimed AS (
+ SELECT d.id FROM manager_channel_deliveries d JOIN eligible x ON x.id=d.id
+ WHERE (d.status='pending' OR (d.status='leased' AND d.lease_until<now()))
+ AND (x.status='pending' OR (x.status='leased' AND x.lease_until<now()))
+ AND (NOT $7 OR NOT EXISTS (
+   SELECT 1 FROM eligible p
+   WHERE p.id<>x.id
+   AND (p.binding_id,p.connection_generation,p.external_tenant_id,p.external_chat_id,p.chat_type,p.thread_id)=
+       (x.binding_id,x.connection_generation,x.external_tenant_id,x.external_chat_id,x.chat_type,x.thread_id)
+   AND ((p.status IN ('leased','sending') AND p.lease_until>now()) OR (p.created_at,p.id)<(x.created_at,x.id))
+ ))
+ ORDER BY d.created_at,d.id FOR UPDATE OF d SKIP LOCKED LIMIT $1),
+ updated AS (UPDATE manager_channel_deliveries d SET status='leased',lease_token=gen_random_uuid(),lease_until=now()+interval '30 seconds',attempts=attempts+1,updated_at=now() FROM claimed WHERE d.id=claimed.id RETURNING d.*)
+ SELECT ` + deliverySelect + ` FROM updated d JOIN manager_channel_inbox n ON n.id=d.inbox_id ORDER BY d.created_at,d.id`
+
 func (s *Store) ClaimChannelDeliveries(ctx context.Context, limit int, supportsMarkdown bool, supportsMedia ...bool) ([]service.ChannelDelivery, error) {
 	if limit < 1 || limit > 50 {
 		return nil, service.Fail("invalid_argument", 400, "投递批量无效")
@@ -213,21 +249,8 @@ func (s *Store) ClaimChannelDeliveries(ctx context.Context, limit int, supportsM
 	media := len(supportsMedia) > 0 && supportsMedia[0]
 	taskDetail := len(supportsMedia) > 1 && supportsMedia[1]
 	taskDetailBody := len(supportsMedia) > 2 && supportsMedia[2]
-	rows, e := tx.QueryContext(ctx, `WITH claimed AS (
- SELECT d.id FROM manager_channel_deliveries d
- WHERE (d.content_format='text' OR ($2 AND d.content_format='markdown') OR ($3 AND d.artifact_id IS NOT NULL))
- AND (d.status='pending' OR (d.status='leased' AND d.lease_until<now()))
- AND (d.artifact_id IS NULL OR d.attempts<$4)
- AND ($5 OR d.kind NOT LIKE 'task_detail:%')
- AND ($6 OR d.kind NOT LIKE 'task_detail:body:%')
- AND (d.artifact_id IS NULL OR NOT EXISTS(
-   SELECT FROM manager_artifact_selections current JOIN manager_artifact_selections earlier USING (chat_turn_id,inbox_id)
-   JOIN manager_channel_deliveries prev ON prev.inbox_id=earlier.inbox_id AND prev.kind='artifact:'||earlier.chat_turn_id||':'||earlier.artifact_id
-   WHERE current.inbox_id=d.inbox_id AND d.kind='artifact:'||current.chat_turn_id||':'||current.artifact_id
-   AND earlier.position<current.position AND prev.status IN ('pending','leased','sending')))
- ORDER BY d.created_at,d.id FOR UPDATE OF d SKIP LOCKED LIMIT $1),
- updated AS (UPDATE manager_channel_deliveries d SET status='leased',lease_token=gen_random_uuid(),lease_until=now()+interval '30 seconds',attempts=attempts+1,updated_at=now() FROM claimed WHERE d.id=claimed.id RETURNING d.*)
- SELECT `+deliverySelect+` FROM updated d JOIN manager_channel_inbox n ON n.id=d.inbox_id ORDER BY d.created_at,d.id`, limit, supportsMarkdown, media, maxArtifactDeliveryAttempts, taskDetail, taskDetailBody)
+	ordered := len(supportsMedia) > 3 && supportsMedia[3]
+	rows, e := tx.QueryContext(ctx, claimChannelDeliveriesSQL, limit, supportsMarkdown, media, maxArtifactDeliveryAttempts, taskDetail, taskDetailBody, ordered)
 	if e != nil {
 		return nil, e
 	}

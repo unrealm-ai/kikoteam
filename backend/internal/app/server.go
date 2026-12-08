@@ -275,7 +275,7 @@ func Run(stderr io.Writer, version string) int {
 	defer stopDirectory()
 	stopChannelNotifications := startChannelNotifications(ctx, channelStore, hubToken, log)
 	defer stopChannelNotifications()
-	stopDispatch := startRuntimeDispatch(ctx, managerStore, log, engineToken)
+	stopDispatch := startRuntimeDispatch(ctx, managerStore, log, engineToken, dsn, channelServer.WakeReplies)
 	defer stopDispatch()
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
@@ -402,7 +402,7 @@ func registerManagerMCP(mux *http.ServeMux, store *managerrepo.Store, mgr *manag
 	if err := workitems.RegisterProgress(mux, store, engineToken); err != nil {
 		return err
 	}
-	return workitems.Register(mux, store, engineToken)
+	return workitems.RegisterWithLogger(mux, store, engineToken, log)
 }
 
 func noReferrer(next http.Handler) http.Handler {

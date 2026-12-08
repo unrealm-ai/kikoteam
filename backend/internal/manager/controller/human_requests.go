@@ -147,16 +147,17 @@ func (s *Server) humanTool(r *http.Request) (any, int, error) {
 		return nil, 401, err
 	}
 	var req struct {
-		Operation    string                         `json:"operation"`
-		OperationID  string                         `json:"operationId,omitempty"`
-		Arguments    service.WorkArguments          `json:"arguments,omitempty"`
-		Status       string                         `json:"status,omitempty"`
-		Page         *int                           `json:"page,omitempty"`
-		PageSize     *int                           `json:"pageSize,omitempty"`
-		RequestID    string                         `json:"request_id,omitempty"`
-		Question     *service.HumanQuestion         `json:"question,omitempty"`
-		Answer       *service.HumanAnswer           `json:"answer,omitempty"`
-		ModelAnswers []service.HumanModelAnswerItem `json:"modelAnswers,omitempty"`
+		Operation      string                         `json:"operation"`
+		OperationID    string                         `json:"operationId,omitempty"`
+		Arguments      service.WorkArguments          `json:"arguments,omitempty"`
+		Status         string                         `json:"status,omitempty"`
+		Page           *int                           `json:"page,omitempty"`
+		PageSize       *int                           `json:"pageSize,omitempty"`
+		RequestID      string                         `json:"request_id,omitempty"`
+		RequestVersion int64                          `json:"request_version,string,omitempty"`
+		Question       *service.HumanQuestion         `json:"question,omitempty"`
+		Answer         *service.HumanAnswer           `json:"answer,omitempty"`
+		ModelAnswers   []service.HumanModelAnswerItem `json:"modelAnswers,omitempty"`
 	}
 	if err = decode(r, &req); err != nil {
 		return nil, 400, err
@@ -178,6 +179,14 @@ func (s *Server) humanTool(r *http.Request) (any, int, error) {
 			return nil, 503, service.Fail("dependency_unavailable", 503, "任务卡交接暂不可用")
 		}
 		out, err = handoff.CardHandoffTool(r.Context(), scope, req.Operation, req.Arguments)
+	case "replace":
+		replacer, ok := s.Engines.(interface {
+			ReplaceCardConfirmation(context.Context, service.HumanRuntimeScope, string, int64, *service.HumanQuestion) (any, error)
+		})
+		if !ok {
+			return nil, 503, service.Fail("dependency_unavailable", 503, "更换确认暂不可用")
+		}
+		out, err = replacer.ReplaceCardConfirmation(r.Context(), scope, req.RequestID, req.RequestVersion, req.Question)
 	case "recipients", "request", "fenced":
 		out, err = store.HumanTaskTool(r.Context(), scope, req.Operation, req.RequestID, req.Question)
 	case "pending":

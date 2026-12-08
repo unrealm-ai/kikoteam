@@ -6,6 +6,18 @@ export const videoStates: Record<string, string> = {
   ready: '已保存', failed: '生成失败', pending_review: '待核对',
 };
 
+// The persisted runtime space of a chat handoff is not a product-level
+// task space. Only an explicitly projected trigger card can show it.
+export function triggerCardSpace(task?: TaskRecord | null): string | undefined {
+  return task?.card && task.source.kind === 'trigger' ? task.task_space_id || undefined : undefined;
+}
+
+export function taskOriginLabel(task: TaskRecord): string {
+  if (task.source.kind === 'trigger') return '由触发器发起';
+  if (task.source.kind === 'chat_delegation' || task.source.chat_session_id) return '由主对话触发';
+  return task.card ? '独立任务卡' : '独立任务';
+}
+
 const cardStates = { working: '办理中', awaiting_files: '等待文件', review: '待你验收', delivered: '已交付', stopped: '已取消' };
 export function taskCardState(task: TaskRecord) {
   const { execution, latest_turn: turn, reported_progress: progress } = task;

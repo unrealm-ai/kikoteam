@@ -32,6 +32,9 @@ func (t *packageTx) PackageConversationScopeAllows(ctx context.Context, p servic
 	rule := p.ConversationScope.Private
 	if source.group != "" {
 		rule = p.ConversationScope.Group
+		if service.GroupToolCatalog(ctx) {
+			rule = groupCatalogRule(rule)
+		}
 		// Any still-current group/person entry determines whether its category
 		// participates in the whitelist, even if it belongs to another channel.
 		if rule.Enabled && rule.Mode == "allowlist" && slices.ContainsFunc(rule.Allow, func(ref service.UsageSelector) bool {
@@ -44,6 +47,18 @@ func (t *packageTx) PackageConversationScopeAllows(ctx context.Context, p servic
 		}
 	}
 	return t.packageConversationRuleAllows(ctx, source, rule)
+}
+
+// The catalogue is a group decision, not a speaker decision. An explicit
+// group allowlist must still match; person-only lists don't affect schemas.
+func groupCatalogRule(rule service.PackageConversationRule) service.PackageConversationRule {
+	hasAllow := len(rule.Allow) != 0
+	rule.Allow = slices.DeleteFunc(slices.Clone(rule.Allow), func(v service.UsageSelector) bool { return v.Kind != "group" })
+	rule.Deny = slices.DeleteFunc(slices.Clone(rule.Deny), func(v service.UsageSelector) bool { return v.Kind != "group" })
+	if rule.Mode == "allowlist" && hasAllow && len(rule.Allow) == 0 {
+		rule.Mode = "inherit_with_blacklist"
+	}
+	return rule
 }
 
 func (t *packageTx) currentPackageBindingEpochs(ctx context.Context, agent string) (map[string]int64, error) {

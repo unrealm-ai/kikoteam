@@ -138,7 +138,7 @@ func Run(ctx context.Context, c Config, log *slog.Logger) error {
 	endpoint := "http://" + listener.Addr().String()
 	registered := false
 	seq := int64(0)
-	running := map[string]<-chan struct{}{}
+	runtimeWake := make(chan sessionWake, 128)
 	var wg sync.WaitGroup
 	defer func() {
 		cancelWorkers()
@@ -171,45 +171,20 @@ func Run(ctx context.Context, c Config, log *slog.Logger) error {
 			}
 		}
 		if registered {
-			for key, done := range running {
-				select {
-				case <-done:
-					delete(running, key)
-				default:
-				}
-			}
 			seq++
 			err = backend.Call(ctx, "POST", "/engines/"+id+"/heartbeat", map[string]any{"heartbeat_seq": strconv.FormatInt(seq, 10), "accepting": true}, nil)
-			ready.Store(err == nil)
-			if err == nil {
-				var assignments []repository.Assignment
-				assignments, err = backend.Assignments(ctx)
-				if err == nil {
-					for _, a := range assignments {
-						key := a.AssignmentID
-						if done, ok := running[key]; ok {
-							select {
-							case <-done:
-								delete(running, key)
-							default:
-								continue
-							}
-						}
-						done := make(chan struct{})
-						running[key] = done
-						wg.Add(1)
-						go func() { defer wg.Done(); defer close(done); worker.Run(ctx, a) }()
-					}
-				}
+			wasReady := ready.Swap(err == nil)
+			if err == nil && !wasReady {
+				signalSession(runtimeWake, sessionWake{discover: true})
+			}
+			if seq == 1 {
+				wg.Go(func() { watchRuntimeWake(ctx, c.DSN, runtimeWake, log) })
+				wg.Go(func() { discoverRuntime(ctx, &ready, runtimeWake, backend, worker, log) })
+				wg.Go(func() { reapRuntime(ctx, sandboxes, log) })
 			}
 		}
 		if err != nil && !errors.Is(err, context.Canceled) {
 			log.Warn("Backend execution control temporarily unavailable", "event", "engine.backend_unavailable")
-		}
-		if registered && ctx.Err() == nil {
-			if e := sandboxes.Reap(ctx); e != nil {
-				log.Warn("Sandbox reclamation pending", "event", "sandbox.reclaim_pending")
-			}
 		}
 		select {
 		case <-ctx.Done():

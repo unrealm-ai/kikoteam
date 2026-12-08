@@ -22,15 +22,16 @@ type running struct {
 	done    chan struct{}
 }
 type Supervisor struct {
-	Backend  *Backend
-	Addr     string
-	Interval time.Duration
-	Logger   *slog.Logger
-	Connect  Runner
-	mu       sync.RWMutex
-	snapshot Snapshot
-	active   map[string]*running
-	refresh  chan struct{}
+	Backend         *Backend
+	DeliveryWakeDSN string
+	Addr            string
+	Interval        time.Duration
+	Logger          *slog.Logger
+	Connect         Runner
+	mu              sync.RWMutex
+	snapshot        Snapshot
+	active          map[string]*running
+	refresh         chan struct{}
 }
 
 func NewSupervisor(b *Backend, addr string, interval time.Duration, logger *slog.Logger) *Supervisor {
@@ -256,9 +257,23 @@ func (s *Supervisor) Run(ctx context.Context, _ *election.Session) error {
 		s.runInboundMedia(ctx)
 	}()
 	defer func() { cancel(); <-mediaDone }()
+	var deliveryWake <-chan struct{}
+	if s.DeliveryWakeDSN != "" {
+		signals := make(chan struct{}, 1)
+		wakeDone := make(chan struct{})
+		deliveryWake = signals
+		go func() {
+			defer close(wakeDone)
+			listenReplyDeliveryWake(ctx, s.DeliveryWakeDSN, signals)
+		}()
+		defer func() { cancel(); <-wakeDone }()
+	}
 	deliveryDone := make(chan struct{})
 	var deliveryErr error
-	go func() { defer close(deliveryDone); deliveryErr = RunDeliveries(ctx, s.Backend, s.Current) }()
+	go func() {
+		defer close(deliveryDone)
+		deliveryErr = RunDeliveries(ctx, s.Backend, s.Current, deliveryWake)
+	}()
 	defer func() { cancel(); <-deliveryDone }()
 	historyDone := make(chan struct{})
 	var historyErr error

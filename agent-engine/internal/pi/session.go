@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // ID preserves the platform's native_session_id.
@@ -120,8 +121,12 @@ func historyIdentity(path string) (string, error) {
 	}
 	return id, nil
 }
-func (c *Client) bindSession(ctx context.Context, directory string, record sessionRecord) error {
+func (c *Client) bindSession(ctx context.Context, directory string, record sessionRecord, timings *StartupTimings) error {
+	at := time.Now()
 	state, err := c.GetState(ctx)
+	if timings != nil {
+		timings.RPCState = time.Since(at)
+	}
 	if err != nil {
 		return err
 	}
@@ -135,7 +140,12 @@ func (c *Client) bindSession(ctx context.Context, directory string, record sessi
 		record.ID = state.SessionID
 	}
 	record.NativeID = state.SessionID
-	if err = saveSession(directory, record); err != nil {
+	at = time.Now()
+	err = saveSession(directory, record)
+	if timings != nil {
+		timings.SessionMetadata = time.Since(at)
+	}
+	if err != nil {
 		return err
 	}
 	c.session = record.ID

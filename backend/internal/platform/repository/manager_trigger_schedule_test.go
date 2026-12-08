@@ -20,7 +20,7 @@ func TestTriggerScheduleAtomicOccurrenceAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	poll, err := s.PollTriggerSchedules(ctx, 100)
-	if err != nil || len(poll.Items) != 1 || poll.Items[0].NextDue.IsZero() {
+	if err != nil || poll.ServerTime.IsZero() {
 		t.Fatal(poll, err)
 	}
 	var tickStart time.Time
@@ -120,8 +120,12 @@ func TestBusinessScheduleEditPauseAndDeniedOccurrence(t *testing.T) {
 		t.Fatal(err)
 	}
 	poll, err := store.PollTriggerSchedules(ctx, 100)
-	if err != nil || len(poll.Items) != 1 || !poll.Items[0].NextDue.After(resumed.UpdatedAt) {
+	if err != nil {
 		t.Fatal(poll, err)
+	}
+	initialized, err := store.GetTrigger(ctx, w, actor, agent, resumed.ID)
+	if err != nil || initialized.NextDue == nil || !initialized.NextDue.After(resumed.UpdatedAt) {
+		t.Fatal(initialized, err)
 	}
 	result, err = store.TickTriggerSchedule(ctx, trigger.ID, tick)
 	if err != nil || result.Status != "stale" {
@@ -143,5 +147,53 @@ func TestBusinessScheduleEditPauseAndDeniedOccurrence(t *testing.T) {
 	var next time.Time
 	if err = db.QueryRow(`SELECT next_due,(SELECT count(*) FROM manager_tasks) FROM manager_triggers WHERE id=$1`, trigger.ID).Scan(&next, &tasks); err != nil || tasks != 0 || !next.After(due) {
 		t.Fatal(next, tasks, err)
+	}
+}
+
+func TestTriggerSchedulePollOnlyDueAndDoesNotWaitForLocks(t *testing.T) {
+	db, m, _, w, actor, agent, _ := managerFixture(t)
+	store := m.Store.(*managerrepo.Store)
+	ctx := t.Context()
+	write := manager.TriggerWrite{Kind: "schedule", Enabled: true, Config: json.RawMessage(`{"cron":"0 9 * * *","description":"test work"}`), AllowedActions: []string{"create_task"}}
+	create := func() manager.Trigger {
+		t.Helper()
+		v, err := store.SaveTrigger(ctx, w, actor, agent, "", write)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	due, future, uninitialized, lockedNull := create(), create(), create(), create()
+	reviewExec(t, db, `UPDATE manager_triggers SET next_due=clock_timestamp()-interval '1 minute' WHERE id=$1`, due.ID)
+	reviewExec(t, db, `UPDATE manager_triggers SET next_due=clock_timestamp()+interval '1 hour' WHERE id=$1`, future.ID)
+	reviewExec(t, db, `UPDATE manager_triggers SET updated_at=clock_timestamp()+interval '1 hour' WHERE id=$1`, uninitialized.ID)
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }() //nolint:errcheck // Held only to prove lock-free shortlist.
+	// Old polling tried to acquire the agent's share lock, then a trigger
+	// row lock even for already-initialized schedules. Neither is needed here.
+	if _, err = tx.ExecContext(ctx, `SELECT id FROM platform_agents WHERE id=$1 FOR UPDATE`, agent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.ExecContext(ctx, `SELECT id FROM manager_triggers WHERE id IN ($1,$2,$3) FOR UPDATE`, due.ID, future.ID, lockedNull.ID); err != nil {
+		t.Fatal(err)
+	}
+	pollCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	for _, limit := range []int{1, 100} {
+		poll, err := store.PollTriggerSchedules(pollCtx, limit)
+		if err != nil || len(poll.Items) != 1 || poll.Items[0].ID != due.ID || poll.Items[0].Version != due.Version ||
+			poll.Items[0].NextDue.After(poll.ServerTime) {
+			t.Fatal(poll, err)
+		}
+	}
+	var initialized, skipped *time.Time
+	if err = db.QueryRowContext(ctx, `SELECT
+ (SELECT next_due FROM manager_triggers WHERE id=$1),
+ (SELECT next_due FROM manager_triggers WHERE id=$2)`, uninitialized.ID, lockedNull.ID).Scan(&initialized, &skipped); err != nil ||
+		initialized == nil || !initialized.After(uninitialized.UpdatedAt) || skipped != nil {
+		t.Fatal(initialized, skipped, err)
 	}
 }

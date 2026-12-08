@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -16,21 +17,25 @@ import (
 type scopeKey struct{}
 
 func Register(mux *http.ServeMux, store service.WorkToolStore, secret string) error {
+	return RegisterWithLogger(mux, store, secret, nil)
+}
+
+func RegisterWithLogger(mux *http.ServeMux, store service.WorkToolStore, secret string, log *slog.Logger) error {
 	var specs map[string]*sdk.Tool
 	if err := json.Unmarshal(contract.Tools, &specs); err != nil {
 		return err
 	}
 	artifacts := sdk.NewServer(&sdk.Implementation{Name: "artifacts", Version: "1.0.0"}, nil)
 	addTool(artifacts, specs["artifact_publish"], store, "artifact_publish")
-	mux.Handle("/mcp/work-items/chat-artifacts", handler(artifacts, secret, "chat-artifacts"))
+	mux.Handle("/mcp/work-items/chat-artifacts", stableChatWorkCatalog(handler(artifacts, secret, "chat-artifacts"), artifacts, secret, false))
 	cards := sdk.NewServer(&sdk.Implementation{Name: "task_cards", Version: "1.0.0"}, nil)
 	for name, op := range map[string]string{
-		"task_card_create": "create_task", "task_card_revise": "revise_task", "task_card_get": "list_task_cards", "task_card_list": "list_task_cards",
+		"task_card_create": "create_task", "task_card_revise": "revise_task", "task_card_get": "get_card", "task_card_supplement": "supplement_card", "task_card_stop": "stop_card", "task_card_list": "list_task_cards",
 		"task_card_submit_result": "finish_task", "task_card_read_artifact": "read_task_artifact",
 	} {
-		addTool(cards, specs[name], store, op)
+		addCardTool(cards, specs[name], store, op, log, cardBusinessBudget)
 	}
-	mux.Handle("/mcp/work-items/task-cards", handler(cards, secret, "task-cards"))
+	mux.Handle("/mcp/work-items/task-cards", stableChatWorkCatalog(cardHandler(cards, secret, log, 5*time.Second), cards, secret, true))
 	for _, role := range []string{"ordinary", "assignee", "review"} {
 		server := sdk.NewServer(&sdk.Implementation{Name: "work_items", Version: "1.0.0"}, nil)
 		addTool(server, specs["artifact_publish"], store, "artifact_publish")

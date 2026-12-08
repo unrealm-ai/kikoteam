@@ -26,6 +26,8 @@ func (s *wecomSession) handleWecomNativeConfirmation(ctx context.Context, backen
 		}
 	case "rejected":
 		decision = "reject"
+	case "cancelled", "replaced":
+		decision = result.State
 	default:
 		return
 	}

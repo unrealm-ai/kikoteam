@@ -20,21 +20,24 @@ import (
 )
 
 func TestTaskSpaceHistoryMCPPaginationAndExecutionAuthority(t *testing.T) {
-	db, m, _, workspace, actor, agent, _ := managerFixture(t)
-	store := m.Store.(*managerrepo.Store)
-	space := historyTestSpace(t, m, workspace, actor, agent, "history-space", nil)
-	otherSpace := historyTestSpace(t, m, workspace, actor, agent, "history-other-space", nil)
-	source := historyTestTask(t, m, workspace, actor, agent, space.ID, "history-source")
-	target := historyTestTask(t, m, workspace, actor, agent, space.ID, "history-target")
-	other := historyTestTask(t, m, workspace, actor, agent, otherSpace.ID, "history-other")
+	store, m, workspace, actor, agent, trigger, credential := triggerFixture(t)
+	db := store.DB
+	key, otherKey := "history-business-key", "history-other-business-key"
+	space := historyTestSpace(t, m, workspace, actor, agent, "history-space", &key)
+	otherSpace := historyTestSpace(t, m, workspace, actor, agent, "history-other-space", &otherKey)
+	source := historyBusinessTask(t, store, trigger, credential, "history-source", key, space.ID)
+	target := historyBusinessTask(t, store, trigger, credential, "history-target", key, space.ID)
+	other := historyBusinessTask(t, store, trigger, credential, "history-other", otherKey, otherSpace.ID)
+	manual := historyTestTask(t, m, workspace, actor, agent, space.ID, "history-manual-source")
 	reviewExec(t, db, `UPDATE manager_tasks SET created_at='2026-11-19 UTC' WHERE id IN ($1,$2)`, source.TaskID, target.TaskID)
-	id, _ := startHistoryTestTask(t, store, workspace, source.ID, *source.InitialInputID)
-	targetID, turn := startHistoryTestTask(t, store, workspace, target.ID, *target.InitialInputID)
+	id, _ := startHistoryTestTask(t, store, workspace, source.SessionID, source.InputID)
+	targetID, turn := startHistoryTestTask(t, store, workspace, target.SessionID, target.InputID)
+	manualID, _ := startHistoryTestTask(t, store, workspace, manual.ID, *manual.InitialInputID)
 	reviewExec(t, db, `INSERT INTO manager_session_events(workspace_id,session_id,seq,event) VALUES
  ($1,$2,101,'{"type":"agent.tool_result","name":"lookup","status":"completed","input":"private-arguments","output":"private-output"}'),
  ($1,$2,102,'{"type":"agent.thinking","content":[{"type":"text","text":"private-thinking"}]}'),
- ($1,$2,103,'{"type":"agent.message","status":"completed","content":[{"type":"text","text":"finished "},{"type":"text","text":"result"}]}')`, workspace, target.ID)
-	reviewExec(t, db, `UPDATE manager_sessions SET last_event_seq=103 WHERE id=$1`, target.ID)
+ ($1,$2,103,'{"type":"agent.message","status":"completed","content":[{"type":"text","text":"finished "},{"type":"text","text":"result"}]}')`, workspace, target.SessionID)
+	reviewExec(t, db, `UPDATE manager_sessions SET last_event_seq=103 WHERE id=$1`, target.SessionID)
 
 	secret := strings.Repeat("h", 40)
 	mux := http.NewServeMux()
@@ -44,6 +47,9 @@ func TestTaskSpaceHistoryMCPPaginationAndExecutionAuthority(t *testing.T) {
 	(&managercontroller.Server{Service: m, Engines: store, EngineToken: secret, ResolveModelKey: func(context.Context, string, string, manager.Configuration) (string, error) {
 		return "fixture-model-key", nil
 	}}).Routes(mux)
+	if got := historyTestHarness(t, mux, secret, manualID).TaskSpaceHistoryToken; got != "" {
+		t.Fatal("ordinary manual task received a TaskSpace history token")
+	}
 	token := historyTestHarness(t, mux, secret, id).TaskSpaceHistoryToken
 	sourceIdentity, sourceToken := id, token
 	if token == "" {
@@ -109,14 +115,15 @@ func TestTaskSpaceHistoryMCPPaginationAndExecutionAuthority(t *testing.T) {
 	if len(second.Items) != 1 || second.NextCursor != nil || first.Items[0].TaskID == second.Items[0].TaskID {
 		t.Fatalf("second page: %+v", second)
 	}
-	historyTestSummaryLifecycle(t, db, targetID, turn, *target.TaskID, call, func(source manager.TaskSpaceHistoryIdentity) {
+	historyTestSummaryLifecycle(t, db, targetID, turn, target.TaskID, call, func(source manager.TaskSpaceHistoryIdentity) {
 		id = source
 		token = historyTestHarness(t, mux, secret, id).TaskSpaceHistoryToken
 	}, func() { id, token = sourceIdentity, sourceToken })
-	call("get_task", map[string]any{"task_id": *other.TaskID}, "resource_not_found")
-	call("get_task", map[string]any{"task_id": *target.TaskID, "cursor": "legacy"}, "cursor")
+	call("get_task", map[string]any{"task_id": *manual.TaskID}, "resource_not_found")
+	call("get_task", map[string]any{"task_id": other.TaskID}, "resource_not_found")
+	call("get_task", map[string]any{"task_id": target.TaskID, "cursor": "legacy"}, "cursor")
 	call("list_tasks", map[string]any{"task_space_id": otherSpace.ID}, "task_space_id")
-	reviewExec(t, db, `UPDATE manager_sessions SET stop_revision=stop_revision+1 WHERE id=$1`, source.ID)
+	reviewExec(t, db, `UPDATE manager_sessions SET stop_revision=stop_revision+1 WHERE id=$1`, source.SessionID)
 	call("list_tasks", map[string]any{}, "task_space_history_forbidden")
 }
 
@@ -208,21 +215,23 @@ func TestTaskSpaceHistorySharesActualSpaceAcrossSources(t *testing.T) {
 	outsider := historyOtherWorkspaceTask(t, m, store, actor, key)
 	id, _ := startHistoryTestTask(t, store, workspace, current.SessionID, current.InputID)
 	history := manager.TaskSpaceHistory{Store: store, CursorSecret: []byte(strings.Repeat("h", 40))}
-	manualID, manualTurn := startHistoryTestTask(t, store, workspace, manual.ID, *manual.InitialInputID)
-	if saved, e := history.Save(ctx, manualID, manager.TaskSpaceHistorySaveArgs{Progress: "manual source summary"}); e != nil || !saved.Saved {
-		t.Fatal(saved, e)
+	manualID, _ := startHistoryTestTask(t, store, workspace, manual.ID, *manual.InitialInputID)
+	if _, e := history.Save(ctx, manualID, manager.TaskSpaceHistorySaveArgs{Progress: "manual source summary"}); e == nil {
+		t.Fatal("manual task was allowed to publish a shared summary")
 	}
-	detail, e := history.Get(ctx, id, manager.TaskSpaceHistoryDetailArgs{TaskID: *manual.TaskID})
-	if e != nil || detail.ProgressSummary == nil || detail.ProgressSummary.Text != "manual source summary" || detail.ProgressSummary.TurnID != manualTurn || detail.ProgressSummary.UpdatedAt.IsZero() {
-		t.Fatalf("trigger read manual task summary: %+v %v", detail, e)
+	if _, e := history.List(ctx, manualID, manager.TaskSpaceHistoryArgs{}); e == nil {
+		t.Fatal("manual task was allowed to query the business space")
+	}
+	if _, e := history.Get(ctx, id, manager.TaskSpaceHistoryDetailArgs{TaskID: *manual.TaskID}); e == nil {
+		t.Fatal("manual task in the same persisted space was readable")
 	}
 	page, err := history.List(ctx, id, manager.TaskSpaceHistoryArgs{})
-	if err != nil || len(page.Items) != 5 {
+	if err != nil || len(page.Items) != 4 {
 		t.Fatalf("trigger task list: %+v %v", page, err)
 	}
-	for _, task := range []string{old.TaskID, *manual.TaskID, foreign.TaskID, scheduled} {
+	for _, task := range []string{old.TaskID, current.TaskID, foreign.TaskID, scheduled} {
 		if _, err = history.Get(ctx, id, manager.TaskSpaceHistoryDetailArgs{TaskID: task}); err != nil {
-			t.Fatalf("same TaskSpace scope denied %s: %v", task, err)
+			t.Fatalf("same business TaskSpace scope denied %s: %v", task, err)
 		}
 	}
 	if _, err = history.Get(ctx, id, manager.TaskSpaceHistoryDetailArgs{TaskID: outsider}); err == nil {
@@ -234,6 +243,64 @@ func TestTaskSpaceHistorySharesActualSpaceAcrossSources(t *testing.T) {
 	}
 }
 
+func TestTaskSpaceHistoryDoesNotGrantHandoffReceiverAccess(t *testing.T) {
+	store, m, workspace, actor, agent, trigger, credential := triggerFixture(t)
+	ctx := context.Background()
+	key := "history-handoff-trigger-key"
+	space := historyTestSpace(t, m, workspace, actor, agent, "history-handoff-space", &key)
+	original := historyBusinessTask(t, store, trigger, credential, "history-handoff-original", key, space.ID)
+	sibling := historyBusinessTask(t, store, trigger, credential, "history-handoff-sibling", key, space.ID)
+	id, turn := startHistoryTestTask(t, store, workspace, original.SessionID, original.InputID)
+	var profile string
+	if err := store.DB.QueryRow(`SELECT model_profile_id FROM platform_agents WHERE id=$1`, agent).Scan(&profile); err != nil {
+		t.Fatal(err)
+	}
+	receiver, err := (&platform.AgentService{Store: NewAgentStore(store.DB)}).Create(ctx, workspace, actor, platform.AgentCreate{Name: "History handoff receiver", ModelProfileID: profile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := store.CardHandoffTool(ctx, manager.HumanRuntimeScope{Identity: id.DelegationIdentity, InputID: id.InputID}, "card_handoff_prepare",
+		manager.WorkArguments{TaskID: original.TaskID, TargetEmployeeID: receiver.ID, Summary: "Checked the source record.", OperationID: "history-handoff"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handoffID := out.(map[string]string)["id"]
+	reviewExec(t, store.DB, `UPDATE manager_turns SET status='interrupted',finished_at=now(),error='{"code":"awaiting_work_commit"}' WHERE id=$1`, turn)
+	reviewExec(t, store.DB, `UPDATE manager_inputs SET status='processed',finished_at=now() WHERE id=$1`, id.InputID)
+	reviewExec(t, store.DB, `UPDATE manager_sessions SET active_turn_id=NULL WHERE id=$1`, id.SessionID)
+	reviewExec(t, store.DB, `UPDATE manager_task_card_handoffs SET state='safe',fenced_at=now() WHERE id=$1`, handoffID)
+	if err := store.ReconcileCardHandoffs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var session, input, actualSpace string
+	if err := store.DB.QueryRow(`SELECT s.id,s.initial_input_id,s.task_space_id FROM manager_task_card_handoffs h
+ JOIN manager_sessions s ON s.id=h.destination_session_id WHERE h.id=$1`, handoffID).Scan(&session, &input, &actualSpace); err != nil || actualSpace != space.ID {
+		t.Fatalf("handoff did not inherit the original business space: %q %v", actualSpace, err)
+	}
+	receiverID, _ := startHistoryTestTask(t, store, workspace, session, input)
+	secret := strings.Repeat("h", 40)
+	mux := http.NewServeMux()
+	(&managercontroller.Server{Service: m, Engines: store, EngineToken: secret, ResolveModelKey: func(context.Context, string, string, manager.Configuration) (string, error) {
+		return "fixture-model-key", nil
+	}}).Routes(mux)
+	if token := historyTestHarness(t, mux, secret, receiverID).TaskSpaceHistoryToken; token != "" {
+		t.Fatal("handoff receiver received a TaskSpace history token")
+	}
+	history := manager.TaskSpaceHistory{Store: store, CursorSecret: []byte(secret)}
+	if _, err := history.Get(ctx, receiverID, manager.TaskSpaceHistoryDetailArgs{TaskID: sibling.TaskID}); err == nil {
+		t.Fatal("handoff receiver could read another business trigger card")
+	}
+}
+
+func historyBusinessTask(t *testing.T, store *managerrepo.Store, trigger manager.Trigger, credential manager.TriggerCredential, event, key, space string) manager.TriggerReceipt {
+	t.Helper()
+	receipt, err := signedTrigger(t, store, trigger, credential, manager.TriggerCommand{Version: 1, EventID: event, Action: "create_task", BusinessKey: &key, Description: "run history fixture"})
+	if err != nil || receipt.TaskSpaceID != space {
+		t.Fatalf("trigger did not join space: %+v %v", receipt, err)
+	}
+	return receipt
+}
+
 func historyTestDecode(t *testing.T, raw json.RawMessage, dest any) {
 	t.Helper()
 	if err := json.Unmarshal(raw, dest); err != nil {
@@ -243,7 +310,8 @@ func historyTestDecode(t *testing.T, raw json.RawMessage, dest any) {
 
 func historyTestHarness(t *testing.T, mux *http.ServeMux, secret string, id manager.TaskSpaceHistoryIdentity) manager.HarnessConfig {
 	t.Helper()
-	q := url.Values{"engine_id": {id.EngineID}, "assignment_id": {id.AssignmentID}, "generation": {strconv.FormatInt(id.Generation, 10)}, "input_id": {id.InputID}}
+	q := url.Values{"task_cards": {"1"}, "engine_id": {id.EngineID}, "assignment_id": {id.AssignmentID}, "generation": {strconv.FormatInt(id.Generation, 10)}, "input_id": {id.InputID}}
+	q.Set("task_cards", "1")
 	req := httptest.NewRequest(http.MethodGet, "/api/internal/v1/sessions/"+id.SessionID+"/harness-config?"+q.Encode(), nil)
 	req.Header.Set("Authorization", "Bearer "+secret)
 	res := httptest.NewRecorder()

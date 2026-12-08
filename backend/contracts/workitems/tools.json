@@ -59,9 +59,76 @@
       }
     }
   },
+  "task_card_supplement": {
+    "name": "task_card_supplement",
+    "description": "按任务卡 ID 补充用户明确要求。只提交变化，当前经办会话由系统选择。仅确认范围未变时可保留原确认；记录不等于已应用。用户明确要求重新开始已停止的原任务时，使用 restart_edition 在同一张卡开启新一轮。",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "task_id"
+      ],
+      "properties": {
+        "task_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "goal": {
+          "type": "string",
+          "description": "仅记录用户本次明确新增、替换或撤销的要求和必要事实；点明受影响的原要求。保留未改的要求、限制和独立审批。不重写整单，不编新目标或验收。目标或被修改的要求不明时先查原卡，再澄清。"
+        },
+        "restart_edition": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "仅用户明确要求重开且原卡已停稳时填写，取 task_card_get 返回的 edition；此时 goal 必填，不与 preserve_confirmation 同用。普通评论不得重开。"
+        },
+        "preserve_confirmation": {
+          "type": "boolean",
+          "description": "仅本次补充完全不影响待确认的动作、对象、范围和依据时设为 true；否则省略。保留等待状态，不继续执行。"
+        },
+        "attachment_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "maxItems": 32,
+          "description": "仅转交同一会话用户已明确提供且获准引用的附件。只补附件可省略 goal，不自动跨员工共享。"
+        },
+        "attachment_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "maxItems": 32,
+          "description": "仅转交同一会话用户已明确提供且获准引用的附件。只补附件可省略 goal，不自动跨员工共享。"
+        }
+      }
+    }
+  },
+  "task_card_stop": {
+    "name": "task_card_stop",
+    "description": "停止整张任务卡及其当前经办执行，不关闭主对话。只有用户明确取消任务时才调用；stopping 不代表已停稳。",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "task_id"
+      ],
+      "properties": {
+        "task_id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    }
+  },
   "task_card_revise": {
     "name": "task_card_revise",
-    "description": "在主聊按用户的新要求续办原任务，已提交的版本会开启新版。已有子会话时用 task_card_send_to_sub_session。",
+    "description": "在主聊按用户的新要求续办原任务，已提交的版本会开启新版。已有子会话或已停止时使用 task_card_supplement；重开时填写 restart_edition。",
     "inputSchema": {
       "type": "object", "additionalProperties": false, "required": ["task_id", "goal"],
       "properties": {
@@ -81,7 +148,7 @@
   },
   "task_card_get": {
     "name": "task_card_get",
-    "description": "读取原卡要求、步骤、产物和交付状态。已转后台返回 sub_session_id；未启动或取消的待办返回完整 instruction 和 planning_version。",
+    "description": "读取原卡要求、步骤、产物和交付状态。当前经办执行还可看到本次明确授予的交接附件；待确认时返回 pending_confirmation 的编号和版本；已转后台返回 sub_session_id，未启动或取消的待办返回完整 instruction 和 planning_version。",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -137,7 +204,7 @@
   },
   "task_card_read_artifact": {
     "name":"task_card_read_artifact",
-    "description":"将当前任务中已发布的指定版本取到项目中的固定路径；直接引用主聊文件时只传用户选中的 file_id，返回 path 供读取或加工。可以选择历史版本。",
+    "description":"将任务产物的指定版本，或本次交接明确授予当前执行的附件，取到自己的项目，返回 path 供读取或加工。交接附件需同时传 task_id 和 file_id；直接引用主聊文件时只传用户选中的 file_id。",
     "inputSchema":{"type":"object","additionalProperties":false,"required":["file_id"],"properties":{"task_id":{"type":"string","format":"uuid"},"file_id":{"type":"string","format":"uuid"}}}
   },
   "artifact_publish": {

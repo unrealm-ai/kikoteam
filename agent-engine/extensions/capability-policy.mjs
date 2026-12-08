@@ -1,36 +1,32 @@
 // A platform-owned extension loaded explicitly through Pi's public API.
 // Pi/ACP and their built-in MCP implementation are used without patches.
 import { readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { createMcpToolName } from "@earendil-works/pi-mcp";
-import { formatSkillsForPrompt } from "@earendil-works/pi-coding-agent";
-import { readPrompt } from "../../contracts/prompts/read.mjs";
-
-
 export function installPolicy(pi, policy, request = fetch) {
   const permitted = new Map();
   const receipts = new Map();
-  for (const plugin of policy.plugins ?? []) {
-    const server = plugin.server ?? `plugin_${plugin.plugin_id}`;
-    for (const tool of plugin.tools) {
-      const entry = { plugin, tool };
-      permitted.set(createMcpToolName(server, tool.name), entry);
-      permitted.set(createMcpToolName(server, tool.name, () => true), entry);
+  function installBindings(plugins) {
+    permitted.clear();
+    for (const plugin of plugins ?? []) {
+      const server = plugin.server ?? `plugin_${plugin.plugin_id}`;
+      for (const tool of plugin.tools) {
+        const entry = { plugin, tool };
+        permitted.set(createMcpToolName(server, tool.name), entry);
+        permitted.set(createMcpToolName(server, tool.name, () => true), entry);
+      }
     }
   }
+  installBindings(policy.plugins);
 
   let token = policy.token;
-  pi.on("before_agent_start", (event) => {
+  pi.on("before_agent_start", () => {
     if (!policy.token && process.env.KIKO_HUMAN_TOOLS_CONFIG) {
-      token = JSON.parse(readFileSync(process.env.KIKO_HUMAN_TOOLS_CONFIG, "utf8")).capability_token;
-    }
-    pi.setActiveTools(pi.getActiveTools().filter((name) => !name.startsWith("mcp__plugin_") || permitted.has(name)));
-    const options = event?.systemPromptOptions;
-    if (options) {
-      // Reuse Pi's own parsed metadata and formatter, including its native
-      // disable-model-invocation behavior. No Skill body is injected here.
-      const catalog = formatSkillsForPrompt(options.skills ?? [], "indirect");
-      if (catalog) options.sections.platform_skills = readPrompt("turn/skill-usage", { skill_catalog: catalog });
-      else delete options.sections.platform_skills;
+      token = undefined;
+      if (policy.turn_catalogue) installBindings();
+      const turn = JSON.parse(readFileSync(process.env.KIKO_HUMAN_TOOLS_CONFIG, "utf8"));
+      token = turn.capability_token;
+      if (policy.turn_catalogue && token) installBindings(turn.turn_capability_plugins);
     }
   });
 
@@ -56,6 +52,14 @@ export function installPolicy(pi, policy, request = fetch) {
     const entry = permitted.get(event.toolName);
     const actual = pi.getAllTools().find((tool) => tool.name === event.toolName);
     if (!entry || !actual) return { block: true, reason: "Tool is outside the authorized capability package." };
+    if (entry.plugin.manager_enforced_relay) {
+      // The trusted relay uses this connection's pinned tool catalogue and
+      // reauthorizes actor, account, schema and current turn before forwarding.
+      // Preserve the original check of the model-facing schema locally.
+      const expected = { type: "object", properties: {}, ...entry.tool.input_schema };
+      if (isDeepStrictEqual(JSON.parse(JSON.stringify(actual.parameters)), expected)) return;
+      return { block: true, reason: "Tool permission, account or schema is no longer valid." };
+    }
     try {
       const result = await call({
         phase: entry.plugin.relay ? "check" : "authorize",

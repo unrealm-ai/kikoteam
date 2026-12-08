@@ -118,16 +118,39 @@ func (s *Server) assignments(r *http.Request) (any, int, error) {
 	v, err := s.Engines.Assignments(r.Context(), id)
 	return map[string]any{"items": v}, 200, err
 }
-func (s *Server) harnessConfig(r *http.Request) (any, int, error) {
+func (s *Server) harnessConfig(r *http.Request) (_ any, _ int, returned error) {
 	q := r.URL.Query()
 	generation, err := strconv.ParseInt(q.Get("generation"), 10, 64)
 	if err != nil || generation < 1 || !service.ValidID(q.Get("engine_id")) || !service.ValidID(q.Get("assignment_id")) || !service.ValidID(q.Get("input_id")) || !service.ValidID(r.PathValue("session_id")) {
 		return nil, 400, service.Fail("invalid_argument", 400, "执行身份参数无效")
 	}
+	started := time.Now()
+	var scopeMS, modelMS, resourceMS int64
+	stage := "scope"
+	defer func() {
+		if s.Logger == nil || returned == nil && time.Since(started) < 250*time.Millisecond {
+			return
+		}
+		outcome := "ok"
+		if returned != nil {
+			outcome = "failed"
+			if errors.Is(returned, context.DeadlineExceeded) {
+				outcome = "timeout"
+			} else if errors.Is(returned, context.Canceled) {
+				outcome = "cancelled"
+			}
+		}
+		s.Logger.InfoContext(r.Context(), "Harness configuration timings", "event", "engine.harness_config_stages",
+			"input_id", q.Get("input_id"), "session_id", r.PathValue("session_id"), "stage", stage, "outcome", outcome,
+			"scope_ms", scopeMS, "model_ms", modelMS, "resources_ms", resourceMS, "elapsed_ms", time.Since(started).Milliseconds())
+	}()
 	v, actor, err := s.Engines.HarnessConfig(r.Context(), q.Get("engine_id"), r.PathValue("session_id"), q.Get("assignment_id"), generation, q.Get("input_id"))
+	scopeMS = time.Since(started).Milliseconds()
 	if err != nil {
 		return nil, 0, err
 	}
+	stage = "model"
+	modelStart := time.Now()
 	if s.ResolveModelKey == nil {
 		return nil, 503, service.Fail("configuration_unusable", 503, "模型配置未接入")
 	}
@@ -141,21 +164,38 @@ func (s *Server) harnessConfig(r *http.Request) (any, int, error) {
 	} else {
 		v.APIKey, err = s.ResolveModelKey(ctx, v.WorkspaceID, actor, v.Configuration)
 	}
+	modelMS = time.Since(modelStart).Milliseconds()
+	if err != nil {
+		return v, 200, err
+	}
+	stage = "resources"
+	resourceStart := time.Now()
+	v.FixedChatCatalog = v.Mode == "chat" && q.Get("fixed_chat_catalog") == "1"
 	v.ConfigureClientFeatures(q.Get("task_cards") == "1", q.Get("chat_prompt_sections") == "1", q.Get("sub_sessions") == "1")
 	if err == nil && v.EmployeeResourcesAllowed() && s.Runtime != nil {
-		v.Resources, err = s.Runtime.Resolve(ctx, v.WorkspaceID, actor, v.AgentID, v.Configuration.Capabilities, v.SessionID, true)
+		catalogScope := ctx
+		if v.Mode == "chat" && v.ChatCatalogGroup {
+			catalogScope = platform.WithGroupToolCatalog(ctx)
+		}
+		v.Resources, err = s.Runtime.ResolveCatalog(catalogScope, v.WorkspaceID, actor, v.AgentID, v.Configuration.Capabilities, v.SessionID)
 		if err == nil {
 			err = s.signResourceCredentials(&v, id)
 			if err != nil {
+				resourceMS = time.Since(resourceStart).Milliseconds()
 				return nil, 0, err
 			}
 		}
 	}
+	resourceMS = time.Since(resourceStart).Milliseconds()
+	if err != nil {
+		return v, 200, err
+	}
+	stage = "tool_credentials"
 	if err == nil && v.EmployeeResourcesAllowed() {
 		err = s.signBusinessCredentials(ctx, &v, actor, id)
 	}
 	if err == nil && v.Mode == "chat" {
-		if v.ChatCatalogChannel && !v.ConfirmationOnly {
+		if v.ChatCatalogChannel && (!v.ConfirmationOnly || v.FixedChatCatalog) {
 			if settings, ok := s.Service.Store.(interface {
 				TaskDetailLinksEnabled(context.Context) (bool, error)
 			}); ok {
@@ -176,7 +216,7 @@ func (s *Server) harnessConfig(r *http.Request) (any, int, error) {
 	}
 	if err == nil && !v.ReportOnly && !v.ConfirmationOnly {
 		if v.EmployeeManagementEligible {
-			v.EmployeeManagementToken, err = assistant.Token(s.EngineToken, v.InputID, "platform", id)
+			v.EmployeeManagementToken, err = assistant.PlatformToken(s.EngineToken, v.InputID, id, v.KikoAssistant && v.ChannelPrincipalID == nil)
 		}
 		if err == nil && s.AssistantToolAllowed != nil {
 			err = s.assistantCredential(ctx, &v, actor, id)
@@ -184,6 +224,7 @@ func (s *Server) harnessConfig(r *http.Request) (any, int, error) {
 	}
 	if err == nil {
 		service.ApplyHarnessPrompt(&v)
+		stage = "ready"
 	}
 	return v, 200, err
 }
@@ -194,9 +235,6 @@ func (s *Server) signResourceCredentials(v *service.HarnessConfig, id service.De
 	}
 	for i := range v.Resources.Plugins {
 		p := &v.Resources.Plugins[i]
-		if len(p.Headers) == 0 {
-			continue
-		}
 		token, err := signRelay(s.EngineToken, p.AccountID, v.InputID, id)
 		if err != nil {
 			return err
@@ -219,14 +257,21 @@ func (s *Server) signResourceCredentials(v *service.HarnessConfig, id service.De
 func (s *Server) signChatCredentials(v *service.HarnessConfig, input string, id service.DelegationIdentity) error {
 	var err error
 	if !v.ConfirmationOnly {
-		v.DelegationToken, err = service.SignDelegation(s.EngineToken, id)
+		delegationID := id
+		if v.FixedChatCatalog {
+			delegationID.InputID = input
+		}
+		v.DelegationToken, err = service.SignDelegation(s.EngineToken, delegationID)
 		if err != nil {
 			return err
 		}
 	}
-	grant := service.ChatToolCatalogGrant{Identity: id, InputID: input, Family: service.ChatToolCatalogDelegation, Channel: v.ChatCatalogChannel, Group: v.ChatCatalogGroup}
+	grant := service.ChatToolCatalogGrant{Identity: id, InputID: input, Family: service.ChatToolCatalogDelegation, Channel: v.ChatCatalogChannel, Group: v.ChatCatalogGroup, Fixed: v.FixedChatCatalog, Detail: v.TaskDetailCardEnabled}
+	v.ChatCatalogTaskCards = v.FixedChatCatalog && (v.ChatCatalogChannel || !v.ChatCatalogGroup)
+	grant.TaskCards = v.ChatCatalogTaskCards
+	grant.CanStartSubSession = grant.TaskCards && v.SubSessions && v.CardToken != "" && !v.ConfirmationOnly && !v.ReportOnly
 	v.ChatDelegationCatalogToken, err = service.SignChatToolCatalog(s.EngineToken, grant)
-	if err == nil && v.ChatCatalogPrivate {
+	if err == nil && (v.ChatCatalogPrivate || v.FixedChatCatalog) {
 		grant.Family = service.ChatToolCatalogHuman
 		v.ChatHumanCatalogToken, err = service.SignChatToolCatalog(s.EngineToken, grant)
 	}
@@ -273,7 +318,7 @@ func (s *Server) signContextCredentials(v *service.HarnessConfig, id service.Del
 	}
 	// A card handoff authorizes this card; it is not a grant to browse
 	// every other task in the source TaskSpace.
-	if err == nil && v.TaskSpaceID != "" && !(v.CardEnabled && v.WorkRole == "ordinary" && v.WorkAssignmentID != "") {
+	if err == nil && v.CardEnabled && v.Mode == "task" && v.TriggerID != "" && v.TaskSpaceID != "" && v.WorkAssignmentID == "" {
 		v.TaskSpaceHistoryToken, err = service.SignTaskSpaceHistory(s.EngineToken, service.TaskSpaceHistoryIdentity{DelegationIdentity: id, InputID: v.InputID})
 	}
 	return err

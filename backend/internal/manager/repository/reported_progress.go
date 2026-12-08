@@ -71,6 +71,9 @@ func (s *Store) UpdateTaskProgress(ctx context.Context, scope service.WorkScope,
 	if err != nil {
 		return nil, err
 	}
+	if err = ensureTurnToolCallsOpen(ctx, tx, src.turn); err != nil {
+		return nil, err
+	}
 	card, err := boundCard(ctx, tx, src, update.TaskID)
 	if err != nil {
 		return nil, err

@@ -53,6 +53,139 @@ test('task center shows only cards and my confirmations; old board links fall ba
     assert.ok(!m.calls.some(call => call.url.includes('/work-items?')));
   } finally { await m.cleanup(); }
 });
+test('card-only Web access uses the same server controls for commenting, stopping and restarting', async () => {
+  let state = 'working', edition = 1, writer = true;
+  const override = (url, init) => {
+    if (url.endsWith('/decision')) {
+      assert.deepEqual(JSON.parse(init.body), { edition: 1, state: 'stopped' });
+      state = 'stopped';
+      return Response.json({});
+    }
+    if (url.endsWith('/comments')) {
+      if (init.method === 'POST') {
+        const body = JSON.parse(init.body);
+        if (state === 'stopped') {
+          assert.deepEqual(body, { text: '新一轮输入', restart_edition: 1 });
+          state = 'working'; edition++;
+        } else assert.deepEqual(body, { text: '补充信息' });
+        return Response.json({ id: 'new', waiting_confirmation: false });
+      }
+      return Response.json({ items: [], can_comment: writer && state === 'working',
+        can_stop: writer && state === 'working', ...(writer && state === 'stopped' ? { restart_edition: edition } : {}) });
+    }
+    if (url.endsWith('/tasks/one')) return Response.json({ ...task(), card_facts_only: true,
+      card: { edition, version: state + edition, state, title: '卡', goal: '要求', requirements: '要求', required_files: [], files: [] } });
+    return null;
+  };
+  const m = await mount(Detail, override);
+  const send = async (label, value) => {
+    const input = m.host.querySelector('.card-comments textarea');
+    input.value = value;
+    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    await nextTick();
+    button(label).click();
+    await wait(120);
+  };
+  try {
+    assert.ok(button('停止任务'));
+    await send('发表评论', '补充信息');
+    assert.ok(m.calls.some(c => c.url.endsWith('/comments') && c.init.method === 'POST'));
+    button('停止任务').click();
+    await wait(120);
+    assert.ok(!button('发表评论'));
+    assert.ok(!button('停止任务'));
+    await send('开始新一轮', '新一轮输入');
+    assert.equal(edition, 2);
+    assert.ok(button('发表评论'));
+    assert.ok(button('停止任务'));
+    assert.ok(!m.calls.some(c => /sessions.*(?:stop|inputs)/.test(c.url)));
+  } finally { await m.cleanup(); }
+  writer = false;
+  const ro = await mount(Detail, override);
+  try {
+    assert.ok(!button('停止任务'));
+    assert.ok(!button('发表评论'));
+    assert.ok(!button('开始新一轮'));
+  } finally { await ro.cleanup(); }
+});
+test('only trigger task cards expose a task space or load related cards', async () => {
+  const makeCard = (id, origin, spaceId) => ({
+    ...task(id),
+    task_space_id: spaceId,
+    source: {kind: origin, chat_session_id: null, chat_input_id: null},
+    card_facts_only: true,
+    card: {title: id, goal: '', edition: 1, version: '1', requirements: '', required_files: [], state: 'working', files: []},
+  });
+  const chat = makeCard('chat-handoff', 'chat_delegation', 'internal-handoff-space');
+  const trigger = makeCard('trigger', 'trigger', 'business-space');
+  const related = makeCard('related-trigger', 'trigger', 'business-space');
+  const otherSpace = makeCard('wrong-space', 'trigger', 'different-space');
+  const unrelated = makeCard('different-origin', 'unspecified', 'business-space');
+  let spaceReads = 0, lateReply;
+  const override = url => {
+    if (url.includes('/tasks?')) {
+      const wanted = new URL(url, 'http://localhost').searchParams.get('task_space_id');
+      if (wanted && ++spaceReads === 2) return new Promise(resolve => { lateReply = resolve; });
+      if (wanted) return Response.json({items:[trigger, related, otherSpace, unrelated],next_cursor:null});
+      return Response.json({items:[chat, trigger],next_cursor:null});
+    }
+    if (url.endsWith('/tasks/chat-handoff')) return Response.json(chat);
+    if (url.endsWith('/tasks/trigger')) return Response.json(trigger);
+    if (url.endsWith('/comments')) return Response.json({items:[],can_comment:false});
+    return null;
+  };
+  const detail = await mount(Detail, override, {taskId:chat.task_id});
+  try {
+    assert.doesNotMatch(detail.host.textContent, /任务空间|internal-handoff-space|由触发器发起/);
+    assert.match(detail.host.textContent, /由主对话触发/);
+    assert.ok(!detail.calls.some(c => c.url.includes('task_space_id=')));
+    detail.props.value = {...detail.props.value,taskId:trigger.task_id};
+    await wait();
+    assert.match(detail.host.textContent, /由触发器发起/);
+    assert.doesNotMatch(detail.host.textContent, /任务空间|business-space/);
+    const disclosure = detail.host.querySelector('details.related-cards');
+    assert.ok(disclosure);
+    assert.equal(disclosure.querySelector('summary').textContent.trim(),'关联任务卡');
+    assert.ok(!detail.calls.some(c => c.url.includes('task_space_id=')), 'related list is lazy');
+    disclosure.open = true;
+    disclosure.dispatchEvent(new window.Event('toggle'));
+    await wait();
+    const request = detail.calls.find(c => c.url.includes('task_space_id=business-space'));
+    assert.ok(request);
+    assert.equal(new URL(request.url, 'http://localhost').searchParams.get('cards_only'), 'true');
+    const relatedLinks = [...disclosure.querySelectorAll('a')];
+    assert.equal(relatedLinks.length, 1);
+    assert.match(relatedLinks[0].getAttribute('href'), /view=tasks&task=related-trigger$/);
+    detail.props.value = {...detail.props.value,taskId:chat.task_id};
+    await wait();
+    assert.ok(!detail.host.querySelector('details.related-cards'));
+    assert.doesNotMatch(detail.host.textContent, /任务空间|related-trigger/);
+    detail.props.value = {...detail.props.value,taskId:trigger.task_id};
+    await wait();
+    const second = detail.host.querySelector('details.related-cards');
+    second.open = true;
+    second.dispatchEvent(new window.Event('toggle'));
+    await wait();
+    const pending = detail.calls.filter(c => c.url.includes('task_space_id=business-space')).at(-1);
+    assert.ok(lateReply && pending.init.signal);
+    detail.props.value = {...detail.props.value,taskId:chat.task_id};
+    await wait();
+    assert.equal(pending.init.signal.aborted, true);
+    lateReply(Response.json({items:[related],next_cursor:null}));
+    await wait();
+    assert.doesNotMatch(detail.host.textContent, /任务空间|related-trigger/);
+
+  } finally { await detail.cleanup(); }
+  const list = await mount(List, override);
+  try {
+    const rows = [...list.host.querySelectorAll('tbody tr')];
+    assert.equal(rows.length, 2);
+    assert.doesNotMatch(rows[0].textContent, /任务空间|由触发器发起/);
+    assert.match(rows[0].textContent, /由主对话触发/);
+    assert.match(rows[1].textContent, /由触发器发起/);
+    assert.doesNotMatch(rows[1].textContent, /任务空间|business-space/);
+  } finally { await list.cleanup(); }
+});
 test('task list reads Manager data with server search, paging and no legacy approval dependencies',async()=>{
   const m=await mount(List,url=>url.includes('/tasks?')?Response.json({items:[task(url.includes('cursor=next')?'two':'one')],next_cursor:url.includes('cursor=next')?null:'next'}):null);
   try {assert.match(m.host.textContent,/任务 one/);button('下一页').click();await wait();assert.match(m.host.textContent,/任务 two/);const input=m.host.querySelector('input');input.value='销售';input.dispatchEvent(new window.Event('input',{bubbles:true}));await wait(380);assert.ok(m.calls.some(c=>c.url.includes('q=%E9%94%80%E5%94%AE')&&!c.url.includes('cursor=next')));assert.ok(!m.calls.some(c=>/approvals|work-items|\/api\/workspaces/.test(c.url)));}finally{await m.cleanup();}

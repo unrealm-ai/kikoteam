@@ -81,7 +81,7 @@ test('Wave 1: every relative import across src/ resolves to an existing file', (
 test('Task center and pending count require real Platform mode while the demo keeps the link', () => {
   const shell = readRel('src/direction2/Direction2App.vue');
   assert.match(shell, /<TasksAndCollaborationView v-else-if="realPlatform && currentView === 'tasks'"/);
-  assert.match(shell, /v-else-if="currentView === 'tasks'" type="info" title="任务与协同中心需要真实后端"/);
+  assert.match(shell, /v-else-if="currentView === 'tasks'" type="info" title="任务卡需要真实后端"/);
   assert.match(shell, /v-if="realPlatform"\s+class="reminder-pill-btn"/);
   assert.match(shell, /if \(!realPlatform \|\| !workspace \|\| shellStatus.value !== 'ready'\) return;/);
 });

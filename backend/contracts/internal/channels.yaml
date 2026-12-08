@@ -607,8 +607,14 @@
   "deliveryClaim": {
     "post": {
       "operationId": "claimChannelDelivery",
-      "description": "Lease durable pending work. History is authorized before provider fetch; sending delivery lease expiry becomes unknown and is not blindly retried.",
+      "description": "Lease durable pending work. A consumer opting in via X-Kiko-Delivery-Ordered-Lanes may send distinct destinations concurrently only when the response confirms ordered_lanes. Active leases are exclusive per channel destination in that mode. Sending delivery lease expiry becomes unknown and is not blindly retried.",
       "parameters": [
+        {
+          "name": "X-Kiko-Delivery-Ordered-Lanes",
+          "in": "header",
+          "description": "Value 1 opts in to durable ordering per destination and permits cross-destination concurrency.",
+          "schema": {"type": "string", "const": "1"}
+        },
         {
           "name": "X-Kiko-Delivery-Task-Detail",
           "in": "header",
@@ -660,6 +666,10 @@
                   "items"
                 ],
                 "properties": {
+                  "ordered_lanes": {
+                    "type": "boolean",
+                    "description": "True confirms that the batch contains at most one eligible item per destination and excludes destinations with live sends."
+                  },
                   "items": {
                     "type": "array",
                     "items": {

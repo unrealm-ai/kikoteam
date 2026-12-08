@@ -54,7 +54,7 @@ type ChatScheduleDispatch struct {
 type ChatScheduleStore interface {
 	MutateChatSchedule(context.Context, DelegationScope, ChatScheduleMutation) (ChatSchedule, error)
 	ListChatSchedules(context.Context, DelegationScope, string) ([]ChatSchedule, error)
-	PollChatSchedules(context.Context, int) ([]TriggerScheduleItem, error)
+	PollChatSchedules(context.Context, time.Time, int) ([]TriggerScheduleItem, error)
 	LoadChatScheduleDispatch(context.Context, string, TriggerScheduleTick) (*ChatScheduleDispatch, error)
 	SkipChatSchedule(context.Context, ChatScheduleRun, string) (bool, error)
 }

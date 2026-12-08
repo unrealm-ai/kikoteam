@@ -6,6 +6,8 @@ import (
 	"github.com/unrealm-ai/kikoteam/event-hub/internal/channel"
 	"github.com/unrealm-ai/kikoteam/event-hub/internal/election"
 	"log/slog"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -46,6 +48,10 @@ func (w *Triggers) Run(ctx context.Context, _ *election.Session) error {
 	}
 }
 func (w *Triggers) tick(ctx context.Context, started *time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	pollStarted := time.Now()
 	batch, err := w.Backend.PollTriggerSchedules(ctx)
 	if err != nil {
 		return err
@@ -53,20 +59,41 @@ func (w *Triggers) tick(ctx context.Context, started *time.Time) error {
 	if batch.ServerTime.IsZero() {
 		return errors.New("missing scheduler server time")
 	}
+	if w.Logger != nil && len(batch.Items) > 0 {
+		w.Logger.InfoContext(ctx, "Schedule candidates loaded", "event", "trigger.schedule_poll",
+			"count", len(batch.Items), "server_time", batch.ServerTime, "duration_ms", time.Since(pollStarted).Milliseconds())
+	}
 	if started.IsZero() {
 		*started = batch.ServerTime
 	}
-	var result error
+	return w.dispatchDue(ctx, batch, *started)
+}
+
+const maxConcurrentScheduleTicks = 4
+
+func (w *Triggers) dispatchDue(ctx context.Context, batch channel.TriggerSchedules, started time.Time) error {
+	due := make([]channel.TriggerSchedule, 0, len(batch.Items))
 	for _, item := range batch.Items {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if item.NextDue.After(batch.ServerTime) {
-			continue
-		}
-		if err = w.Backend.TickTriggerSchedule(ctx, item, *started); err != nil {
-			result = errors.Join(result, err)
+		// Also tolerate a scan from an older Backend during rolling upgrades.
+		if !item.NextDue.After(batch.ServerTime) {
+			due = append(due, item)
 		}
 	}
-	return result
+	workers := min(maxConcurrentScheduleTicks, len(due))
+	errs := make([]error, len(due))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for ctx.Err() == nil {
+				i := int(next.Add(1) - 1)
+				if i >= len(due) {
+					return
+				}
+				errs[i] = w.Backend.TickTriggerSchedule(ctx, due[i], started)
+			}
+		})
+	}
+	wg.Wait()
+	return errors.Join(errors.Join(errs...), ctx.Err())
 }

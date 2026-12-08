@@ -300,6 +300,12 @@ func stopTaskDetail(tx SessionTx, extra taskDetailTx, g TaskDetailGrant, key str
 }
 
 func (s *Service) appendTaskDetail(ctx context.Context, tx SessionTx, extra taskDetailTx, g TaskDetailGrant, action, key string, req TaskDetailMutation, d Dedup) (TaskDetailInputReceipt, error) {
+	if card, ok := tx.(interface{ CheckTaskDetailCardInput(string) error }); ok {
+		if err := card.CheckTaskDetailCardInput(g.TaskID); err != nil {
+			return TaskDetailInputReceipt{}, err
+		}
+	}
+
 	st := tx.State()
 	unknown, err := extra.TaskDetailUnknownTools()
 	if err != nil {

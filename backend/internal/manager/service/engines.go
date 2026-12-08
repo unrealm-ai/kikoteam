@@ -25,6 +25,7 @@ type HarnessConfig struct {
 	ImageEditEnabled           bool                      `json:"image_edit_enabled,omitempty"`
 	ImageGenerationToken       string                    `json:"image_generation_token,omitempty"`
 	EmployeeManagementToken    string                    `json:"employee_management_token,omitempty"`
+	PreserveAssistantCatalogue bool                      `json:"preserve_assistant_catalogue,omitempty"`
 	EmployeeManagementEligible bool                      `json:"-"`
 	KikoAssistant              bool                      `json:"-"`
 	AssistantToolSet           string                    `json:"assistant_tool_set,omitempty"`
@@ -75,6 +76,8 @@ type HarnessConfig struct {
 	ChatHumanCatalogToken      string  `json:"chat_human_catalog_token,omitempty"`
 	TaskDetailCardEnabled      bool    `json:"task_detail_card_enabled,omitempty"`
 	ChatCatalogChannel         bool    `json:"chat_catalog_channel"`
+	FixedChatCatalog           bool    `json:"fixed_chat_catalog,omitempty"`
+	ChatCatalogTaskCards       bool    `json:"chat_catalog_task_cards,omitempty"`
 	ChatCatalogPrivate         bool    `json:"-"`
 	ChatCatalogGroup           bool    `json:"-"`
 	ChatPromptSections         bool    `json:"-"`

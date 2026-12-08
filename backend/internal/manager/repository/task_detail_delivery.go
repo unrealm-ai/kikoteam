@@ -85,7 +85,12 @@ func (s *Store) QueueTaskDetailCard(ctx context.Context, scope service.Delegatio
 	}
 	out.Status = "accepted"
 	out.Message = "任务详情链接已交由系统发送"
-	return out, tx.Commit()
+	err = tx.Commit()
+	if err == nil && scope.ReportTaskID != "" {
+		s.channelLog(ctx, "task.report_detail_materialized", "task_id", scope.ReportTaskID,
+			"target_input_id", scope.InputID, "delivery_id", id)
+	}
+	return out, err
 }
 
 func lockTaskDetailDispatchTarget(ctx context.Context, tx *sql.Tx, scope service.DelegationScope, task string) (taskDetailDispatchTarget, error) {

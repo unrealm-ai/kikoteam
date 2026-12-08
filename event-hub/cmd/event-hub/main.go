@@ -29,6 +29,7 @@ func main() {
 	}
 	var work app.Work
 	if channels != nil {
+		channels.DeliveryWakeDSN = cfg.Election.DSN
 		work = app.WorkGroup{channels, &channel.SharedGroupHistoryWorker{Backend: channels.Backend, Lookup: channels.Current, Logger: logger}, &channel.WecomGroupRefreshWorker{Backend: channels.Backend, Lookup: channels.Current, Logger: logger}, &scheduler.TaskReports{Backend: channels.Backend, Logger: logger}, &scheduler.ModelUsage{Backend: channels.Backend, Logger: logger}, &scheduler.Triggers{Backend: channels.Backend, Logger: logger}, &channel.HumanNotices{Backend: channels.Backend, Lookup: channels.Current, Logger: logger}, &channel.TriggerNotifications{Backend: channels.Backend, Lookup: channels.Current, Logger: logger}, &channel.TriggerNotificationContexts{TriggerNotifications: channel.TriggerNotifications{Backend: channels.Backend, Lookup: channels.Current, Logger: logger}}}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

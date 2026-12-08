@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -28,6 +29,28 @@ func cardHandoffConflict() error {
 }
 
 func (s *Store) CardHandoffTool(ctx context.Context, hs service.HumanRuntimeScope, op string, args service.WorkArguments) (any, error) {
+	if op != "card_handoff_prepare" || len(args.FilePaths) == 0 {
+		return s.cardHandoffTool(ctx, hs, op, args, nil, false)
+	}
+	if err := validateCardHandoffPaths(args.FilePaths); err != nil {
+		return nil, err
+	}
+	probe, err := s.cardHandoffTool(ctx, hs, op, args, nil, true)
+	if err != nil {
+		return nil, err
+	}
+	source, snapshot := probe.(cardHandoffFileSource)
+	if !snapshot {
+		return probe, nil // An identical request already reserved the handoff.
+	}
+	files, err := s.snapshotCardHandoffFiles(ctx, source, args.FilePaths)
+	if err != nil {
+		return nil, err
+	}
+	return s.cardHandoffTool(ctx, hs, op, args, files, false)
+}
+
+func (s *Store) cardHandoffTool(ctx context.Context, hs service.HumanRuntimeScope, op string, args service.WorkArguments, files []cardHandoffFile, preflight bool) (any, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -59,11 +82,21 @@ func (s *Store) CardHandoffTool(ctx context.Context, hs service.HumanRuntimeScop
 			if existingTask != args.TaskID || target != args.TargetEmployeeID || key != args.OperationID || facts != args.Summary || state != "preparing" {
 				return nil, cardHandoffConflict()
 			}
+			paths, e := cardHandoffFilePaths(ctx, tx, id)
+			if e != nil {
+				return nil, e
+			}
+			if !slices.Equal(paths, args.FilePaths) {
+				return nil, cardHandoffConflict()
+			}
 			return map[string]string{"id": id, "task_id": existingTask, "state": state}, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}
+	}
+	if err = ensureTurnToolCallsOpen(ctx, tx, src.turn); err != nil {
+		return nil, err
 	}
 	card, err := boundCard(ctx, tx, src, args.TaskID)
 	if err != nil {
@@ -105,6 +138,10 @@ func (s *Store) CardHandoffTool(ctx context.Context, hs service.HumanRuntimeScop
 	if err != nil {
 		return nil, err
 	}
+	if preflight {
+		scope, e := loadWorkProjectScope(ctx, tx, src.session)
+		return cardHandoffFileSource{source: src, project: scope}, e
+	}
 	id = service.NewID()
 	changed, err := tx.ExecContext(ctx, `INSERT INTO manager_task_card_handoffs(id,task_id,edition,source_session_id,source_turn_id,source_input_id,authority_input_id,
  source_agent_id,target_agent_id,target_epoch,source_stop_revision,operation_id,facts)
@@ -120,6 +157,9 @@ func (s *Store) CardHandoffTool(ctx context.Context, hs service.HumanRuntimeScop
 	}
 	if n != 1 {
 		return nil, cardHandoffConflict()
+	}
+	if err = insertCardHandoffFiles(ctx, tx, id, files); err != nil {
+		return nil, err
 	}
 	if err = cardVersion(ctx, tx, card); err != nil {
 		return nil, err
@@ -249,11 +289,23 @@ func (s *Store) dispatchCardHandoff(ctx context.Context, tx *sql.Tx, h cardHando
 	if err = tx.QueryRowContext(ctx, `SELECT source_chat_session_id FROM manager_tasks WHERE id=$1`, h.task).Scan(&originalActor); err != nil {
 		return err
 	}
-	body, err := json.Marshal(map[string]string{"task_id": h.task, "requirements": requirements, "handoff_facts": h.facts})
+	attachments, err := cardHandoffFileRefs(ctx, tx, h.id)
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(struct {
+		Facts        string           `json:"handoff_facts"`
+		Requirements string           `json:"requirements"`
+		TaskID       string           `json:"task_id"`
+		Attachments  []cardHandoffRef `json:"handoff_attachments,omitempty"`
+	}{h.facts, requirements, h.task, attachments})
 	if err != nil {
 		return err
 	}
 	brief := prompts.Fill("input/task-card-handoff", map[string]string{"payload_json": string(body)})
+	if len(attachments) != 0 {
+		brief += "\n" + prompts.Text("input/task-card-handoff-attachments")
+	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO manager_inputs(id,workspace_id,session_id,seq,text,source_kind,delivery_mode,admission_epoch,
  card_handoff_id,focus_task_id,report_enabled) VALUES($1,$2,$3,1,$4,'system','queue',$5,$6,$7,$8)`,
 		newInput, h.workspace, newSession, brief, h.epoch, h.id, h.task, originalActor != nil); err != nil {

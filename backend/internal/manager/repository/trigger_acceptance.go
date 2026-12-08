@@ -179,6 +179,35 @@ func (s *Store) updateTriggerTask(ctx context.Context, tx *sql.Tx, b service.Tri
 	if lifecycle != "active" {
 		return out, service.Fail("task_space_archived", 409, "空间已归档")
 	}
+	out.TaskSpaceID = space
+	var edition int
+	err = tx.QueryRowContext(ctx, `SELECT card_edition FROM manager_tasks WHERE id=$1 AND card_title IS NOT NULL FOR UPDATE`, out.TaskID).Scan(&edition)
+	if err == nil {
+		execution, e := s.currentCardExecution(ctx, tx, b.WorkspaceID, out.TaskID)
+		if e != nil {
+			return out, e
+		}
+		if execution == nil {
+			return out, cardConflict()
+		}
+		out.SessionID = execution.target.Session
+		if q.Command.Action == "supplement_task" {
+			value, e := supplementCurrentCard(ctx, tx, execution, out.TaskID, edition, service.WorkArguments{Goal: q.Command.Description}, eid, nil)
+			if e != nil {
+				return out, e
+			}
+			out.InputID, _ = value.(map[string]any)["input_id"].(string)
+		} else {
+			_, e = stopCurrentCard(ctx, tx, execution, out.TaskID, edition)
+			if e != nil {
+				return out, e
+			}
+		}
+		return out, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return out, err
+	}
 	if err = tx.QueryRowContext(ctx, `SELECT id FROM manager_sessions WHERE task_id=$1 AND trigger_id=$2 AND trigger_version=$3 AND lifecycle='active' FOR UPDATE`, out.TaskID, b.ID, b.Version).Scan(&out.SessionID); err != nil {
 		return out, visibleError(err)
 	}
@@ -188,15 +217,7 @@ func (s *Store) updateTriggerTask(ctx context.Context, tx *sql.Tx, b service.Tri
 		return out, err
 	}
 	if q.Command.Action == "supplement_task" {
-		// Existing trigger tasks without a card keep their original behavior.
-		var edition int
-		err = tx.QueryRowContext(ctx, "SELECT card_edition FROM manager_tasks WHERE id=$1 AND card_title IS NOT NULL FOR UPDATE", out.TaskID).Scan(&edition)
-		if err == nil {
-			_, err = startCardEdition(ctx, tx, out.TaskID, edition, service.WorkArguments{Goal: q.Command.Description}, false)
-		}
-		if err == nil || errors.Is(err, sql.ErrNoRows) {
-			out.InputID, err = appendTriggerInput(t, eid, q.Command.Description)
-		}
+		out.InputID, err = appendTriggerInput(t, eid, q.Command.Description)
 	} else {
 		err = cancelTriggerSession(t, "trigger_canceled")
 	}

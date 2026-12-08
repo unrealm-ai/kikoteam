@@ -6,6 +6,12 @@ import (
 	"errors"
 )
 
+func (s *Store) IsCardHandoff(ctx context.Context, id string) (bool, error) {
+	var card bool
+	err := s.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM manager_task_card_handoffs WHERE id=$1)`, id).Scan(&card)
+	return card, err
+}
+
 func (s *Store) WorkBoundaryToFence(ctx context.Context, w Work, turn string) (string, error) {
 	var id string
 	err := s.DB.QueryRowContext(ctx, `SELECT b.id FROM manager_work_boundaries b JOIN manager_sessions s ON s.id=b.session_id

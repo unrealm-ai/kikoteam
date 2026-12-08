@@ -12,6 +12,8 @@ import (
 // Tasks are read projections of existing Task/Session facts. All commands still
 // enter the Session use cases; this projection owns no execution state.
 type Task struct {
+	AdminCardRead         bool                  `json:"-"`
+	CardFactsOnly         bool                  `json:"card_facts_only,omitempty"`
 	Card                  *TaskCard             `json:"card,omitempty"`
 	Inline                bool                  `json:"inline,omitempty"`
 	VideoGenerationStatus *string               `json:"video_generation_status,omitempty"`

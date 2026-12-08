@@ -61,6 +61,12 @@ func (s *Service) createSession(ctx context.Context, w, actor, key string, r Cre
 }
 
 func (s *Service) createSessionWithSchedule(ctx context.Context, w, actor, key string, r CreateSession, source *DelegationScope, scheduled *ChatScheduleRun) (Session, bool, error) {
+	return s.createSessionResult(ctx, w, actor, key, r, source, scheduled, false)
+}
+
+// A successful immediate MCP launch only needs the durable IDs. Do not call the
+// full session projection after committing it; on replay use the usual scoped read.
+func (s *Service) createSessionResult(ctx context.Context, w, actor, key string, r CreateSession, source *DelegationScope, scheduled *ChatScheduleRun, receiptOnly bool) (Session, bool, error) {
 	mode, modeErr := DeliveryMode(r.DeliveryMode)
 	if modeErr != nil {
 		return Session{}, false, modeErr
@@ -93,8 +99,9 @@ func (s *Service) createSessionWithSchedule(ctx context.Context, w, actor, key s
 	initialID, initialDedup := NewID(), d
 	id := initialID
 	replayed := false
+	var receipt Session
 	err = s.Store.WithSession(ctx, target, func(tx SessionTx) error {
-		id, d, replayed = initialID, initialDedup, false
+		id, d, replayed, receipt = initialID, initialDedup, false, Session{}
 		if r.Input != nil {
 			found, err := tx.FindDedup(d)
 			if err != nil {
@@ -148,6 +155,7 @@ func (s *Service) createSessionWithSchedule(ctx context.Context, w, actor, key s
 			}
 			d.SessionID = id
 			d.InputID = i.ID
+			v.InitialInputID = &i.ID
 			if err = tx.RecordDedup(d); err != nil {
 				return err
 			}
@@ -155,10 +163,14 @@ func (s *Service) createSessionWithSchedule(ctx context.Context, w, actor, key s
 		if err := finishScheduledSession(tx, scheduled, v.TaskID); err != nil {
 			return err
 		}
+		receipt = Session{ID: v.ID, TaskID: v.TaskID, InitialInputID: v.InitialInputID}
 		return tx.SnapshotEvent()
 	})
 	if err != nil {
 		return Session{}, false, err
+	}
+	if receiptOnly && !replayed {
+		return receipt, false, nil
 	}
 	v, err := s.Store.Session(ctx, w, actor, id)
 	return PublicSession(v), replayed, err
@@ -312,6 +324,18 @@ func (s *Service) submitInputVersion(ctx context.Context, w, actor, id, key, tex
 	return s.submitFocused(ctx, w, actor, id, key, text, requestedMode, source, expected, nil, ids, paths...)
 }
 
+// Raw Session writes cannot replace card-scoped Web control. Main chat and
+// legacy sessions without a card retain their normal composer.
+type webCardSessionInput struct{}
+type webCardSessionControl interface{ CheckWebCardSessionControl(archive bool) error }
+
+func checkWebCardSessionControl(tx SessionTx, archive bool) error {
+	if gate, ok := tx.(webCardSessionControl); ok {
+		return gate.CheckWebCardSessionControl(archive)
+	}
+	return nil
+}
+
 func (s *Service) SubmitCardInput(ctx context.Context, w, actor, id, key, text, mode string, focus *CardFocus, ids []string, paths ...string) (Input, bool, error) {
 	if focus != nil {
 		if focus.TaskID == "" && focus.ArtifactID == "" || focus.TaskID != "" && !ValidID(focus.TaskID) || focus.ArtifactID != "" && !ValidID(focus.ArtifactID) {
@@ -319,7 +343,7 @@ func (s *Service) SubmitCardInput(ctx context.Context, w, actor, id, key, text, 
 		}
 		mode = "queue"
 	}
-	return s.submitFocused(ctx, w, actor, id, key, text, mode, nil, nil, focus, ids, paths...)
+	return s.submitFocused(context.WithValue(ctx, webCardSessionInput{}, true), w, actor, id, key, text, mode, nil, nil, focus, ids, paths...)
 }
 
 // Keep fingerprints for inputs without focus compatible with earlier clients.
@@ -370,6 +394,11 @@ func (s *Service) submitFocused(ctx context.Context, w, actor, id, key, text, re
 	}
 	err = s.Store.WithSession(ctx, target, func(tx SessionTx) error {
 		out, d, replayed = Input{}, initialDedup, false
+		if ctx.Value(webCardSessionInput{}) != nil {
+			if err := checkWebCardSessionControl(tx, false); err != nil {
+				return err
+			}
+		}
 		found, err := tx.FindDedup(d)
 		if err != nil {
 			return err
@@ -480,6 +509,11 @@ func (s *Service) controlTarget(ctx context.Context, target Target, archive, web
 		}
 		if err := guardTaskDetailControl(st, web); err != nil {
 			return err
+		}
+		if web {
+			if err := checkWebCardSessionControl(tx, archive); err != nil {
+				return err
+			}
 		}
 		if archive && ownerLifecycle(st) != "archived" && (st.Session.Execution.ActiveTurnID != nil || st.Session.Execution.QueuedInputCount > 0 || st.Session.Execution.BackgroundProcessCount == nil || *st.Session.Execution.BackgroundProcessCount != 0 || (st.Session.Execution.BlockReason != nil && *st.Session.Execution.BlockReason != "remote_tool_outcome_unknown") || st.StopRevision > st.AppliedStopRevision) {
 			return Fail("session_busy", 409, "执行会话仍在运行、排队或等待停止确认，请先停止并等待收尾；存在未知活动时须先核对处理后再归档")

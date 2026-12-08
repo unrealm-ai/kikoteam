@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
@@ -22,24 +23,34 @@ type Worker struct {
 	Log                *slog.Logger
 }
 
-func (w *Worker) Run(ctx context.Context, a repository.Assignment) {
+func (w *Worker) Run(ctx context.Context, a repository.Assignment, wake <-chan struct{}) {
 	var client *pi.Client
 	var priorModel string
 	var runner *integration.Runner
+	var warmup *chatRunnerWarmup
+	var bridge *chatToolBridge
+	var verifiedQuiet bool
 	harnessID := NewID()
 	var current repository.Work
 	lastWork := time.Now()
 	defer func() {
+		if bridge != nil {
+			bridge.close()
+		}
+		if warmup != nil {
+			warmup.cancel()
+			// The warming operation owns no execution window, but it might
+			// already have opened a Runner binding that must be released.
+			<-warmup.done
+			if runner == nil {
+				runner = warmup.runner
+			}
+		}
 		w.cleanupSession(ctx, current, client, runner)
 	}()
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		default:
-		}
+	for ctx.Err() == nil {
 		value, err := w.Store.Refresh(ctx, a)
 		if errors.Is(err, repository.ErrStale) {
 			return
@@ -61,7 +72,32 @@ func (w *Worker) Run(ctx context.Context, a repository.Assignment) {
 			w.Log.Error("Pi close unresolved after remote call", "event", "session.cleanup_failed", "session_id", a.SessionID)
 			return
 		}
-		if runner == nil && current.Lifecycle == "active" && current.ParentLifecycle == "active" {
+		lazy := mayWarmChat(current)
+		if bridge == nil {
+			bridge, err = newChatToolBridge()
+			lazy = lazy && err == nil
+		}
+		if warmup != nil && runner == nil {
+			select {
+			case <-warmup.done:
+				if warmup.err == nil {
+					runner = warmup.runner
+				}
+			default:
+				if !lazy {
+					readyRunner, waitErr := warmup.wait(ctx)
+					if waitErr == nil {
+						runner = readyRunner
+					} else if ctx.Err() != nil {
+						return
+					}
+				}
+			}
+		}
+		if lazy && runner == nil && current.PendingInput && (warmup == nil || warmup.finishedWithError()) {
+			warmup = w.warmChatRunner(ctx, current)
+		}
+		if !lazy && runner == nil && current.Lifecycle == "active" && current.ParentLifecycle == "active" {
 			runner, err = w.prepareRunner(ctx, current)
 			// A pre-upgrade chat may still be assigned off its Conversation host.
 			// Release only a verified idle assignment for regular dispatch.
@@ -97,8 +133,23 @@ func (w *Worker) Run(ctx context.Context, a repository.Assignment) {
 		if current.Lifecycle == "archived" || current.ParentLifecycle == "archived" {
 			return
 		}
-		if !w.ready(ctx, &current, runner) {
+		// Refresh is a lock-free hint; Claim still revalidates identity and
+		// eligibility in its transaction. Don't take those locks on an empty queue.
+		// A proven quiet chat may proceed without waiting for speculative
+		// sandbox preparation. Actual admission still occurs at tools/call.
+		if lazy && runner == nil {
+			verifiedQuiet = true
+		} else if !w.refreshRunnerState(ctx, &current, runner, &verifiedQuiet) {
 			wait(ctx, ticker)
+			continue
+		}
+		if !canAttemptClaim(current) {
+			if idleReleasable(current, lastWork, w.Idle, verifiedQuiet) {
+				return
+			}
+			if !waitForWork(ctx, wake, verifiedQuiet) {
+				return
+			}
 			continue
 		}
 		turn, err := w.Store.Claim(ctx, current, NewID())
@@ -116,15 +167,16 @@ func (w *Worker) Run(ctx context.Context, a repository.Assignment) {
 			if time.Since(lastWork) > w.Idle && current.BackgroundCount != nil && *current.BackgroundCount == 0 {
 				return
 			}
-			if !wait(ctx, ticker) {
+			if !waitForWork(ctx, wake, verifiedQuiet) {
 				return
 			}
 			continue
 		}
+		verifiedQuiet = false // Tool execution may now add work to the Runner.
 		w.logInputClaim(current, *turn, turn.Input, "turn")
 		lastWork = time.Now()
 		var ok bool
-		client, priorModel, harnessID, ok = w.execute(ctx, current, *turn, client, priorModel, harnessID, runner)
+		client, priorModel, harnessID, ok = w.execute(ctx, current, *turn, client, priorModel, harnessID, runner, bridge, warmup)
 		if !ok {
 			return
 		}
@@ -154,13 +206,58 @@ func canReassignChat(current repository.Work, err error) bool {
 }
 
 func (w *Worker) prepareRunner(ctx context.Context, current repository.Work) (*integration.Runner, error) {
-	runner, err := w.Sandboxes.For(ctx, current)
+	start := time.Now()
+	runner, prep, err := w.Sandboxes.forWork(ctx, current)
+	readyAt := time.Now()
 	if err == nil && current.Generation > 1 {
 		// Open the persistent activity ledger before observing the state of a
 		// replacement Runner, whose in-memory bindings start empty.
 		_, err = runner.Prepare(ctx, current.SessionID)
 	}
+	w.Log.Info("Sandbox preparation measured", "event", "sandbox.prepare_timing", "session_id", current.SessionID,
+		"assignment_id", current.AssignmentID, "path", prep.path, "lookup_ms", prep.lookup.Milliseconds(),
+		"runner_ms", readyAt.Sub(start).Milliseconds(), "restore_ms", time.Since(readyAt).Milliseconds(), "ready", err == nil)
 	return runner, err
+}
+
+func (w *Worker) refreshRunnerState(ctx context.Context, current *repository.Work, runner *integration.Runner, verifiedQuiet *bool) bool {
+	if runner == nil || (!current.PendingInput && *verifiedQuiet && sessionLocallyQuiet(*current)) {
+		return true
+	}
+	if !w.ready(ctx, current, runner) {
+		return false
+	}
+	*verifiedQuiet = sessionLocallyQuiet(*current)
+	return true
+}
+
+func canAttemptClaim(current repository.Work) bool {
+	return current.PendingInput && current.BlockReason == nil && current.BackgroundCount != nil
+}
+
+func idleReleasable(current repository.Work, lastWork time.Time, idle time.Duration, verifiedQuiet bool) bool {
+	return time.Since(lastWork) > idle && verifiedQuiet && sessionLocallyQuiet(current) && !current.PendingInput
+}
+
+func sessionLocallyQuiet(work repository.Work) bool {
+	return work.BlockReason == nil && work.BackgroundCount != nil && *work.BackgroundCount == 0
+}
+
+func waitForWork(ctx context.Context, wake <-chan struct{}, quiet bool) bool {
+	delay := 250 * time.Millisecond
+	if quiet {
+		delay = time.Second
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-wake:
+		return true
+	case <-timer.C:
+		return true
+	}
 }
 
 func closeUnresolvedPi(work repository.Work, client *pi.Client) (*pi.Client, error) {
@@ -174,15 +271,31 @@ func closeUnresolvedPi(work repository.Work, client *pi.Client) (*pi.Client, err
 }
 
 func (w *Worker) ready(ctx context.Context, current *repository.Work, runner *integration.Runner) bool {
-	if runner != nil {
-		state, e := runner.State(ctx, current.SessionID)
-		if err := w.recordActivity(ctx, *current, state, e); err != nil || e != nil || !state.Verified || state.Unknown > 0 {
+	state, err := runner.State(ctx, current.SessionID)
+	if !activityAlreadyRecorded(*current, state, err) {
+		if reportErr := w.recordActivity(ctx, *current, state, err); reportErr != nil {
 			return false
 		}
-		count := state.Active
-		current.BackgroundCount = &count
 	}
-	return current.BlockReason == nil && current.BackgroundCount != nil
+	if !activityKnown(state, err) {
+		return false
+	}
+	count := state.Active
+	current.BackgroundCount = &count
+	return current.BlockReason == nil
+}
+
+func activityKnown(state integration.Activity, err error) bool {
+	return err == nil && state.Verified && state.Unknown == 0 && (state.Active > 0 || state.PendingWrites == 0)
+}
+
+// Call this only with a fresh Refresh snapshot. Teardown and Turn completion
+// deliberately report through the fenced write; their snapshots may be older.
+func activityAlreadyRecorded(work repository.Work, state integration.Activity, err error) bool {
+	if !activityKnown(state, err) {
+		return work.BackgroundCount == nil && work.BlockReason != nil && *work.BlockReason == "sandbox_activity_unknown"
+	}
+	return work.BackgroundCount != nil && *work.BackgroundCount == state.Active && work.BlockReason == nil
 }
 
 func (w *Worker) cleanupSession(ctx context.Context, current repository.Work, client *pi.Client, runner *integration.Runner) {
@@ -235,8 +348,10 @@ func prepareTurnEndpoint(ctx context.Context, runner *integration.Runner, sessio
 	endpoint, err := runner.Prepare(ctx, session)
 	if err != nil && cfg.Mode == "chat" && ctx.Err() == nil {
 		// No window has opened for this Turn. Keep its conversation tools available.
-		cfg.ChatExecution = false
-		cfg.Resources = integration.Resources{}
+		if !cfg.FixedChatCatalog {
+			cfg.ChatExecution = false
+			cfg.Resources = integration.Resources{}
+		}
 		message := prompts.Text("turn/chat-project-unavailable")
 		if cfg.ChatTurnInstruction != nil {
 			message = *cfg.ChatTurnInstruction + "\n" + message
@@ -247,37 +362,95 @@ func prepareTurnEndpoint(ctx context.Context, runner *integration.Runner, sessio
 	return endpoint, err
 }
 
-func (w *Worker) execute(ctx context.Context, current repository.Work, turn repository.Turn, client *pi.Client, prior string, harness string, runner *integration.Runner) (*pi.Client, string, string, bool) {
+func (w *Worker) execute(ctx context.Context, current repository.Work, turn repository.Turn, client *pi.Client, prior string, harness string, runner *integration.Runner, bridge *chatToolBridge, warmup *chatRunnerWarmup) (nextClient *pi.Client, nextSignature, nextHarness string, keep bool) {
+	setupStage := "harness_config"
+	setupStart := time.Now()
 	cfg, err := w.Backend.Config(ctx, current, turn.Input.ID)
+	configMS := time.Since(setupStart).Milliseconds()
+	var restrictedDir string
+	restricted := err == nil && restrictedChatConfirmation(cfg)
+	if restricted {
+		// Keep the main Pi idle and untouched. The restricted input gets one
+		// ephemeral Pi, with neither its history nor its native ID committed.
+		mainClient, mainPrior, mainHarness := client, prior, harness
+		client, prior, harness = nil, "", ""
+		defer func() {
+			if client != nil {
+				if closeErr := client.Close(); closeErr != nil {
+					w.Log.Warn("Restricted confirmation Pi close failed", "session_id", current.SessionID)
+				}
+			}
+			if restrictedDir != "" {
+				if cleanupErr := os.RemoveAll(restrictedDir); cleanupErr != nil {
+					w.Log.Warn("Restricted confirmation directory cleanup failed", "session_id", current.SessionID)
+				}
+			}
+			nextClient, nextSignature, nextHarness = mainClient, mainPrior, mainHarness
+		}()
+	}
+	var runnerMS, localMS, piMS, credentialsMS, nativeCommitMS, runnerOpenMS, piCloseMS int64
+	var startup pi.StartupTimings
 	var endpoint integration.Endpoint
+	var phase *chatToolPhase
 	if err == nil {
-		endpoint, err = prepareTurnEndpoint(ctx, runner, current.SessionID, &cfg, turn)
+		setupStage = "runner_prepare"
+		at := time.Now()
+		if bridge != nil && (cfg.FixedChatCatalog || current.Mode == "task" && runner != nil) && cfg.EmployeeResourcesAllowed() && !turn.Input.CorrectionOnly {
+			phase = w.newChatToolPhase(ctx, current, turn, runner, warmup)
+			defer phase.cancel()
+			endpoint = integration.Endpoint{URL: bridge.url, Token: phase.bearer, LocalCatalog: true}
+		} else if bridge == nil || !cfg.FixedChatCatalog {
+			if runner == nil && warmup != nil {
+				runner, err = warmup.wait(ctx)
+			}
+			if err == nil {
+				endpoint, err = prepareTurnEndpoint(ctx, runner, current.SessionID, &cfg, turn)
+			}
+		}
+		runnerMS = time.Since(at).Milliseconds()
 	}
 	var prepared pi.Config
 	var signature string
 	if err == nil {
+		setupStage = "local_config"
+		at := time.Now()
 		prepared, signature, err = w.prepareConfiguration(ctx, current, turn, cfg, endpoint)
+		localMS = time.Since(at).Milliseconds()
 		prepared.HumanTools.ChatClock = chatScheduleClock(current, cfg, time.Now())
+		if restricted && err == nil {
+			restrictedDir = filepath.Dir(prepared.RuntimeDirectory)
+		}
 	}
 	starting := err == nil && (client == nil || !client.Alive() || prior != signature)
 	if starting {
+		setupStage = "pi_start"
 		if client != nil {
+			at := time.Now()
 			err = client.Close()
+			piCloseMS = time.Since(at).Milliseconds()
 			client = nil
 		}
 		if err == nil {
+			at := time.Now()
 			err = prepared.PrepareHumanTools()
+			credentialsMS = time.Since(at).Milliseconds()
 		}
 		if err == nil {
 			harness = NewID()
 			nativeID := ""
-			if current.NativeSessionID != nil {
+			if !restricted && current.NativeSessionID != nil {
 				nativeID = *current.NativeSessionID
 			}
-			client, err = pi.Start(ctx, prepared, nativeID)
+			at := time.Now()
+			client, err = pi.StartObserved(ctx, prepared, nativeID, &startup)
+			piMS = time.Since(at).Milliseconds()
 			if err == nil {
 				prior = signature
+			}
+			if err == nil && !restricted {
+				at := time.Now()
 				err = w.Store.SetNative(ctx, current, client.SessionID())
+				nativeCommitMS = time.Since(at).Milliseconds()
 				if err != nil {
 					reason := "native_identity_uncommitted"
 					if e := w.Store.Activity(ctx, current, nil, &reason); e != nil {
@@ -288,16 +461,40 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 		}
 	}
 	status, code, summary := "failed", "configuration_unusable", ""
-	if err == nil && endpoint.URL != "" {
+	if err == nil && phase != nil {
+		phase.harness = harness
+		bridge.configure(phase)
+		defer bridge.configure(nil)
+	}
+	if err == nil && endpoint.URL != "" && phase == nil {
+		setupStage = "runner_open_window"
+		at := time.Now()
 		err = runner.Open(ctx, current, turn.ID, harness)
+		runnerOpenMS = time.Since(at).Milliseconds()
 	}
 	if err == nil && !starting {
 		// Publish the next credentials only after the previous prompt settled
 		// and Runner admitted this Turn in the same harness.
+		setupStage = "pi_turn_credentials"
+		at := time.Now()
 		err = prepared.PrepareHumanTools()
+		credentialsMS = time.Since(at).Milliseconds()
+	}
+	if w.Log != nil {
+		w.Log.InfoContext(ctx, "Turn setup timings", "event", "turn.setup_stages", "session_id", current.SessionID,
+			"input_id", turn.Input.ID, "turn_id", turn.ID, "stage", setupStage,
+			"pi_started", starting, "ready", err == nil, "harness_config_ms", configMS, "runner_prepare_ms", runnerMS,
+			"local_config_ms", localMS, "pi_start_ms", piMS, "elapsed_ms", time.Since(setupStart).Milliseconds(),
+			"pi_close_ms", piCloseMS, "credentials_prepare_ms", credentialsMS, "native_session_commit_ms", nativeCommitMS, "runner_open_window_ms", runnerOpenMS,
+			"pi_config_files_ms", startup.Config.Milliseconds(), "pi_history_prepare_ms", startup.History.Milliseconds(),
+			"pi_spawn_ms", startup.Spawn.Milliseconds(), "pi_rpc_get_state_ms", startup.RPCState.Milliseconds(),
+			"pi_session_metadata_ms", startup.SessionMetadata.Milliseconds())
+	}
+	if err != nil {
+		w.logPromptFailure(ctx, current, turn, promptFailure(setupStage, err), nil)
 	}
 	if err == nil {
-		status, code, summary = w.prompt(ctx, current, turn, client, runner, renderPromptInput(current, cfg, turn.Input.Text), prepared.HumanTools.Token != "" || prepared.HumanTools.CardConfirmationToken != "", prepared.HumanTools.WorkToken != "" || prepared.HumanTools.CardConfirmationToken != "", current.Mode == "chat" && cfg.HumanMCPToken != "")
+		status, code, summary = w.prompt(ctx, current, turn, client, runner, phase, renderPromptInput(current, cfg, turn.Input.Text), prepared.HumanTools.Token != "" || prepared.HumanTools.CardConfirmationToken != "", prepared.HumanTools.WorkToken != "" || prepared.HumanTools.CardConfirmationToken != "", current.Mode == "chat" && cfg.HumanMCPToken != "")
 	}
 	if ctx.Err() != nil {
 		status = "interrupted"
@@ -305,9 +502,12 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 	}
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	if endpoint.URL != "" && current.Mode == "chat" {
+	if phase != nil {
+		runner = phase.seal()
+	}
+	if phase != nil && runner != nil || phase == nil && endpoint.URL != "" && current.Mode == "chat" {
 		if e := runner.CloseWindow(finish, current.SessionID, turn.ID); e != nil {
-			w.Log.Error("Chat execution window close unresolved", "session_id", current.SessionID, "error", e)
+			w.Log.Error("Execution window close unresolved", "session_id", current.SessionID, "error", e)
 			return client, prior, harness, false
 		}
 	}
@@ -337,7 +537,7 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 }
 
 func (w *Worker) recordActivity(ctx context.Context, work repository.Work, state integration.Activity, err error) error {
-	if err != nil || !state.Verified || state.Unknown > 0 || state.Active == 0 && state.PendingWrites > 0 {
+	if !activityKnown(state, err) {
 		reason := "sandbox_activity_unknown"
 		return w.Store.Activity(ctx, work, nil, &reason)
 	}
@@ -365,8 +565,10 @@ func wait(ctx context.Context, t *time.Ticker) bool {
 	}
 }
 
-func (w *Worker) prompt(ctx context.Context, work repository.Work, turn repository.Turn, client *pi.Client, runner *integration.Runner, inputText string, humanEnabled, workEnabled, humanReplyEnabled bool) (string, string, string) {
+func (w *Worker) prompt(ctx context.Context, work repository.Work, turn repository.Turn, client *pi.Client, runner *integration.Runner, phase *chatToolPhase, inputText string, humanEnabled, workEnabled, humanReplyEnabled bool) (string, string, string) {
+	entered := time.Now()
 	latest, err := w.Store.Refresh(ctx, work.Assignment)
+	refresh := time.Since(entered)
 	if err != nil {
 		return "failed", "execution_state_unavailable", ""
 	}
@@ -388,7 +590,7 @@ func (w *Worker) prompt(ctx context.Context, work repository.Work, turn reposito
 	var confirmErr error
 	var boundary executionBoundary
 	go func() {
-		done <- w.readPrompt(ctx, promptCtx, cancel, writer, client, inputText, requests, steeringState)
+		done <- w.readPrompt(ctx, promptCtx, cancel, writer, client, inputText, requests, steeringState, entered, refresh)
 	}()
 	check := time.NewTicker(250 * time.Millisecond)
 	defer check.Stop()
@@ -404,6 +606,27 @@ func (w *Worker) prompt(ctx context.Context, work repository.Work, turn reposito
 			}
 			pending[request.action.RequestID] = request
 		case err := <-done:
+			if phase != nil {
+				if used := phase.seal(); used != nil {
+					runner = used
+				}
+			}
+			w.logChatMCPReadiness(ctx, work, turn)
+			// Pi returns as soon as Manager commits the terminal intent. The
+			// terminal tool result can arrive before the next runtime tick;
+			// retire the recorded intent before classifying this turn.
+			if !stopped && boundary.name == "" && confirmErr == nil && (humanEnabled || workEnabled) {
+				settleCtx, settleCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+				boundary, confirmErr = w.fenceBoundary(settleCtx, work, turn, client, steeringState, humanEnabled, workEnabled)
+				settleCancel()
+			}
+			// A steer can race the native terminal batch: Pi may append
+			// its user event then hit the local provider abort guard before
+			// inference. The reader requeued that input instead of committing it.
+			if steeringState.lateTerminalSteer && errors.Is(err, pi.ErrPromptAborted) &&
+				(writer.humanRequest != "" || writer.workBoundary != "") && context.Cause(promptCtx) == nil {
+				err = nil
+			}
 			switch boundary.kind(writer, stopped) {
 			case workBoundaryKind:
 				return w.finishWorkBoundary(ctx, writer, client, runner, boundary.id, boundaryError(err, confirmErr))
@@ -435,11 +658,10 @@ func (w *Worker) prompt(ctx context.Context, work repository.Work, turn reposito
 				continue
 			}
 			switch {
-			case boundary.id != "":
-				if time.Now().After(executionDeadline) {
-					cancel(promptFailure("execution_deadline", context.DeadlineExceeded))
-				}
 			case len(pending) > 0:
+				if phase != nil {
+					runner = phase.usedRunner()
+				}
 				var retire bool
 				retire, confirmErr = w.checkConfirmations(promptCtx, latest, turn, client, runner, pending)
 				if confirmErr != nil {
@@ -461,15 +683,7 @@ func (w *Worker) prompt(ctx context.Context, work repository.Work, turn reposito
 					cancel(promptFailure("execution_deadline", context.DeadlineExceeded))
 					continue
 				}
-				boundary, confirmErr = w.fenceBoundary(promptCtx, latest, turn, client, steeringState, humanEnabled, workEnabled)
-				if confirmErr != nil {
-					cancel(promptFailure("boundary_poll", confirmErr))
-					continue
-				}
-				if boundary.id != "" {
-					executionDeadline = earlierDeadline(executionDeadline, time.Now().Add(chatExecutionBudget))
-				}
-				if boundary.id == "" && !humanReplyEnabled {
+				if !humanReplyEnabled {
 					if steerErr := w.steerOrExpire(promptCtx, latest, turn, client, steeringState, executionDeadline); steerErr != nil {
 						cancel(steerErr)
 					}
@@ -548,8 +762,13 @@ func promptSetupFailure(u pi.Update) error {
 	return nil
 }
 
-func (w *Worker) readPrompt(ctx, promptCtx context.Context, cancel context.CancelCauseFunc, writer *eventWriter, client *pi.Client, promptText string, requests chan<- pi.Update, state *steering) error {
+func (w *Worker) readPrompt(ctx, promptCtx context.Context, cancel context.CancelCauseFunc, writer *eventWriter, client *pi.Client, promptText string, requests chan<- pi.Update, state *steering, entered time.Time, refresh time.Duration) error {
 	var setupErr error
+	submitted := time.Now()
+	var accepted, firstOutput time.Time
+	defer func() {
+		w.logPiPromptTiming(ctx, writer.work, writer.turn, entered, submitted, accepted, firstOutput, refresh)
+	}()
 	recordRoot := func(status string) {
 		if writer.turn.Input.NeedsContextReceipt {
 			if e := w.Store.ContextReceipt(ctx, writer.work, writer.turn.Input.ID, status); e != nil {
@@ -558,7 +777,13 @@ func (w *Worker) readPrompt(ctx, promptCtx context.Context, cancel context.Cance
 			}
 		}
 	}
-	_, err := client.Prompt(promptCtx, promptText, func() { recordRoot("committed") }, func(u pi.Update) {
+	_, err := client.Prompt(promptCtx, promptText, func() {
+		accepted = time.Now()
+		recordRoot("committed")
+	}, func(u pi.Update) {
+		if firstOutput.IsZero() && firstPiOutput(u) {
+			firstOutput = time.Now()
+		}
 		if u["type"] == "agent_settled" {
 			state.settled.Store(true)
 		}
@@ -572,10 +797,31 @@ func (w *Worker) readPrompt(ctx, promptCtx context.Context, cancel context.Cance
 			}
 			return
 		}
+		if u["type"] == "tool_execution_start" && nativeTerminalTool(writer.work.Mode, u) {
+			state.terminal.Store(true)
+			if queued := state.pending.Load(); queued != nil && queued.ID != writer.turn.Input.ID {
+				drainCtx, drainCancel := context.WithTimeout(promptCtx, 3*time.Second)
+				e := w.finishSteering(drainCtx, writer.work, writer.turn, client, state, false)
+				drainCancel()
+				if e != nil {
+					setupErr = errors.Join(setupErr, e)
+					cancel(promptFailure("steering_cleanup", e))
+				}
+			}
+		}
 		if input := state.matchingUser(u); input != nil {
 			if input.ID != writer.turn.Input.ID {
-				if e := w.Store.ContextReceipt(ctx, writer.work, input.ID, "committed"); e != nil {
-					setupErr = e
+				var e error
+				if writer.humanRequest != "" || writer.workBoundary != "" {
+					// A terminal receipt closes Pi's provider gate. A later
+					// native user event is not evidence of any model processing.
+					e = w.Store.ReturnSteering(ctx, writer.work, writer.turn, input.ID)
+					state.lateTerminalSteer = e == nil
+				} else {
+					e = w.Store.ContextReceipt(ctx, writer.work, input.ID, "committed")
+				}
+				if e != nil {
+					setupErr = errors.Join(setupErr, e)
 					cancel(promptFailure("input_delivery", e))
 					return
 				}
@@ -583,6 +829,10 @@ func (w *Worker) readPrompt(ctx, promptCtx context.Context, cancel context.Cance
 			state.pending.CompareAndSwap(input, nil)
 		}
 		writer.update(u)
+		if u["type"] == "tool_execution_end" && nativeTerminalTool(writer.work.Mode, u) && writer.humanRequest == "" &&
+			writer.workBoundary == "" && !writer.humanUnresolved && !writer.workUnresolved {
+			state.terminal.Store(false) // A definite rejection keeps this turn live.
+		}
 		if writer.err != nil {
 			cancel(promptFailure("event_persistence", writer.err))
 		}

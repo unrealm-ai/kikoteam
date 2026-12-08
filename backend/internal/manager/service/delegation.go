@@ -134,10 +134,23 @@ func (d *Delegation) Call(ctx context.Context, scope DelegationScope, name strin
 	if current.ActorID != scope.ActorID {
 		return nil, Fail("access_revoked", 403, "当前输入主体已改变")
 	}
-	if current.InputID != scope.InputID && pinsDelegationInput(name, args) {
+	if current.InputID != scope.InputID && (scope.Identity.InputID != "" || pinsDelegationInput(name, args)) {
 		return nil, Fail("delegation_input_changed", 409, "本次委派的来源输入已改变")
 	}
-	scope = current
+	return d.callAuthorized(ctx, current, name, args)
+}
+
+// CallAuthorizedModel accepts the live scope resolved by the authenticated MCP
+// request. Writes still validate the originating input and target transactionally.
+func (d *Delegation) CallAuthorizedModel(ctx context.Context, scope DelegationScope, name string, args DelegationArgs) (any, error) {
+	args.modelQuery = true
+	if scope.Identity.InputID == "" {
+		return d.Call(ctx, scope, name, args)
+	}
+	return d.callAuthorized(ctx, scope, name, args)
+}
+
+func (d *Delegation) callAuthorized(ctx context.Context, scope DelegationScope, name string, args DelegationArgs) (any, error) {
 	scope.SourceFilesUnused = args.SourceFilesUnused
 	if scope.ReportOnly && name != "select_artifacts_for_delivery" && name != "send_task_detail_link" {
 		return nil, Fail("user_authorization_required", 403, "任务回报只能说明结果或询问用户，业务操作需要用户输入")
@@ -311,7 +324,7 @@ func (d *Delegation) createTask(ctx context.Context, scope DelegationScope, args
 	req.Input = &struct {
 		Text string `json:"text"`
 	}{Text: args.Instruction}
-	v, _, err := d.Manager.createSession(ctx, scope.WorkspaceID, scope.ActorID, "", req, &scope)
+	v, _, err := d.Manager.createSessionResult(ctx, scope.WorkspaceID, scope.ActorID, "", req, &scope, nil, args.modelQuery)
 	return map[string]any{"task_id": v.TaskID, "session_id": v.ID, "input_id": v.InitialInputID, "execution": v.Execution}, err
 }
 

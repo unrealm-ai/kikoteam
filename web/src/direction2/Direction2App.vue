@@ -15,6 +15,7 @@ import MyCreditsView from './views/MyCreditsView.vue';
 
 import { humanRequestsApi } from './api/human-requests';
 import TasksAndCollaborationView from './views/TasksAndCollaborationView.vue';
+import TaskDetailPanel from './components/TaskDetailPanel.vue';
 import ResourcesView from './views/ResourcesView.vue';
 import WorkspaceMcpDrawer from './components/WorkspaceMcpDrawer.vue';
 import SettingsView from './views/SettingsView.vue';
@@ -277,6 +278,7 @@ async function enterAuthenticatedShell(me: UserProfile, wsList: WorkspaceInfo[],
     leaveAuthEntryPath();
   }
   workspaces.value = wsList;
+  setCrossWorkspaceTask(routeState);
   if (routeState.ws && wsList.some(w => w.id === routeState.ws)) {
     activeWorkspaceId.value = routeState.ws;
   } else if (!wsList.some(w => w.id === activeWorkspaceId.value)) {
@@ -580,6 +582,7 @@ const targetEmployeeId = ref<string | undefined>(undefined);
 const targetTrace = ref<string | undefined>();
 const canTrace = computed(() => ['owner', 'admin'].includes(currentWorkspace.value?.role || ''));
 const targetTaskId = ref<string | undefined>(undefined);
+const crossWorkspaceTask = ref('');
 const targetWorkItemId = ref<string | undefined>(undefined);
 const targetApprovalId = ref<string | undefined>(undefined);
 const targetResourceId = ref<string | undefined>(undefined);
@@ -627,7 +630,8 @@ function readStateFromHash(): {
 function syncUrlHash(replace = false) {
   if (isApplyingHash || shellStatus.value !== 'ready') return;
   const params = new URLSearchParams();
-  if (activeWorkspaceId.value) params.set('ws', activeWorkspaceId.value);
+  const ws = currentView.value === 'tasks' && targetTaskId.value && crossWorkspaceTask.value || activeWorkspaceId.value;
+  if (ws) params.set('ws', ws);
   params.set('view', currentView.value);
   if (subParam.value && subParam.value !== 'create') params.set('sub', subParam.value);
   if (targetEmployeeId.value) params.set('emp', targetEmployeeId.value);
@@ -664,6 +668,12 @@ function resolveNavigationTarget(view: string, param?: string): { view: string; 
   return { view, param };
 }
 
+function setCrossWorkspaceTask(route: ReturnType<typeof readStateFromHash>) {
+  crossWorkspaceTask.value = currentUser.value?.isPlatformAdmin && route.view === 'tasks' &&
+    route.extraType === 'task' && route.ws && !workspaces.value.some(w => w.id === route.ws)
+    ? route.ws : '';
+}
+
 function handleHashChange() {
   if (shellStatus.value !== 'ready') return;
   const routeState = readStateFromHash();
@@ -671,6 +681,7 @@ function handleHashChange() {
   const applyFromHash = () => {
     isApplyingHash = true;
     try {
+      setCrossWorkspaceTask(routeState);
       if (routeState.ws && workspaces.value.some(w => w.id === routeState.ws) && routeState.ws !== activeWorkspaceId.value) {
         activeWorkspaceId.value = routeState.ws;
       }
@@ -697,6 +708,7 @@ function handleHashChange() {
 
 function applyNavigation(view: string, param?: string, targetId?: string, extraType?: string, updateUrl = true) {
   ({ view, param } = resolveNavigationTarget(view, param));
+  if (updateUrl) crossWorkspaceTask.value = '';
   closeSearchPopover(false);
   isMobileSidebarOpen.value = false;
   showAccountPopover.value = false;
@@ -1168,6 +1180,9 @@ function openApproval(id: string) {
                 :selected-employee-id="targetEmployeeId"
                 @navigate="navigate"
               />
+              <TaskDetailPanel v-else-if="realPlatform && currentView === 'tasks' && currentUser?.isPlatformAdmin && crossWorkspaceTask && targetTaskId"
+                :key="crossWorkspaceTask + ':' + targetTaskId" :workspace-id="crossWorkspaceTask" :task-id="targetTaskId"
+                presentation="page" @close="navigate('tasks')" />
               <TasksAndCollaborationView v-else-if="realPlatform && currentView === 'tasks'" :key="'tasks-' + activeWorkspaceId"
                 :workspace="activeWorkspaceId" :can-trace="canTrace" :trace-target="targetTrace" :initial-tab="subParam"
                 :selected-task-id="targetTaskId" :selected-approval-id="targetApprovalId"

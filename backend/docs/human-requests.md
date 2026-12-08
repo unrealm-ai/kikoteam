@@ -15,6 +15,13 @@
 - 有效答复与唯一的继续 Input 原子提交，绑定原卡及该版要求。原执行进程已释放不影响卡的继续：重新领取原 Session 并开始新 Turn，不恢复旧 Turn。已停止、归档、改版或撤权的工作不会因迟到答复重新启动。拒绝只否决该确认，不停止整个主对话。
 - 迁移 133 添加任务卡绑定及单卡唯一门禁。无卡请求不再通过工具创建或继续；上线前按[独立订正](../../event-hub/database/corrections/README.md)删除无卡历史。下文旧 Session 级说明仅用于理解过渡与清理边界。
 
+### 更换待确认单
+
+- 原发起主对话或当前经办 Session 查询 `task_card_get` 得到 `pending_confirmation.id/version`。确需改变待确认事项时，单独调用 `task_card_confirmation_replace`，传任务卡 ID、旧确认 ID、旧版本和完整的新审批问题或新表单。沿用原确认人，不能借换单改收件人。模型只根据用户明确要求发起换单；是否答复、答复的决定或表单值，仍由确认人动作或 Agent 调答复工具明确提交，不从文字里自动判断。
+- 在同一事务复验卡片、身份、权限、版本与已停稳状态，将未答复旧单置为 `cancelled` 并释放原门禁，同时创建新 ID 的待确认单，绑定原经办与原续跑来源。换单不恢复执行，不会「先取消、后创建」留下无门禁窗口。无效新问题不作废旧单；同一输入的相同重试返回原新单。确认与换单竞争时，由锁定顺序先成功的一方决定；已有结论不可更换，需发起新一轮确认。
+- 新确认走原私聊通知，和旧卡刷新互不依赖。支持更新的渠道把旧卡改为「已作废」；旧卡即使没更新，真实回调也不能答复。渠道明确不能发送卡片时才使用文字兜底；投递结果未知时按渠道可用的查询核对，避免双发。Web 用户从待确认列表或独立确认视图进入新单，旧单不得再次提交。
+- 迁移 139 增加前后两份确认的可追溯关系，历史普通确认无需回填。发起前的补充仍沿既有卡片工具；仅补充不会自动替换待确认项或推断同意。
+
 ## 既有确认机制与通用答复契约
 
 - 执行 Agent 调用 `task_card_confirmation_list_candidates`，按负责范围选择候选。工具返回 `candidateId`、`questionScope` 和配置版本，默认确认人单列。没有可明确匹配的候选时使用有效默认人；默认人为空时报告缺少确认人。Agent 在 `task_card_confirmation_request` 提交候选 ID、规则版本、背景、目标、已知事实、完成标准、拟执行动作、影响范围和未确认时的处理方式。Manager 按所选候选和版本取负责范围，模型不传 `questionScope`。每份新请求必须二选一：审批用 `type: "approval"`，不传 `questions`，用 `goal` 写给确认人看的简短审批问题（标题），`background` 单独写背景，并说明拟执行动作和影响范围；同意／拒绝不是一道题。提交表单（收集信息）用 `type: "form"`，并在 `questions` 中至少提供一道实际问题，不能替代明确审批。模式冲突可在同一轮修正重试，不创建确认单、不挂起任务。历史确认单的答复方式不变。Manager 根据候选 ID 解析、复验收件人并投递。
@@ -37,7 +44,7 @@
 
 `/mcp/human-confirmations/chat` 提供查询与答复工具，`/mcp/human-confirmations/task` 提供候选人查询。两条路由共用 Backend listener，供内部 Engine 访问，公网代理按内部 MCP 路径排除。认证拒绝 Cookie 和 Origin，要求专用 Bearer 与 `X-Kiko-Human-Input`。凭据绑定角色、Session、Engine、分配、代次和输入，Manager 每次业务调用在事务内重验当前输入。工具契约见 [tools.json](../contracts/humanconfirmation/tools.json)。
 
-凭据随输入更新，Engine 在配置变化时重新启动 Pi 子进程并加载已有原生历史。旧 Engine 仍可使用原内部 HTTP 工具入口。新 Engine 连接旧 Backend 时，沿用原工具注册。新版本的 `task_card_confirmation_request` 继续使用原内部 HTTP 入口登记请求和读取停稳回执。
+凭据随输入更新，Engine 在配置变化时重新启动 Pi 子进程并加载已有原生历史。旧 Engine 仍可使用原内部 HTTP 工具入口。新 Engine 连接旧 Backend 时，沿用原工具注册。新版本的 `task_card_confirmation_request` 使用原内部 HTTP 入口登记请求，只等已提交的受理回执，不读取停稳状态；Engine 在 Pi 结束后核对持久意图并提交停稳结果。旧 Engine 的回执查询入口仍保留。
 
 ## 验证
 

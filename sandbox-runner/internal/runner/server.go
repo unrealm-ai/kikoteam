@@ -49,10 +49,15 @@ func Run(ctx context.Context, path string) error {
 		s.ctx = ctx
 		go watchParent(ctx, parent, cancel)
 	}
+	configStarted := time.Now()
 	s.scope, err = s.fetch(ctx)
+	configElapsed := time.Since(configStarted)
 	if err != nil {
+		s.log.InfoContext(ctx, "Runner initialization measured", "event", "runner.startup_timing", "sandbox_id", c.SandboxID,
+			"backend_config_ms", configElapsed.Milliseconds(), "ready", false)
 		return err
 	}
+	localStarted := time.Now()
 	s.project, err = s.scope.directory(c.Root)
 	if err != nil {
 		return err
@@ -88,6 +93,8 @@ func Run(ctx context.Context, path string) error {
 	if err = json.NewEncoder(os.Stdout).Encode(map[string]string{"event": "runner.ready", "url": "http://" + listener.Addr().String(), "boot_id": s.boot, "project": s.project}); err != nil {
 		return err
 	}
+	s.log.InfoContext(ctx, "Runner initialization measured", "event", "runner.startup_timing", "sandbox_id", c.SandboxID,
+		"backend_config_ms", configElapsed.Milliseconds(), "local_setup_ms", time.Since(localStarted).Milliseconds(), "ready", true)
 	select {
 	case <-ctx.Done():
 	case <-s.stopped:
@@ -143,19 +150,31 @@ func (s *server) handle(op operation) http.HandlerFunc {
 	}
 }
 func (s *server) get(ctx context.Context, id string, create bool) (*binding, error) {
+	return s.getBinding(ctx, id, create, &bindingTiming{})
+}
+func (s *server) getBinding(ctx context.Context, id string, create bool, timing *bindingTiming) (*binding, error) {
 	if !validID(id) {
 		return nil, errors.New("invalid session")
 	}
+	lockStarted := time.Now()
 	s.mu.Lock()
+	timing.lock = time.Since(lockStarted)
 	defer s.mu.Unlock()
 	if s.closing {
 		return nil, errors.New("runner closing")
 	}
 	b := s.bindings[id]
-	if b != nil || !create {
+	if b != nil {
+		timing.state = "reused"
 		return b, nil
 	}
+	if !create {
+		return nil, nil
+	}
+	timing.state = "new"
+	configStarted := time.Now()
 	cfg, err := s.fetch(ctx)
+	timing.config = time.Since(configStarted)
 	if err != nil {
 		return nil, err
 	}
@@ -171,20 +190,31 @@ func (s *server) get(ctx context.Context, id string, create bool) (*binding, err
 	if !allowed {
 		return nil, errors.New("session not assigned")
 	}
-	b, err = s.startBuiltin(ctx, id)
+	builtinStarted := time.Now()
+	b, err = s.startBuiltin(ctx, id, &timing.stages)
+	timing.builtin = time.Since(builtinStarted)
 	if err == nil {
 		s.bindings[id] = b
 	}
 	return b, err
 }
 func (s *server) prepare(r *http.Request) (any, error) {
-	b, err := s.get(r.Context(), r.PathValue("session_id"), true)
+	started := time.Now()
+	id := r.PathValue("session_id")
+	if !validID(id) {
+		return nil, errors.New("invalid session")
+	}
+	var timing bindingTiming
+	b, err := s.getBinding(r.Context(), id, true, &timing)
+	s.log.LogAttrs(r.Context(), slog.LevelInfo, "Session binding preparation measured",
+		append(timing.attrs(), slog.String("event", "runner.prepare_timing"), slog.String("sandbox_id", s.scope.ID),
+			slog.String("session_id", id), slog.Int64("elapsed_ms", time.Since(started).Milliseconds()), slog.Bool("ready", err == nil))...)
 	if err != nil {
 		return nil, err
 	}
 	return map[string]string{"url": b.url, "token": b.token}, nil
 }
-func (s *server) open(r *http.Request) (any, error) {
+func (s *server) open(r *http.Request) (_ any, resultErr error) {
 	var in struct {
 		AssignmentID string `json:"assignment_id"`
 		Generation   int64  `json:"generation,string"`
@@ -197,13 +227,34 @@ func (s *server) open(r *http.Request) (any, error) {
 	if !validID(in.AssignmentID) || !validID(in.HarnessID) || !validID(in.TurnID) || in.Generation < 1 {
 		return nil, errors.New("invalid execution identity")
 	}
-	b, err := s.get(r.Context(), r.PathValue("session_id"), true)
+	id := r.PathValue("session_id")
+	if !validID(id) {
+		return nil, errors.New("invalid session")
+	}
+	started := time.Now()
+	var bindingStages bindingTiming
+	var bindingElapsed, bindingLock, configElapsed, publishElapsed time.Duration
+	defer func(ctx context.Context) {
+		s.log.LogAttrs(ctx, slog.LevelInfo, "Execution window opening measured",
+			append(bindingStages.attrs(), slog.String("event", "runner.open_window_timing"), slog.String("sandbox_id", s.scope.ID),
+				slog.String("session_id", id), slog.String("assignment_id", in.AssignmentID), slog.Int64("generation", in.Generation),
+				slog.String("turn_id", in.TurnID), slog.Int64("binding_ms", bindingElapsed.Milliseconds()),
+				slog.Int64("binding_lock_wait_ms", bindingLock.Milliseconds()), slog.Int64("window_config_ms", configElapsed.Milliseconds()),
+				slog.Int64("window_publish_ms", publishElapsed.Milliseconds()), slog.Int64("elapsed_ms", time.Since(started).Milliseconds()),
+				slog.Bool("ready", resultErr == nil))...)
+	}(r.Context())
+	b, err := s.getBinding(r.Context(), id, true, &bindingStages)
+	bindingElapsed = time.Since(started)
 	if err != nil {
 		return nil, err
 	}
+	bindingLockStarted := time.Now()
 	b.mu.Lock()
+	bindingLock = time.Since(bindingLockStarted)
 	defer b.mu.Unlock()
+	configStarted := time.Now()
 	cfg, err := s.fetch(r.Context())
+	configElapsed = time.Since(configStarted)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +271,10 @@ func (s *server) open(r *http.Request) (any, error) {
 	if !old.Open || old.AssignmentID != in.AssignmentID || old.Generation != in.Generation || old.HarnessID != in.HarnessID || old.TurnID != in.TurnID {
 		b.window = window{Revision: old.Revision + 1, AssignmentID: in.AssignmentID, Generation: in.Generation, HarnessID: in.HarnessID, TurnID: in.TurnID, Open: true, Token: b.token}
 	}
-	return b.call(r.Context(), "/execution-window", b.window)
+	publishStarted := time.Now()
+	result, err := b.call(r.Context(), "/execution-window", b.window)
+	publishElapsed = time.Since(publishStarted)
+	return result, err
 }
 
 // Close only this Turn's admission. Background processes remain owned by their Session.

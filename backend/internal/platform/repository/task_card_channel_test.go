@@ -137,6 +137,14 @@ func testChannelTaskCardStartQuerySupplementStop(t *testing.T, provider, kind st
 		if err == nil {
 			t.Fatal("other group speaker read private task card")
 		}
+		for _, op := range []string{"supplement_card", "stop_card"} {
+			if _, e := store.WorkTool(ctx, manager.WorkScope{Identity: ident.DelegationIdentity, InputID: peerInput}, op, manager.WorkArguments{TaskID: card.TaskID, Goal: "无权修改"}); e == nil {
+				t.Fatalf("other speaker used %s", op)
+			}
+		}
+		if _, e := store.WorkTool(ctx, manager.WorkScope{Identity: ident.DelegationIdentity, InputID: peerInput}, "supplement_card", manager.WorkArguments{TaskID: card.TaskID, Goal: "无权重开", RestartEdition: 1}); e == nil {
+			t.Fatal("other speaker restarted")
+		}
 		for _, name := range []string{"inspect_sub_session", "send_to_sub_session", "stop_sub_session"} {
 			if _, err = d.Call(ctx, peer, name, manager.DelegationArgs{SubSessionID: child, Instruction: "不能执行"}); err == nil {
 				t.Fatalf("other speaker called %s", name)
@@ -177,4 +185,29 @@ func testChannelTaskCardStartQuerySupplementStop(t *testing.T, provider, kind st
 	if err = db.QueryRow("SELECT stop_revision FROM manager_sessions WHERE id=$1", child).Scan(&stopRevision); err != nil || stopRevision != 1 {
 		t.Fatal(stopRevision, err)
 	}
+	control := manager.WorkScope{Identity: ident.DelegationIdentity, InputID: ownerInput}
+	if _, err = store.WorkTool(ctx, control, "stop_card", manager.WorkArguments{TaskID: card.TaskID}); err != nil {
+		t.Fatal(err)
+	}
+	var edition int
+	if err = db.QueryRow(`SELECT card_edition FROM manager_tasks WHERE id=$1`, card.TaskID).Scan(&edition); err != nil {
+		t.Fatal(err)
+	}
+	// The stopped child settles before the original speaker can restart it.
+	if _, err = store.WorkTool(ctx, control, "supplement_card", manager.WorkArguments{TaskID: card.TaskID, Goal: "没有指示重开"}); err == nil {
+		t.Fatal("ordinary supplement restarted a stopped card")
+	}
+	reviewExec(t, db, `UPDATE manager_sessions SET applied_stop_revision=stop_revision, background_process_count=0,block_reason=NULL,active_turn_id=NULL WHERE id=$1`, child)
+	arg := manager.WorkArguments{TaskID: card.TaskID, Goal: "重新核对", RestartEdition: edition}
+	renewed, err := store.WorkTool(ctx, control, "supplement_card", arg)
+	if err != nil || renewed.(map[string]any)["status"] != "queued" {
+		t.Fatal(renewed, err)
+	}
+	var same, admission bool
+	if err = db.QueryRow(`SELECT b.edition=k.card_edition AND b.edition=$4+1 AND i.session_id=$3,manager_input_admission_allowed(i.id)
+      FROM manager_task_card_inputs b JOIN manager_tasks k ON k.id=b.task_id JOIN manager_inputs i ON i.id=b.input_id
+      WHERE i.id=$1 AND k.id=$2`, renewed.(map[string]any)["input_id"], card.TaskID, child, edition).Scan(&same, &admission); err != nil || !same || !admission {
+		t.Fatal(same, admission, err)
+	}
+
 }

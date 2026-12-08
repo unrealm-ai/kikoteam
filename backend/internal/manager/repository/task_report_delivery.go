@@ -2,8 +2,10 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
+	"time"
 )
 
 // A report-started chat Turn has no new inbound Inbox. Its original delegation
@@ -18,7 +20,7 @@ func (s *Store) materializeTaskReplies(ctx context.Context) (retErr error) {
  AND d.created_at<now()-interval '1 minute' AND (d.status='pending' OR (d.status='leased' AND d.lease_until<now()))`); err != nil {
 		return err
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT n.id,n.binding_id,n.connection_generation,'task_reply:'||t.id::text,b.provider,t.status,COALESCE(t.result_summary,''),COALESCE(card.text,'')
+	rows, err := s.DB.QueryContext(ctx, `SELECT n.id,n.binding_id,n.connection_generation,'task_reply:'||t.id::text,b.provider,t.status,COALESCE(t.result_summary,''),COALESCE(card.text,''),r.id,r.source_input_id,COALESCE(r.source_turn_id::text,''),root.id,t.id,t.finished_at
  FROM manager_turns t JOIN manager_inputs root ON root.id=t.input_id JOIN manager_task_reports r ON r.id=root.report_id JOIN manager_sessions src ON src.id=(SELECT session_id FROM manager_inputs WHERE id=r.source_input_id) JOIN manager_tasks k ON k.id=src.task_id JOIN manager_channel_inbox n ON n.input_id=k.source_chat_input_id
  JOIN platform_channel_bindings b ON b.id=n.binding_id
  LEFT JOIN LATERAL (
@@ -36,16 +38,18 @@ func (s *Store) materializeTaskReplies(ctx context.Context) (retErr error) {
 	type reply struct {
 		inbox, binding, kind, provider, status, summary, cardText string
 		generation                                                int64
+		report, sourceInput, sourceTurn, chatInput, chatTurn      string
+		finishedAt                                                time.Time
 	}
 	var pending []reply
 	for rows.Next() {
 		var item reply
-		if err := rows.Scan(&item.inbox, &item.binding, &item.generation, &item.kind, &item.provider, &item.status, &item.summary, &item.cardText); err != nil {
+		if err := rows.Scan(&item.inbox, &item.binding, &item.generation, &item.kind, &item.provider, &item.status, &item.summary, &item.cardText, &item.report, &item.sourceInput, &item.sourceTurn, &item.chatInput, &item.chatTurn, &item.finishedAt); err != nil {
 			return err
 		}
 		pending = append(pending, item)
 	}
-	if err := rows.Err(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
 	for _, item := range pending {
@@ -53,11 +57,19 @@ func (s *Store) materializeTaskReplies(ctx context.Context) (retErr error) {
 		if item.cardText != "" {
 			text, format = item.cardText, "text" // The card was definitively not delivered.
 		}
-		_, err := s.DB.ExecContext(ctx, `INSERT INTO manager_channel_deliveries(id,inbox_id,binding_id,connection_generation,kind,text,content_format)
- VALUES(gen_random_uuid(),$1,$2,$3,$4,$5,$6) ON CONFLICT(inbox_id,kind) DO NOTHING`, item.inbox, item.binding, item.generation, item.kind, text, format)
+		var delivery string
+		err := s.DB.QueryRowContext(ctx, `INSERT INTO manager_channel_deliveries(id,inbox_id,binding_id,connection_generation,kind,text,content_format)
+ VALUES(gen_random_uuid(),$1,$2,$3,$4,$5,$6) ON CONFLICT(inbox_id,kind) DO NOTHING RETURNING id`, item.inbox, item.binding, item.generation, item.kind, text, format).Scan(&delivery)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue // Another Backend already materialized the same reply.
+		}
 		if err != nil {
 			return err
 		}
+		s.channelLog(ctx, "task.report_reply_materialized", "report_id", item.report, "source_input_id", item.sourceInput,
+			"source_turn_id", item.sourceTurn, "target_input_id", item.chatInput, "target_turn_id", item.chatTurn,
+			"delivery_id", delivery, "provider", item.provider, "status", item.status,
+			"turn_to_outbox_ms", time.Since(item.finishedAt).Milliseconds())
 	}
 	return nil
 }

@@ -49,7 +49,8 @@ type binding struct {
 	window     window
 }
 
-func (s *server) startBuiltin(ctx context.Context, id string) (*binding, error) {
+func (s *server) startBuiltin(ctx context.Context, id string, timing *builtinTiming) (*binding, error) {
+	localStarted := time.Now()
 	dir := filepath.Join(s.config.Root, "workspaces", s.scope.WorkspaceID, "sessions", id, "runner")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
@@ -106,24 +107,33 @@ func (s *server) startBuiltin(ctx context.Context, id string) (*binding, error) 
 	if err != nil {
 		return nil, err
 	}
-	if err = cmd.Start(); err != nil {
+	timing.localSetup = time.Since(localStarted)
+	spawnStarted := time.Now()
+	err = cmd.Start()
+	timing.spawn = time.Since(spawnStarted)
+	if err != nil {
 		return nil, err
 	}
 	started = true
 	b := &binding{cmd: cmd, done: make(chan struct{}), token: string(data), window: window{Revision: 1, AssignmentID: uuid(), Generation: 1, HarnessID: uuid(), TurnID: uuid(), Token: string(data)}}
-	ready := make(chan int, 1)
+	type readiness struct {
+		port   int
+		timing *builtinNodeTiming
+	}
+	ready := make(chan readiness, 1)
 	go func() {
 		scan := bufio.NewScanner(stderr)
 		for scan.Scan() {
 			var v struct {
-				Event  string `json:"event"`
-				Port   int    `json:"port"`
-				Level  string `json:"level"`
-				Reason string `json:"reason"`
+				Event  string             `json:"event"`
+				Port   int                `json:"port"`
+				Level  string             `json:"level"`
+				Reason string             `json:"reason"`
+				Timing *builtinNodeTiming `json:"startup_timing"`
 			}
 			if json.Unmarshal(scan.Bytes(), &v) == nil && v.Event == "server.started" && v.Port > 0 {
 				select {
-				case ready <- v.Port:
+				case ready <- readiness{port: v.Port, timing: v.Timing}:
 				default:
 				}
 			}
@@ -142,9 +152,12 @@ func (s *server) startBuiltin(ctx context.Context, id string) (*binding, error) 
 		cleanup()
 		close(b.done)
 	}()
+	waitStarted := time.Now()
+	defer func() { timing.waitReady = time.Since(waitStarted) }()
 	select {
-	case port := <-ready:
-		b.url = "http://127.0.0.1:" + strconv.Itoa(port) + "/mcp"
+	case result := <-ready:
+		b.url = "http://127.0.0.1:" + strconv.Itoa(result.port) + "/mcp"
+		timing.node = result.timing
 	case <-b.done:
 		return nil, errors.New("builtin exited before ready")
 	case <-ctx.Done():

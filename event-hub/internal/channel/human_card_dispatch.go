@@ -8,7 +8,7 @@ import (
 )
 
 func sendHumanConfirmationCard(ctx context.Context, b Binding, d Delivery, send deliverySender) deliveryReceipt {
-	if d.ChatType != "direct" || !humanCardNoticeID.MatchString(d.ID) {
+	if d.ChatType != "direct" || d.HumanCard == nil || !humanCardNoticeID.MatchString(d.ID) {
 		return send(ctx, b, d)
 	}
 	switch b.Provider {
@@ -17,13 +17,13 @@ func sendHumanConfirmationCard(ctx context.Context, b Binding, d Delivery, send 
 	case "wecom":
 		content, ok := renderWecomHumanCard(d.HumanCard, d.ID)
 		if !ok {
-			return send(ctx, b, d)
+			return sendHumanNoticeText(ctx, b, d, send, "unsupported_card_shape", 0)
 		}
 		native := d
 		native.Format, native.humanCardContent = "human_confirmation_card", content
 		result := send(ctx, b, native)
 		if result.Status == "failed" && result.EvidenceType == "send_response" && result.ErrorCode == taskDetailRejected {
-			return send(ctx, b, d)
+			return sendHumanNoticeText(ctx, b, d, send, "provider_rejected", result.providerErrorCode)
 		}
 		result.HumanConfirmationCard = result.Status == "sent"
 		return result
@@ -41,19 +41,27 @@ func sendHumanConfirmationCard(ctx context.Context, b Binding, d Delivery, send 
 	}
 	content, ok := buildFeishuHumanCard(spec)
 	if !ok {
-		fallback := send(ctx, b, d)
-		fallback.humanCardFallback = "unsupported_card_shape"
-		return fallback
+		return sendHumanNoticeText(ctx, b, d, send, "unsupported_card_shape", 0)
 	}
 	native := d
 	native.Format, native.humanCardContent = "human_confirmation_card", content
 	result := send(ctx, b, native)
 	if result.Status == "failed" && result.EvidenceType == "send_response" && result.ErrorCode == taskDetailRejected {
-		fallback := send(ctx, b, d)
-		fallback.humanCardFallback, fallback.providerErrorCode = "provider_rejected", result.providerErrorCode
-		return fallback
+		return sendHumanNoticeText(ctx, b, d, send, "provider_rejected", result.providerErrorCode)
 	}
 	result.HumanConfirmationCard = result.Status == "sent"
+	return result
+}
+
+func sendHumanNoticeText(ctx context.Context, b Binding, d Delivery, send deliverySender, reason string, code int) deliveryReceipt {
+	d.Format = "text"
+	d.humanCardContent = nil
+	result := send(ctx, b, d)
+	result.humanCardFallback = reason
+	// Do not lose a later error on the fallback itself.
+	if result.providerErrorCode == 0 {
+		result.providerErrorCode = code
+	}
 	return result
 }
 
@@ -84,7 +92,9 @@ func registerFeishuHumanCardHandler(handler *dispatcher.EventDispatcher, b Bindi
 			}
 		case "rejected":
 			decision = "reject"
-		case "revised", "cancelled":
+		case "cancelled", "replaced":
+			decision = result.State
+		case "revised":
 		default:
 			return &callback.CardActionTriggerResponse{Toast: &callback.Toast{Type: "warning", Content: "请检查必答项后提交。"}}, nil
 		}

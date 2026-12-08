@@ -6,6 +6,20 @@ const LEVELS: Record<Level, number> = { DEBUG: 0, INFO: 1, WARN: 2, ERROR: 3 };
 
 export type LogFields = {
   port?: number;
+  startup_timing?: {
+    initialization_ms: number;
+    config_ms: number;
+    dependencies_ms: number;
+    rg_check_ms: number;
+    fd_check_ms: number;
+    imports_ms: number;
+    ledger_ms: number;
+    guard_ms: number;
+    file_worker_ms: number;
+    file_worker_connect_ms: number;
+    file_worker_list_tools_ms: number;
+    http_ready_ms: number;
+  };
   tool_name?: string;
   outcome?: string;
   duration_ms?: number;

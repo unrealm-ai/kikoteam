@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-func TestNativeChatSearchLoadsAndCallsDeferredTools(t *testing.T) {
+func TestNativeChatShowsDirectToolsAndKeepsHiddenToolsOut(t *testing.T) {
 	const direct = "task_delegation_create_session"
 	const hidden = "fixture_hidden_operation"
 	const prefix = "mcp__task_delegation__"
@@ -31,7 +31,7 @@ func TestNativeChatSearchLoadsAndCallsDeferredTools(t *testing.T) {
 	if err = json.Unmarshal(schemaBytes, &specs); err != nil {
 		t.Fatal(err)
 	}
-	searches := map[string]string{
+	actions := map[string]string{
 		"有哪些没开始的待办": "task_card_todo_list",
 		"创建待办":      "task_card_todo_create", "启动已有待办": "task_card_todo_start",
 		"取消尚未启动的待办": "task_card_todo_cancel", "修改待办要求": "task_card_todo_update",
@@ -41,8 +41,8 @@ func TestNativeChatSearchLoadsAndCallsDeferredTools(t *testing.T) {
 		"发送任务详情链接": "send_task_detail_link",
 	}
 	exposure := map[string]string{hidden: "hidden"}
-	for _, name := range searches {
-		exposure[name] = "deferred"
+	for _, name := range actions {
+		exposure[name] = "direct"
 	}
 	var offered []map[string]any
 	for _, spec := range specs {
@@ -77,7 +77,7 @@ func TestNativeChatSearchLoadsAndCallsDeferredTools(t *testing.T) {
 				mu.Lock()
 				requests = append(requests, struct{ name, input string }{req.Params.Name, r.Header.Get("X-Fixture-Input")})
 				mu.Unlock()
-				result = map[string]any{"content": []any{map[string]string{"type": "text", "text": "deferred MCP call accepted"}}}
+				result = map[string]any{"content": []any{map[string]string{"type": "text", "text": "MCP call accepted"}}}
 			default:
 				w.WriteHeader(http.StatusAccepted)
 				return
@@ -103,7 +103,7 @@ func TestNativeChatSearchLoadsAndCallsDeferredTools(t *testing.T) {
 		var query string
 		for _, m := range req.Messages {
 			if m.Role == "user" {
-				query = strings.TrimPrefix(assistantFixtureInputText(m.Content), "搜索：")
+				query = strings.TrimPrefix(assistantFixtureInputText(m.Content), "执行：")
 			}
 		}
 		active := map[string]bool{}
@@ -127,39 +127,33 @@ func TestNativeChatSearchLoadsAndCallsDeferredTools(t *testing.T) {
 			return
 		}
 		if query == prefix+hidden {
-			if active[prefix+hidden] || active[hidden] {
-				t.Errorf("hidden directory reached the model: %v", active)
-			}
-			if last.Role == "user" {
-				call("tool_search", string(fixtureJSON(t, map[string]any{"query": query, "limit": 3})))
-				return
-			}
-			if last.Role != "tool" || strings.Contains(assistantFixtureInputText(last.Content), hidden) {
-				t.Errorf("exact search reached hidden directory or returned no tool receipt: %+v", last)
+			if active[prefix+hidden] || active[hidden] || active["tool_search"] {
+				t.Errorf("hidden tool or tool search reached the model: %v", active)
 			}
 			reply()
 			return
 		}
-		name := searches[query]
+		name := actions[query]
 		if name == "" {
 			t.Errorf("unmatched user query %q", query)
 			reply()
 			return
 		}
 		if last.Role == "user" {
-			if len(active) != 2 || !active[prefix+direct] || !active["tool_search"] {
+			if len(active) != len(actions)+1 || !active[prefix+direct] || active["tool_search"] || active[prefix+hidden] {
 				t.Errorf("%q initial provider tools: %v", query, active)
 			}
-			call("tool_search", string(fixtureJSON(t, map[string]any{"query": query, "limit": 3})))
-		} else if strings.Contains(assistantFixtureInputText(last.Content), "deferred MCP call accepted") {
-			reply()
-		} else {
-			if !active[prefix+name] {
-				t.Errorf("%q did not load %s; active: %v", query, name, active)
-				reply()
-				return
+			for _, visible := range actions {
+				if !active[prefix+visible] {
+					t.Errorf("%s was not directly available", visible)
+				}
 			}
 			call(prefix+name, "{}")
+		} else if strings.Contains(assistantFixtureInputText(last.Content), "MCP call accepted") {
+			reply()
+		} else {
+			t.Errorf("unexpected MCP receipt: %+v", last)
+			reply()
 		}
 	}))
 	defer server.Close()
@@ -192,14 +186,14 @@ func TestNativeChatSearchLoadsAndCallsDeferredTools(t *testing.T) {
 			t.Error(closeErr)
 		}
 	}()
-	for query, name := range searches {
+	for query, name := range actions {
 		setTurn(name, false)
-		if _, err := c.Prompt(ctx, "搜索："+query, nil, func(Update) {}); err != nil {
+		if _, err := c.Prompt(ctx, "执行："+query, nil, func(Update) {}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	setTurn("hidden-directory-search", false)
-	if _, err := c.Prompt(ctx, "搜索："+prefix+hidden, nil, func(Update) {}); err != nil {
+	if _, err := c.Prompt(ctx, "执行："+prefix+hidden, nil, func(Update) {}); err != nil {
 		t.Fatal(err)
 	}
 	setTurn("report", true)
@@ -208,11 +202,11 @@ func TestNativeChatSearchLoadsAndCallsDeferredTools(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(requests) != len(searches) {
-		t.Errorf("got %d actual calls, want %d", len(requests), len(searches))
+	if len(requests) != len(actions) {
+		t.Errorf("got %d actual calls, want %d", len(requests), len(actions))
 	}
 	for _, got := range requests {
-		if got.name != got.input || exposure[got.name] != "deferred" {
+		if got.name != got.input || exposure[got.name] != "direct" {
 			t.Errorf("MCP call used the wrong Turn or tool: %+v", got)
 		}
 	}

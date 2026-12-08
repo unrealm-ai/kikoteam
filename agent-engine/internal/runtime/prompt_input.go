@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"encoding/json"
 	"time"
 	_ "time/tzdata" // Keep platform IANA timezones available in minimal deployment images.
 
@@ -26,9 +27,29 @@ func renderPromptInput(work repository.Work, cfg integration.HarnessConfig, text
 		return reminder + "\n\n" + text
 	}
 	if cfg.CardContext != "" {
+		if cardBusinessSpace(cfg.CardContext) != "" {
+			guidance := ""
+			if cfg.TaskSpaceHistoryToken != "" {
+				guidance = prompts.Text("input/task-card-trigger-history")
+			}
+			return prompts.Fill("input/task-card-trigger-context", map[string]string{"card_json": cfg.CardContext, "history_guidance": guidance, "user_input": text})
+		}
 		return prompts.Fill("input/task-card-context", map[string]string{"card_json": cfg.CardContext, "user_input": text})
 	}
 	return text
+}
+
+// Only Manager's business card projection can advertise a Space. Do not use
+// Work.TaskSpaceID: that also identifies internal handoff execution grouping.
+func cardBusinessSpace(raw string) string {
+	var card struct {
+		Space string `json:"task_space_id"`
+		Task  string `json:"task_id"`
+	}
+	if raw == "" || json.Unmarshal([]byte(raw), &card) != nil || card.Task == "" {
+		return ""
+	}
+	return card.Space
 }
 
 // Snapshot once for this root input. Tool continuations share the same

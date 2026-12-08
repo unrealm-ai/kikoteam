@@ -1,6 +1,7 @@
 package workitems
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -43,5 +44,101 @@ func TestWorkMCPRejectsCredentialFromAnotherInput(t *testing.T) {
 	}
 	if got := status(currentInput, currentInput); got != http.StatusOK {
 		t.Fatalf("matching current input credential: HTTP %d, want 200", got)
+	}
+}
+
+type taskControlStub struct{}
+
+func (taskControlStub) WorkTool(_ context.Context, scope service.WorkScope, op string, args service.WorkArguments) (any, error) {
+	return map[string]string{"operation": op, "task_id": args.TaskID, "input_id": scope.InputID}, nil
+}
+
+func TestUnifiedCardControlsMCP(t *testing.T) {
+	mux := http.NewServeMux()
+	secret := strings.Repeat("s", 40)
+	if err := Register(mux, taskControlStub{}, secret); err != nil {
+		t.Fatal(err)
+	}
+	id := service.DelegationIdentity{SessionID: service.NewID(), EngineID: service.NewID(), AssignmentID: service.NewID(), Generation: 1}
+	input, task := service.NewID(), service.NewID()
+	token, err := service.SignWorkTool(secret, "mcp-task-cards", input, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, op := range map[string]string{"task_card_get": "get_card", "task_card_stop": "stop_card", "task_card_supplement": "supplement_card"} {
+		t.Run(name, func(t *testing.T) {
+			extra := ""
+			if name == "task_card_supplement" {
+				extra = `,"attachment_ids":["` + service.NewID() + `"]`
+			}
+			body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + name + `","arguments":{"task_id":"` + task + `"` + extra + `}}}`
+			req := httptest.NewRequest(http.MethodPost, "/mcp/work-items/task-cards", strings.NewReader(body))
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set(service.WorkInputHeader, input)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			res := httptest.NewRecorder()
+			mux.ServeHTTP(res, req)
+			if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), op) || !strings.Contains(res.Body.String(), task) || !strings.Contains(res.Body.String(), input) {
+				t.Fatalf("control not dispatched: %d %s", res.Code, res.Body.String())
+			}
+		})
+	}
+}
+
+func TestChatWorkCatalogueGrantIsDiscoveryOnly(t *testing.T) {
+	secret := strings.Repeat("s", 40)
+	mux := http.NewServeMux()
+	if err := Register(mux, taskControlStub{}, secret); err != nil {
+		t.Fatal(err)
+	}
+	if err := RegisterProgress(mux, nil, secret); err != nil {
+		t.Fatal(err)
+	}
+	id := service.DelegationIdentity{SessionID: service.NewID(), EngineID: service.NewID(), AssignmentID: service.NewID(), Generation: 1}
+	input := service.NewID()
+	grant, err := service.SignChatToolCatalog(secret, service.ChatToolCatalogGrant{
+		Identity: id, InputID: input, Family: service.ChatToolCatalogDelegation, Fixed: true, TaskCards: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ path, name, audience, inputHeader string }{
+		{"/mcp/work-items/task-cards", "task_card_get", "mcp-task-cards", service.WorkInputHeader},
+		{"/mcp/task-progress", "task_card_update_progress", service.ProgressAudience, service.ProgressInputHeader},
+		{"/mcp/work-items/chat-artifacts", "artifact_publish", "mcp-chat-artifacts", service.WorkInputHeader},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bearer, e := service.SignWorkTool(secret, tc.audience, input, id)
+			if e != nil {
+				t.Fatal(e)
+			}
+			query := func(body, auth, catalogueInput string) *httptest.ResponseRecorder {
+				r := httptest.NewRequest(http.MethodPost, tc.path+"?profile=conversation", strings.NewReader(body))
+				r.Header.Set("Accept", "application/json, text/event-stream")
+				r.Header.Set("Content-Type", "application/json")
+				r.Header.Set("X-Kiko-Chat-Catalog", grant)
+				r.Header.Set("X-Kiko-Catalog-Input", catalogueInput)
+				if auth != "" {
+					r.Header.Set("Authorization", "Bearer "+auth)
+					r.Header.Set(tc.inputHeader, input)
+				}
+				out := httptest.NewRecorder()
+				mux.ServeHTTP(out, r)
+				return out
+			}
+			const list = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+			read := query(list, "", input)
+			write := query(list, bearer, input)
+			if read.Code != 200 || write.Code != 200 || read.Body.String() != write.Body.String() || !strings.Contains(read.Body.String(), tc.name) {
+				t.Fatalf("schema differs: read=%d %s write=%d %s", read.Code, read.Body, write.Code, write.Body)
+			}
+			if got := query(list, "", service.NewID()); got.Code != http.StatusUnauthorized {
+				t.Fatalf("wrong-input catalogue: %d", got.Code)
+			}
+			if got := query(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"`+tc.name+`","arguments":{}}}`, "", input); got.Code != http.StatusForbidden {
+				t.Fatalf("schema-only credential could dispatch a call: %d %s", got.Code, got.Body)
+			}
+		})
 	}
 }

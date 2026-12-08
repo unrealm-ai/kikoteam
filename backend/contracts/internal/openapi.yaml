@@ -391,6 +391,7 @@ paths:
         - {name: input_id, in: query, required: true, schema: {type: string, format: uuid}}
         - {name: task_cards, in: query, required: false, schema: {const: "1"}, description: Engine supports task cards and per-input focus.}
         - {name: sub_sessions, in: query, required: false, schema: {const: "1"}, description: Engine supports the task and observable sub-session tool vocabulary.}
+        - {name: fixed_chat_catalog, in: query, required: false, schema: {const: "1"}, description: Engine supports separating the chat delegation and confirmation catalogues from current Input call authority.}
         - {name: chat_prompt_sections, in: query, required: false, schema: {type: string, enum: ["1"]}, description: Engine supports the separate chat turn instruction.}
       responses:
         '200':
@@ -416,15 +417,19 @@ paths:
                   mode: {enum: [chat, task]}
                   api_key: {type: string, description: Sensitive runtime value.}
                   chat_turn_instruction: {type: string, description: Optional chat-only guidance for the authorized started Input; excluded from Pi startup and native message history. Without negotiation the chat instruction is returned as one field.}
+                  fixed_chat_catalog: {type: boolean, description: Enables stable core delegation and confirmation tool visibility without granting call authority.}
+                  chat_catalog_task_cards: {type: boolean, description: This chat catalogue exposes the task card vocabulary. Not a grant to run the tools.}
                   chat_execution: {type: boolean, description: Ordinary authorized user chat Input eligible for project tools and employee resources.}
                   confirmation_only: {type: boolean, description: Only recipient-side confirmation tools may be used.}
                   report_only: {type: boolean, description: Pure task report chat round with restricted callable authority.}
+                  preserve_assistant_catalogue: {type: boolean, description: A system continuation can retain previously known assistant definitions without inheriting any invocation authority.}
                   task_detail_card_enabled: {type: boolean, description: Advertise the task detail card tool for the next authorized external-channel chat or task-report turn. Runtime calls must still revalidate authority and settings.}
                   chat_delegation_catalog_token: {type: string, description: Sensitive chat-only schema-discovery grant for the delegation family. Does not authorize any tool execution.}
                   chat_human_catalog_token: {type: string, description: Sensitive schema-discovery grant for the confirmation family in supported private chats. Does not authorize any tool execution.}
                   schedule_timezone: {type: string, description: Trusted platform IANA timezone for interpreting relative chat schedule times.}
                   delegation_token: {type: string, description: Sensitive chat-only assignment-bound MCP credential. Source actor is resolved from the current started Input for every call; no task recursion.}
-                  group_history_token: {type: string, description: Sensitive task-only purpose-bound group-history MCP credential; current input and direct sharing grants are revalidated per call. No TaskSpace or system result authority.}
+                  employee_management_token: {type: string, description: Sensitive input-bound employee management MCP credential. The signed profile selects metadata only; actual calls recheck live input and management permission.}
+                  group_history_token: {type: string, description: Sensitive purpose-bound group-history MCP credential. Discovery verifies the signature only; actual calls recheck the current input and direct sharing grants. No TaskSpace or system result authority.}
                   task_card_token: {type: string, description: Input-scoped Web private task card MCP credential.}
                   sub_sessions: {type: boolean, description: Both the Engine and Manager support the sub-session tool vocabulary for this task card.}
                   task_card_context: {type: string, description: Authorized selected task or immutable file information for this input.}

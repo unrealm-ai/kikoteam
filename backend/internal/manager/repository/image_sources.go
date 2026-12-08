@@ -53,6 +53,9 @@ func (s *Store) ReadImageSource(ctx context.Context, scope service.GenerationSco
 	if err != nil {
 		return nil, err
 	}
+	if err = ensureTurnToolCallsOpen(ctx, tx, src.turn); err != nil {
+		return nil, err
+	}
 	var digest string
 	var size int64
 	switch kind {

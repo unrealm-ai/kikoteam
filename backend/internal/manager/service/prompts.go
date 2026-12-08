@@ -39,14 +39,13 @@ type EmployeePrompt struct {
 	Instruction string
 }
 
-// Older Engines use the original card tools, including a task-scoped finish tool.
+// Both input profiles describe only the registered task-card tools.
 func cardInstructions(subSessions bool) (chat, delivery string) {
+	delivery = prompts.Text("turn/task-card-delivery")
 	if subSessions {
-		return prompts.Text("turn/chat-task-card"), prompts.Text("turn/task-card-progress") +
-			prompts.Fill("turn/task-card-delivery", map[string]string{"submit_tool": "submit_task_result"})
+		return prompts.Text("turn/chat-task-card"), prompts.Text("turn/task-card-progress") + delivery
 	}
-	return prompts.Text("turn/chat-task-card-legacy"),
-		prompts.Fill("turn/task-card-delivery", map[string]string{"submit_tool": "finish_task"})
+	return prompts.Text("turn/chat-task-card"), delivery
 }
 
 // ApplyHarnessPrompt renders once for the authorized Engine response. It does

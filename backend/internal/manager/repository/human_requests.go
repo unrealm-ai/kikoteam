@@ -215,7 +215,7 @@ func (s *Store) HumanTaskTool(ctx context.Context, scope service.HumanRuntimeSco
 		return nil, err
 	}
 	defer tx.Rollback() //nolint:errcheck // Commit handles success.
-	scope, err = lockRuntimeActor(ctx, tx, scope, runtimeActorQuery+` AND ((s.mode='task' AND EXISTS(SELECT FROM manager_tasks k WHERE k.id=s.task_id AND k.card_title IS NOT NULL)) OR manager_ordinary_chat_input(i.id)
+	scope, err = lockRuntimeActor(ctx, tx, scope, runtimeActorQuery+` AND ((s.mode='task' AND EXISTS(SELECT FROM manager_tasks k WHERE k.id=s.task_id AND k.card_title IS NOT NULL)) OR manager_ordinary_chat_input(i.id) OR `+webCardCommentInput+`
  OR EXISTS(SELECT FROM manager_human_requests r WHERE r.id=i.human_request_id AND r.resume_input_id=i.id AND r.card_task_id IS NOT NULL))`)
 	if err != nil {
 		return nil, err
@@ -304,7 +304,7 @@ func createHumanRequest(ctx context.Context, tx *sql.Tx, scope service.HumanRunt
 		return out, service.Fail("human_reapproval_required", 409, "请为修改后的方案提交需要明确批准的问题")
 	}
 
-	existing, err := scanHumanRequest(tx.QueryRowContext(ctx, `SELECT id,version,state,question,fenced_at IS NOT NULL FROM manager_human_requests WHERE turn_id=$1`, scope.Turn))
+	existing, err := scanHumanRequest(tx.QueryRowContext(ctx, `SELECT id,version,state,question,fenced_at IS NOT NULL FROM manager_human_requests WHERE turn_id=$1 AND replaces_request_id IS NULL`, scope.Turn))
 	if err == nil {
 		comparison := *question
 		// The new tool omits scope. For an exact preparing replay, reuse the
@@ -319,6 +319,9 @@ func createHumanRequest(ctx context.Context, tx *sql.Tx, scope service.HumanRunt
 		return out, service.Fail("human_request_conflict", 409, "本轮已有确认请求")
 	}
 	if !isMissing(err) {
+		return out, err
+	}
+	if err = ensureTurnToolCallsOpen(ctx, tx, scope.Turn); err != nil {
 		return out, err
 	}
 	var card cardBinding

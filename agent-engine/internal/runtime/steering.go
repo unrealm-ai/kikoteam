@@ -13,8 +13,10 @@ import (
 // The prompt reader and the steering loop share one outstanding input per Turn.
 // Install it before sending RPC because Pi may emit the user event before its reply.
 type steering struct {
-	pending atomic.Pointer[repository.Input]
-	settled atomic.Bool
+	pending           atomic.Pointer[repository.Input]
+	settled           atomic.Bool
+	terminal          atomic.Bool
+	lateTerminalSteer bool
 }
 
 func (s *steering) matchingUser(update pi.Update) *repository.Input {
@@ -86,7 +88,7 @@ func (w *Worker) steerOrExpire(ctx context.Context, work repository.Work, turn r
 	}
 	// Refresh supplies a cheap queue hint, not authorization to deliver an input.
 	// ClaimSteering still verifies current scope and order in its own transaction.
-	if !work.SteeringQueued || turn.Input.CorrectionOnly || state.pending.Load() != nil || state.settled.Load() {
+	if !work.SteeringQueued || turn.Input.CorrectionOnly || state.pending.Load() != nil || state.settled.Load() || state.terminal.Load() {
 		return nil
 	}
 	steerCtx, cancel := context.WithDeadline(ctx, earlierDeadline(deadline, now.Add(steeringBudget)))
@@ -101,7 +103,7 @@ func (w *Worker) steer(ctx context.Context, work repository.Work, turn repositor
 		// Preserve actual process failures, including closing an unusable pipe.
 		return w.steeringProbeError(ctx, work, turn, "steer_state", err, client.Alive())
 	}
-	if !native.IsStreaming || state.settled.Load() {
+	if !native.IsStreaming || state.settled.Load() || state.terminal.Load() {
 		return nil
 	}
 	input, err := store.ClaimSteering(ctx, work, turn)
@@ -114,7 +116,7 @@ func (w *Worker) steer(ctx context.Context, work repository.Work, turn repositor
 		return nil
 	}
 	w.logInputClaim(work, turn, *input, "steer")
-	if state.settled.Load() || ctx.Err() != nil {
+	if state.settled.Load() || state.terminal.Load() || ctx.Err() != nil {
 		// Native delivery has not been attempted; the durable input can
 		// return to the platform queue. Do not reuse the expired budget.
 		return w.returnUnsubmittedSteering(ctx, work, turn, store, input.ID)

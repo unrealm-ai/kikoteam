@@ -14,7 +14,7 @@ import { taskApi, type TaskRecord, type TaskFilters } from '../api/tasks';
 import TaskDetailPanel from '../components/TaskDetailPanel.vue';
 import D2EmployeeAvatar from '../components/D2EmployeeAvatar.vue';
 import { copyText } from '../utils/clipboard';
-import { sessionStatus, taskCardState } from '../utils/session-presentation';
+import { sessionStatus, taskCardState, taskOriginLabel } from '../utils/session-presentation';
 const props = defineProps<{
   canTrace?: boolean;
   selectedTaskId?: string | undefined;
@@ -374,7 +374,7 @@ async function copyTaskId(id: string) {
             <td>
               <div class="source-work-col">
                 <button
-                  v-if="task.source.chat_session_id"
+                  v-if="task.source.kind !== 'trigger' && task.source.chat_session_id && task.conversation_id"
                   class="text-link"
                   @click.stop="
                     emit(
@@ -388,7 +388,7 @@ async function copyTaskId(id: string) {
                 >
                   主对话 ↗</button
                 ><span v-else class="source-muted">{{
-                  task.source.kind === 'trigger' || task.task_space_id ? '由触发器发起' : '独立任务卡'
+                  taskOriginLabel(task)
                 }}</span>
               </div>
             </td>

@@ -109,7 +109,7 @@ func (s *Store) readTaskDetailGrant(ctx context.Context, q taskDetailQueryer, gr
 	}
 	query := `SELECT ` + taskDetailGrantFields + taskDetailGrantJoins + ` AND g.id=$1`
 	if write {
-		query += ` FOR SHARE OF g`
+		query += ` AND s.card_released_at IS NULL FOR SHARE OF g`
 	}
 	g, err := scanTaskDetailGrant(q.QueryRowContext(ctx, query, grantID))
 	if err == nil && write && (!g.CanWrite() || g.SubjectID == "" || g.Channel == nil) {

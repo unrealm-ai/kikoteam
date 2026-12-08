@@ -13,12 +13,14 @@ import type { TaskArtifact } from '../api/public-task';
 import type { Page } from '../api/manager';
 import { D2ApiError } from '../api/client';
 import TaskCard from './TaskCard.vue';
+import TaskRelatedCards from './TaskRelatedCards.vue';
+import TaskCardComments from './TaskCardComments.vue';
 import ManagerSessionPanel from './ManagerSessionPanel.vue';
 import SessionMarkdown from './SessionMarkdown.vue';
 import TaskSupplementReceipts from './TaskSupplementReceipts.vue';
 import TaskProgressSummary from './TaskProgressSummary.vue';
 import { usePublicTaskDetail } from '../composables/usePublicTaskDetail';
-import { sessionStatus, taskPhaseLabel, workItemProgress } from '../utils/session-presentation';
+import { sessionStatus, taskOriginLabel, taskPhaseLabel, triggerCardSpace, workItemProgress } from '../utils/session-presentation';
 import { classifyArtifact, fileExtension, formatArtifactSize, parseCsvRows } from '../utils/artifact-preview';
 
 const props = withDefaults(defineProps<{
@@ -53,6 +55,7 @@ const visibleLoading = computed(() => guest ? guest.loading.value : loading.valu
 function reload() { return guest ? guest.load() : load(); }
 
 const detail = ref<TaskDetail | null>(null);
+const visibleTaskSpace = computed(() => triggerCardSpace(detail.value));
 const loading = ref(false);
 const error = ref('');
 const actionError = ref('');
@@ -194,7 +197,7 @@ async function refresh(reset = false) {
     const d = await taskApi.detail(w, id, controller.signal);
     if (g !== generation) return;
     detail.value = d;
-    if (d.inline) {initialized=true;error.value='';return}
+    if (d.inline || d.card_facts_only) {initialized=true;error.value='';return}
     reset = reset || !initialized;
     const signal = controller.signal;
     const [i, r] = await Promise.all([
@@ -575,7 +578,7 @@ onUnmounted(() => {
             <template v-if="detail">
               <span>{{ detail.agent.name }}</span>
               <span>·</span>
-              <span>{{ detail.task_space_id ? '任务空间' : detail.source.kind === 'chat_delegation' ? '由主对话触发' : '独立任务' }}</span>
+              <span>{{ taskOriginLabel(detail) }}</span>
               <span>·</span>
               <span>{{ sessionStatus(detail.lifecycle) }}</span>
               <template v-if="detail.latest_turn"><span>·</span><span>最近：{{ sessionStatus(detail.latest_turn.status) }}</span></template>
@@ -589,11 +592,11 @@ onUnmounted(() => {
       </div>
 
       <div class="topbar-actions">
-        <NButton v-if="narrow && showDualSurface && (detail || guestTask)" size="tiny" secondary
+        <NButton v-if="narrow && showDualSurface && (guestTask || (detail && !detail.card_facts_only))" size="tiny" secondary
           @click="mobileSurface ? closeMobileSurface() : openMobileSurface()">
           {{ mobileSurface ? '返回执行过程' : '查看产物与状态' }}
         </NButton>
-        <template v-if="detail">
+        <template v-if="detail && !detail.card_facts_only">
           <NButton
             v-if="detail.source.chat_session_id && detail.conversation_id && presentation !== 'sidebar'"
             size="tiny"
@@ -605,7 +608,7 @@ onUnmounted(() => {
           <NButton v-if="recordsEditable" size="tiny" secondary :disabled="!canRename || busy" @click="toggleRename">修改标题</NButton>
           <NButton size="tiny" secondary :disabled="!canArchive || busy" @click="action('archive')">归档任务</NButton>
         </template>
-        <NButton v-if="!guest && canTrace && detail" tag="a" size="tiny" secondary :href="traceLocation(workspaceId, 'task', taskId)">查看 Trace</NButton>
+        <NButton v-if="!guest && canTrace && detail && !detail.card_facts_only" tag="a" size="tiny" secondary :href="traceLocation(workspaceId, 'task', taskId)">查看 Trace</NButton>
         <NButton v-if="!guest && presentation !== 'page'" size="tiny" secondary @click="toggleFullscreen">
           {{ isFullscreen ? '⤡ 退出全屏' : `⤢ 放大全屏${artifacts.length ? ` · 产物 ${artifacts.length}` : ''}` }}
         </NButton>
@@ -624,8 +627,13 @@ onUnmounted(() => {
       {{ visibleError }} <NButton size="tiny" @click="reload">重新加载</NButton>
     </div>
     <NSkeleton v-if="visibleLoading" text :repeat="4" style="padding: 16px;" />
+    <TaskRelatedCards v-if="detail && visibleTaskSpace" :key="workspaceId + ':' + detail.task_id + ':' + visibleTaskSpace"
+      :workspace="workspaceId" :space-id="visibleTaskSpace" :task-id="detail.task_id" />
 
-    <TaskCard v-if="detail?.inline && detail.card" :workspace="workspaceId" :task="detail" @changed="refresh()" />
+    <template v-if="detail?.card && (detail.inline || detail.card_facts_only)">
+      <TaskCard :workspace="workspaceId" :task="detail" @changed="refresh()" />
+      <TaskCardComments :key="detail.task_id" :workspace="workspaceId" :task-id="detail.task_id" :version="detail.card.version" :edition="detail.card.edition" :waiting="!!detail.card.waiting_confirmation" @submitted="commandAccepted" />
+    </template>
     <template v-else-if="detail || guestTask">
       <div v-if="detail && (detail.execution.queued_input_count || detail.execution.background_process_count === null || detail.execution.background_process_count || detail.latest_turn?.has_unknown_tool_results || planned)" class="runtime-strips">
         <span v-if="detail.execution.queued_input_count" class="strip-pill">{{ detail.execution.queued_input_count }} 条输入排队中</span>
@@ -657,6 +665,7 @@ onUnmounted(() => {
         <!-- Left / Primary Pane: Sequential Agent Stream -->
         <div v-show="showDualSurface ? !narrow || !mobileSurface : tab === 'process'" class="process">
           <TaskCard v-if="detail?.card" :workspace="workspaceId" :task="detail" @changed="refresh()" />
+          <TaskCardComments v-if="detail?.card" :key="detail.task_id" :workspace="workspaceId" :task-id="detail.task_id" :version="detail.card.version" :edition="detail.card.edition" :waiting="!!detail.card.waiting_confirmation" @submitted="commandAccepted" />
           <PublishedTaskImages v-if="!detail?.card && detail?.images?.length" :workspace="workspaceId" :task="detail.task_id" :images="detail.images" />
           <PublishedTaskVideos v-if="!detail?.card && detail?.videos?.length" :workspace="workspaceId" :task="detail.task_id" :videos="detail.videos" />
           <p v-for="v in detail?.video_generations" :key="v.generation_id">视频生成 · {{ v.seconds }} 秒 · {{ videoStates[v.status] || v.status }}</p>
@@ -671,14 +680,15 @@ onUnmounted(() => {
             :session-id="detail?.session_id || ''"
             :initial-progress="detail?.reported_progress"
             :title="detail?.agent.name || '执行 Agent'"
-            :read-only="!guest && !canSupplement"
+            :read-only="!guest && (!!detail?.card || !canSupplement)"
             :task-center="taskCenter"
             :public-detail="guest"
             :artifacts="artifacts"
             :selected-artifact-id="selectedArtifact?.id"
             :initial-input-text="detail?.initial_input?.text"
             :initial-input-time="detail?.initial_input?.created_at || detail?.created_at"
-            :stop-disabled="!detail?.actions.stop.allowed"
+            :stop-disabled="!!detail?.card || !detail?.actions.stop.allowed"
+            :hide-stop="!!detail?.card"
             task
             embedded
             @changed="changed"

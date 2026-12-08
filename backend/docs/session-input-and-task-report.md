@@ -22,7 +22,7 @@ Engine 在 task Turn 正式消息、执行终态和输入事实提交成功后�
 
 携带 Engine 内部 Bearer，拒绝 Cookie/Origin。正文 `{ "turn_id": "UUID" }`；未开始即取消/拒绝的输入使用 `{ "input_id": "UUID" }`，两者互斥。不接受结果正文、成功标志或目标地址。Engine 有限重试两次，每次最多 2s；失败保留原任务结果并记录 task.report_pending，通知不触发任务重跑。
 
-Manager 从数据库读取已经提交的终态与可信 source_chat_session_id，在目标准入事务中去重、重新鉴权，原子创建 manager_task_reports 和内部 queue Input，以及可靠 input.updated。没有常驻 Manager worker，不调用模型或外部服务于数据库事务内。多 backend 实例由目标 Session 锁、来源 Input/Turn 唯一约束与 report_id 唯一约束裁决；响应丢失或与补偿并发都返回原身份。
+Manager 从数据库读取已经提交的终态与可信 source_chat_session_id，在目标准入事务中去重、重新鉴权，原子创建 manager_task_reports 和内部 queue Input，以及可靠 input.updated。回报 Input 走普通运行时提交后唤醒；不在数据库事务内调用模型或外部服务。多 backend 实例由目标 Session 锁、来源 Input/Turn 唯一约束与 report_id 唯一约束裁决；响应丢失或与补偿并发都返回原身份。
 
 回报每个 task Turn 一次，正常结束、待确认回复、无文本、失败、中断、取消均覆盖；无 Turn 的拒绝/取消单独按 Input 去重。来源结果固定到原轮次，不取后续轮次替代。成功结果预览最多 3,000 个 Unicode 字符；超出时带 `result_truncated`，完整内容仍留在原任务。内部保留 Task/Session/Turn/Input 关系；模型回告使用业务 task_id 和具体 Turn/Input 引用，普通用户随后主动查询时才走授权的 get_session。失败、中断、取消或拒绝使用平台已知的状态和允许公开的诊断；仅从受控错误码映射安全文案，不复制运行日志或原始错误。原发起人的私聊可收到从任务自述归纳出的固定阻塞类别，不能视为已确认原因。未知工具副作用与轮次中断分开报告。待确认时仅当正式请求已停稳、仍待答复、目标确是当前获授权确认人的私聊，才携带安全引用和问题类型；问题正文由专门的确认通知展示。群或其他用户只看到轮次等待状态，不见确认编号、私聊问题或失败过程文本。
 
@@ -48,11 +48,17 @@ elected WorkGroup 包含通用 TaskReports 与渠道 Supervisor。即使没有�
 
 Manager 查找终结超过 10s、启用回报且尚无回报记录的 Input/Turn，逐条复用主动回调业务；单条失败不阻断该批其他记录，不持久推进会跳过失败记录的时间游标。一次请求可能部分提交，重试去重。Hub 丢失主身份后停止调用并等待工作退出，迟到的重复请求仍由数据库裁决。
 
-迁移时已经终结的旧输入 report_enabled=false；升级时尚未结束和之后受理的输入可回报，避免历史任务集中唤醒。待办查询有部分索引，无 MQ、LISTEN、独立回调队列或 Manager 扫描进程。
+迁移时已经终结的旧输入 report_enabled=false；升级时尚未结束和之后受理的输入可回报，避免历史任务集中唤醒。待办查询有部分索引。补偿不依赖 MQ 或独立回调队列；普通 Input 与频道发信唤醒仅把 PostgreSQL 通知当作提示，持久队列仍是事实源。
 
 ## 渠道与发布
 
 任务创建时保存来源主 chat Input，固定关联原 Inbox。回报轮以原可信 Inbox 创建 `task_reply:<chat_turn_id>` Delivery，每个选中附件独立生成 Delivery，引用所属回报的原 Inbox。普通渠道用户轮可通过 get_session 取得同主体获准的历史候选，主动重发时绑定当前用户消息。发送前照常鉴权，提供方发送未知仍保持 unknown。升级前任务缺少来源 Inbox 时保留内部回报。升级前由回报启动的已结束轮次继续使用回报投递路径。
+
+模型回告不可由任务执行器或投递平台代写。后台只把已提交的结果送到原主对话，由其开启新的回报轮组织回复；Web 展示该轮的助手消息，渠道的最终回复只投递该主对话轮的正文。没有可发送的模型正文或主会话轮失败时，既有通用故障提示只说明主会话未能回告，不替代任务结果。
+
+渠道主对话终态提交后唤醒 Backend 生成 outbox，outbox 提交后唤醒当选 Hub；丢通知或重连仍靠低频扫描恢复。Backend 不必等待入口 Inbox 一批消息扫描完才生成回复。普通渠道 outbox 最多并发处理四个不同目标；同绑定、连接代次、租户、对话和话题下始终只取最早的可发送项，活跃租约阻挡后项。旧后端未确认有序批领取时退为串行，独立的人工确认通知和触发器通知不混入这条普通回复队列。提供方结果不明时不重发，不把 "accepted" 当作 "sent"；相关查证在独立循环中。
+
+按 `task.report_committed` 的 `source_input_id` / `source_turn_id` / `report_id` / `target_input_id` 串联结果入队，按 `task.report_reply_materialized` 得到 `target_turn_id` 与 `delivery_id`（主对话主动投递详情卡可从 `task.report_detail_materialized` 关联）；Hub 同一 `delivery_id` 的授权、实际发送、回执写入各有独立耗时。日志只记录关联标识、状态和时间，不记结果正文或凭据。模型回告完成与渠道回执送达分别判定。
 
 普通渠道用户轮按 Turn 读取正式正文，为每轮生成一条 `reply`。锚点选同一渠道会话中该轮结束前已经确认进入原生上下文的最后一条真实用户输入，只有起始输入符合时回复起始消息。较早的合并输入由同一条回复覆盖。重复扫描复用已建投递及其锚点。未执行就被拒绝或取消的入站消息仍分别生成状态提示。
 

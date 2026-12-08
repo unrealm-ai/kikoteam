@@ -41,8 +41,9 @@ func (v humanViewer) queryArgs() []any {
 const humanInboxFrom = ` FROM manager_human_requests r JOIN manager_sessions s ON s.id=r.session_id
  LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces p ON p.id=s.task_space_id
  WHERE ` + humanAnswerTarget + `
- AND (($8::text IN ('pending','exact') AND r.state='pending' AND (` + humanRequestActive + `))
- OR ($8::text IN ('resolved','exact') AND r.state IN ('approved','rejected','revised')))
+ AND (($8::text IN ('pending','exact','web_exact','reference') AND r.state='pending' AND (` + humanRequestActive + `))
+ OR ($8::text IN ('resolved','exact') AND r.state IN ('approved','rejected','revised'))
+ OR ($8::text IN ('exact','web_exact','reference') AND cardinality($7::text[])>0 AND r.state='cancelled'))
  AND (COALESCE(cardinality($7::text[]),0)=0 OR r.id::text=ANY($7)
  OR 'h-'||left(encode(sha256(convert_to(r.id::text||CASE WHEN r.version=1 THEN '' ELSE ':'||r.version::text END,'UTF8')),'hex'),12)=ANY($7))`
 
@@ -98,7 +99,13 @@ func (s *Store) HumanInboxPage(ctx context.Context, workspace, actor string, off
 		return nil, 0, service.Fail("workspace_forbidden", 403, "工作区不可访问")
 	}
 	viewer := humanViewer{workspace: workspace, actor: actor}
-	return readHumanInbox(ctx, s.DB, viewer, humanListLocators(id), "pending", false, offset, 100)
+	status := "pending"
+	if id != "" {
+		// A direct Web link can show that its own confirmation is no longer
+		// actionable. Do not include cancelled requests in inbox pages/counts.
+		status = "web_exact"
+	}
+	return readHumanInbox(ctx, s.DB, viewer, humanListLocators(id), status, false, offset, 100)
 }
 
 func humanListLocators(id string) []string {
@@ -158,7 +165,7 @@ func (s *Store) HumanChatList(ctx context.Context, scope service.HumanRuntimeSco
 	}
 	related := []service.HumanRequest{}
 	if ids := evidence.referencedLocators(); len(ids) != 0 {
-		related, _, err = readHumanInbox(ctx, tx, viewer, ids, "pending", false, 0, 20)
+		related, _, err = readHumanInbox(ctx, tx, viewer, ids, "reference", false, 0, 20)
 		if err != nil {
 			return nil, err
 		}
@@ -189,6 +196,9 @@ func (s *Store) HumanChatTool(ctx context.Context, scope service.HumanRuntimeSco
 	defer tx.Rollback() //nolint:errcheck // Commit handles success.
 	scope, viewer, err := lockHumanChat(ctx, tx, scope)
 	if err != nil {
+		return nil, err
+	}
+	if err = ensureTurnToolCallsOpen(ctx, tx, scope.Turn); err != nil {
 		return nil, err
 	}
 	result, err := proposeHumanReply(ctx, tx, viewer, scope, requestID, *answer, nil)

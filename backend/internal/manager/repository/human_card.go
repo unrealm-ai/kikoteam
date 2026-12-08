@@ -24,6 +24,11 @@ const humanCardNoticeMatch = `n.id=$2 AND n.binding_id=$3 AND n.provider=$4
  AND b.connection_generation=n.connection_generation AND b.config_revision=n.config_revision
  AND b.identity_epoch=n.identity_epoch`
 
+// Distinguish a cancelled task from a superseded confirmation at the
+// presentation boundary; database state remains cancelled for answer fencing.
+const humanCardDisplayState = `CASE WHEN r.state='cancelled' AND EXISTS (
+ SELECT FROM manager_human_requests n WHERE n.replaces_request_id=r.id) THEN 'replaced' ELSE r.state END`
+
 const humanCardAnswerTarget = `r.workspace_id=$1 AND EXISTS (
  SELECT 1 FROM manager_human_notices n JOIN platform_channel_bindings b ON b.id=n.binding_id
  WHERE ` + humanCardNoticeMatch + `
@@ -41,7 +46,7 @@ type humanCardTarget struct {
 func loadHumanCardTarget(ctx context.Context, db humanQueryer, args []any) (humanCardTarget, error) {
 	var t humanCardTarget
 	var raw []byte
-	err := db.QueryRowContext(ctx, `SELECT n.workspace_id,n.request_id,n.request_version,r.state,n.text,r.question
+	err := db.QueryRowContext(ctx, `SELECT n.workspace_id,n.request_id,n.request_version,`+humanCardDisplayState+`,n.text,r.question
  FROM manager_human_notices n JOIN platform_channel_bindings b ON b.id=n.binding_id
  JOIN manager_human_requests r ON r.id=n.request_id
  WHERE `+humanCardNoticeMatch+` AND $1::text='' AND $7::text=''
@@ -76,6 +81,18 @@ func (s *Store) ReadHumanCard(ctx context.Context, notice string, action service
 	return map[string]any{"state": t.state, "card": humanCardPresentation(t.question, t.text)}, nil
 }
 
+func (t humanCardTarget) terminal() bool {
+	switch t.state {
+	case "approved", "rejected", "revised", "cancelled", "replaced":
+		return true
+	}
+	return false
+}
+
+func (t humanCardTarget) presentation() map[string]any {
+	return map[string]any{"id": t.request, "state": t.state, "card": humanCardPresentation(t.question, t.text)}
+}
+
 func (s *Store) AnswerHumanCard(ctx context.Context, notice string, action service.HumanCardAction) (any, error) {
 	args, err := humanCardCallbackArgs(notice, action)
 	if err != nil {
@@ -93,13 +110,19 @@ func (s *Store) AnswerHumanCard(ctx context.Context, notice string, action servi
 	if err != nil {
 		return nil, err
 	}
-	if t.state == "approved" || t.state == "rejected" || t.state == "revised" || t.state == "cancelled" {
-		return map[string]any{"id": t.request, "state": t.state, "card": humanCardPresentation(t.question, t.text)}, nil
+	if t.terminal() {
+		return t.presentation(), nil
 	}
-	args[0], args[6] = t.workspace, t.request
+	answerArgs := append([]any(nil), args...)
+	answerArgs[0], answerArgs[6] = t.workspace, t.request
 	answer := service.HumanAnswer{Version: t.version, Decision: action.Decision, Text: action.Text, Answers: action.Answers}
-	result, err := recordHumanAnswerWithTarget(ctx, tx, humanViewer{workspace: t.workspace}, t.request, answer, humanCardAnswerTarget, args)
+	result, err := recordHumanAnswerWithTarget(ctx, tx, humanViewer{workspace: t.workspace}, t.request, answer, humanCardAnswerTarget, answerArgs)
 	if err != nil {
+		// Replacement may have committed after the click's initial read.
+		// Revalidate the notice's complete binding and actor before painting it.
+		if current, currentErr := loadHumanCardTarget(ctx, tx, args); currentErr == nil && current.terminal() {
+			return current.presentation(), nil
+		}
 		return nil, err
 	}
 	if err = tx.Commit(); err != nil {

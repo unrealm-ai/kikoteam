@@ -119,6 +119,14 @@ chat 使用平台固定的运行策略，并在创建时解析 AI 员工所选�
 
 Input 与 Turn 保留独立身份，一条 Input 最多一个逻辑 Turn。同一执行 Session 串行，同一 Conversation 内不同任务可并行；未执行输入可撤回，内容不可原地修改，失败后继续提交新 Input。每次 stop 按本次受理时已有工作确定范围，之后输入不受这一次停止影响，再次调用覆盖其间新增工作；不提供独立控制标识或回执接口，直接查询 Session.execution。具体语义见[停止、继续与归档](../../docs/product/agent-sessions.md#停止继续与归档)。
 
+### Web 任务卡评论
+
+- `GET /api/v1/workspaces/{workspace_id}/tasks/{task_id}/comments` 返回最近最多 100 条评论、`can_comment` 和 `can_stop`；确认停稳且允许开启新一轮时返回 `restart_edition`，未能继续时可能返回 `stop_pending`。
+- `POST /api/v1/workspaces/{workspace_id}/tasks/{task_id}/comments` 接受 `{"text":"…"}`，使用 Web 登录会话、正常 CSRF 头与 `Idempotency-Key`；返回评论 `id`、`waiting_confirmation`。等待确认时只记录，不产生执行输入。停止后若要在原卡开启新一轮，必须显式提交 `restart_edition` 加新的 `text`；版本不匹配或未停稳返回冲突。
+- `tasks?cards_only=true` 和详情可返回 `card_facts_only`；快照不带私聊、原始执行或文件授权。仅以平台管理员身份读取时只读，跨工作区可打开指定卡的 Web 链接。
+- `POST /api/v1/workspaces/{workspace_id}/tasks/{task_id}/decision` 传 `state: stopped` 及当前 `edition`，复用相同的卡片操作授权。返回停止已记录，不代表经办会话已停稳。
+- 详细权限和交接、确认防护见 [任务卡方案](../../docs/proposal/task-cards.md#web-任务卡评论与渠道边界)。
+
 ## 事件与历史
 
 GET events 返回 JSON 历史，GET events/stream 返回 SSE，二者共享[会话事件协议 v1](session-events.md)的平铺 Event 结构和会话内 seq，JSON 不使用事件级 data / payload 包装。五类核心 type 为 user.message、agent.message、agent.thinking、agent.tool_use、agent.tool_result；目录是预设计，实现按功能需要采用定义并启用对应子集，不要求全部先实现。正式消息、工具参数 / 结果及状态变化使用可靠事件；临时文本增量只实时发送，不承诺逐片重放。历史分页固定读取高水位，末页 resume_cursor 衔接实时流，断流不取消执行。

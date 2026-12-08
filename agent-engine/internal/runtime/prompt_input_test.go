@@ -96,3 +96,22 @@ func TestScheduleClockUsesTrustedPlatformTimezone(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskCardPromptShowsBusinessSpaceOnlyFromTrustedTriggerFacts(t *testing.T) {
+	normal := integration.HarnessConfig{CardContext: `{"task_id":"existing-task","title":"work"}`}
+	trigger := integration.HarnessConfig{CardContext: `{"task_id":"trigger-task","task_space_id":"business-space"}`}
+	work := repository.Work{Mode: "task", TaskSpaceID: "internal-handoff-group"}
+	plain := renderPromptInput(work, normal, "new input")
+	if strings.Contains(plain, "Space") || strings.Contains(plain, "internal-handoff-group") || strings.Contains(plain, "task_space_history_list_tasks") {
+		t.Fatalf("internal grouping in normal prompt: %s", plain)
+	}
+	denied := renderPromptInput(work, trigger, "new input")
+	if !strings.Contains(denied, "business-space") || strings.Contains(denied, "task_space_history_list_tasks") {
+		t.Fatalf("missing trigger scope or leaked history tool: %s", denied)
+	}
+	trigger.TaskSpaceHistoryToken = "test-token-must-not-be-rendered"
+	granted := renderPromptInput(work, trigger, "new input")
+	if !strings.Contains(granted, "task_space_history_list_tasks") || !strings.Contains(granted, "可以有多张相关但独立") || strings.Contains(granted, trigger.TaskSpaceHistoryToken) {
+		t.Fatalf("wrong authorized history guidance: %s", granted)
+	}
+}

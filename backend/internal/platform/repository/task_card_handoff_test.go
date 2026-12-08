@@ -2,35 +2,53 @@ package repository
 
 import (
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	workmcp "github.com/unrealm-ai/kikoteam/backend/internal/manager/mcp/workitems"
 	managerrepo "github.com/unrealm-ai/kikoteam/backend/internal/manager/repository"
 	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
+	"github.com/unrealm-ai/kikoteam/backend/internal/platform/integration/skillasset"
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 )
 
 func TestTaskCardCrossEmployeeHandoff(t *testing.T) {
-	for _, source := range []string{"chat", "background", "trigger"} {
+	for _, source := range []string{"chat", "background", "trigger", "trigger-control", "chat-control", "attachment-control", "migration-137"} {
 		t.Run(source, func(t *testing.T) { testTaskCardCrossEmployeeHandoff(t, source) })
 	}
 }
 
 func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
-	trigger := source == "trigger"
+	trigger := strings.HasPrefix(source, "trigger")
 	var store *managerrepo.Store
 	var m *manager.Service
 	var workspace, owner, first string
 	var binding manager.Trigger
 	var credential manager.TriggerCredential
+	upgrade := source == "migration-137"
 	if trigger {
 		store, m, workspace, owner, first, binding, credential = triggerFixture(t)
 	} else {
-		_, m, _, workspace, owner, first, _ = managerFixture(t)
+		through := ""
+		if upgrade {
+			through = "000137_task_card_control_input.sql"
+		}
+		_, m, _, workspace, owner, first, _ = managerFixtureThrough(t, through)
 		store = m.Store.(*managerrepo.Store)
 	}
 	db := store.DB
 	ctx := t.Context()
+	if upgrade {
+		// Install the current tool admission helper in isolation; it refers
+		// only to tables already present in the old schema. 138–140 can still
+		// exercise upgrading the real pre-existing handoff record.
+		applyTestMigrations(t, ctx, db, "000141_runtime_wake.sql", "000142_terminal_turn_gate.sql")
+	}
 	check := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -84,7 +102,7 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		value, err := store.WorkTool(ctx, manager.WorkScope{Identity: id.DelegationIdentity, InputID: input}, "create_task", manager.WorkArguments{RequestKey: "same-card", Title: "核对报表", Goal: requirement})
 		check(err)
 		check(json.Unmarshal(value.(json.RawMessage), &card))
-		if source == "background" {
+		if source == "background" || source == "attachment-control" {
 			scope, err := store.DelegationSource(ctx, id.DelegationIdentity)
 			check(err)
 			d := manager.Delegation{Manager: m, Store: store}
@@ -98,7 +116,54 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 			id, turn = startHistoryTestTask(t, store, workspace, originSession, input)
 		}
 	}
-	handoff := func(scope manager.HumanRuntimeScope, turn, destination, facts string) (string, string) {
+	if source == "attachment-control" {
+		original := manager.NewID()
+		u, _, err := m.SubmitInput(ctx, workspace, owner, originChat, "chat-attachment-control", "补上附件")
+		check(err)
+		payload := `[{"id":"` + original + `","name":"report.csv","status":"ready"}]`
+		reviewExec(t, db, `UPDATE manager_inputs SET attachments=$2::jsonb WHERE id=$1`, u.ID, payload)
+		var assignment, engine string
+		check(db.QueryRow(`SELECT assignment_id,engine_id FROM manager_sessions WHERE id=$1`, originChat).Scan(&assignment, &engine))
+		newTurn := manager.NewID()
+		reviewExec(t, db, `INSERT INTO manager_turns(id,workspace_id,session_id,input_id,turn_no,assignment_id,generation,status) VALUES($1,$2,$3,$4,2,$5,1,'running')`, newTurn, workspace, originChat, u.ID, assignment)
+		reviewExec(t, db, `UPDATE manager_inputs SET status='started',turn_id=$2 WHERE id=$1`, u.ID, newTurn)
+		reviewExec(t, db, `UPDATE manager_sessions SET active_turn_id=$2 WHERE id=$1`, originChat, newTurn)
+		scope := manager.WorkScope{Identity: manager.DelegationIdentity{SessionID: originChat, EngineID: engine, AssignmentID: assignment, Generation: 1}, InputID: u.ID}
+		if _, err = store.WorkTool(ctx, scope, "supplement_card", manager.WorkArguments{TaskID: card.ID, AttachmentIDs: []string{manager.NewID()}}); err == nil {
+			t.Fatal("accepted ungranted attachment")
+		}
+		out, err := store.WorkTool(ctx, scope, "supplement_card", manager.WorkArguments{TaskID: card.ID, AttachmentIDs: []string{original}})
+		check(err)
+		var target, requirementAfter, attachments string
+		check(db.QueryRow(`SELECT i.session_id,e.requirements,i.attachments::text FROM manager_inputs i JOIN manager_task_card_inputs b ON b.input_id=i.id JOIN manager_task_card_editions e ON e.task_id=b.task_id AND e.edition=b.edition WHERE i.id=$1`, out.(map[string]any)["input_id"]).Scan(&target, &requirementAfter, &attachments))
+		if target != originSession || requirementAfter != requirement || !strings.Contains(attachments, original) {
+			t.Fatalf("attachment-only supplement misrouted: %s %s %s", target, requirementAfter, attachments)
+		}
+		return
+	}
+	withFiles := source == "chat" || source == "background" || source == "trigger"
+	var selected []string
+	var sourceFile string
+	project := func(session string) string {
+		t.Helper()
+		var leaf string
+		check(db.QueryRow(`SELECT CASE WHEN conversation_id IS NULL THEN 'session-'||id::text ELSE 'conv-'||conversation_id::text END FROM manager_sessions WHERE id=$1`, session).Scan(&leaf))
+		return filepath.Join(store.RuntimeRoot, "workspaces", workspace, "projects", leaf)
+	}
+	if withFiles {
+		store.RuntimeRoot = t.TempDir()
+		store.WorkAssets, err = skillasset.NewStore(ctx, skillasset.Config{LocalRoot: t.TempDir()})
+		check(err)
+		dir := project(originSession)
+		check(os.MkdirAll(dir, 0700))
+		sourceFile = filepath.Join(dir, "selected.csv")
+		check(os.WriteFile(sourceFile, []byte("original snapshot"), 0600))
+		check(os.WriteFile(filepath.Join(dir, "private.txt"), []byte("not selected"), 0600))
+		check(os.Symlink("private.txt", filepath.Join(dir, "alias.txt")))
+		selected = []string{"selected.csv"}
+	}
+	idTurnForFiles := turn
+	handoff := func(scope manager.HumanRuntimeScope, turn, destination, facts string, files []string) (string, string, string) {
 		t.Helper()
 		out, err := store.CardHandoffTool(ctx, scope, "card_handoff_candidates", manager.WorkArguments{TaskID: card.ID})
 		check(err)
@@ -110,14 +175,49 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		if !found {
 			t.Fatalf("receiver missing: %v", candidates)
 		}
-		args := manager.WorkArguments{TaskID: card.ID, TargetEmployeeID: destination, Summary: facts, OperationID: "handoff-current-turn"}
-		out, err = store.CardHandoffTool(ctx, scope, "card_handoff_prepare", args)
-		check(err)
+		args := manager.WorkArguments{TaskID: card.ID, TargetEmployeeID: destination, Summary: facts, OperationID: "handoff-current-turn", FilePaths: files}
+		if len(files) != 0 && turn == idTurnForFiles {
+			for _, forbidden := range [][]string{{"../private.txt"}, {"alias.txt"}, {"missing.csv"}, {"selected.csv", "selected.csv"}} {
+				bad := args
+				bad.FilePaths = forbidden
+				if _, e := store.CardHandoffTool(ctx, scope, "card_handoff_prepare", bad); e == nil {
+					t.Fatalf("accepted invalid file selection: %v", forbidden)
+				}
+			}
+		}
+		if upgrade && turn == idTurnForFiles {
+			// Preserve the pending intent across 138 and the Web comment upgrade.
+			legacyID := manager.NewID()
+			reviewExec(t, db, `INSERT INTO manager_task_card_handoffs(id,task_id,edition,source_session_id,source_turn_id,source_input_id,
+ authority_input_id,source_agent_id,target_agent_id,target_epoch,source_stop_revision,operation_id,facts)
+ SELECT $1,k.id,k.card_edition,s.id,$2,$3,$3,s.agent_id,target.id,target.admission_epoch,s.stop_revision,$4,$5
+ FROM manager_tasks k JOIN manager_sessions s ON s.id=$6 JOIN platform_agents target ON target.id=$7 WHERE k.id=$8`,
+				legacyID, turn, scope.InputID, args.OperationID, facts, scope.Identity.SessionID, destination, card.ID)
+			applyTestMigrations(t, ctx, db, "000137_task_card_control_input.sql", "000140_task_card_web_comments.sql")
+			out = map[string]string{"id": legacyID, "task_id": card.ID}
+		} else {
+			out, err = store.CardHandoffTool(ctx, scope, "card_handoff_prepare", args)
+			check(err)
+		}
 		receipt := out.(map[string]string)
 		out, err = store.CardHandoffTool(ctx, scope, "card_handoff_prepare", args)
 		check(err)
 		if receipt["task_id"] != card.ID || receipt["id"] != out.(map[string]string)["id"] {
 			t.Fatal("expected idempotent same-card handoff")
+		}
+		if len(files) != 0 && turn == idTurnForFiles {
+			changed := args
+			changed.FilePaths = []string{"private.txt"}
+			if _, e := store.CardHandoffTool(ctx, scope, "card_handoff_prepare", changed); e == nil {
+				t.Fatal("retry accepted a different file selection")
+			}
+			check(os.WriteFile(sourceFile, []byte("modified after prepare"), 0600))
+		}
+		_, err = store.WorkTool(ctx, manager.WorkScope{Identity: scope.Identity, InputID: scope.InputID}, "finish_task",
+			manager.WorkArguments{TaskID: card.ID, Result: "过时的执行轮"})
+		var denied *manager.Error
+		if !errors.As(err, &denied) || denied.Code != "turn_tool_window_closed" {
+			t.Fatalf("durable receipt did not close original write window: %v", err)
 		}
 		check(store.ReconcileCardHandoffs(ctx))
 		var waiting bool
@@ -137,9 +237,83 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		if !admitted || session == "" || !strings.Contains(brief, facts) || !strings.Contains(brief, requirement) {
 			t.Fatalf("wrong dispatch: %s (%v)", brief, admitted)
 		}
-		return session, next
+		var fileID string
+		if len(files) != 0 {
+			check(db.QueryRow(`SELECT id FROM manager_task_card_handoff_files WHERE handoff_id=$1`, receipt["id"]).Scan(&fileID))
+			if !strings.Contains(brief, fileID) || !strings.Contains(brief, "task_card_read_artifact") || strings.Contains(brief, "private.txt") {
+				t.Fatalf("incorrect attachment grant in recipient prompt: %s", brief)
+			}
+		}
+		return session, next, fileID
 	}
-	second, next := handoff(manager.HumanRuntimeScope{Identity: id.DelegationIdentity, InputID: input}, turn, b.ID, "A 已核对三个原始字段")
+	second, next, toB := handoff(manager.HumanRuntimeScope{Identity: id.DelegationIdentity, InputID: input}, turn, b.ID, "A 已核对三个原始字段", selected)
+	if source == "trigger-control" {
+		comment, err := m.AddWebCardComment(ctx, workspace, owner, card.ID, "web-trigger-handoff", "补充 Web 核对事实")
+		check(err)
+		var webTarget string
+		var webAllowed bool
+		check(db.QueryRow(`SELECT i.session_id,manager_input_admission_allowed(i.id) FROM manager_task_card_comments c JOIN manager_inputs i ON i.id=c.queued_input_id WHERE c.id=$1`, comment.ID).Scan(&webTarget, &webAllowed))
+		if !webAllowed || webTarget != second {
+			t.Fatalf("trigger card Web comment did not reach B: %s %v", webTarget, webAllowed)
+		}
+		supplement, err := signedTrigger(t, store, binding, credential, manager.TriggerCommand{Version: 1, EventID: "handoff-supplement", Action: "supplement_task", TaskID: card.ID, Description: "补充核对昨天的报表"})
+		check(err)
+		var session, requirements string
+		var allowed bool
+		check(db.QueryRow(`SELECT i.session_id,manager_input_admission_allowed(i.id),e.requirements FROM manager_inputs i JOIN manager_task_card_inputs r ON r.input_id=i.id JOIN manager_task_card_editions e ON e.task_id=r.task_id AND e.edition=r.edition WHERE i.id=$1`, supplement.InputID).Scan(&session, &allowed, &requirements))
+		if session != second || !allowed || !strings.Contains(requirements, "补充核对昨天的报表") {
+			t.Fatalf("supplement not routed to B: %q %v %q", session, allowed, requirements)
+		}
+		_, err = signedTrigger(t, store, binding, credential, manager.TriggerCommand{Version: 1, EventID: "handoff-cancel", Action: "cancel_task", TaskID: card.ID})
+		check(err)
+		assertUnifiedControlStopped(t, store, card.ID, originSession, second)
+		reviewExec(t, db, `UPDATE manager_sessions SET applied_stop_revision=stop_revision,background_process_count=0,block_reason=NULL,active_turn_id=NULL WHERE id=$1`, second)
+		controls, err := m.WebCardComments(ctx, workspace, owner, card.ID)
+		check(err)
+		if controls.RestartEdition == 0 {
+			t.Fatalf("trigger card did not become restartable: %+v", controls)
+		}
+		receipt, err := m.AddWebCardComment(ctx, workspace, owner, card.ID, "web-restart-trigger", "重新核对昨天的数据", controls.RestartEdition)
+		check(err)
+		check(db.QueryRow(`SELECT i.session_id,manager_input_admission_allowed(i.id) FROM manager_task_card_comments c JOIN manager_inputs i ON i.id=c.queued_input_id WHERE c.id=$1`, receipt.ID).Scan(&webTarget, &webAllowed))
+		if !webAllowed || webTarget != second {
+			t.Fatalf("trigger card restart did not reach B: %s %t", webTarget, webAllowed)
+		}
+		check(store.DecideCard(ctx, workspace, owner, card.ID, controls.RestartEdition+1, "stopped"))
+		assertUnifiedControlStopped(t, store, card.ID, originSession, second)
+		return
+	}
+	if source == "chat-control" {
+		u, _, err := m.SubmitInput(ctx, workspace, owner, originChat, "chat-control", "补充核对昨天的报表")
+		check(err)
+		newTurn := manager.NewID()
+		reviewExec(t, db, `INSERT INTO manager_turns(id,workspace_id,session_id,input_id,turn_no,assignment_id,generation,status) VALUES($1,$2,$3,$4,2,$5,1,'running')`, newTurn, workspace, originChat, u.ID, id.AssignmentID)
+		reviewExec(t, db, `UPDATE manager_inputs SET status='started',turn_id=$2 WHERE id=$1`, u.ID, newTurn)
+		reviewExec(t, db, `UPDATE manager_sessions SET active_turn_id=$2 WHERE id=$1`, originChat, newTurn)
+		uid := id
+		scope := manager.WorkScope{Identity: uid.DelegationIdentity, InputID: u.ID}
+		out, err := store.WorkTool(ctx, scope, "get_card", manager.WorkArguments{TaskID: card.ID})
+		check(err)
+		var v struct {
+			Employee string `json:"current_employee_id"`
+		}
+		check(json.Unmarshal(out.(json.RawMessage), &v))
+		if v.Employee != b.ID {
+			t.Fatalf("query current employee: %q", v.Employee)
+		}
+		out, err = store.WorkTool(ctx, scope, "supplement_card", manager.WorkArguments{TaskID: card.ID, Goal: "补充核对昨天的报表"})
+		check(err)
+		var session string
+		var allowed bool
+		check(db.QueryRow(`SELECT session_id,manager_input_admission_allowed(id) FROM manager_inputs WHERE id=$1`, out.(map[string]any)["input_id"]).Scan(&session, &allowed))
+		if session != second || !allowed {
+			t.Fatalf("supplement not routed to B: %q %v", session, allowed)
+		}
+		_, err = store.WorkTool(ctx, scope, "stop_card", manager.WorkArguments{TaskID: card.ID})
+		check(err)
+		assertUnifiedControlStopped(t, store, card.ID, originSession, second)
+		return
+	}
 	if !trigger {
 		independent, _, err := m.SubmitInput(ctx, workspace, owner, originChat, "chat-still-open", "另一件不相关的事")
 		check(err)
@@ -148,7 +322,79 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		}
 	}
 	bid, bturn := startHistoryTestTask(t, store, workspace, second, next)
-	third, last := handoff(manager.HumanRuntimeScope{Identity: bid.DelegationIdentity, InputID: next}, bturn, c.ID, "B 已对照原始编号")
+	bScope := manager.WorkScope{Identity: bid.DelegationIdentity, InputID: next}
+	if _, err := store.WorkTool(ctx, bScope, "get_card", manager.WorkArguments{TaskID: card.ID}); err != nil {
+		t.Fatalf("recipient cannot get own card: %v", err)
+	}
+	if _, err := store.WorkTool(ctx, bScope, "get_card", manager.WorkArguments{TaskID: manager.NewID()}); err == nil {
+		t.Fatal("recipient can query arbitrary card")
+	}
+	for _, op := range []string{"supplement_card", "stop_card"} {
+		if _, err := store.WorkTool(ctx, bScope, op, manager.WorkArguments{TaskID: card.ID, Goal: "not authorized"}); err == nil {
+			t.Fatalf("worker can invoke %s", op)
+		}
+	}
+	mux := http.NewServeMux()
+	secret := strings.Repeat("m", 40)
+	check(workmcp.Register(mux, store, secret))
+	readFile := func(scope manager.WorkScope, fileID, session string) string {
+		t.Helper()
+		token, err := manager.SignWorkTool(secret, "mcp-task-cards", scope.InputID, scope.Identity)
+		check(err)
+		req := httptest.NewRequest(http.MethodPost, "/mcp/work-items/task-cards", strings.NewReader(
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_card_read_artifact","arguments":{"task_id":"`+card.ID+`","file_id":"`+fileID+`"}}}`))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set(manager.WorkInputHeader, scope.InputID)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		var res struct {
+			Result struct {
+				IsError    bool                  `json:"isError"`
+				Structured struct{ Path string } `json:"structuredContent"`
+			} `json:"result"`
+		}
+		check(json.Unmarshal(rec.Body.Bytes(), &res))
+		file := res.Result.Structured.Path
+		if rec.Code != http.StatusOK || res.Result.IsError || file == "" {
+			t.Fatalf("did not materialize attachment via MCP: %d %s", rec.Code, rec.Body.String())
+		}
+		data, err := os.ReadFile(filepath.Join(project(session), filepath.FromSlash(file)))
+		check(err)
+		if string(data) != "original snapshot" {
+			t.Fatalf("did not receive frozen attachment: %q", data)
+		}
+		if _, err := os.Stat(filepath.Join(project(session), "private.txt")); !os.IsNotExist(err) {
+			t.Fatalf("unselected file visible in recipient project: %v", err)
+		}
+		return file
+	}
+	var forward []string
+	if withFiles {
+		receipt, err := store.WorkTool(ctx, bScope, "get_card", manager.WorkArguments{TaskID: card.ID})
+		check(err)
+		if !strings.Contains(string(receipt.(json.RawMessage)), toB) {
+			t.Fatal("recipient could not recover selected attachment from its card")
+		}
+		file := readFile(bScope, toB, second)
+		// Exercise both explicit forwarding and a text-only handoff from B.
+		if source != "background" {
+			forward = []string{file}
+		}
+	}
+	third, last, toC := handoff(manager.HumanRuntimeScope{Identity: bid.DelegationIdentity, InputID: next}, bturn, c.ID, "B 已对照原始编号", forward)
+	if source == "background" {
+		comment, err := m.AddWebCardComment(ctx, workspace, owner, card.ID, "after-handoff", "查一下第二张表")
+		check(err)
+		var target string
+		var allowed bool
+		check(db.QueryRow(`SELECT i.session_id,manager_input_admission_allowed(i.id) FROM manager_task_card_comments c JOIN manager_inputs i ON i.id=c.queued_input_id WHERE c.id=$1`, comment.ID).Scan(&target, &allowed))
+		if target != third || !allowed {
+			t.Fatalf("web comment after handoff: %s %v", target, allowed)
+		}
+	}
+
 	var firstConversation, firstSpace, secondConversation, secondSpace, thirdConversation, thirdSpace string
 	var sourceConversation, sourceSpace, designatedSpace string
 	readScope := func(session string, conversation, space *string) {
@@ -178,6 +424,35 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		t.Fatal("old worker retains authorization")
 	}
 	cid, finalTurn := startHistoryTestTask(t, store, workspace, third, last)
+	if withFiles {
+		cScope := manager.WorkScope{Identity: cid.DelegationIdentity, InputID: last}
+		if _, err := store.WorkTool(ctx, cScope, "read_task_artifact", manager.WorkArguments{TaskID: card.ID, FileID: toB}); err == nil {
+			t.Fatal("C inherited B's attachment grant")
+		}
+		receipt, err := store.WorkTool(ctx, cScope, "get_card", manager.WorkArguments{TaskID: card.ID})
+		check(err)
+		info := string(receipt.(json.RawMessage))
+		if strings.Contains(info, toB) {
+			t.Fatal("C card receipt disclosed the previous grant")
+		}
+		var outputs int
+		check(db.QueryRow(`SELECT count(*) FROM manager_task_card_artifacts WHERE task_id=$1`, card.ID).Scan(&outputs))
+		if outputs != 0 {
+			t.Fatal("handoff attachments counted as task deliverables")
+		}
+		if toC != "" {
+			if !strings.Contains(info, toC) {
+				t.Fatal("C card receipt missing its own grant")
+			}
+			readFile(cScope, toC, third)
+		} else {
+			var message string
+			check(db.QueryRow(`SELECT text FROM manager_inputs WHERE id=$1`, last).Scan(&message))
+			if strings.Contains(message, "handoff_attachments") {
+				t.Fatal("text-only handoff inherited attachment")
+			}
+		}
+	}
 	if _, err := store.TaskSpaceHistoryTasks(ctx, cid, manager.TaskFilter{Limit: 10}); err == nil {
 		t.Fatal("handoff assignment unexpectedly grants generic space history")
 	}
@@ -185,6 +460,33 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 	check(err)
 	if cfg.TaskID != card.ID || cfg.AgentID != c.ID || !cfg.CardEnabled {
 		t.Fatalf("wrong recipient harness: %+v", cfg)
+	}
+	projected, err := m.GetTask(ctx, workspace, owner, card.ID)
+	check(err)
+	cReceipt, err := store.WorkTool(ctx, manager.WorkScope{Identity: cid.DelegationIdentity, InputID: last}, "get_card", manager.WorkArguments{TaskID: card.ID})
+	check(err)
+	for _, raw := range []json.RawMessage{json.RawMessage(cfg.CardContext), cReceipt.(json.RawMessage)} {
+		var spec map[string]json.RawMessage
+		check(json.Unmarshal(raw, &spec))
+		if trigger {
+			if string(spec["task_space_id"]) != `"`+originSpace+`"` {
+				t.Fatalf("trigger lost business Space: %s", spec["task_space_id"])
+			}
+		} else if _, exists := spec["task_space_id"]; exists {
+			t.Fatal("model was given internal handoff Space")
+		}
+	}
+	if trigger {
+		if projected.TaskSpaceID == nil || *projected.TaskSpaceID != originSpace || projected.Source.Kind != "trigger" {
+			t.Fatal("trigger task Web projection lost its origin")
+		}
+		page, err := m.ListTasks(ctx, workspace, owner, "", manager.TaskFilter{TaskSpace: originSpace, CardsOnly: true})
+		check(err)
+		if len(page.Items) != 1 || page.Items[0].TaskID != card.ID {
+			t.Fatal("related card filter did not use business Space")
+		}
+	} else if projected.TaskSpaceID != nil {
+		t.Fatal("Web task detail exposed internal handoff grouping")
 	}
 	_, err = store.WorkTool(ctx, manager.WorkScope{Identity: cid.DelegationIdentity, InputID: last}, "finish_task", manager.WorkArguments{TaskID: card.ID, Result: "已按原要求核对完毕"})
 	check(err)
@@ -223,5 +525,15 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 	check(err)
 	if detail.TaskID != card.ID || detail.Agent.ID != c.ID || detail.Card == nil || detail.Card.State != "delivered" {
 		t.Fatalf("wrong original task card: %+v", detail)
+	}
+}
+
+func assertUnifiedControlStopped(t *testing.T, store *managerrepo.Store, task, origin, current string) {
+	t.Helper()
+	var state string
+	var originRevision, currentRevision int
+	err := store.DB.QueryRow(`SELECT e.state,a.stop_revision,b.stop_revision FROM manager_tasks k JOIN manager_task_card_editions e ON e.task_id=k.id AND e.edition=k.card_edition JOIN manager_sessions a ON a.id=$2 JOIN manager_sessions b ON b.id=$3 WHERE k.id=$1`, task, origin, current).Scan(&state, &originRevision, &currentRevision)
+	if err != nil || state != "stopped" || originRevision != 0 || currentRevision == 0 {
+		t.Fatalf("stop target state=%s A=%d B=%d: %v", state, originRevision, currentRevision, err)
 	}
 }

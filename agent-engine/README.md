@@ -26,8 +26,10 @@ Go 实现，可多实例部署，主动向 backend 注册、心跳和对账。ba
 - **环境生命周期**　Backend 登记唯一 Sandbox、宿主及管理 Engine，同一 Conversation 的 chat 和 task 均分配到该管理 Engine，从首次执行开始准备共享 Runner。指定 Engine 执行创建及获准回收，Runner 管内部进程；环境管理职责不随单个 Session 释放解除。活跃 Conversation 不自动空闲回收，父归档全部停稳后释放运行资源，历史及工作文件保留。
 - **MCP 接入**　把 builtin MCP、Runner 对每个 stdio 插件提供的 HTTP 端点，以及远程 HTTP MCP 分别写入 Harness 配置。Pi 直接调用目标 MCP，Engine 不实现 MCP Gateway。
 - **人工确认整改**　原 Session 使用 Pi CLI 的受限配置继续原生历史。整改轮次只通过既有人工确认扩展开放职责查询和 `task_card_confirmation_request`，沿原停稳协议交给 Manager 等待新批准。
-- **事项交接与任务续聊**　Manager 按 Input 签发事项、人工确认职责查询、TaskSpace 历史及插件转发凭据。每轮开始前，既有授权扩展在同一个 Pi 内刷新对应的 MCP 连接。上轮的后台命令可继续运行，已发出的工具调用仍使用原凭据。模型或事项角色变更仍受 Runner 的停稳检查。见[事项交接](../backend/docs/work-items.md)。
-- **员工管理／助手体验 MCP**　普通任务保持同一 Pi 实例。权限与身份仍由 Manager 逐轮签发并逐调用复验。Engine 等上一轮 Pi 已停稳后才原子写入本轮凭据；既有授权扩展撤下旧连接，确认工具隐藏后才挂载本轮获准的连接。凭据变化或失去资格不会单独引起 Pi 重启；已派发的调用仍使用原连接的授权。连接准备失败时本轮不会提交模型请求。主对话和仅整改轮次不挂载这两个工具族。
+- **事项交接与任务续聊**　Manager 按 Input 签发事项、人工确认职责查询、TaskSpace 历史及插件转发凭据。同一 Pi 复用未变的工具注册和连接；每个原生工具调用固定到产生它的 Input。上轮的后台命令可继续运行，已发出的工具调用仍使用原凭据。模型或事项角色变更仍受 Runner 的停稳检查。见[事项交接](../backend/docs/work-items.md)。
+- **主对话目录与权限**　新协商的主对话委派、任务卡、进度、产物发布及确认答复目录固定，不因普通轮、回报轮或已有聊天权限的人回复确认改变已知工具定义；无员工聊天权限的指定确认人在不加载主聊历史的临时 Pi 里只使用确认答复工具。确认和交接原生工具不再逐轮改激活列表。Manager 分开发目录签名和当前输入权限，只有目录签名不能执行。不加载 Pi 工具搜索；待办、定时等原延迟工具直接暴露，隐藏工具不变。插件显隐由 MCP 配置决定，策略扩展仍拦截越权调用和记录审计。固定目录模式复用已注册的原生 MCP；仅配置变化撤旧注册。回报只复用显示元数据，不继承调用凭据，插件离线也不摘已确认的定义。轮次工具凭据在本地转发时按调用捕获，不进入模型或转发参数；旧票据不能在新轮次使用。外部插件目录复用已验证的契约，实际执行仍核验当前包、账号与工具；群聊目录按群范围过滤，人员名单与 Skill 文件权限仍在相应校验点生效。
+- **主对话工具目录诊断**　用同一轮的 `input_id` 对照 Backend 的 `engine.harness_config_stages`、`mcp.task_delegation.auth`／`.catalog` 与 Engine 的 `pi.chat_mcp_readiness`。Backend 记录会话范围、模型凭据和资源解析各段耗时，以及 MCP 验权耗时和目录是否返回必需工具；Engine 分别记录目录可见、必需工具可见和激活耗时，`-1` 表示本轮未观察到。这些日志不记录凭据、工具参数或用户正文。另用 `turn.setup_stages` 分解领取后 Harness 配置、Runner 准备、Pi 启动与总准备耗时；`pi.chat_mcp_readiness` 的 `reused` 表示本轮没有重新发现。
+- **员工管理／助手体验 MCP**　普通任务保持同一 Pi 实例。权限与身份仍由 Manager 逐轮签发并逐调用复验。Engine 等上一轮 Pi 已停稳后才原子写入本轮凭据；已就绪的连接可复用，不用仅因轮次凭据变化而重挂；配置或资格变更时再调整挂载。已派发的调用仍使用其原输入的授权。连接准备失败时本轮不会提交模型请求。主对话和仅整改轮次不挂载这两个工具族。
 - **TaskSpace 执行历史**　仅 TaskSpace 的执行任务挂载 `task_space_history`，使用当前 Input 的专用凭据直连 Manager MCP。见 [TaskSpace 执行历史](../backend/docs/task-spaces.md#执行-agent-读取同空间任务)。
 - **执行控制**　按 backend 登记的归属与代次领取 Input，响应持久停止边界；与 Runner 协调收尾，无法确认旧执行隔离时阻塞后续执行。backend 受理控制不等于执行已停止。
 - **记录与恢复**　把 Pi 原生输出映射到[平铺会话事件](../backend/docs/session-events.md)，按实际功能实现预设计类型子集；可靠状态提交后推送，临时文本增量不持久化。Pi 持久化原生历史，Engine 保存身份映射，Engine 保留目录并提交 Turn、Input 和可靠事件；故障中断旧 Turn，后续新 Input 加载原会话，不做逐轮检查点或自动续跑。
@@ -60,6 +62,12 @@ Go 实现，可多实例部署，主动向 backend 注册、心跳和对账。ba
 ### Input 消费链路日志
 
 `input.claimed` 在平台 Claim 事务成功后输出 input/session/turn ID、序号、主体类型及 `consumption_mode=turn|steer`；`queue_wait_ms` 为该输入创建至此次领取的耗时（重新领取时包含此前等待/尝试，不是纯排队性能统计）。此事件只证明平台领取，不证明 Pi 已提交、模型已采用或外发成功；false 上下文合批沿既有 batch_input_id 与触发根关联，不分别制造 Turn。`turn.finished` 仅在终态提交成功后记录并携带根 input_id；`input.requeued` 表示 Pi 已从引导队列移除该输入，Engine 已将其归还平台队列。日志不含消息正文、渠道用户身份或凭据。普通 queue 后续输入由下一次 Claim 记录，重放/未知保持既有执行语义。
+
+`engine.assignment_discovered` 记录从已提交分配得到的 Session、assignment 与代次；`sandbox.prepare_timing` 以相同键区分 Runner 的冷启动和热复用，分别记录 Backend 沙箱查询（`lookup_ms`，包含在 `runner_ms` 内）、Runner 准备总耗时（`runner_ms`）和恢复活动账本耗时（`restore_ms`）。冷启动或回收只串行协调同一沙箱，分配发现不等待回收。空闲会话无待领 Input 时不进入有锁 Claim，已确认安静的 Runner 不反复查询或写相同活动；有待领 Input 时仍重新检查 Runner 并由原事务裁决领取。通知断开时，后备查询可重新发现已提交状态。
+
+`turn.setup_stages` 在发 prompt 前记录 Harness 配置、Runner 准备、Pi 启动、原生 Session 标识写入、凭据写入和执行窗口开启。Pi 启动总耗时包含本地配置、原生会话准备、进程启动、RPC `get_state` 与会话元数据保存，不与这些子计时相加。
+
+`pi.prompt_timing` 以尝试提交给 Pi 为起点，记录分配复核和提交前准备、RPC 受理、工具准备、首次 provider 发送前钩子、首次响应头钩子、Engine 收到的首个助手流增量；未观察到的阶段省略。发送前钩子不是实际网络发包时间，流增量也不等同于用户收到首字。仅记录稳定 ID 与耗时，不包含请求或响应正文、头字段、地址、工具参数或凭据。
 
 `turn.prompt_failed` 记录请求失败时最早已知的本地中止阶段或 Pi 错误类型，可用 session、turn 和 input ID 与投递日志关联；不记录原始错误正文，也不把用户主动停止或正常等待人工确认记为执行故障。
 

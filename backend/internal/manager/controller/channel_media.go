@@ -52,6 +52,9 @@ func (s *ChannelServer) mediaRoutes(mux *http.ServeMux) {
 			}
 		}
 		e = store.FinishMedia(r.Context(), s.Manager, r.PathValue("id"), index, r.Header.Get("X-Kiko-Media-Lease"), data, failed, name)
+		if e == nil {
+			s.WakeInbox()
+		}
 		if s.Logger != nil && e != nil {
 			code := "dependency_unavailable"
 			var issue *service.Error

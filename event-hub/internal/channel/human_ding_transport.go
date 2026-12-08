@@ -24,11 +24,14 @@ func canonicalDingHumanCard(card *humanConfirmationCard) humanDingCardSpec {
 	return spec
 }
 func sendDingHumanConfirmation(ctx context.Context, b Binding, d Delivery, fallback deliverySender) deliveryReceipt {
+	return sendDingHumanConfirmationWithClient(ctx, newDingHTTP(), b, d, fallback)
+}
+
+func sendDingHumanConfirmationWithClient(ctx context.Context, h dingHTTP, b Binding, d Delivery, fallback deliverySender) deliveryReceipt {
 	payload, err := humanDingCardPayload(d.ID, b.BotOpenID, d.RecipientID, canonicalDingHumanCard(d.HumanCard))
 	if err != nil {
-		return fallback(ctx, b, d)
+		return sendHumanNoticeText(ctx, b, d, fallback, "unsupported_card_shape", 0)
 	}
-	h := newDingHTTP()
 	token, err := h.token(ctx, b)
 	if err != nil {
 		return deliveryReceipt{Status: "failed", EvidenceType: "not_dispatched", ErrorCode: "dingtalk_authentication_failed"}
@@ -46,11 +49,11 @@ func sendDingHumanConfirmation(ctx context.Context, b Binding, d Delivery, fallb
 	defer resp.Body.Close() //nolint:errcheck // Read result is checked below.
 	var out struct {
 		Code    string `json:"code"`
-		Success bool   `json:"success"`
+		Success *bool  `json:"success"`
 		Result  struct {
 			Track    string `json:"outTrackId"`
 			Delivery []struct {
-				Success bool `json:"success"`
+				Success *bool `json:"success"`
 			} `json:"deliverResults"`
 		} `json:"result"`
 	}
@@ -58,15 +61,17 @@ func sendDingHumanConfirmation(ctx context.Context, b Binding, d Delivery, fallb
 		return unknown
 	}
 	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound {
-		if !out.Success && out.Result.Track == "" {
-			return fallback(ctx, b, d)
+		if (out.Success == nil || !*out.Success) && out.Result.Track == "" && (out.Code != "" || out.Success != nil) {
+			return sendHumanNoticeText(ctx, b, d, fallback, "provider_rejected", 0)
 		}
 	}
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 && out.Success && out.Result.Track == d.ID && len(out.Result.Delivery) == 1 && out.Result.Delivery[0].Success {
-		return deliveryReceipt{Status: "sent", EvidenceType: "send_response", ProviderRequestID: d.ID, EvidenceID: d.ID, HumanConfirmationCard: true}
-	}
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 && out.Result.Track == d.ID && len(out.Result.Delivery) == 1 && !out.Result.Delivery[0].Success {
-		return fallback(ctx, b, d)
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 && out.Result.Track == d.ID && len(out.Result.Delivery) == 1 && out.Result.Delivery[0].Success != nil {
+		if !*out.Result.Delivery[0].Success {
+			return sendHumanNoticeText(ctx, b, d, fallback, "provider_rejected", 0)
+		}
+		if out.Success != nil && *out.Success {
+			return deliveryReceipt{Status: "sent", EvidenceType: "send_response", ProviderRequestID: d.ID, EvidenceID: d.ID, HumanConfirmationCard: true}
+		}
 	}
 	return unknown
 }
@@ -127,6 +132,8 @@ func handleDingHumanCardEvent(ctx context.Context, b Binding, backend *Backend, 
 		}
 	case "rejected":
 		settled = "reject"
+	case "cancelled", "replaced":
+		settled = result.State
 	default:
 		return ack(unchanged)
 	}

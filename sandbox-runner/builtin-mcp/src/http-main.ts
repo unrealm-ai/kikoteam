@@ -7,6 +7,8 @@ import { configuration, RuntimeDirectoryError } from './config.js';
 import { createLogger } from './logging.js';
 
 const log = createLogger();
+const initializationStarted = performance.now();
+const elapsed = (started: number): number => Math.round(performance.now() - started);
 let phase = 'configuration';
 let privateDir: string | undefined;
 try {
@@ -47,30 +49,46 @@ try {
   privateDir = await mkdtemp(join(tmpdir(), 'builtin-pi-'));
   process.env.PI_CODING_AGENT_DIR = privateDir;
   process.env.PI_OFFLINE = '1';
+  const configMS = elapsed(initializationStarted);
   phase = 'dependencies';
-  for (const binary of ['rg', 'fd'])
+  const dependenciesStarted = performance.now();
+  const versionMS = { rg: 0, fd: 0 };
+  for (const binary of ['rg', 'fd'] as const) {
+    const started = performance.now();
     await promisify(execFile)(binary, ['--version'], { timeout: 5000, maxBuffer: 4096 });
+    versionMS[binary] = elapsed(started);
+  }
+  const dependenciesMS = elapsed(dependenciesStarted);
+  const importsStarted = performance.now();
   const { ProcessManager } = await import('./process/manager.js');
   const { StateGuard } = await import('./state-guard.js');
   const { FileWorker } = await import('./file-worker.js');
   const { createFileTools } = await import('./files.js');
   const { startHttp } = await import('./http.js');
+  const importsMS = elapsed(importsStarted);
   phase = 'initialization';
   let stop = () => {};
   const stopped = new Promise<void>((resolve) => {
     stop = resolve;
   });
+  const ledgerStarted = performance.now();
   const processes = new ProcessManager(config, log, () => {
     process.exitCode = 1;
     stop();
   });
+  const ledgerMS = elapsed(ledgerStarted);
   const guard = new StateGuard(config.state_directory, config.cwd);
   let worker: InstanceType<typeof FileWorker> | undefined;
   try {
+    const guardStarted = performance.now();
     await guard.initialize();
+    const guardMS = elapsed(guardStarted);
+    const fileWorkerStarted = performance.now();
     const tools = createFileTools(config.cwd, guard);
     worker = new FileWorker(config, log);
-    await worker.connect(tools);
+    const workerTiming = await worker.connect(tools);
+    const fileWorkerMS = elapsed(fileWorkerStarted);
+    const httpReadyStarted = performance.now();
     const host = await startHttp({
       config,
       processes,
@@ -85,7 +103,23 @@ try {
     });
     process.once('SIGTERM', stop);
     process.once('SIGINT', stop);
-    log('server.started', 'Builtin HTTP MCP ready', { port: host.port });
+    log('server.started', 'Builtin HTTP MCP ready', {
+      port: host.port,
+      startup_timing: {
+        initialization_ms: elapsed(initializationStarted),
+        config_ms: configMS,
+        dependencies_ms: dependenciesMS,
+        rg_check_ms: versionMS.rg,
+        fd_check_ms: versionMS.fd,
+        imports_ms: importsMS,
+        ledger_ms: ledgerMS,
+        guard_ms: guardMS,
+        file_worker_ms: fileWorkerMS,
+        file_worker_connect_ms: workerTiming.connectMs,
+        file_worker_list_tools_ms: workerTiming.listToolsMs,
+        http_ready_ms: elapsed(httpReadyStarted),
+      },
+    });
     await stopped;
     phase = 'shutdown';
     const timer = setTimeout(() => process.exit(1), 12_000);

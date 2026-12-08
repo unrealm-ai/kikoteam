@@ -95,16 +95,3 @@ func PackageAllowsExecution(ctx context.Context, p CapabilityPackage, actor stri
 	}
 	return PackageAllowsMember(p, actor, true)
 }
-
-func (s *PackageService) runtimePackage(ctx context.Context, w, actor, employee, id string) (CapabilityPackage, error) {
-	var out CapabilityPackage
-	err := s.Store.WithWorkspace(ctx, w, func(t PackageTx) error {
-		if err := authorizeRuntime(ctx, t, actor, employee, func() error { return packageAuthorize(ctx, t, actor, false) }); err != nil {
-			return err
-		}
-		var err error
-		out, err = t.Get(ctx, employee, id)
-		return err
-	})
-	return out, err
-}

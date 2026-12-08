@@ -28,6 +28,9 @@ func (w *Worker) finishHumanRequest(ctx context.Context, writer *eventWriter, cl
 	defer cancel()
 	card, lookupErr := w.Store.IsCardConfirmation(finish, id)
 	if lookupErr == nil && card {
+		if err := w.closeQuietBoundaryRunner(finish, writer, runner); err != nil {
+			return "interrupted", "human_confirmation_unresolved", ""
+		}
 		quiet, err := w.Store.CanRetireConfirmation(finish, writer.work, writer.turn.ID)
 		if err == nil && quiet && problem == nil && writer.err == nil && id == writer.humanRequest {
 			return "interrupted", "awaiting_confirmation", ""
@@ -38,6 +41,28 @@ func (w *Worker) finishHumanRequest(ctx context.Context, writer *eventWriter, cl
 		return "interrupted", "human_confirmation_unresolved", ""
 	}
 	return "interrupted", "awaiting_confirmation", ""
+}
+
+// Close the old Turn's Runner admission even for task Sessions. Checking only
+// persisted background counts cannot prove a private Runner is quiet now.
+func (w *Worker) closeQuietBoundaryRunner(ctx context.Context, writer *eventWriter, runner *integration.Runner) error {
+	if runner == nil {
+		return nil
+	}
+	if err := runner.CloseWindow(ctx, writer.work.SessionID, writer.turn.ID); err != nil {
+		return err
+	}
+	state, err := runner.State(ctx, writer.work.SessionID)
+	if storeErr := w.recordActivity(ctx, writer.work, state, err); storeErr != nil {
+		return storeErr
+	}
+	if err != nil {
+		return err
+	}
+	if !state.Quiet() {
+		return errors.New("boundary Runner activity is not settled")
+	}
+	return nil
 }
 
 func (w *Worker) stopBoundaryRuntime(ctx context.Context, writer *eventWriter, client *pi.Client, runner *integration.Runner) error {

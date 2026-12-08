@@ -211,7 +211,6 @@ test("task_card_confirmation_request rejects a duplicate approval choice without
     assert.equal(corrected.terminate, true);
     assert.deepEqual(calls, [
       { operation: "request", question: { decisionRequired: true } },
-      { operation: "fenced", request_id: "demo" },
     ]);
   } finally {
     globalThis.fetch = priorFetch;
@@ -253,7 +252,6 @@ test("task_card_confirmation_request translates a form and disallows forms durin
     const { type: _type, ...expected } = form;
     assert.deepEqual(calls, [
       { operation: "request", question: { ...expected, decisionRequired: false } },
-      { operation: "fenced", request_id: "demo" },
     ]);
   } finally {
     globalThis.fetch = priorFetch;
@@ -305,7 +303,7 @@ test("chat refresh removes revoked or failed turn grants before the model runs",
   const name = "task_delegation";
   const tool = "task_delegation_create_session";
   const write = (input, expected = [tool], extra = {}) => writeFileSync(path, JSON.stringify({
-    mode: "chat", input, chat_clock: "clock for " + input, chat_mcp: { [name]: {
+    mode: "chat", input, chat_clock: "clock for " + input, relay_unavailable_notice: "业务工具本轮连接不可用", chat_mcp: { [name]: {
       url: "https://example.test/mcp", headers: { Authorization: "Bearer " + input }, required_tools: expected,
     }, ...extra },
   }), { mode: 0o600 });
@@ -363,6 +361,66 @@ test("chat refresh removes revoked or failed turn grants before the model runs",
   }
 });
 
+test("late required chat MCP gets one bounded recheck without repeating registrations", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "kiko-chat-mcp-readiness-"));
+  const path = join(dir, "config.json");
+  const prior = process.env.KIKO_HUMAN_TOOLS_CONFIG;
+  process.env.KIKO_HUMAN_TOOLS_CONFIG = path;
+  t.after(() => {
+    if (prior === undefined) delete process.env.KIKO_HUMAN_TOOLS_CONFIG;
+    else process.env.KIKO_HUMAN_TOOLS_CONFIG = prior;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const names = new Set(), handlers = new Map(), calls = [];
+  const server = "task_delegation", tool = "task_delegation_create_session", native = "mcp__" + server + "__" + tool;
+  const write = (input) => writeFileSync(path, JSON.stringify({
+    mode: "chat", input, chat_mcp: { [server]: {
+      url: "https://example.test/mcp", headers: { Authorization: "Bearer SECRET" }, required_tools: [tool],
+    } },
+  }), { mode: 0o600 });
+  write("recovered");
+  registerHumanTools({
+    on(event, handler) { handlers.set(event, handler); },
+    unregisterMcpServer() { names.clear(); },
+    registerMcpServer(_server, spec) {
+      calls.push(spec);
+      if (calls.length === 1) setTimeout(() => names.add(native), 3250);
+    },
+    getActiveTools: () => [...names],
+    getAllTools: () => [...names].map((name) => ({ name, exposure: "direct" })),
+  });
+  const start = handlers.get("before_agent_start");
+  let aborted = 0;
+  const ctx = { abort() { aborted++; } };
+  const read = () => {
+    const raw = readFileSync(path + ".mcp-readiness", "utf8");
+    assert.doesNotMatch(raw, /SECRET|example\.test|create_session/);
+    return JSON.parse(raw);
+  };
+  const inProgress = start({}, ctx);
+  handlers.get("before_provider_request")({}, { abort() { aborted++; } });
+  await inProgress;
+  handlers.get("before_provider_request")({}, { abort() { assert.fail("recovered tool should allow provider"); } });
+  let trace = read();
+  assert.deepEqual({ input:trace.input,missing:trace.missing,elapsed_ms:0,outcome:trace.outcome }, { input: "recovered", missing: [server], elapsed_ms: 0, outcome: "recovered" });
+  assert.ok(trace.elapsed_ms >= 3000);
+  assert.ok(trace.delegation.catalogue_seen_ms >= 3000);
+  assert.ok(trace.delegation.required_visible_ms >= 3000);
+  assert.ok(trace.delegation.required_active_ms >= 3000);
+  assert.equal(trace.delegation.required_count, 1);
+  assert.equal(calls.length, 1);
+  assert.equal(aborted, 1);
+  write("failed");
+  await assert.rejects(start({}, ctx), /kiko_chat_mcp_unavailable/);
+  trace = read();
+  assert.deepEqual({ input:trace.input,missing:trace.missing,elapsed_ms:0,outcome:trace.outcome }, { input: "failed", missing: [server], elapsed_ms: 0, outcome: "failed" });
+  assert.ok(trace.elapsed_ms >= 4000);
+  assert.deepEqual(trace.delegation, {catalogue_seen_ms:-1,required_visible_ms:-1,required_active_ms:-1,visible_count:0,required_count:1});
+  assert.equal(calls.length, 2, "one registration per turn, not per poll or recheck");
+  assert.equal(aborted, 2);
+  assert.equal(names.size, 0);
+});
+
 test("task-card handoff fences one turn without parking the next input", async () => {
   const dir = mkdtempSync(join(tmpdir(), "kiko-card-handoff-"));
   const path = join(dir, "config.json");
@@ -395,7 +453,7 @@ test("task-card handoff fences one turn without parking the next input", async (
         return {ok:true,json:async()=>({items:[]})};
       }
       if (body.operation==="card_handoff_prepare") {
-        assert.deepEqual(body.arguments,{task_id:"same-card",target_employee_id:"employee-b",summary:"已核对原值",operation_id:"tool-invocation"});
+        assert.deepEqual(body.arguments,{task_id:"same-card",target_employee_id:"employee-b",summary:"已核对原值",file_paths:["inputs/check.csv"],operation_id:"tool-invocation"});
         return {ok:true,json:async()=>({id:"transfer",task_id:"same-card"})};
       }
       assert.deepEqual(body.arguments,{boundary_id:"transfer"});
@@ -407,10 +465,10 @@ test("task-card handoff fences one turn without parking the next input", async (
     await tools.get("task_card_list_eligible_employees").execute("lookup",{task_id:"same-card",query:"复核员工"});
     assert.equal(hooks.get("tool_call")({toolName:"another_tool"},branch(["another_tool","task_card_handoff"])).block,true);
     assert.equal(hooks.get("tool_call")({toolName:"task_card_handoff"},branch(["task_card_handoff","task_card_confirmation_request"])).block,true);
-    const receipt = await tools.get("task_card_handoff").execute("tool-invocation",{task_id:"same-card",target_employee_id:"employee-b",summary:"已核对原值"});
+    const receipt = await tools.get("task_card_handoff").execute("tool-invocation",{task_id:"same-card",target_employee_id:"employee-b",summary:"已核对原值",file_paths:["inputs/check.csv"]});
     assert.equal(receipt.terminate,true);
     assert.equal(receipt.details.work_boundary_id,"transfer");
-    assert.deepEqual(operations,["card_handoff_candidates","card_handoff_prepare","card_handoff_fenced"]);
+    assert.deepEqual(operations,["card_handoff_candidates","card_handoff_prepare"]);
     write("second");
     await start();
     assert.equal(hooks.get("tool_call")({toolName:"another_tool"},branch(["another_tool"])),undefined);
@@ -430,7 +488,7 @@ test("card confirmation is turn-scoped, exclusive, and leaves the next chat turn
   const handlers = new Map(), tools = new Map(), operations = [];
   let active = ["other_tool"];
   const turn = (enabled) => writeFileSync(path, JSON.stringify({
-    mode: "chat", input: "current-input",
+    mode: "chat", input: "current-input", fixed_chat_catalog: true,
     ...(enabled && { card_confirmation_token: "fixture", card_confirmation_url: "https://example.test/human-tools" }),
   }), { mode: 0o600 });
   process.env.KIKO_HUMAN_TOOLS_CONFIG = path;
@@ -438,15 +496,24 @@ test("card confirmation is turn-scoped, exclusive, and leaves the next chat turn
     turn(true);
     registerHumanTools({
       on(event, handler) { handlers.set(event, handler); },
-      registerTool(tool) { tools.set(tool.name, tool); },
+      registerTool(tool) { tools.set(tool.name, tool); active.push(tool.name); },
       unregisterMcpServer() {},
       getActiveTools() { return active; },
-      setActiveTools(value) { active = value; },
+      setActiveTools() { assert.fail("fixed chat must not change local tool visibility"); },
       getAllTools() { return active.map((name) => ({name, exposure: "direct"})); },
     });
     globalThis.fetch = async (_url, opts) => {
-      const { operation, question } = JSON.parse(opts.body);
+      const { operation, question, request_id, request_version } = JSON.parse(opts.body);
       operations.push(operation);
+      if (operation === "replace") {
+        assert.equal(request_id, "old-request");
+        assert.equal(request_version, "7");
+        assert.equal(question.task_id, "original-card");
+        assert.equal(question.goal, "修改后重新确认");
+        assert.equal(question.decisionRequired, false);
+        assert.deepEqual(question.questions, [{id:"detail",text:"原因",required:true,answerType:"text"}]);
+        return { ok:true, json:async()=>({id:"new-request",version:"1",state:"pending"}) };
+      }
       if (operation === "request") assert.equal(question.task_id, "original-card");
       return { ok: true, json: async () => operation === "request" ? { id: "request" } : { fenced: true } };
     };
@@ -457,15 +524,37 @@ test("card confirmation is turn-scoped, exclusive, and leaves the next chat turn
     });
     await handlers.get("before_agent_start")({}, {abort: () => assert.fail("unexpected abort")});
     assert(active.includes("task_card_confirmation_request"));
+    const safeContext = { abort: () => assert.fail("an open gate must not abort") };
+    handlers.get("before_provider_request")({ promptPayload: "PRIVATE-REQUEST" }, safeContext);
+    handlers.get("after_provider_response")({ headers: { authorization: "PRIVATE-RESPONSE" } });
+    handlers.get("agent_end")();
+    const timing = JSON.parse(readFileSync(path + ".prompt-timing", "utf8"));
+    assert.deepEqual(Object.keys(timing).sort(), ["input", "provider_request_hook_at_ms", "provider_response_hook_at_ms", "tools_prepare_ms", "tools_ready_at_ms"]);
+    assert.equal(timing.input, "current-input");
+    assert(timing.provider_request_hook_at_ms >= timing.tools_ready_at_ms);
+    assert(timing.provider_response_hook_at_ms >= timing.provider_request_hook_at_ms);
     assert.equal(handlers.get("tool_call")({toolName: "other_tool"}, branch(["other_tool","task_card_confirmation_request"])).block, true);
     assert.equal(handlers.get("tool_call")({toolName: "task_card_confirmation_request"}, branch(["other_tool","task_card_confirmation_request"])), undefined);
     const result = await tools.get("task_card_confirmation_request").execute("invocation", {type: "approval", task_id: "original-card"});
     assert.equal(result.terminate, true);
-    assert.deepEqual(operations, ["request", "fenced"]);
+    assert.deepEqual(JSON.parse(result.content[0].text), {status:"accepted",request_id:"request"});
+    assert.deepEqual(operations, ["request"]);
     assert.equal(handlers.get("tool_call")({toolName: "other_tool"}, branch(["other_tool"])).block, true);
+    await handlers.get("before_agent_start")({}, {abort: () => assert.fail("unexpected abort")});
+    assert(active.includes("task_card_confirmation_replace"));
+    assert.equal(handlers.get("tool_call")({toolName:"other_tool"}, branch(["other_tool","task_card_confirmation_replace"])).block,true);
+    const replacement = await tools.get("task_card_confirmation_replace").execute("replacement", {
+      request_id:"old-request",request_version:"7",task_id:"original-card",goal:"修改后重新确认",type:"form",
+      questions:[{id:"detail",text:"原因",required:true,answerType:"text"}],
+    });
+    assert(!replacement.terminate); // The earlier execution was already fenced.
+    assert.deepEqual(operations, ["request", "replace"]);
     turn(false);
     await handlers.get("before_agent_start")({}, {abort: () => assert.fail("unexpected abort")});
-    assert(!active.includes("task_card_confirmation_request"));
+    assert(active.includes("task_card_confirmation_request"));
+    assert(active.includes("task_card_confirmation_replace"));
+    await assert.rejects(tools.get("task_card_confirmation_request").execute("denied", {type:"approval",task_id:"original-card"}), /当前轮无权/);
+    assert.deepEqual(operations, ["request", "replace"]);
     assert.equal(handlers.get("tool_call")({toolName: "other_tool"}, branch(["other_tool"])), undefined);
   } finally {
     globalThis.fetch = originalFetch;

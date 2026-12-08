@@ -43,8 +43,9 @@ type Runner struct {
 	HTTP       *http.Client
 }
 type Endpoint struct {
-	URL   string `json:"url"`
-	Token string `json:"token"`
+	LocalCatalog bool   `json:"-"`
+	URL          string `json:"url"`
+	Token        string `json:"token"`
 }
 type Activity struct {
 	Verified      bool `json:"verified"`

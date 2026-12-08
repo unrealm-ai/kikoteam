@@ -1,0 +1,10 @@
+{
+  "chat": {
+    "exclusive": ["task_card_confirmation_request", "task_card_confirmation_replace", "task_card_handoff"],
+    "closes_turn": ["task_card_confirmation_request", "task_card_handoff"]
+  },
+  "task": {
+    "exclusive": ["task_card_confirmation_request", "task_card_confirmation_replace", "task_card_handoff", "work_item_handoff", "work_item_submit_result"],
+    "closes_turn": ["task_card_confirmation_request", "task_card_handoff", "work_item_handoff", "work_item_submit_result"]
+  }
+}

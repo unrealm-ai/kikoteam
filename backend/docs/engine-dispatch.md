@@ -84,9 +84,11 @@ Pi 分配可在本 Session 无活动 Turn、队列、后台命令、在途或未
 
 ## 4. 即时调度与周期维护
 
-每个 Backend 副本都有有界、可合并的即时唤醒队列。提交 Input、停止或归档后唤醒当前执行者；新分配仍经过同一事务入口。队列溢出只丢唤醒提示，不丢数据库中的业务事实。
+任务卡分支的当前实现：新增可运行 Input 或重新进入队列时，PostgreSQL 在事务提交后通过 `kiko_runtime_input_v1` 提醒 Backend 和 Engine；分配、停止或会话归档经 `kiko_runtime_session_v1` 唤醒 Engine。输入和分配始终由持久行裁决，提示不传正文或凭据，不作为授权依据。Backend 的本地唤醒队列合并提示，3 秒周期扫描补偿断线、遗漏及无提示的情况；Engine 每 2 秒重查分配，驻留会话无已排队 Input 时最多每秒只读检查。新分配不与交接、旧事项或进度修复共享超时预算；已停稳的任务卡交接有专用唤醒，修复仍能补偿漏通知。监听采用独立数据库连接；若代理不支持会话级 LISTEN，周期补偿仍可工作，但没有即时唤醒。
 
-周期维护在 Backend 实例间使用独立 PostgreSQL 会话级 advisory lock 选出一个执行者；锁键与 event-hub 选举、迁移锁区分。该锁只仲裁失联扫描、待分配补偿和释放核对，不保护全部即时分配。扫描持锁连接负责发现候选，实际 Session 变更仍由上述可并发、可重复的事务裁决；失锁停止本轮扫描，已提交的提示可以被安全重复处理。
+`runtime.assignment_committed` 记录成功提交的 Session、assignment、Engine，以及本次分配事务耗时。若当时有排队 Input，还记录该 Session 最早待执行 Input 的标识和已排队时长。最早 Input 与后续实际领取可能不同，例如确认回复优先执行；应以 Engine 的 `input.claimed` 确定真正领取的记录。
+
+后续若需要把所有 Backend 副本的周期补偿收口，可用独立 PostgreSQL 会话级 advisory lock 选出一个维护执行者；锁键与 event-hub 选举、迁移锁区分。该锁只仲裁失联扫描、待分配补偿和释放核对，不保护全部即时分配。扫描持锁连接负责发现候选，实际 Session 变更仍由上述可并发、可重复的事务裁决；失锁停止本轮扫描，已提交的提示可以被安全重复处理。
 
 backend 维护角色切换不批量重分配 Session。健康 Engine 的轮次继续执行；不把 event-hub 换主作为执行故障。event-hub 的迁移机制保持原归属，见[启动与数据库迁移](../../event-hub/README.md#启动与数据库迁移)。
 

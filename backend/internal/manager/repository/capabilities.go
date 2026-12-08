@@ -2,12 +2,15 @@ package repository
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 )
 
 func (s *Store) CapabilityContext(ctx context.Context, v service.DelegationIdentity) (service.HarnessConfig, string, string, error) {
 	var input string
-	err := s.DB.QueryRowContext(ctx, `SELECT t.input_id FROM manager_sessions s JOIN manager_turns t ON t.id=s.active_turn_id WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND t.status='running' AND t.assignment_id=s.assignment_id AND t.generation=s.generation AND s.stop_revision=s.applied_stop_revision`, v.SessionID, v.EngineID, v.AssignmentID, v.Generation).Scan(&input)
+	err := s.DB.QueryRowContext(ctx, `SELECT t.input_id FROM manager_sessions s JOIN manager_turns t ON t.id=s.active_turn_id WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND manager_turn_accepts_tool_calls(t.id) AND t.status='running' AND t.assignment_id=s.assignment_id AND t.generation=s.generation AND s.stop_revision=s.applied_stop_revision`, v.SessionID, v.EngineID, v.AssignmentID, v.Generation).Scan(&input)
 	if err != nil {
 		return service.HarnessConfig{}, "", "", visibleError(err)
 	}
@@ -19,7 +22,39 @@ func (s *Store) CapabilityContext(ctx context.Context, v service.DelegationIdent
 }
 
 func (s *Store) RecordCapabilityCall(ctx context.Context, v service.DelegationIdentity, c service.CapabilityCall) error {
-	result, err := s.DB.ExecContext(ctx, `INSERT INTO manager_capability_calls(id,workspace_id,session_id,turn_id,native_tool_call_id,plugin_id,plugin_version_id,account_id,account_version,tool_name,schema_digest,status,error_code,finished_at,connection_source,actor_ref,agent_id)
+	if c.Status != "authorized" {
+		return recordCapabilityCall(ctx, s.DB, v, c)
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var turn string
+	err = tx.QueryRowContext(ctx, `SELECT s.active_turn_id FROM manager_sessions s
+ WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND s.active_turn_id IS NOT NULL
+ FOR UPDATE OF s`, v.SessionID, v.EngineID, v.AssignmentID, v.Generation).Scan(&turn)
+	if errors.Is(err, sql.ErrNoRows) {
+		return service.Fail("capability_forbidden", 403, "当前执行窗口已关闭")
+	}
+	if err != nil {
+		return err
+	}
+	if err = ensureTurnToolCallsOpen(ctx, tx, turn); err != nil {
+		return err
+	}
+	if err = recordCapabilityCall(ctx, tx, v, c); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+type capabilityCallWriter interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func recordCapabilityCall(ctx context.Context, db capabilityCallWriter, v service.DelegationIdentity, c service.CapabilityCall) error {
+	result, err := db.ExecContext(ctx, `INSERT INTO manager_capability_calls(id,workspace_id,session_id,turn_id,native_tool_call_id,plugin_id,plugin_version_id,account_id,account_version,tool_name,schema_digest,status,error_code,finished_at,connection_source,actor_ref,agent_id)
  SELECT $5,s.workspace_id,s.id,t.id,$6,$7,$8,$9,$10,$11,$12,$13,$14,CASE WHEN $13='authorized' THEN NULL ELSE now() END,NULLIF($16,''),NULLIF($17,''),s.agent_id FROM manager_sessions s JOIN manager_turns t ON t.id=s.active_turn_id WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND ($13<>'authorized' OR EXISTS (
  SELECT FROM platform_plugin_connections pc JOIN platform_plugins p ON p.id=pc.plugin_id
  LEFT JOIN platform_agent_plugin_connection_settings choice ON choice.workspace_id=pc.workspace_id AND choice.agent_id=s.agent_id AND choice.plugin_id=pc.plugin_id

@@ -173,7 +173,10 @@ CREATE TABLE public.manager_human_requests (
     card_task_id uuid,
     card_edition integer,
     card_gate_released_at timestamp with time zone,
+    replaces_request_id uuid,
+    replacement_input_id uuid,
     CONSTRAINT manager_human_answer_evidence_kind CHECK (((num_nonnulls(answer_input_id, answer_channel_inbox_id) <= 1) AND ((answer_channel_inbox_id IS NULL) OR (answer IS NOT NULL)))),
+    CONSTRAINT manager_human_request_replacement_shape CHECK ((((replaces_request_id IS NULL) AND (replacement_input_id IS NULL)) OR ((replaces_request_id IS NOT NULL) AND (replaces_request_id <> id) AND (replacement_input_id IS NOT NULL) AND (card_task_id IS NOT NULL)))),
     CONSTRAINT manager_human_requests_card_shape CHECK (((card_task_id IS NULL) = (card_edition IS NULL))),
     CONSTRAINT manager_human_requests_check CHECK (((answer IS NULL) = (answered_at IS NULL))),
     CONSTRAINT manager_human_requests_check1 CHECK (((state <> 'pending'::text) OR (fenced_at IS NOT NULL))),
@@ -399,26 +402,28 @@ $_$;
 CREATE FUNCTION public.manager_input_actor_allowed(input_id uuid) RETURNS boolean
     LANGUAGE sql STABLE
     AS $$
- SELECT CASE
- WHEN s.card_released_at IS NOT NULL THEN false
- WHEN i.card_handoff_id IS NULL THEN manager_input_actor_before_card_handoff(i.id)
- ELSE EXISTS (
-  SELECT FROM manager_task_card_handoffs h JOIN manager_tasks k ON k.id=h.task_id
-  JOIN platform_agents target ON target.id=h.target_agent_id
-  JOIN platform_agents sender ON sender.id=h.source_agent_id
-  JOIN manager_inputs authority ON authority.id=h.authority_input_id
-  JOIN manager_sessions origin ON origin.id=authority.session_id
-  WHERE h.id=i.card_handoff_id AND h.state='committed' AND h.destination_session_id=s.id AND k.id=s.task_id
-  AND k.workspace_id=i.workspace_id AND target.workspace_id=k.workspace_id AND sender.workspace_id=k.workspace_id
-  AND s.agent_id=target.id AND target.enabled AND sender.enabled AND target.admission_epoch=i.admission_epoch
-  AND target.admission_epoch=h.target_epoch AND manager_work_receiver_allows(target.id,sender.id)
-  AND s.lifecycle='active' AND origin.lifecycle='active' AND manager_input_actor_before_card_handoff(authority.id)
-  AND (i.id=s.initial_input_id OR EXISTS(SELECT FROM manager_human_requests q WHERE q.id=i.human_request_id
-    AND q.resume_input_id=i.id AND q.session_id=s.id AND q.card_task_id=k.id
-    AND q.state IN ('approved','revised') AND manager_task_card_confirmation_current(q,s)
-    AND manager_human_recipient_name(q.workspace_id,q.agent_id,q.recipient,false) IS NOT NULL))
- ) END
- FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id WHERE i.id=input_id;
+ SELECT CASE WHEN NOT EXISTS(SELECT FROM manager_task_card_comments cc WHERE cc.queued_input_id=input_id)
+ THEN manager_input_actor_before_web_card_comment(input_id)
+ ELSE EXISTS(
+  SELECT FROM manager_task_card_comments cc JOIN manager_inputs i ON i.id=cc.queued_input_id
+  JOIN manager_sessions s ON s.id=i.session_id JOIN manager_tasks k ON k.id=cc.task_id
+  JOIN manager_task_card_inputs f ON f.input_id=i.id AND f.task_id=k.id AND f.edition=k.card_edition
+  JOIN manager_task_card_editions ed ON ed.task_id=k.id AND ed.edition=f.edition
+  JOIN platform_agents a ON a.id=s.agent_id AND a.enabled AND i.admission_epoch=a.admission_epoch
+  JOIN manager_inputs authority ON authority.id=CASE WHEN s.mode='chat' THEN k.source_chat_input_id ELSE s.initial_input_id END
+  WHERE i.id=input_id AND i.workspace_id=k.workspace_id AND s.workspace_id=k.workspace_id AND s.lifecycle='active'
+   AND i.card_control_supplement AND i.focus_task_id=k.id
+   AND (i.status<>'queued' OR ed.state IN ('working','awaiting_files','review'))
+   AND manager_web_task_card_can_comment(k.id,cc.actor_id)
+   AND ((s.mode='chat' AND k.source_chat_session_id=s.id AND authority.session_id=s.id AND NOT EXISTS(
+      SELECT FROM manager_sessions dst WHERE dst.task_id=k.id AND dst.card_released_at IS NULL))
+    OR (s.mode='task' AND s.task_id=k.id AND s.card_released_at IS NULL AND authority.session_id=s.id))
+   AND (i.status<>'queued' OR NOT EXISTS(SELECT FROM manager_task_card_handoffs h WHERE h.task_id=k.id AND h.state IN ('preparing','safe')))
+   AND (i.status<>'queued' OR NOT EXISTS(SELECT FROM manager_human_requests r WHERE r.card_task_id=k.id AND r.card_gate_released_at IS NULL
+      AND (r.state IN ('preparing','pending','blocked','revised') OR (r.state='approved' AND EXISTS(
+        SELECT FROM manager_inputs p WHERE p.id=r.resume_input_id AND p.status IN ('queued','started'))))))
+   AND manager_input_actor_before_web_card_comment(authority.id))
+ END;
 $$;
 
 
@@ -566,6 +571,36 @@ $_$;
 
 
 --
+-- Name: manager_input_actor_before_web_card_comment(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_input_actor_before_web_card_comment(input_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+ SELECT CASE
+ WHEN s.card_released_at IS NOT NULL THEN false
+ WHEN i.card_handoff_id IS NULL THEN manager_input_actor_before_card_handoff(i.id)
+ ELSE EXISTS (
+  SELECT FROM manager_task_card_handoffs h JOIN manager_tasks k ON k.id=h.task_id
+  JOIN platform_agents target ON target.id=h.target_agent_id
+  JOIN platform_agents sender ON sender.id=h.source_agent_id
+  JOIN manager_inputs authority ON authority.id=h.authority_input_id
+  JOIN manager_sessions origin ON origin.id=authority.session_id
+  WHERE h.id=i.card_handoff_id AND h.state='committed' AND h.destination_session_id=s.id AND k.id=s.task_id
+  AND k.workspace_id=i.workspace_id AND target.workspace_id=k.workspace_id AND sender.workspace_id=k.workspace_id
+  AND s.agent_id=target.id AND target.enabled AND sender.enabled AND target.admission_epoch=i.admission_epoch
+  AND target.admission_epoch=h.target_epoch AND manager_work_receiver_allows(target.id,sender.id)
+  AND s.lifecycle='active' AND origin.lifecycle='active' AND manager_input_actor_before_card_handoff(authority.id)
+  AND (i.id=s.initial_input_id OR (i.card_control_supplement AND i.source_kind='system' AND i.focus_task_id=k.id) OR EXISTS(SELECT FROM manager_human_requests q WHERE q.id=i.human_request_id
+    AND q.resume_input_id=i.id AND q.session_id=s.id AND q.card_task_id=k.id
+    AND q.state IN ('approved','revised') AND manager_task_card_confirmation_current(q,s)
+    AND manager_human_recipient_name(q.workspace_id,q.agent_id,q.recipient,false) IS NOT NULL))
+ ) END
+ FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id WHERE i.id=input_id;
+$$;
+
+
+--
 -- Name: manager_input_actor_before_web_groups(uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -616,7 +651,8 @@ CREATE FUNCTION public.manager_input_admission_allowed(input_id uuid) RETURNS bo
     LANGUAGE sql STABLE
     AS $$
  SELECT CASE WHEN s.card_released_at IS NOT NULL THEN false
- WHEN i.card_handoff_id IS NOT NULL THEN manager_input_actor_allowed(i.id)
+ WHEN i.card_handoff_id IS NOT NULL OR EXISTS(SELECT FROM manager_task_card_comments cm WHERE cm.queued_input_id=i.id)
+ THEN manager_input_actor_allowed(i.id)
  ELSE manager_input_admission_before_card_handoff(i.id) END
  FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id WHERE i.id=input_id;
 $$;
@@ -726,6 +762,96 @@ CREATE FUNCTION public.manager_input_admission_before_work_items(input_id uuid) 
  SELECT CASE WHEN human_request_id IS NULL THEN manager_input_admission_before_human_resume(id) ELSE manager_human_resume_allowed(id) END
  FROM manager_inputs WHERE id=$1;
 $_$;
+
+
+--
+-- Name: manager_notify_channel_delivery(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_notify_channel_delivery() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ IF EXISTS (SELECT FROM materialized_channel_deliveries) THEN
+  PERFORM pg_notify('kiko_channel_delivery_v1','');
+ END IF;
+ RETURN NULL;
+END
+$$;
+
+
+--
+-- Name: manager_notify_channel_materialize(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_notify_channel_materialize() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ IF NEW.status IN ('completed','failed','canceled','interrupted')
+ AND OLD.status IS DISTINCT FROM NEW.status
+ AND EXISTS (SELECT FROM manager_sessions s JOIN manager_conversations c ON c.id=s.conversation_id
+             WHERE s.id=NEW.session_id AND s.mode='chat' AND c.channel_binding_id IS NOT NULL) THEN
+  PERFORM pg_notify('kiko_channel_materialize_v1','');
+ END IF;
+ RETURN NULL;
+END
+$$;
+
+
+--
+-- Name: manager_notify_runtime_input(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_notify_runtime_input() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ IF NEW.status='queued' AND NEW.trigger_agent_loop THEN
+  IF TG_OP='INSERT' THEN
+   PERFORM pg_notify('kiko_runtime_input_v1', NEW.session_id::text);
+  ELSIF OLD.status IS DISTINCT FROM NEW.status OR OLD.trigger_agent_loop IS DISTINCT FROM NEW.trigger_agent_loop THEN
+   PERFORM pg_notify('kiko_runtime_input_v1', NEW.session_id::text);
+  END IF;
+ END IF;
+ RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: manager_notify_runtime_session(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_notify_runtime_session() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ IF NEW.assignment_id IS DISTINCT FROM OLD.assignment_id OR NEW.stop_revision IS DISTINCT FROM OLD.stop_revision OR NEW.lifecycle IS DISTINCT FROM OLD.lifecycle THEN
+  PERFORM pg_notify('kiko_runtime_session_v1', NEW.id::text);
+ END IF;
+ IF OLD.engine_id IS NOT NULL AND NEW.engine_id IS NULL THEN
+  PERFORM pg_notify('kiko_runtime_input_v1', NEW.id::text);
+ END IF;
+ RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: manager_notify_safe_card_handoff(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_notify_safe_card_handoff() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ IF NEW.state='safe' AND OLD.state IS DISTINCT FROM NEW.state THEN
+  PERFORM pg_notify('kiko_runtime_boundary_v1', NEW.id::text);
+ END IF;
+ RETURN NULL;
+END;
+$$;
 
 
 --
@@ -958,6 +1084,20 @@ $$;
 
 
 --
+-- Name: manager_turn_accepts_tool_calls(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_turn_accepts_tool_calls(p_turn uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+ SELECT NOT EXISTS(SELECT FROM manager_human_requests r
+                   WHERE r.turn_id=p_turn)
+    AND NOT EXISTS(SELECT FROM manager_task_card_handoffs h WHERE h.source_turn_id=p_turn)
+    AND NOT EXISTS(SELECT FROM manager_work_boundaries b WHERE b.turn_id=p_turn)
+$$;
+
+
+--
 -- Name: manager_conversations; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1027,6 +1167,23 @@ CREATE FUNCTION public.manager_web_group_actor_allowed(conversation uuid, actor 
  WHERE c.id=conversation AND c.lifecycle='active' AND c.web_group_epoch=g.admission_epoch
  AND c.web_group_agent_epoch=ga.admission_epoch
  AND platform_web_group_agent_allowed(c.workspace_id,g.id,c.agent_id,actor)); $$;
+
+
+--
+-- Name: manager_web_task_card_can_comment(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_web_task_card_can_comment(card uuid, actor uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+ SELECT EXISTS (SELECT FROM manager_tasks k
+ JOIN platform_members m ON m.workspace_id=k.workspace_id AND m.user_id=actor AND m.status='active'
+ JOIN platform_accounts a ON a.id=m.user_id AND a.mcp_workspace_id IS NULL
+ WHERE k.id=card AND k.card_title IS NOT NULL AND k.planning_state='started'
+ AND (platform_can_manage_agent(k.workspace_id,k.agent_id,actor)
+ OR EXISTS(SELECT FROM manager_inputs i WHERE i.id=k.source_chat_input_id AND i.session_id=k.source_chat_session_id
+ AND i.workspace_id=k.workspace_id AND i.source_kind='user' AND i.channel_principal_id IS NULL AND i.submitted_by=actor)));
+$$;
 
 
 --
@@ -2414,6 +2571,8 @@ CREATE TABLE public.manager_inputs (
     workspace_mcp_version bigint,
     card_handoff_id uuid,
     retired_legacy_work boolean DEFAULT false NOT NULL,
+    card_control_supplement boolean DEFAULT false NOT NULL,
+    CONSTRAINT manager_card_control_supplement CHECK (((NOT card_control_supplement) OR ((source_kind = 'system'::text) AND (focus_task_id IS NOT NULL) AND trigger_agent_loop AND (delivery_mode = 'queue'::text)))),
     CONSTRAINT manager_card_handoff_input CHECK (((card_handoff_id IS NULL) OR ((source_kind = ANY (ARRAY['system'::text, 'human_confirmation'::text])) AND trigger_agent_loop AND (delivery_mode = 'queue'::text)))),
     CONSTRAINT manager_human_resume_input CHECK (((human_request_id IS NULL) OR ((source_kind = 'human_confirmation'::text) AND trigger_agent_loop AND (delivery_mode = 'queue'::text) AND (confirmation_request_id IS NULL)))),
     CONSTRAINT manager_input_actor CHECK ((((num_nonnulls(submitted_by, channel_principal_id, trigger_event_id, notification_id, work_assignment_id, card_handoff_id) + (retired_legacy_work)::integer) = 1) AND ((channel_principal_id IS NULL) = (channel_generation IS NULL)))),
@@ -2503,6 +2662,23 @@ CREATE TABLE public.manager_task_card_artifacts (
 
 
 --
+-- Name: manager_task_card_comments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.manager_task_card_comments (
+    id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    actor_id uuid NOT NULL,
+    request_key text NOT NULL,
+    body text NOT NULL,
+    queued_input_id uuid,
+    held_for_confirmation boolean NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT manager_task_card_comments_body_check CHECK (((char_length(body) >= 1) AND (char_length(body) <= 16000)))
+);
+
+
+--
 -- Name: manager_task_card_editions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2517,6 +2693,24 @@ CREATE TABLE public.manager_task_card_editions (
     progress jsonb,
     CONSTRAINT manager_task_card_editions_edition_check CHECK ((edition > 0)),
     CONSTRAINT manager_task_card_editions_state_check CHECK ((state = ANY (ARRAY['working'::text, 'awaiting_files'::text, 'review'::text, 'delivered'::text, 'stopped'::text])))
+);
+
+
+--
+-- Name: manager_task_card_handoff_files; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.manager_task_card_handoff_files (
+    id uuid NOT NULL,
+    handoff_id uuid NOT NULL,
+    ordinal smallint NOT NULL,
+    source_path text NOT NULL,
+    name text NOT NULL,
+    digest text NOT NULL,
+    size_bytes bigint NOT NULL,
+    CONSTRAINT manager_task_card_handoff_files_digest_check CHECK ((digest ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT manager_task_card_handoff_files_ordinal_check CHECK (((ordinal >= 1) AND (ordinal <= 8))),
+    CONSTRAINT manager_task_card_handoff_files_size_bytes_check CHECK (((size_bytes >= 0) AND (size_bytes <= 33554432)))
 );
 
 
@@ -5558,6 +5752,14 @@ ALTER TABLE ONLY public.manager_human_rejection_notices
 
 
 --
+-- Name: manager_human_requests manager_human_request_replaced_once; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_human_requests
+    ADD CONSTRAINT manager_human_request_replaced_once UNIQUE (replaces_request_id);
+
+
+--
 -- Name: manager_human_requests manager_human_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5571,14 +5773,6 @@ ALTER TABLE ONLY public.manager_human_requests
 
 ALTER TABLE ONLY public.manager_human_requests
     ADD CONSTRAINT manager_human_requests_resume_input_id_key UNIQUE (resume_input_id);
-
-
---
--- Name: manager_human_requests manager_human_requests_turn_id_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.manager_human_requests
-    ADD CONSTRAINT manager_human_requests_turn_id_key UNIQUE (turn_id);
 
 
 --
@@ -5718,11 +5912,59 @@ ALTER TABLE ONLY public.manager_task_card_artifacts
 
 
 --
+-- Name: manager_task_card_comments manager_task_card_comments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_comments
+    ADD CONSTRAINT manager_task_card_comments_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: manager_task_card_comments manager_task_card_comments_queued_input_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_comments
+    ADD CONSTRAINT manager_task_card_comments_queued_input_id_key UNIQUE (queued_input_id);
+
+
+--
+-- Name: manager_task_card_comments manager_task_card_comments_task_id_actor_id_request_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_comments
+    ADD CONSTRAINT manager_task_card_comments_task_id_actor_id_request_key_key UNIQUE (task_id, actor_id, request_key);
+
+
+--
 -- Name: manager_task_card_editions manager_task_card_editions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.manager_task_card_editions
     ADD CONSTRAINT manager_task_card_editions_pkey PRIMARY KEY (task_id, edition);
+
+
+--
+-- Name: manager_task_card_handoff_files manager_task_card_handoff_files_handoff_id_ordinal_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_handoff_files
+    ADD CONSTRAINT manager_task_card_handoff_files_handoff_id_ordinal_key UNIQUE (handoff_id, ordinal);
+
+
+--
+-- Name: manager_task_card_handoff_files manager_task_card_handoff_files_handoff_id_source_path_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_handoff_files
+    ADD CONSTRAINT manager_task_card_handoff_files_handoff_id_source_path_key UNIQUE (handoff_id, source_path);
+
+
+--
+-- Name: manager_task_card_handoff_files manager_task_card_handoff_files_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_handoff_files
+    ADD CONSTRAINT manager_task_card_handoff_files_pkey PRIMARY KEY (id);
 
 
 --
@@ -7590,6 +7832,20 @@ CREATE INDEX manager_human_rejection_notices_pending ON public.manager_human_rej
 
 
 --
+-- Name: manager_human_request_original_turn; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX manager_human_request_original_turn ON public.manager_human_requests USING btree (turn_id) WHERE (replaces_request_id IS NULL);
+
+
+--
+-- Name: manager_human_request_source_turn; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX manager_human_request_source_turn ON public.manager_human_requests USING btree (turn_id);
+
+
+--
 -- Name: manager_human_requests_active; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -7671,6 +7927,13 @@ CREATE INDEX manager_sessions_list ON public.manager_sessions USING btree (works
 --
 
 CREATE INDEX manager_sessions_waiting ON public.manager_sessions USING btree (id) WHERE (required_actions <> '[]'::jsonb);
+
+
+--
+-- Name: manager_task_card_comments_order; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX manager_task_card_comments_order ON public.manager_task_card_comments USING btree (task_id, created_at DESC, id DESC);
 
 
 --
@@ -8437,10 +8700,38 @@ CREATE TRIGGER immutable_owner BEFORE UPDATE OF workspace_id ON public.platform_
 
 
 --
+-- Name: manager_channel_deliveries manager_channel_delivery_wake; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER manager_channel_delivery_wake AFTER INSERT ON public.manager_channel_deliveries REFERENCING NEW TABLE AS materialized_channel_deliveries FOR EACH STATEMENT EXECUTE FUNCTION public.manager_notify_channel_delivery();
+
+
+--
 -- Name: manager_inputs manager_planned_task_input_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER manager_planned_task_input_guard BEFORE INSERT ON public.manager_inputs FOR EACH ROW EXECUTE FUNCTION public.manager_planned_task_input_guard();
+
+
+--
+-- Name: manager_inputs manager_runtime_input_wake; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER manager_runtime_input_wake AFTER INSERT OR UPDATE OF status, trigger_agent_loop ON public.manager_inputs FOR EACH ROW EXECUTE FUNCTION public.manager_notify_runtime_input();
+
+
+--
+-- Name: manager_sessions manager_runtime_session_wake; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER manager_runtime_session_wake AFTER UPDATE OF assignment_id, engine_id, stop_revision, lifecycle ON public.manager_sessions FOR EACH ROW EXECUTE FUNCTION public.manager_notify_runtime_session();
+
+
+--
+-- Name: manager_task_card_handoffs manager_safe_card_handoff_wake; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER manager_safe_card_handoff_wake AFTER UPDATE OF state ON public.manager_task_card_handoffs FOR EACH ROW EXECUTE FUNCTION public.manager_notify_safe_card_handoff();
 
 
 --
@@ -8455,6 +8746,13 @@ CREATE TRIGGER manager_task_agent_owner BEFORE INSERT OR UPDATE ON public.manage
 --
 
 CREATE TRIGGER manager_task_sandbox_owner BEFORE INSERT OR UPDATE ON public.manager_conversation_sandboxes FOR EACH ROW EXECUTE FUNCTION public.manager_check_task_sandbox();
+
+
+--
+-- Name: manager_turns manager_turn_channel_materialize; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER manager_turn_channel_materialize AFTER UPDATE OF status ON public.manager_turns FOR EACH ROW EXECUTE FUNCTION public.manager_notify_channel_materialize();
 
 
 --
@@ -9156,6 +9454,22 @@ ALTER TABLE ONLY public.manager_human_requests
 
 
 --
+-- Name: manager_human_requests manager_human_requests_replacement_input_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_human_requests
+    ADD CONSTRAINT manager_human_requests_replacement_input_id_fkey FOREIGN KEY (replacement_input_id) REFERENCES public.manager_inputs(id);
+
+
+--
+-- Name: manager_human_requests manager_human_requests_replaces_request_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_human_requests
+    ADD CONSTRAINT manager_human_requests_replaces_request_id_fkey FOREIGN KEY (replaces_request_id) REFERENCES public.manager_human_requests(id) ON DELETE CASCADE;
+
+
+--
 -- Name: manager_human_requests manager_human_requests_resume_input_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -9492,11 +9806,43 @@ ALTER TABLE ONLY public.manager_task_card_artifacts
 
 
 --
+-- Name: manager_task_card_comments manager_task_card_comments_actor_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_comments
+    ADD CONSTRAINT manager_task_card_comments_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES public.platform_accounts(id);
+
+
+--
+-- Name: manager_task_card_comments manager_task_card_comments_queued_input_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_comments
+    ADD CONSTRAINT manager_task_card_comments_queued_input_id_fkey FOREIGN KEY (queued_input_id) REFERENCES public.manager_inputs(id) ON DELETE SET NULL;
+
+
+--
+-- Name: manager_task_card_comments manager_task_card_comments_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_comments
+    ADD CONSTRAINT manager_task_card_comments_task_id_fkey FOREIGN KEY (task_id) REFERENCES public.manager_tasks(id) ON DELETE CASCADE;
+
+
+--
 -- Name: manager_task_card_editions manager_task_card_editions_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.manager_task_card_editions
     ADD CONSTRAINT manager_task_card_editions_task_id_fkey FOREIGN KEY (task_id) REFERENCES public.manager_tasks(id);
+
+
+--
+-- Name: manager_task_card_handoff_files manager_task_card_handoff_files_handoff_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_card_handoff_files
+    ADD CONSTRAINT manager_task_card_handoff_files_handoff_id_fkey FOREIGN KEY (handoff_id) REFERENCES public.manager_task_card_handoffs(id) ON DELETE CASCADE;
 
 
 --

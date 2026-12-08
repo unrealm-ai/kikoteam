@@ -105,9 +105,10 @@ func TestStableDelegationCatalogPreservesScope(t *testing.T) {
 		cards := request("?catalog=stable&task_cards=enabled", token, "", "", list, 200).Result.Tools
 		if !audience.group || isChannel {
 			for name, want := range map[string]bool{
-				"task_card_start_sub_session": true, "task_card_inspect_sub_session": true, "task_card_send_to_sub_session": true, "task_card_stop_sub_session": true,
+				"task_card_start_sub_session": true, "task_card_inspect_sub_session": false, "task_card_send_to_sub_session": false, "task_card_stop_sub_session": false,
 				"task_delegation_create_session": false, "task_delegation_get_session": false, "task_delegation_list_sessions": false,
 				"task_delegation_supplement_task": false, "task_delegation_stop_session": false,
+				"work_item_get_current": false, "work_item_amend_requirements": false,
 				"task_card_todo_create": true, "task_card_todo_list": true,
 				"task_card_schedule_create": true, "task_card_schedule_list": true,
 			} {
@@ -256,5 +257,97 @@ func TestTaskDetailToolOnlyInSelectedChannelCatalog(t *testing.T) {
 				t.Fatalf("task detail catalog mismatch: %d", out.Code)
 			}
 		})
+	}
+}
+
+func TestConversationProfileSchemasAndInputAuthority(t *testing.T) {
+	secret := strings.Repeat("p", 40)
+	id := manager.DelegationIdentity{SessionID: manager.NewID(), EngineID: manager.NewID(), AssignmentID: manager.NewID(), Generation: 1}
+	store := &catalogDelegationStore{}
+	handler, err := Handler(&manager.Delegation{Store: store, Secret: secret}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type response struct {
+		Result struct {
+			Tools   []json.RawMessage `json:"tools"`
+			IsError bool              `json:"isError"`
+		} `json:"result"`
+	}
+	request := func(input, catalogue, bearer, body string, status int) response {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, "/mcp/task-delegation?profile=conversation&task_cards=disabled", strings.NewReader(body))
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Kiko-Catalog-Input", input)
+		r.Header.Set("X-Kiko-Chat-Catalog", catalogue)
+		if bearer != "" {
+			r.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, r)
+		if rec.Code != status {
+			t.Fatalf("status=%d, want %d: %s", rec.Code, status, rec.Body.String())
+		}
+		var got response
+		if status == http.StatusOK {
+			if e := json.Unmarshal(rec.Body.Bytes(), &got); e != nil {
+				t.Fatal(e)
+			}
+		}
+		return got
+	}
+	const list = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+	const todo = `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"task_card_todo_create","arguments":{"title":"fixture","user_requirements":"fixture"}}}`
+	var first []json.RawMessage
+	var priorBearer string
+	for _, mode := range []string{"ordinary", "report", "confirmation"} {
+		input := manager.NewID()
+		grant, err := manager.SignChatToolCatalog(secret, manager.ChatToolCatalogGrant{Identity: id, InputID: input,
+			Family: manager.ChatToolCatalogDelegation, Channel: true, Group: true, TaskCards: true, Detail: true, Fixed: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		execution := id
+		execution.InputID = input
+		bearer, err := manager.SignDelegation(secret, execution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store.scope = manager.DelegationScope{Identity: execution, InputID: input, ActorID: manager.NewID(),
+			Channel: &manager.ChannelActor{ID: manager.NewID(), Generation: 1}, Group: true, ReportOnly: mode == "report"}
+		if mode == "confirmation" {
+			bearer = ""
+		}
+		before := store.calls
+		got := request(input, grant, bearer, list, http.StatusOK).Result.Tools
+		for _, legacy := range []string{"task_delegation_create_session", "task_delegation_get_session",
+			"work_item_get_current", "work_item_amend_requirements", "task_delegation_create_todo", "create_scheduled_task"} {
+			if slices.ContainsFunc(got, func(v json.RawMessage) bool {
+				return strings.Contains(string(v), `"name":"`+legacy+`"`)
+			}) {
+				t.Fatalf("%s advertises retired tool %s", mode, legacy)
+			}
+		}
+		if store.calls != before {
+			t.Fatal("schema discovery queried live execution authority")
+		}
+		if first == nil {
+			first = got
+			if !slices.ContainsFunc(first, func(tool json.RawMessage) bool {
+				return strings.Contains(string(tool), `"name":"task_card_start_sub_session"`)
+			}) {
+				t.Fatal("missing task-card operation")
+			}
+		} else if !reflect.DeepEqual(first, got) {
+			t.Fatalf("schemas or order changed in %s", mode)
+		}
+		if priorBearer != "" {
+			request(input, grant, priorBearer, list, http.StatusUnauthorized)
+		}
+		if mode != "ordinary" && !request(input, grant, bearer, todo, http.StatusOK).Result.IsError {
+			t.Fatalf("%s could create a todo", mode)
+		}
+		priorBearer = bearer
 	}
 }

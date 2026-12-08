@@ -17,7 +17,7 @@ func (s *Store) ClaimSteering(ctx context.Context, w Work, t Turn) (*Input, erro
 			return err
 		}
 		var valid bool
-		err := tx.QueryRowContext(ctx, `SELECT s.required_actions='[]' AND NOT EXISTS(SELECT FROM manager_inputs answer WHERE answer.session_id=s.id AND answer.status='queued' AND (answer.confirmation_request_id IS NOT NULL OR answer.human_request_id IS NOT NULL OR answer.work_submission_id IS NOT NULL)) AND s.active_turn_id=$2 AND s.stop_revision=s.applied_stop_revision AND s.lifecycle='active' AND COALESCE(c.lifecycle,sp.lifecycle)='active' AND a.enabled AND root.work_submission_id IS NULL AND NOT EXISTS(
+		err := tx.QueryRowContext(ctx, `SELECT s.required_actions='[]' AND manager_turn_accepts_tool_calls($2) AND NOT EXISTS(SELECT FROM manager_inputs answer WHERE answer.session_id=s.id AND answer.status='queued' AND (answer.confirmation_request_id IS NOT NULL OR answer.human_request_id IS NOT NULL OR answer.work_submission_id IS NOT NULL)) AND s.active_turn_id=$2 AND s.stop_revision=s.applied_stop_revision AND s.lifecycle='active' AND COALESCE(c.lifecycle,sp.lifecycle)='active' AND a.enabled AND root.work_submission_id IS NULL AND NOT EXISTS(
  SELECT FROM manager_human_requests h JOIN manager_inputs origin ON origin.id=h.authority_input_id
  WHERE h.id=root.human_request_id AND origin.work_submission_id IS NOT NULL)
  AND root.source_kind<>'task_report' AND root.admission_epoch=a.admission_epoch AND manager_input_actor_allowed(root.id) FROM manager_sessions s LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces sp ON sp.id=s.task_space_id JOIN platform_agents a ON a.id=s.agent_id JOIN manager_inputs root ON root.id=$3 WHERE s.id=$1`, w.SessionID, t.ID, t.Input.ID).Scan(&valid)

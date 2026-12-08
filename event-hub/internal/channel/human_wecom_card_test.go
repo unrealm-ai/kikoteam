@@ -172,7 +172,7 @@ func TestParseWecomHumanCardEventRejectsInvalidScopeAndShapes(t *testing.T) {
 }
 
 func TestRenderWecomHumanCardUpdate(t *testing.T) {
-	for _, tc := range [][3]string{{"approve", "已同意", "已经同意，无需再次提交。"}, {"reject", "已拒绝", "已经拒绝，无需再次提交。"}, {"information", "已提交", "已经提交，无需再次提交。"}} {
+	for _, tc := range [][3]string{{"approve", "已同意", "已经同意，无需再次提交。"}, {"reject", "已拒绝", "已经拒绝，无需再次提交。"}, {"information", "已提交", "已经提交，无需再次提交。"}, {"cancelled", "已作废", "已经作废，无需再次提交。"}, {"replaced", "已作废", "此确认单已作废，请查看新确认单。"}} {
 		got, ok := renderWecomHumanCardUpdate("nonce", "actor", tc[0])
 		exp := map[string]any{
 			"response_type": "update_template_card",
@@ -193,7 +193,14 @@ func TestRenderWecomHumanCardUpdate(t *testing.T) {
 	}
 }
 
-func TestWecomOldRejectButtonRefreshesTheRecordedApproval(t *testing.T) {
+func TestWecomLateOldCardClickRefreshesTerminalState(t *testing.T) {
+	for state, text := range map[string]string{"approved": "已经同意，无需再次提交。", "replaced": "此确认单已作废，请查看新确认单。"} {
+		t.Run(state, func(t *testing.T) { assertWecomLateOldCardClick(t, state, text) })
+	}
+}
+
+func assertWecomLateOldCardClick(t *testing.T, state, text string) {
+	t.Helper()
 	const notice = "a0000000-0000-4000-8000-000000000001"
 	manager := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var got humanCardAction
@@ -204,7 +211,7 @@ func TestWecomOldRejectButtonRefreshesTheRecordedApproval(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		fixtureWriteJSON(t, w, humanCardAnswerResult{State: "approved", Card: &humanConfirmationCard{DecisionRequired: true}})
+		fixtureWriteJSON(t, w, humanCardAnswerResult{State: state, Card: &humanConfirmationCard{DecisionRequired: true}})
 	}))
 	defer manager.Close()
 	client, err := NewBackend(manager.URL, "test")
@@ -243,7 +250,7 @@ func TestWecomOldRejectButtonRefreshesTheRecordedApproval(t *testing.T) {
 	case replacement := <-updated:
 		body := string(replacement.Body)
 		if replacement.Cmd != "aibot_respond_update_msg" || replacement.Headers.ReqID != click.Headers.ReqID ||
-			!strings.Contains(body, notice) || !strings.Contains(body, "已经同意，无需再次提交。") ||
+			!strings.Contains(body, notice) || !strings.Contains(body, text) ||
 			strings.Contains(body, "已拒绝") || strings.Contains(body, "button_list") {
 			t.Fatalf("incorrect original card replacement: %s", body)
 		}

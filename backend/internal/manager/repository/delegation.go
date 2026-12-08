@@ -63,6 +63,9 @@ func (s *Store) DelegationSource(ctx context.Context, v service.DelegationIdenti
 	if principal != nil {
 		out.Channel = &service.ChannelActor{ID: *principal, Generation: generation}
 	}
+	if err == nil && v.InputID != "" && out.InputID != v.InputID {
+		return out, service.Fail("delegation_input_changed", 409, "本次委派的来源输入已改变")
+	}
 	return out, visibleError(err)
 }
 func (s *Store) lockDelegationSource(ctx context.Context, tx *sql.Tx, target service.Target) error {

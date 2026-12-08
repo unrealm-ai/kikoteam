@@ -203,6 +203,20 @@ func TestTaskDetailTriggerGrantRequiresExactPublishedTarget(t *testing.T) {
 	}
 	_, err = store.RecheckTaskDetailGrant(ctx, grant.ID, true)
 	assertChannelError(t, err, "task_detail_link_read_only")
+	// The exact published result remains readable after the originating execution
+	// is released. It does not grant access to a different group or a write.
+	reviewExec(t, db, `UPDATE manager_sessions SET card_released_at=now() WHERE id=$1`, issue.SessionID)
+	if _, err = store.ResolveTaskDetailGrant(ctx, created.Token); err != nil {
+		t.Fatal(err)
+	}
+	regenerated, err := issueTaskDetailFixture(t, db, store, issue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterRelease, err := store.ResolveTaskDetailGrant(ctx, regenerated.Token)
+	if err != nil || afterRelease.CanWrite() {
+		t.Fatalf("released delivery changed visibility: %+v %v", afterRelease, err)
+	}
 	reviewExec(t, db, `UPDATE manager_trigger_notifications SET status='unknown' WHERE id=$1`, issue.TriggerNotificationID)
 	_, err = store.ResolveTaskDetailGrant(ctx, created.Token)
 	assertChannelError(t, err, "task_detail_link_unavailable")

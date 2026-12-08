@@ -17,12 +17,16 @@ const (
 // A catalog grant only advertises static schemas. It is a separate purpose
 // from every callable MCP credential and never authorizes business access.
 type ChatToolCatalogGrant struct {
-	Identity  DelegationIdentity `json:"identity"`
-	InputID   string             `json:"input_id"`
-	Family    string             `json:"family"`
-	Channel   bool               `json:"channel"`
-	Group     bool               `json:"group,omitempty"`
-	ExpiresAt int64              `json:"expires_at"`
+	Identity           DelegationIdentity `json:"identity"`
+	InputID            string             `json:"input_id"`
+	Family             string             `json:"family"`
+	Channel            bool               `json:"channel"`
+	Fixed              bool               `json:"fixed,omitempty"`
+	TaskCards          bool               `json:"task_cards,omitempty"`
+	CanStartSubSession bool               `json:"can_start_sub_session,omitempty"`
+	Detail             bool               `json:"task_detail,omitempty"`
+	Group              bool               `json:"group,omitempty"`
+	ExpiresAt          int64              `json:"expires_at"`
 }
 
 func (v ChatToolCatalogGrant) valid() bool {

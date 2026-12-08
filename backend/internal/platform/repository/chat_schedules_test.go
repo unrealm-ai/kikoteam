@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,7 +21,7 @@ import (
 func TestChatScheduleIdleOccurrenceAndOrdinaryReport(t *testing.T) {
 	db, m, d, scope := plannedFixture(t)
 	ctx := context.Background()
-	at := time.Now().UTC().Truncate(time.Minute).Add(time.Minute)
+	at := time.Now().UTC().Truncate(time.Minute).Add(time.Hour)
 	const content = "在任务结果里提醒用户：该喝水了。由平台回告原对话，不发送外部消息。"
 	args := manager.DelegationArgs{Instruction: content, Schedule: &manager.ChatScheduleRule{Frequency: "once", At: &at}}
 	raw, err := d.Call(ctx, scope, "create_scheduled_task", args)
@@ -43,13 +44,10 @@ func TestChatScheduleIdleOccurrenceAndOrdinaryReport(t *testing.T) {
 		t.Fatal(count, err)
 	}
 	reviewFinishTurn(t, db, scope.Identity.SessionID, scope.InputID, sourceTurn)
-	due := time.Now().UTC().Truncate(time.Minute).Add(-time.Minute)
-	if _, err = db.Exec(`UPDATE manager_chat_schedules SET next_due=$2,rule=jsonb_set(rule,'{at}',to_jsonb($2::timestamptz)) WHERE id=$1`, plan.ID, due); err != nil {
-		t.Fatal(err)
-	}
 	hubToken := strings.Repeat("h", 40)
 	mux := http.NewServeMux()
-	(&controller.ChannelServer{Manager: m, Store: d.Store.(*repo.Store), Token: hubToken}).Routes(mux)
+	var logs bytes.Buffer
+	(&controller.ChannelServer{Manager: m, Store: d.Store.(*repo.Store), Token: hubToken, Logger: slog.New(slog.NewJSONHandler(&logs, nil))}).Routes(mux)
 	post := func(path string, body any) *httptest.ResponseRecorder {
 		b, e := json.Marshal(body)
 		if e != nil {
@@ -61,6 +59,13 @@ func TestChatScheduleIdleOccurrenceAndOrdinaryReport(t *testing.T) {
 		out := httptest.NewRecorder()
 		mux.ServeHTTP(out, r)
 		return out
+	}
+	if poll := post("/api/internal/v1/trigger-schedules/poll?include_chat=true", map[string]int{"limit": 100}); poll.Code != 200 || strings.Contains(poll.Body.String(), plan.ID) {
+		t.Fatal("future plan was exposed as due", poll.Code, poll.Body.String())
+	}
+	due := time.Now().UTC().Truncate(time.Minute).Add(-time.Minute)
+	if _, err = db.Exec(`UPDATE manager_chat_schedules SET next_due=$2,rule=jsonb_set(rule,'{at}',to_jsonb($2::timestamptz)) WHERE id=$1`, plan.ID, due); err != nil {
+		t.Fatal(err)
 	}
 	for _, include := range []bool{false, true} {
 		path := "/api/internal/v1/trigger-schedules/poll"
@@ -132,6 +137,10 @@ func TestChatScheduleIdleOccurrenceAndOrdinaryReport(t *testing.T) {
 	}
 	if err = db.QueryRow(`SELECT session_id,text FROM manager_inputs WHERE id=$1`, *report.TargetInputID).Scan(&source, &body); err != nil || source != scope.Identity.SessionID || !strings.Contains(body, "该喝水了") {
 		t.Fatal(source, body, err)
+	}
+	if got := logs.String(); !strings.Contains(got, `"due_to_receipt_ms":`) ||
+		!strings.Contains(got, `"input_id":"`) || !strings.Contains(got, plan.ID) || strings.Contains(got, content) {
+		t.Fatal("expected due-to-receipt diagnostics without the user instruction")
 	}
 }
 

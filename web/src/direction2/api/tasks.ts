@@ -23,7 +23,7 @@ export interface TaskCardState {
   files: PublishedArtifact[];
 }
 export interface TaskRecord {
-  inline?: boolean; card?: TaskCardState;
+  inline?: boolean; card?: TaskCardState; card_facts_only?: boolean;
   video_generation_status?: string;
   reported_progress?: ReportedProgress | null;
   work_item_id?: string;
@@ -48,7 +48,10 @@ const task = (w: string, id: string) => `${base(w)}/tasks/${encodeURIComponent(i
 const session = (w: string, id: string) => `${base(w)}/sessions/${encodeURIComponent(id)}`;
 const options = (signal?: AbortSignal) => signal ? { signal } : {};
 const query = (values: Record<string, string>) => new URLSearchParams(Object.entries(values).filter(([, v]) => v)).toString();
+export interface WebCardComment { id: string; author: string; text: string; status: string; created_at: string }
 export const taskApi = {
+  comments: (w: string, id: string, signal?: AbortSignal) => platformRequest<{items: WebCardComment[]; can_comment: boolean; can_stop: boolean; restart_edition?: number; stop_pending?: boolean}>(task(w,id)+'/comments', options(signal)),
+  comment: (w: string, id: string, key: string, text: string, restartEdition?: number) => platformRequest<{id: string; waiting_confirmation: boolean}>(task(w,id)+'/comments', {...post({text, ...(restartEdition ? {restart_edition: restartEdition} : {})}), headers: {'Idempotency-Key': key}}),
   decide: (w: string, id: string, edition: number, state: 'delivered'|'stopped') => platformRequest(task(w,id)+'/decision',post({edition,state})),
   list: (w: string, filters: TaskFilters, cursor = '', signal?: AbortSignal, counts = false) => platformRequest<Page<TaskRecord> & {status_counts?: Record<string,number>}>(`${base(w)}/tasks?${query({ ...filters, ...(counts ? {include_counts:'true'} : {}), cursor, limit: '20' })}`, options(signal)),
   detail: (w: string, id: string, signal?: AbortSignal) => platformRequest<TaskDetail>(task(w, id), options(signal)),

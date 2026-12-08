@@ -31,7 +31,7 @@
       },
       "responses": {
         "200": {
-          "description": "Scheduler fact",
+          "description": "Due occurrences only, ordered by next_due and id, using server_time as the inclusive cutoff. An empty items array is valid.",
           "content": {
             "application/json": {
               "schema": {

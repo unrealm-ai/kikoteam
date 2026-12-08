@@ -2,9 +2,11 @@
 package taskdelegation
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -25,17 +27,21 @@ type delegationToolArgs struct {
 }
 
 type chatAudience struct {
-	channel, group, taskDetail, taskCards bool
+	channel, group, taskDetail, taskCards, current bool
 }
 
 type toolAccess struct {
 	scope manager.DelegationScope
 	chatAudience
 	schemaOnly, report, stable bool
+	fixed, canStartSubSession  bool
 }
 
 func (a toolAccess) canCall(name string) bool {
 	if a.schemaOnly || name == "send_task_detail_link" && !a.taskDetail {
+		return false
+	}
+	if a.fixed && name == "start_sub_session" && !a.canStartSubSession {
 		return false
 	}
 	return !a.report || a.channel && (name == "select_artifacts_for_delivery" || name == "send_task_detail_link")
@@ -49,10 +55,13 @@ func (a chatAudience) listsTool(name string) bool {
 		return a.group
 	case "send_task_detail_link":
 		return a.taskDetail
-	case "start_sub_session", "send_to_sub_session", "inspect_sub_session", "stop_sub_session":
+	case "start_sub_session":
 		return a.taskCards || !a.channel && !a.group
-	case "create_session", "list_sessions", "get_session", "supplement_task", "stop_session":
-		return !a.taskCards
+	case "send_to_sub_session", "inspect_sub_session", "stop_sub_session":
+		return !a.current && !a.taskCards && !a.channel && !a.group
+	case "create_session", "list_sessions", "get_session", "supplement_task", "stop_session",
+		"work_item_get_current", "work_item_amend_requirements":
+		return !a.current && !a.taskCards
 	default:
 		return true
 	}
@@ -81,10 +90,13 @@ func Handler(d *manager.Delegation, log *slog.Logger) (http.Handler, error) {
 	}
 	catalogs := make(map[chatAudience]*sdk.Server)
 	for _, audience := range []chatAudience{{}, {channel: true}, {group: true}, {channel: true, group: true}, {channel: true, taskDetail: true}, {channel: true, group: true, taskDetail: true}} {
-		catalogs[audience] = sdk.NewServer(&sdk.Implementation{Name: "task_delegation", Version: "1.0.0"}, nil)
-		if audience.channel || !audience.group {
-			audience.taskCards = true
+		for _, current := range []bool{false, true} {
+			audience.current, audience.taskCards = current, false
 			catalogs[audience] = sdk.NewServer(&sdk.Implementation{Name: "task_delegation", Version: "1.0.0"}, nil)
+			if audience.channel || !audience.group {
+				audience.taskCards = true
+				catalogs[audience] = sdk.NewServer(&sdk.Implementation{Name: "task_delegation", Version: "1.0.0"}, nil)
+			}
 		}
 	}
 	report := sdk.NewServer(&sdk.Implementation{Name: "task_report", Version: "1.0.0"}, nil)
@@ -116,7 +128,7 @@ func Handler(d *manager.Delegation, log *slog.Logger) (http.Handler, error) {
 			if !access.canCall(name) {
 				return &sdk.CallToolResult{IsError: true}, failedToolResult(name, "user_authorization_required", "当前输入没有调用此工具的授权", args, nil), nil
 			}
-			out, err := d.CallModel(ctx, scope, name, args)
+			out, err := d.CallAuthorizedModel(ctx, scope, name, args)
 			if err == nil && (name == "start_sub_session" || name == "inspect_sub_session") {
 				return nil, out, nil
 			}
@@ -150,6 +162,13 @@ func Handler(d *manager.Delegation, log *slog.Logger) (http.Handler, error) {
 			sdk.AddTool[delegationToolArgs, any](server, &spec, call)
 		}
 	}
+	if log != nil {
+		for _, server := range catalogs {
+			server.AddReceivingMiddleware(catalogDiagnostics(log))
+		}
+		report.AddReceivingMiddleware(catalogDiagnostics(log))
+		empty.AddReceivingMiddleware(catalogDiagnostics(log))
+	}
 	transport := sdk.NewStreamableHTTPHandler(func(r *http.Request) *sdk.Server {
 		a, _ := r.Context().Value(scopeKey{}).(toolAccess)
 		if a.report && !a.stable {
@@ -162,20 +181,29 @@ func Handler(d *manager.Delegation, log *slog.Logger) (http.Handler, error) {
 	}, &sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-Request-ID", manager.NewID())
+		tr := catalogTrace{requestID: manager.NewID(), started: time.Now()}
+		w.Header().Set("X-Request-ID", tr.requestID)
 		if r.Header.Get("Origin") != "" || r.Header.Get("Cookie") != "" {
 			http.Error(w, "unauthenticated", http.StatusUnauthorized)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		authStart := time.Now()
 		access, err := authorizeToolAccess(ctx, r, d)
+		tr.auth, tr.access = time.Since(authStart), access
+		noteCatalogAuthorization(log, ctx, tr, err)
 		if err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				w.WriteHeader(http.StatusRequestEntityTooLarge)
+				return
+			}
 			http.Error(w, "execution authority unavailable", http.StatusUnauthorized)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-		r = r.WithContext(context.WithValue(ctx, scopeKey{}, access))
+		r = r.WithContext(context.WithValue(context.WithValue(ctx, scopeKey{}, access), catalogTraceKey{}, tr))
 		if err = translateLegacyToolCall(r, d, access); err != nil {
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			return
@@ -185,6 +213,9 @@ func Handler(d *manager.Delegation, log *slog.Logger) (http.Handler, error) {
 }
 
 func authorizeToolAccess(ctx context.Context, r *http.Request, d *manager.Delegation) (toolAccess, error) {
+	if r.URL.Query().Get("profile") == "conversation" {
+		return authorizeConversationCatalog(ctx, r, d)
+	}
 	a := toolAccess{stable: r.URL.Query().Get("catalog") == "stable", report: r.URL.Query().Get("mode") == "report"}
 	if auth := r.Header.Values("Authorization"); len(auth) != 0 {
 		token, bearer := strings.CutPrefix(auth[0], "Bearer ")
@@ -221,4 +252,65 @@ func acceptedCreation(out any) (any, error) {
 		return nil, manager.Fail("dependency_unavailable", 503, "暂未确认任务的受理回执")
 	}
 	return map[string]any{"accepted": true, "task_id": *task, "input_id": *input}, nil
+}
+
+// The signed catalogue describes the conversation; the optional bearer describes
+// the current input. Neither can stand in for the other.
+func authorizeConversationCatalog(ctx context.Context, r *http.Request, d *manager.Delegation) (toolAccess, error) {
+	var a toolAccess
+	grant, err := manager.VerifyChatToolCatalog(d.Secret, r.Header.Get("X-Kiko-Catalog-Input"), r.Header.Get("X-Kiko-Chat-Catalog"))
+	if err != nil || !grant.Fixed || grant.Family != manager.ChatToolCatalogDelegation {
+		return a, errors.New("unauthenticated")
+	}
+	a.stable, a.schemaOnly, a.fixed = true, true, true
+	a.canStartSubSession = grant.CanStartSubSession
+	a.chatAudience = chatAudience{channel: grant.Channel, group: grant.Group, taskDetail: grant.Channel && grant.Detail, taskCards: grant.TaskCards, current: true}
+	values := r.Header.Values("Authorization")
+	if len(values) == 0 {
+		return a, nil
+	}
+	token, ok := strings.CutPrefix(values[0], "Bearer ")
+	if len(values) != 1 || !ok {
+		return a, errors.New("unauthenticated")
+	}
+	identity, err := manager.VerifyDelegation(d.Secret, token)
+	expected := grant.Identity
+	expected.InputID = grant.InputID
+	if err != nil || identity != expected {
+		return a, errors.New("unauthenticated")
+	}
+	discovery, err := discoveryRequest(r)
+	if err != nil {
+		return a, err
+	}
+	if discovery {
+		return a, nil // The signed schema grant is sufficient; no execution scope.
+	}
+	a.scope, err = d.Store.DelegationSource(ctx, identity)
+	a.schemaOnly, a.report = false, a.scope.ReportOnly
+	if err != nil || a.scope.InputID != identity.InputID || (a.scope.Channel != nil) != grant.Channel || a.scope.Group != grant.Group {
+		return a, errors.New("execution authority unavailable")
+	}
+	return a, nil
+}
+
+func discoveryRequest(r *http.Request) (bool, error) {
+	if r.Method != http.MethodPost {
+		return r.Method == http.MethodGet, nil
+	}
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		return false, err
+	}
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+	var envelope struct{ Method string }
+	if json.Unmarshal(raw, &envelope) != nil {
+		return false, nil
+	}
+	switch envelope.Method {
+	case "initialize", "notifications/initialized", "tools/list", "ping":
+		return true, nil
+	default:
+		return false, nil
+	}
 }

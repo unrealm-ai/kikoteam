@@ -10,7 +10,8 @@ import (
 
 // Authorization and target projection share one database snapshot. The actual
 // TaskSpace is inferred from the running input, not supplied by a tool caller.
-const taskSpaceHistoryTarget = ` WHERE s.workspace_id=$1 AND s.task_space_id=$2 AND s.mode='task'`
+const taskSpaceHistoryTarget = ` WHERE k.workspace_id=$1 AND k.task_space_id=$2 AND k.trigger_id IS NOT NULL
+ AND k.card_title IS NOT NULL AND s.mode='task'`
 
 type taskSpaceHistorySource struct {
 	workspace, space, turn string
@@ -18,22 +19,23 @@ type taskSpaceHistorySource struct {
 
 const taskSpaceHistorySourceSQL = `SELECT s.workspace_id,s.task_space_id,t.id
  FROM manager_sessions s JOIN manager_task_spaces p ON p.id=s.task_space_id AND p.workspace_id=s.workspace_id
+ JOIN manager_tasks k ON k.id=s.task_id AND k.workspace_id=s.workspace_id AND k.task_space_id=p.id
  JOIN platform_agents a ON a.id=s.agent_id AND a.workspace_id=s.workspace_id
  JOIN manager_turns t ON t.id=s.active_turn_id AND t.session_id=s.id
  JOIN manager_inputs i ON i.id=t.input_id AND i.session_id=s.id
  LEFT JOIN manager_human_requests h ON h.id=i.human_request_id
  WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND i.id=$5
  AND t.assignment_id=$3 AND t.generation=$4 AND t.status='running' AND i.status='started' AND i.turn_id=t.id
- AND s.mode='task' AND NOT s.card_handoff_execution AND s.task_id IS NOT NULL AND s.lifecycle='active' AND p.lifecycle='active'
+ AND s.mode='task' AND NOT s.card_handoff_execution AND k.card_title IS NOT NULL AND k.trigger_id=s.trigger_id AND s.trigger_id IS NOT NULL AND s.lifecycle='active' AND p.lifecycle='active'
  AND s.stop_revision=s.applied_stop_revision AND a.enabled AND i.admission_epoch=a.admission_epoch
  AND manager_input_actor_allowed(i.id)
- AND (s.trigger_id IS NULL OR EXISTS (
+ AND EXISTS (
    SELECT 1 FROM manager_triggers b JOIN manager_trigger_events e ON e.trigger_id=b.id
    WHERE b.id=s.trigger_id AND b.enabled AND b.workspace_id=s.workspace_id AND b.agent_id=s.agent_id
    AND b.version=s.trigger_version AND e.binding_version=b.version AND e.status='accepted'
    AND e.id=i.trigger_event_id AND e.workspace_id=s.workspace_id AND e.task_id=s.task_id AND e.session_id=s.id
    AND e.input_id=COALESCE(h.authority_input_id,i.id)
- ))`
+ )`
 
 func taskSpaceHistoryAuthority(ctx context.Context, tx *sql.Tx, id service.TaskSpaceHistoryIdentity, write bool) (taskSpaceHistorySource, error) {
 	query := taskSpaceHistorySourceSQL
@@ -93,23 +95,24 @@ func (s *Store) TaskSpaceHistoryDetail(ctx context.Context, id service.TaskSpace
 			return err
 		}
 		out.Task = v.TaskSpaceHistorySummary()
-		out.ProgressSummary, err = loadTaskSpaceNote(ctx, tx, v.SessionID, false)
+		out.ProgressSummary, err = loadTaskSpaceNote(ctx, tx, v.TaskID, false)
 		if err != nil {
 			return err
 		}
-		out.ResultSummary, err = loadTaskSpaceNote(ctx, tx, v.SessionID, true)
+		out.ResultSummary, err = loadTaskSpaceNote(ctx, tx, v.TaskID, true)
 		return err
 	})
 	return out, err
 }
 
-func loadTaskSpaceNote(ctx context.Context, tx *sql.Tx, session string, result bool) (*service.TaskSpaceHistoryNote, error) {
+func loadTaskSpaceNote(ctx context.Context, tx *sql.Tx, task string, result bool) (*service.TaskSpaceHistoryNote, error) {
 	var note service.TaskSpaceHistoryNote
 	err := tx.QueryRowContext(ctx, `SELECT t.id,CASE WHEN $2 THEN n.result_text ELSE n.progress_text END,
  CASE WHEN $2 THEN n.result_updated_at ELSE n.progress_updated_at END
- FROM manager_turns t JOIN manager_task_space_summaries n ON n.turn_id=t.id WHERE t.session_id=$1
+ FROM manager_turns t JOIN manager_task_space_summaries n ON n.turn_id=t.id
+ JOIN manager_sessions origin ON origin.id=t.session_id WHERE origin.task_id=$1 AND origin.trigger_id IS NOT NULL AND NOT origin.card_handoff_execution
  AND (CASE WHEN $2 THEN n.result_text IS NOT NULL AND t.status='completed' AND NOT t.has_unknown_tool_results
- ELSE n.progress_text IS NOT NULL END) ORDER BY t.turn_no DESC LIMIT 1`, session, result).
+ ELSE n.progress_text IS NOT NULL END) ORDER BY CASE WHEN $2 THEN n.result_updated_at ELSE n.progress_updated_at END DESC,t.id DESC LIMIT 1`, task, result).
 		Scan(&note.TurnID, &note.Text, &note.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

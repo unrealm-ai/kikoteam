@@ -4,8 +4,10 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
-	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 	"net/http"
+	"time"
+
+	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 )
 
 func (s *Server) runnerToken(id, engine string) string {
@@ -29,12 +31,25 @@ func (s *Server) sandboxConfig(r *http.Request) (any, int, error) {
 	if !service.ValidID(id) || !service.ValidID(engine) {
 		return nil, 400, service.Fail("invalid_argument", 400, "环境身份无效")
 	}
+	start := time.Now()
 	items, err := s.Engines.Sandboxes(r.Context(), engine)
+	scopeMS := time.Since(start).Milliseconds()
+	outcome := "not_found"
+	sessionCount := 0
+	defer func() {
+		if s.Logger != nil {
+			s.Logger.InfoContext(r.Context(), "Runner scope timing", "event", "engine.sandbox_config_stages",
+				"sandbox_id", id, "engine_id", engine, "outcome", outcome, "sandbox_count", len(items),
+				"session_count", sessionCount, "scope_ms", scopeMS, "elapsed_ms", time.Since(start).Milliseconds())
+		}
+	}()
 	if err != nil {
+		outcome = "failed"
 		return nil, 0, err
 	}
 	for _, v := range items {
 		if v.ID == id {
+			outcome, sessionCount = "ready", len(v.Sessions)
 			return v, 200, nil
 		}
 	}

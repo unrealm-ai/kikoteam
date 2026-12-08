@@ -202,8 +202,8 @@ func listChatScheduleRuns(ctx context.Context, tx *sql.Tx, id string) ([]service
 	return out, rows.Err()
 }
 
-func (s *Store) PollChatSchedules(ctx context.Context, limit int) ([]service.TriggerScheduleItem, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id,version,next_due FROM manager_chat_schedules WHERE status='active' ORDER BY next_due,id LIMIT $1`, limit)
+func (s *Store) PollChatSchedules(ctx context.Context, cutoff time.Time, limit int) ([]service.TriggerScheduleItem, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,version,next_due FROM manager_chat_schedules WHERE status='active' AND next_due<=$1 ORDER BY next_due,id LIMIT $2`, cutoff, limit)
 	if err != nil {
 		return nil, err
 	}

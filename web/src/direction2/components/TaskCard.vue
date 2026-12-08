@@ -52,7 +52,7 @@ const history = computed(() => {
   }
   return Array.from(editions, ([edition, files]) => ({ edition, files }));
 });
-const canCancel = computed(() => props.task.inline && card.value && ['working', 'awaiting_files', 'review'].includes(card.value.state));
+const canCancel = computed(() => props.canRevise && props.task.inline && !props.task.card_facts_only && card.value && ['working', 'awaiting_files', 'review'].includes(card.value.state));
 const busy = ref(false);
 const error = ref('');
 

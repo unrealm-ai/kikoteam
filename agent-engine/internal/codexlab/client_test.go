@@ -62,6 +62,18 @@ func TestConfiguredEffortSentOnEveryTurn(t *testing.T) {
 			case "account/read":
 				result["account"] = map[string]string{"type": "chatgpt"}
 			case "thread/start", "thread/resume":
+				config := req.Params["config"].(map[string]any)
+				servers := config["mcp_servers"].(map[string]any)
+				for _, name := range []string{"bridged", "empty_headers"} {
+					if headers, exists := servers[name].(map[string]any)["http_headers"]; exists {
+						t.Errorf("%s: absent headers must be omitted, got %v", name, headers)
+					}
+				}
+				direct := servers["direct"].(map[string]any)
+				headers, _ := direct["http_headers"].(map[string]any)
+				if headers["X-Kiko-Fixture"] != "fixture" {
+					t.Error("non-empty configured headers were not sent")
+				}
 				result["thread"] = map[string]string{"id": "local-thread"}
 			case "turn/start":
 				if req.Params["effort"] != "ultra" || req.Params["threadId"] != "local-thread" {
@@ -87,8 +99,13 @@ func TestConfiguredEffortSentOnEveryTurn(t *testing.T) {
 	defer server.Close()
 	t.Setenv("KIKO_LOCAL_CODEX_WS_URL", "ws"+strings.TrimPrefix(server.URL, "http"))
 	t.Setenv("KIKO_LOCAL_CODEX_WS_TOKEN", "fixture-token")
+	servers := map[string]MCPServer{
+		"bridged":       {URL: "http://127.0.0.1:7001/mcp", Tools: []string{"read"}},
+		"empty_headers": {URL: "http://127.0.0.1:7002/mcp", Tools: []string{"read"}, Headers: map[string]string{}},
+		"direct":        {URL: "http://127.0.0.1:7003/mcp", Tools: []string{"read"}, Headers: map[string]string{"X-Kiko-Fixture": "fixture"}},
+	}
 	for _, native := range []string{"", "local-thread"} {
-		c, err := Start(t.Context(), "fixture-sol", t.TempDir(), "", native, nil, Provider{Protocol: "codex_local", Effort: "ultra"})
+		c, err := Start(t.Context(), "fixture-sol", t.TempDir(), "", native, servers, Provider{Protocol: "codex_local", Effort: "ultra"})
 		if err != nil {
 			t.Fatal(err)
 		}

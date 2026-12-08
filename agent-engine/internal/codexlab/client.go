@@ -95,7 +95,11 @@ func Start(ctx context.Context, model, cwd, instructions, native string, servers
 		if e != nil || r.Scheme != "http" || (r.Hostname() != "localhost" && !net.ParseIP(r.Hostname()).IsLoopback()) || r.User != nil || r.Fragment != "" || len(server.Tools) == 0 {
 			return nil, errors.New("invalid loopback MCP in Codex lab")
 		}
-		mcp[name] = map[string]any{"url": server.URL, "http_headers": server.Headers, "enabled_tools": server.Tools, "required": server.RequiredTool != "", "default_tools_approval_mode": "approve"}
+		entry := map[string]any{"url": server.URL, "enabled_tools": server.Tools, "required": server.RequiredTool != "", "default_tools_approval_mode": "approve"}
+		if len(server.Headers) != 0 {
+			entry["http_headers"] = server.Headers
+		}
+		mcp[name] = entry
 	}
 	ready, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()

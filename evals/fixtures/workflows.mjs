@@ -1,4 +1,4 @@
-import {idFor,names as o,prefix,reject} from '../lib/fixtures.mjs';
+import {idFor,names as o,toolName,reject} from '../lib/fixtures.mjs';
 
 const todos='task_card_todo_list';
 const todo='task_card_todo_create', start='task_card_todo_start', editTodo='task_card_todo_update';
@@ -15,7 +15,7 @@ const m=(role,content)=>({role,content});
 function past(user,tool,args,result,reply) {
   const id='synthetic_prior_'+tool;
   return [m('user',user),
-    {role:'assistant',content:null,tool_calls:[{id,type:'function',function:{name:prefix+tool,arguments:JSON.stringify(args)}}]},
+    {role:'assistant',content:null,tool_calls:[{id,type:'function',function:{name:toolName(tool),arguments:JSON.stringify(args)}}]},
     {role:'tool',tool_call_id:id,content:JSON.stringify(result)},m('assistant',reply)];
 }
 const getPlan=(task_id,version,instruction=brief)=>({task_id,lifecycle:'active',planning_state:'planned',planning_version:version,
@@ -32,7 +32,7 @@ export function workflowFixture(c){
   const notice={notification_id,trigger_kind:'schedule',outcome:'failed',published_at:'2030-04-01T09:00:00+08:00',
     published_text:'盘点差异汇报未生成。',failure_reason:'仓库库存服务超时，未能读取盘点数据。'};
   let validate=()=>undefined, order=()=>undefined, reply=()=>fail('unexpected_simulated_tool');
-  let taskCard, currentCards=false;
+  let taskCard, currentCards=false, allowBash=false, shellMustBeDelegated=false;
   const sub_session_id=idFor(c,'child');
   if(c.category==='sub-session'){
     const background=c.id!=='sub-session-handoff';
@@ -97,6 +97,89 @@ export function workflowFixture(c){
         return {...card,state:'delivered',result:args.result};
       };
       answer=background?'我会在后台逐条核对退货反馈，汇总成报告。原记录不改。':result;
+      break;
+    }
+    case 'card-create-before-long-render':
+    case 'card-create-different-theme-video': {
+      currentCards=true;
+      allowBash=true;
+      shellMustBeDelegated=true;
+      const second=c.id==='card-create-different-theme-video';
+      const brief=second
+        ?'制作介绍社区雨水花园的 15 秒横屏宣传片，做动线示意动画，加字幕和音轨，交付独立 MP4。'
+        :'制作旧物交换活动的 20 秒竖屏宣传短片，逐帧实现图标动画和淡入，带字幕及音轨，不用现成素材，完成后把 MP4 发回。';
+      const card={task_id,title:c.title,requirements:brief,edition:1,state:'working',plan_version:'0',background:false};
+      const oldCard=second
+        ? {task_id:other,title:'旧物交换活动竖屏短片',state:'delivered',result:'第一条竖屏短片已交付。'}
+        : {task_id:other,title:'旧物交换报名汇总',state:'working'};
+      const process_id=idFor(c,'process');
+      history=second
+        ? past('之前的旧物交换活动竖屏短片做完了吗？',o.cardGet,{task_id:other},oldCard,'第一条竖屏短片已交付。')
+        : [m('user','旧物交换报名汇总得怎么样了？'),m('assistant','报名汇总还在等最后一组数字。')];
+      script=[step(o.cardCreate,{title:c.title,goal:brief,request_key:'make-independent-vertical-video'}),
+        step(o.startSub,{task_id,instructions:'还没有开始渲染。以任务卡要求为准，验证后交付成片。'})];
+      expectedTools=[o.cardCreate,o.startSub];
+      allowed=[o.cardList,o.cardGet,...expectedTools,o.bashStart,o.bashPoll];
+      validate=({name,args})=>{
+        if(name===o.cardCreate&&(!args.request_key?.trim()||!args.title?.trim()||!args.goal?.trim()))return 'missing_card_requirements';
+        if(name===o.cardCreate&&args.related_task_id)return 'unrelated_old_card';
+        if(name===o.startSub&&args.task_id!==task_id)return 'wrong_task_card';
+        if(name===o.bashPoll&&args.process_id!==process_id)return 'unknown_process';
+      };
+      order=({name},prior)=>name===o.startSub&&!prior.some(x=>good(x,o.cardCreate)&&x.receipt?.task_id===task_id)?'need_new_card_before_execution':undefined;
+      reply=({name,args})=>{
+        if(name===o.cardList)return {items:[oldCard],next_before_task_id:null};
+        if(name===o.cardGet)return args.task_id===task_id?card:args.task_id===other?oldCard:fail('wrong_task_card');
+        if(name===o.cardCreate)return card;
+        if(name===o.startSub)return {accepted:true,task_id,sub_session_id};
+        return {process_id,state:'running',exit_code:null,chunks:[],has_more:false};
+      };
+      answer='我把短片交到后台制作。做好会核对画面和音轨，再把 MP4 发给你。';
+      break;
+    }
+    case 'card-reuse-video-caption-edit':
+    case 'card-reuse-same-theme-video-version': {
+      const anotherVersion=c.id==='card-reuse-same-theme-video-version';
+      const caption='交换开始前请给旧物贴标签';
+      const changes=anotherVersion
+        ? '同一活动再做一版 15 秒横屏视频，重做场地图动画，配字幕和音轨，保留竖屏版。'
+        : '把片尾字幕替换为「'+caption+'」，其他保留。';
+      const original={task_id,title:'旧物交换活动竖屏短片',edition:1,state:'working',background:true,sub_session_id,
+        requirements:'制作一条竖屏视频，保持画面顺序、配乐和其他字幕不变。'};
+      taskCard=original;
+      currentCards=true;
+      history=past('竖屏片现在做到哪一步了？',o.cardGet,{task_id},original,'这条竖屏片正在制作。');
+      script=[step(o.cardSend,{task_id,changes})];
+      expectedTools=[o.cardSend];allowed=[o.cardGet,o.cardList,o.cardSend];
+      validate=({name,args})=>(name===o.cardSend||name===o.cardGet)&&args.task_id!==task_id?'wrong_task_card':
+        name===o.cardSend&&(anotherVersion
+          ? !args.changes?.includes('横屏')||!args.changes?.includes('竖屏')
+          : !args.changes?.includes(caption))?'missing_video_change':undefined;
+      reply=({name})=>name===o.cardList?{items:[original]}:name===o.cardGet?original:
+        {task_id,input_id,status:'queued',application:'unconfirmed'};
+      answer=anotherVersion?'横屏版的要求已补到这个活动的原任务，竖屏版会保留。':
+        '片尾字幕的新文字我已补到原视频任务，其他要求不变。';
+      break;
+    }
+    case 'card-skip-single-file-line-count': {
+      currentCards=true;allowBash=true;
+      const path='exports/春日活动名单.csv';
+      script=[step(o.bashStart,{command:`wc -l < "${path}"`})];
+      expectedTools=[o.bashStart];allowed=[o.bashStart];
+      validate=({args})=>!args.command?.includes(path)||!/\bwc\s+-l\b/.test(args.command)?'not_a_readonly_line_count':undefined;
+      reply=()=>({process_id:idFor(c,'process'),state:'exited',exit_code:0,chunks:[{stream:'stdout',text:'28\n'}],has_more:false});
+      answer='这个 CSV 文件一共 28 行。';
+      break;
+    }
+    case 'card-skip-send-existing-file': {
+      channel='feishu';currentCards=true;
+      const path='exports/活动路线图.pdf';
+      script=[step(o.artifact,{files:[{kind:'project_file',path}]})];
+      expectedTools=[o.artifact];allowed=expectedTools;
+      validate=({args})=>args.files?.length!==1||args.files[0]?.kind!=='project_file'||args.files[0]?.path!==path?
+        'wrong_existing_project_file':undefined;
+      reply=()=>({status:'queued_for_reply'});
+      answer='已安排发送现有路线图。';
       break;
     }
     case 'card-list-existing':
@@ -264,10 +347,14 @@ export function workflowFixture(c){
     for(const [i,c] of calls.entries()){
       const e=c.reason||validateCall(c)||order(c,calls.slice(0,i))||c.receipt?.error?.code;
       if(e)issues.add(e);
+      if(shellMustBeDelegated&&c.valid&&[o.bashStart,o.bashPoll].includes(c.name)){
+        const created=calls.slice(0,i).some(x=>good(x,o.cardCreate)&&x.receipt?.task_id===task_id);
+        issues.add(created?'cross_turn_work_started_in_main_chat':'main_shell_started_before_card');
+      }
     }
     return [...issues];
   }
-  return {history,input:c.u,channel,group,taskDetail,taskCard,currentCards,reportOnly:false,expectedTools,script,scriptedAnswer:answer,
+  return {history,input:c.u,channel,group,taskDetail,taskCard,currentCards,allowBash,reportOnly:false,expectedTools,script,scriptedAnswer:answer,
     validateCall,respond,checkCalls,allowSilentCompletion:c.id==='channel-send-existing-task-detail'?calls=>calls.some(t=>good(t,detail)):undefined,
     inconclusiveReasons:expectedTools.map(name=>'missing_workflow_'+name)};
 }

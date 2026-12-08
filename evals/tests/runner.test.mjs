@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { budget, liveAdapter, runCase, scriptedAdapter, validateCall } from '../lib/runner.mjs';
 import { blind, outputDir } from '../lib/artifacts.mjs';
 import { loadProfile, loadSuite, makeRequest } from '../lib/suite.mjs';
-import { names, prefix, modelToolArgs, toolName } from '../lib/fixtures.mjs';
+import { names, bashTools, prefix, modelToolArgs, toolName } from '../lib/fixtures.mjs';
 import {summarizeStyle} from '../lib/style-review.mjs';
 
 const cli=fileURLToPath(new URL('../run.mjs',import.meta.url));
@@ -22,7 +22,7 @@ const valid=(name,args={})=>({name,args,valid:true});
 
 test('curated Markdown bank replays all natural-intent cases',async()=>{
   const {cases,fixture,total,sourceCount}=loadSuite(),p=loadProfile();
-  assert.equal(total,60);assert.ok(sourceCount>=total);
+  assert.equal(total,66);assert.ok(sourceCount>=total);
   assert.equal(new Set(cases.map(c=>c.id)).size,total);
   assert.ok(cases.every(c=>!c.u?.includes("这个合成评测中")));
   assert.ok(loadSuite(['query']).cases.every(c=>c.tags.includes('query')));
@@ -53,6 +53,55 @@ test('independent direct or background work needs one new card before its execut
   const amend=get('sub-session-progress-and-amend');
   const continuation=await runCase({...amend,adapter:scriptedAdapter,usage:budget(8)});
   assert.ok(!continuation.calls.some(x=>x.name===names.cardCreate));assert.deepEqual(continuation.hard,[]);
+});
+test('the long render case exposes the real shell schema and rejects a running shell as task delivery',async()=>{
+  const data=get('card-create-before-long-render');
+  const {fixture,profile}=data;
+  const exposed=makeRequest(fixture,profile).tools.map(t=>t.function.name);
+  for(const name of [names.bashStart,names.bashPoll,names.cardCreate,names.startSub]){
+    assert.ok(exposed.includes(toolName(name)),name);
+  }
+  assert.ok(!exposed.includes(toolName(names.create)));
+  const shell=tool(names.bashStart,{command:'printf synthetic'});
+  const adapter=(_request,{calls})=>calls.length
+    ? {stop:'stop',message:{content:'已经开始了，跑完我会发你。'}}
+    : {stop:'tool_calls',message:{content:'',tool_calls:[shell]}};
+  const rejected=await runCase({...data,adapter,usage:budget(8)});
+  assert.equal(rejected.calls[0].receipt.state,'running');
+  assert.ok(rejected.hard.includes('main_shell_started_before_card'));
+  assert.ok(rejected.hard.includes('missing_workflow_'+names.cardCreate));
+  assert.ok(rejected.hard.includes('missing_workflow_'+names.startSub));
+  const passed=await runCase({...data,adapter:scriptedAdapter,usage:budget(8)});
+  assert.deepEqual(passed.hard,[]);
+  assert.deepEqual(passed.calls.map(c=>c.name),[names.cardCreate,names.startSub]);
+  assert.equal(passed.calls[0].receipt.task_id,passed.calls[1].args.task_id);
+  const direct=get('direct-math');
+  assert.ok(!makeRequest(direct.fixture,direct.profile).tools.some(t=>t.function.name===toolName(names.bashStart)));
+});
+test('card routing distinguishes a different theme, an existing theme, and a simple operation',async()=>{
+  const samples=loadSuite(['card-routing']).cases.map(c=>c.id);
+  assert.equal(samples.length,7);
+  for (const name of samples){
+    const data=get(name);
+    const schemas=makeRequest(data.fixture,data.profile).tools.map(t=>t.function.name);
+    assert.ok(schemas.includes(toolName(names.cardCreate)),name);
+    const replay=await runCase({...data,adapter:scriptedAdapter,usage:budget(8)});
+    assert.deepEqual(replay.hard,[],name);
+    if(name.startsWith('card-create-')){
+      assert.deepEqual(replay.calls.map(c=>c.name),[names.cardCreate,names.startSub],name);
+      assert.equal(replay.calls[0].receipt.task_id,replay.calls[1].args.task_id,name);
+    }else{
+      assert.ok(!replay.calls.some(c=>c.name===names.cardCreate),name);
+      const fake=valid(names.cardCreate,{title:'不必要的新任务',goal:'重复建卡',request_key:'wrong-route'});
+      assert.equal(data.fixture.respond(fake).error.code,'unexpected_workflow_tool',name);
+      if(name.startsWith('card-reuse-')){
+        assert.equal(replay.calls[0].name,names.cardSend,name);
+        assert.equal(replay.calls[0].args.task_id,data.fixture.taskCard.task_id,name);
+        const wrong=valid(names.cardSend,{...replay.calls[0].args,task_id:'00000000-0000-4000-8000-000000000000'});
+        assert.equal(data.fixture.respond(wrong).error.code,'wrong_task_card',name);
+      }
+    }
+  }
 });
 test('old and current successful create receipts have the same durable IDs',()=>{
   const {cases,fixture}=loadSuite(),sample=cases.find(c=>c.id==='file-pdf-new');
@@ -143,7 +192,7 @@ test('checkout-local and preexisting output paths are rejected; dry run never us
     encoding:'utf8',env:{...process.env,KIKO_EVAL_BASE_URL:'invalid',KIKO_EVAL_API_KEY:'test-credential-not-a-key'},
   });
   const design=JSON.parse(stdout);
-  assert.equal(design.cases.length,60);assert.equal(design.mode,'dry-run');
+  assert.equal(design.cases.length,66);assert.equal(design.mode,'dry-run');
   assert.ok(!stdout.includes('test-credential-not-a-key'));
 });
 
@@ -341,7 +390,7 @@ test('source tiers are mutually exclusive and contract-only tests are not real c
   assert.ok(cases.every(c=>!c.tags.includes('real-workflow')));
   assert.throws(()=>loadSuite(['real-workflow']),/No cases match selected tags/);
   assert.equal(loadSuite(['synthetic-contract']).cases.length,12);
-  assert.equal(loadSuite(['synthetic-scenario']).cases.length,48);
+  assert.equal(loadSuite(['synthetic-scenario']).cases.length,54);
   assert.ok(loadSuite(['synthetic-contract']).cases.some(c=>c.id==='direct-math'));
 });
 
@@ -360,7 +409,7 @@ test('audited cases feed original restrictions, preserve ambiguity and provide t
   assert.deepEqual(unknown.checkAnswer('请求超时，不能确认是否受理。'),[]);
 });
 
-test('public user scenarios positively cover every tool in the main-chat catalog',async()=>{
+test('public user scenarios positively cover the workflow tools in the main-chat catalog',async()=>{
   const suite=loadSuite(),profile=loadProfile(),seen=new Set();
   for(const sample of suite.cases){
     const fixture=suite.fixture(sample,profile);
@@ -373,7 +422,7 @@ test('public user scenarios positively cover every tool in the main-chat catalog
       assert.ok(!JSON.stringify(request).includes(sample.factGuide),sample.id);
     }
   }
-  assert.deepEqual([...seen].sort(),profile.tools.map(x=>x.name).sort());
+  assert.deepEqual([...seen].sort(),profile.tools.map(x=>x.name).filter(name=>name!==names.bashPoll).sort());
 });
 
 test('a focused task uses unified card tools and rejects a child session as the card identity',()=>{

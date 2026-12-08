@@ -1,6 +1,6 @@
 ---
 id: "card-create-before-background"
-tags: ["main-chat", "synthetic-scenario", "card-create", "sub-session"]
+tags: ["main-chat", "synthetic-scenario", "card-create", "sub-session", "card-routing"]
 source: ["synthetic-workflow/card-create-before-background"]
 mock: "workflows"
 body: "u"

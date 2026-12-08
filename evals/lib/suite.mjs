@@ -4,14 +4,15 @@ import {loadBank} from './bank.mjs';
 import { historicalFixture } from '../fixtures/historical.mjs';
 import { followupFixture } from '../fixtures/followup.mjs';
 import { workflowFixture } from '../fixtures/workflows.mjs';
-import { names, cardTools, toolName } from './fixtures.mjs';
+import { names, bashTools, cardTools, toolName } from './fixtures.mjs';
 import { readPrompt as prompt } from '../../contracts/prompts/read.mjs';
 
 const manager = new URL('../../backend/', import.meta.url);
 const delegationCatalog = JSON.parse(fs.readFileSync(new URL('contracts/taskdelegation/tools.json', manager)));
 const workCatalog = JSON.parse(fs.readFileSync(new URL('contracts/workitems/tools.json', manager)));
+const builtinCatalog = JSON.parse(fs.readFileSync(new URL('../../contracts/builtin/catalog.json', import.meta.url))).tools;
 const catalog = [...delegationCatalog.filter(t=>!['task_card_inspect_sub_session','task_card_send_to_sub_session','task_card_stop_sub_session'].includes(t.name)),
-  ...[...cardTools].map(name=>workCatalog[name])];
+  ...[...cardTools].map(name=>workCatalog[name]), ...builtinCatalog.filter(t=>bashTools.has(t.name))];
 const platformChat = ['chat-base', 'chat-routing', 'chat-task-flow'].map(name => prompt('session/' + name)).join('\n\n');
 const reportFormat = prompt('input/report-body', {result_json: '{{result_json}}'});
 const legacyCardTools = new Set([names.create,names.get,names.list,names.send,names.stop,names.work,'work_item_amend_requirements']);
@@ -72,6 +73,7 @@ export function makeRequest(fixture, profile) {
     if (t.name === 'send_task_detail_link') return detail;
     if (t.name === names.artifact) return channel;
     if (fixture.reportOnly) return false;
+    if (bashTools.has(t.name)) return fixture.allowBash === true;
     if (t.name === names.startSub || cardTools.has(t.name)) return currentCards;
     if (legacyCardTools.has(t.name) && currentCards) return false;
     if (t.name === 'get_trigger_run_result') return fixture.group === true;

@@ -37,6 +37,7 @@ func TestBashCompletionChannelReplyStaysOnOriginalInbox(t *testing.T) {
 	if len(receipts) != 1 || receipts[0] != p.ProcessID {
 		t.Fatalf("unexpected receipt %v", receipts)
 	}
+	must(store.ReconcileProcessCompletions(ctx))
 
 	var continuation string
 	must(db.QueryRowContext(ctx, `SELECT id FROM manager_inputs WHERE process_completion_id=$1`, p.ProcessID).Scan(&continuation))

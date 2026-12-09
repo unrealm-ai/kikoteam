@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 	"github.com/unrealm-ai/kikoteam/contracts/prompts"
@@ -15,8 +16,9 @@ type processCompletionOrigin struct {
 	card                                            cardBinding
 }
 
-// AcceptProcessCompletions acknowledges only durable admissions or permanent
-// drops. A denied lease or database failure must never consume Runner events.
+// AcceptProcessCompletions takes ownership of terminal evidence, not authority
+// to run the next turn. A valid Runner submission is acknowledged only after
+// the receipt transaction commits.
 func (s *Store) AcceptProcessCompletions(ctx context.Context, session string, batch service.ProcessCompletionBatch) ([]string, error) {
 	if err := batch.Validate(session); err != nil {
 		return nil, err
@@ -26,9 +28,9 @@ func (s *Store) AcceptProcessCompletions(ctx context.Context, session string, ba
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }() //nolint:errcheck // Commit decides success.
-	var current string
-	err = tx.QueryRowContext(ctx, `SELECT id FROM manager_sessions
- WHERE id=$1 AND engine_id=$2 AND assignment_id=$3 AND generation=$4 FOR UPDATE`, session, batch.EngineID, batch.AssignmentID, batch.Generation).Scan(&current)
+	var stopSeq int64
+	err = tx.QueryRowContext(ctx, `SELECT stop_input_seq FROM manager_sessions
+ WHERE id=$1 AND engine_id=$2 AND assignment_id=$3 AND generation=$4 FOR UPDATE`, session, batch.EngineID, batch.AssignmentID, batch.Generation).Scan(&stopSeq)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, service.Fail("stale_assignment", 409, "执行分配已变更")
 	}
@@ -36,64 +38,157 @@ func (s *Store) AcceptProcessCompletions(ctx context.Context, session string, ba
 		return nil, err
 	}
 	acked := make([]string, 0, len(batch.Completions))
-	for _, completion := range batch.Completions {
-		ok, err := acceptProcessCompletion(ctx, tx, current, completion)
+	for _, c := range batch.Completions {
+		// An old origin on the same session may still be delivering after
+		// Engine reassignment; only the reporting assignment must be current.
+		// A missing/foreign origin is discarded without creating a receipt.
+		_, err = tx.ExecContext(ctx, `INSERT INTO manager_process_completions(workspace_id,session_id,process_id,origin_turn_id,outcome,exit_code,next_attempt_at)
+ SELECT t.workspace_id,t.session_id,$3,t.id,$5,$6,CASE WHEN i.seq>$4 AND t.status<>'canceled' THEN now() END
+ FROM manager_turns t JOIN manager_inputs i ON (i.session_id,i.id)=(t.session_id,t.input_id)
+ WHERE t.session_id=$1 AND t.id=$2 ON CONFLICT(session_id,process_id) DO NOTHING`,
+			session, c.OriginTurnID, c.ProcessID, stopSeq, c.Outcome, c.ExitCode)
 		if err != nil {
 			return nil, err
 		}
-		if ok {
-			acked = append(acked, completion.ProcessID)
-		}
+		acked = append(acked, c.ProcessID)
 	}
-	return acked, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return acked, nil
 }
 
-func acceptProcessCompletion(ctx context.Context, tx *sql.Tx, session string, c service.ProcessCompletion) (bool, error) {
-	src := processCompletionOrigin{session: session}
-	var known bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM manager_process_completions WHERE session_id=$1 AND process_id=$2)`, session, c.ProcessID).Scan(&known)
-	if err != nil || known {
-		return known, err
+type pendingProcessKey struct {
+	session, process string
+}
+
+const processReceiptRetry = 2 * time.Second
+
+// ReconcileProcessCompletions runs independently of Runner/Engine lifetime.
+// A waiting confirmation or handoff leaves only a durable pending decision.
+func (s *Store) ReconcileProcessCompletions(ctx context.Context) error {
+	keys, err := s.dueProcessCompletions(ctx)
+	if err != nil {
+		return err
 	}
-	err = tx.QueryRowContext(ctx, `SELECT s.workspace_id,COALESCE(s.conversation_id::text,''),i.id,t.status
+	var failures error
+	for _, key := range keys {
+		if ctx.Err() != nil {
+			return errors.Join(failures, ctx.Err())
+		}
+		// One slow authorization must not consume the entire maintenance
+		// pass; postpone that exact pending receipt and try the other keys.
+		item, cancel := context.WithTimeout(ctx, 2*time.Second)
+		e := s.reconcileProcessCompletion(item, key)
+		cancel()
+		if e != nil {
+			if ctx.Err() == nil {
+				e = errors.Join(e, s.postponeProcessCompletion(ctx, key))
+			}
+			failures = errors.Join(failures, e)
+		}
+	}
+	return failures
+}
+
+func (s *Store) dueProcessCompletions(ctx context.Context) ([]pendingProcessKey, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT session_id,process_id FROM manager_process_completions
+ WHERE next_attempt_at<=now() ORDER BY next_attempt_at,session_id,process_id LIMIT 16`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }() //nolint:errcheck // rows.Err is checked below.
+	var keys []pendingProcessKey
+	for rows.Next() {
+		var key pendingProcessKey
+		if err = rows.Scan(&key.session, &key.process); err != nil {
+			return nil, err
+		}
+		keys = append(keys, key)
+	}
+	return keys, rows.Err()
+}
+
+func (s *Store) postponeProcessCompletion(ctx context.Context, key pendingProcessKey) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE manager_process_completions SET next_attempt_at=now()+$3*interval '1 second'
+ WHERE session_id=$1 AND process_id=$2 AND next_attempt_at<=now()`, key.session, key.process, processReceiptRetry.Seconds())
+	return err
+}
+
+func (s *Store) reconcileProcessCompletion(ctx context.Context, key pendingProcessKey) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() //nolint:errcheck // Commit decides success.
+	// Same lock order as receipt admission. An unassigned session can still
+	// be resumed; the newly queued input, not this receipt, earns a lease.
+	var session string
+	err = tx.QueryRowContext(ctx, `SELECT id FROM manager_sessions WHERE id=$1 FOR UPDATE SKIP LOCKED`, key.session).Scan(&session)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	c := service.ProcessCompletion{ProcessID: key.process}
+	err = tx.QueryRowContext(ctx, `SELECT origin_turn_id,outcome,exit_code FROM manager_process_completions
+ WHERE session_id=$1 AND process_id=$2 AND next_attempt_at<=now() FOR UPDATE`, key.session, key.process).Scan(&c.OriginTurnID, &c.Outcome, &c.ExitCode)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	wait, err := resumeProcessCompletion(ctx, tx, session, c)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE manager_process_completions SET next_attempt_at=
+ CASE WHEN $3 THEN now()+$4*interval '1 second' END WHERE session_id=$1 AND process_id=$2`,
+		key.session, key.process, wait, processReceiptRetry.Seconds())
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func resumeProcessCompletion(ctx context.Context, tx *sql.Tx, session string, c service.ProcessCompletion) (bool, error) {
+	src := processCompletionOrigin{session: session}
+	var chat bool
+	err := tx.QueryRowContext(ctx, `SELECT s.workspace_id,COALESCE(s.conversation_id::text,''),i.id,t.status,s.mode='chat'
  FROM manager_turns t JOIN manager_sessions s ON s.id=t.session_id JOIN manager_inputs i ON i.id=t.input_id
  JOIN platform_agents a ON a.id=s.agent_id
  LEFT JOIN manager_conversations co ON co.id=s.conversation_id LEFT JOIN manager_task_spaces p ON p.id=s.task_space_id
  WHERE t.id=$1 AND s.id=$2 AND s.lifecycle='active' AND s.card_released_at IS NULL AND COALESCE(co.lifecycle,p.lifecycle)='active'
- AND i.seq>s.stop_input_seq AND s.stop_revision=s.applied_stop_revision
- AND a.enabled AND a.admission_epoch=i.admission_epoch AND manager_input_actor_allowed(i.id)
+ AND i.seq>s.stop_input_seq AND s.stop_revision=s.applied_stop_revision AND t.status<>'canceled'
+ AND a.enabled AND a.admission_epoch=i.admission_epoch
  AND i.work_assignment_id IS NULL AND i.notification_id IS NULL AND NOT i.retired_legacy_work
- AND NOT EXISTS(SELECT FROM manager_human_requests h WHERE h.id=i.human_request_id AND h.state='revised')
- AND (s.mode='task' OR `+cardChatExecutionInput+`)`, c.OriginTurnID, session).Scan(&src.workspace, &src.conversation, &src.input, &src.status)
+ AND NOT EXISTS(SELECT FROM manager_human_requests h WHERE h.id=i.human_request_id AND h.state='revised')`,
+		c.OriginTurnID, session).Scan(&src.workspace, &src.conversation, &src.input, &src.status, &chat)
 	if errors.Is(err, sql.ErrNoRows) {
-		return true, discardProcessCompletion(ctx, tx, session, c) // Missing, revoked, or stopped origin.
+		return false, nil // No continuation authority; the receipt is still retained.
 	}
 	if err != nil {
 		return false, err
 	}
 	if src.status == "running" || src.status == "stopping" {
-		return false, nil // The origin still has its ordinary reply/tools.
-	}
-	if src.status == "canceled" {
-		return true, discardProcessCompletion(ctx, tx, session, c)
+		return true, nil
 	}
 	keep, wait, err := bindProcessCompletionCard(ctx, tx, &src)
-	if err != nil || wait {
+	if err != nil || wait || !keep {
+		return wait, err
+	}
+	eligible := "manager_input_actor_allowed(i.id)"
+	if chat {
+		eligible += " AND " + cardChatExecutionSource
+	}
+	var allowed bool
+	err = tx.QueryRowContext(ctx, `SELECT `+eligible+` FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id WHERE i.id=$1`, src.input).Scan(&allowed)
+	if err != nil || !allowed {
 		return false, err
 	}
-	if !keep {
-		return true, discardProcessCompletion(ctx, tx, session, c)
-	}
-	return true, queueProcessCompletion(ctx, tx, src, c)
-}
-
-// Remember a dropped receipt when its origin exists. If the response is lost
-// while a channel grant is later restored, the old command must not wake.
-func discardProcessCompletion(ctx context.Context, tx *sql.Tx, session string, c service.ProcessCompletion) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO manager_process_completions(workspace_id,session_id,process_id,origin_turn_id)
- SELECT t.workspace_id,t.session_id,$3,t.id FROM manager_turns t WHERE t.session_id=$1 AND t.id=$2`,
-		session, c.OriginTurnID, c.ProcessID)
-	return err
+	return false, queueProcessCompletion(ctx, tx, src, c)
 }
 
 // Existing turn-to-card bindings are the only anchor. Ambiguous multi-card
@@ -136,11 +231,11 @@ func bindProcessCompletionCard(ctx context.Context, tx *sql.Tx, src *processComp
 }
 
 func queueProcessCompletion(ctx context.Context, tx *sql.Tx, src processCompletionOrigin, c service.ProcessCompletion) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO manager_process_completions(workspace_id,session_id,process_id,origin_turn_id,reply_origin_input_id)
- SELECT $1,$2,$3,$4,CASE WHEN s.mode='chat' AND `+ordinaryChatInput+` THEN i.id ELSE prev.reply_origin_input_id END
+	_, err := tx.ExecContext(ctx, `UPDATE manager_process_completions p
+ SET reply_origin_input_id=CASE WHEN s.mode='chat' AND `+ordinaryChatSource+` THEN i.id ELSE prev.reply_origin_input_id END
  FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id
  LEFT JOIN manager_process_completions prev ON (prev.session_id,prev.process_id)=(i.session_id,i.process_completion_id)
- WHERE i.id=$5`, src.workspace, src.session, c.ProcessID, c.OriginTurnID, src.input)
+ WHERE i.id=$3 AND (p.session_id,p.process_id)=($1,$2)`, src.session, c.ProcessID, src.input)
 	if err != nil {
 		return err
 	}

@@ -37,6 +37,7 @@ import (
 )
 
 const taskBFollowup = "task-read shared file and check background"
+const taskBProgressSummary = "已核对共享文件和后台命令。"
 
 // This exercises real HTTP, PostgreSQL, a separate Engine executable and the
 // unmodified upstream Pi RPC process. Only the model provider is deterministic.
@@ -473,7 +474,12 @@ func testManagerRuntime(t *testing.T, mode string) {
 		tick := time.NewTicker(100 * time.Millisecond)
 		defer tick.Stop()
 		for {
-			if err := errors.Join(store.ReconcileWorkItems(dispatchCtx), store.Dispatch(dispatchCtx), store.ReconcileWorkProgress(dispatchCtx)); err != nil && dispatchCtx.Err() == nil {
+			if err := errors.Join(
+				store.ReconcileWorkItems(dispatchCtx),
+				store.Dispatch(dispatchCtx),
+				store.ReconcileWorkProgress(dispatchCtx),
+				store.ReconcileProcessCompletions(dispatchCtx),
+			); err != nil && dispatchCtx.Err() == nil {
 				t.Error(err)
 			}
 			select {
@@ -642,7 +648,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 	wait := func(test func() bool) {
 		t.Helper()
 		timeout := 25 * time.Second
-		if workMode || liveEventModel || mode == "video" || mode == "workspace-mcp" || strings.HasPrefix(mode, "card-human") {
+		if workMode || liveEventModel || mode == "video" || mode == "workspace-mcp" || mode == "human" || strings.HasPrefix(mode, "card-human") {
 			timeout = 100 * time.Second
 		}
 		until := time.Now().Add(timeout)
@@ -694,7 +700,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 	}
 	waitStatus("completed")
 	if mode == "bash-completion" {
-		verifyRuntimeBashCompletion(t, db, session, sessionPath, call, waitStatus, wait)
+		verifyRuntimeBashCompletion(t, db, session, sessionPath, base, conversation, call, waitStatus, wait)
 		return
 	}
 	if mode == "debug" {
@@ -771,7 +777,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 		testRuntimeHumanRequests(t, ctx, db, base, workspace, agent.ID, temp, call, callFor, wait, askReady, releaseAsk)
 		return
 	}
-	testRuntimeConfirmations(t, ctx, db, base, agent.ID, call, wait)
+	testRuntimeConfirmations(t, ctx, db, base, agent.ID, call, wait, func() { stopEngine(); stopEngine = startEngine() })
 	call("POST", sessionPath+"/inputs", map[string]string{"text": "what did I say?"}, "second")
 	wait(func() bool {
 		turns := call("GET", sessionPath+"/turns", nil, "")["items"].([]any)
@@ -980,7 +986,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 				return false
 			}
 		})
-		assertTaskBRejectsOldWorkToken(t, ctx, db, mux, engineToken, filepath.Base(b), input)
+		assertTaskBRejectsOldProgressToken(t, ctx, db, mux, engineToken, filepath.Base(b), input)
 	}()
 	var followupTurn string
 	wait(func() bool {
@@ -1002,7 +1008,14 @@ func testManagerRuntime(t *testing.T, mode string) {
 	if background(b) != 1 {
 		t.Fatal("Task B lost its live background command during the follow-up")
 	}
-	assertTaskBBackgroundAndWorkTool(t, followupTurn, call("GET", b+"/events?type=agent.tool_result", nil, ""))
+	assertTaskBBackgroundAndProgressTool(t, followupTurn, call("GET", b+"/events?type=agent.tool_result", nil, ""))
+	var progressCount int
+	var progressSummary string
+	if err := db.QueryRowContext(ctx, `SELECT count(*),COALESCE(max(event->>'summary'),'') FROM manager_session_events
+ WHERE session_id=$1 AND event->>'type'='task.progress_updated' AND event->>'source'='agent'`, filepath.Base(b)).
+		Scan(&progressCount, &progressSummary); err != nil || progressCount != 1 || progressSummary != taskBProgressSummary {
+		t.Fatalf("expected only the active Input's progress: count=%d summary=%q error=%v", progressCount, progressSummary, err)
+	}
 	// Normal shutdown stops live groups and permits same-host Engine transfer.
 	stopEngine()
 	stopEngine = nil
@@ -1012,10 +1025,13 @@ func testManagerRuntime(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	stopEngine = startEngine()
-	call("POST", b+"/inputs", map[string]string{"text": "task-read after restart"}, "task-restart")
+	restartInput := call("POST", b+"/inputs", map[string]string{"text": "task-read after restart"}, "task-restart")["id"]
 	wait(func() bool {
-		v := call("GET", b+"/turns", nil, "")["items"].([]any)
-		return len(v) == 3 && v[2].(map[string]any)["status"] == "completed"
+		// A durable completion can resume the same session after Engine transfer.
+		// Look for the explicit restart request rather than counting all turns.
+		var done bool
+		err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM manager_turns WHERE input_id=$1 AND status='completed')`, restartInput).Scan(&done)
+		return err == nil && done
 	})
 	after, err := os.ReadFile(tokenPath)
 	if err != nil || !bytes.Equal(before, after) {
@@ -1033,8 +1049,9 @@ func testManagerRuntime(t *testing.T, mode string) {
 	if _, err = os.Stat(filepath.Join(project, "shared.txt")); err != nil {
 		t.Fatal("archive removed project files", err)
 	}
-	// The source chat uses actual MCP tools through the unchanged Pi client.
-	conversation = call("POST", base+"/conversations", map[string]any{"agent_id": agent.ID}, "")["id"].(string)
+	// Use a trusted private Web entry point: the generic conversation can
+	// discover task-card schemas but cannot obtain their invocation grant.
+	conversation = call("POST", base+"/conversations/web-direct", map[string]string{"agent_id": agent.ID}, "")["id"].(string)
 	chat := call("POST", base+"/sessions", map[string]any{"conversation_id": conversation, "mode": "chat", "input": map[string]string{"text": "delegate-clarify 处理项目，不回滚"}}, "delegate-clarify")["id"].(string)
 	chatPath := base + "/sessions/" + chat
 	wait(func() bool {
@@ -1077,9 +1094,15 @@ func testManagerRuntime(t *testing.T, mode string) {
 			return err == nil && complete
 		})
 	}
-	var supplemented bool
-	if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM manager_tasks WHERE source_chat_session_id=$1)=1 AND EXISTS(SELECT FROM manager_inputs WHERE session_id=$2 AND text LIKE '%启智改蓝色%')`, chat, delegated).Scan(&supplemented); err != nil || !supplemented {
-		t.Fatal("supplement did not reach the original task", err)
+	var amendedAndStopped bool
+	if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM manager_tasks WHERE source_chat_session_id=$1)=1 AND EXISTS(
+ SELECT FROM manager_inputs i JOIN manager_task_card_inputs b ON b.input_id=i.id
+ JOIN manager_tasks k ON k.id=b.task_id AND k.card_edition=b.edition
+ JOIN manager_task_card_editions e ON (e.task_id,e.edition)=(k.id,k.card_edition)
+ WHERE k.source_chat_session_id=$1 AND i.session_id=$2 AND strpos(i.text,$3)>0 AND strpos(e.requirements,$3)>0
+ AND strpos(e.requirements,'不回滚')>0 AND e.state='stopped')`, chat, delegated, runtimeDelegationChange).
+		Scan(&amendedAndStopped); err != nil || !amendedAndStopped {
+		t.Fatal("the original task card was not amended and stopped with its initial restriction intact", err)
 	}
 	events = call("GET", chatPath+"/events?type=agent.tool_result", nil, "")
 	encoded, err = json.Marshal(events)
@@ -1115,8 +1138,8 @@ func testManagerRuntime(t *testing.T, mode string) {
 }
 
 // The follow-up must see the same builtin process, not just another running
-// process; it also needs valid Work MCP credentials for the current Input.
-func assertTaskBBackgroundAndWorkTool(t *testing.T, followupTurn string, events map[string]any) {
+// process; it also needs valid progress MCP credentials for the current Input.
+func assertTaskBBackgroundAndProgressTool(t *testing.T, followupTurn string, events map[string]any) {
 	t.Helper()
 	data, err := json.Marshal(events)
 	if err != nil {
@@ -1146,7 +1169,7 @@ func assertTaskBBackgroundAndWorkTool(t *testing.T, followupTurn string, events 
 	}
 	var started string
 	var running []command
-	var workAuthorized bool
+	var progressAuthorized bool
 	for _, event := range history.Items {
 		if event.Status != "completed" {
 			continue
@@ -1160,12 +1183,12 @@ func assertTaskBBackgroundAndWorkTool(t *testing.T, followupTurn string, events 
 			if event.TurnID == followupTurn {
 				running = event.Output.Wrapped.Result.Items
 			}
-		case "work_item_list_handoff_employees":
-			workAuthorized = workAuthorized || event.TurnID == followupTurn
+		case "mcp__task_progress__task_card_update_progress", "task_card_update_progress":
+			progressAuthorized = progressAuthorized || event.TurnID == followupTurn
 		}
 	}
-	if !workAuthorized {
-		t.Fatal("Task B follow-up did not successfully call the current Input's Work MCP tool")
+	if !progressAuthorized {
+		t.Fatal("Task B follow-up did not successfully use the current Input's progress MCP tool")
 	}
 	for _, entry := range running {
 		if started != "" && entry.ID == started && entry.State == "running" {
@@ -1175,9 +1198,9 @@ func assertTaskBBackgroundAndWorkTool(t *testing.T, followupTurn string, events 
 	t.Fatal("Task B follow-up did not see its original background process still running")
 }
 
-// A still-valid signature for the preceding Input may not authorize any tool
-// call in the active Turn, whether the preceding or the current ID is sent.
-func assertTaskBRejectsOldWorkToken(t *testing.T, ctx context.Context, db *sql.DB, handler http.Handler, secret, session, currentInput string) {
+// A still-valid signature for the preceding Input cannot update progress
+// in the active Turn, whether the preceding or the current ID is sent.
+func assertTaskBRejectsOldProgressToken(t *testing.T, ctx context.Context, db *sql.DB, handler http.Handler, secret, session, currentInput string) {
 	t.Helper()
 	id := manager.DelegationIdentity{SessionID: session}
 	var oldInput string
@@ -1189,15 +1212,15 @@ WHERE s.id=$1 AND active.input_id=$2 AND active.status='running' AND t.turn_no=1
 		Scan(&id.EngineID, &id.AssignmentID, &id.Generation, &oldInput); err != nil {
 		t.Fatal("Task B did not retain the prior assignment during its follow-up:", err)
 	}
-	token, err := manager.SignWorkTool(secret, "mcp-ordinary", oldInput, id)
+	token, err := manager.SignWorkTool(secret, manager.ProgressAudience, oldInput, id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, input := range []string{oldInput, currentInput} {
-		request := httptest.NewRequest(http.MethodPost, "/mcp/work-items/ordinary", strings.NewReader(
-			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"work_item_list_handoff_employees","arguments":{}}}`))
+		request := httptest.NewRequest(http.MethodPost, "/mcp/task-progress?profile=task", strings.NewReader(
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_card_update_progress","arguments":{"base_plan_version":"0","summary":"旧轮不可更新进度"}}}`))
 		request.Header.Set("Authorization", "Bearer "+token)
-		request.Header.Set(manager.WorkInputHeader, input)
+		request.Header.Set(manager.ProgressInputHeader, input)
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("Accept", "application/json, text/event-stream")
 		request.Header.Set("MCP-Protocol-Version", "2025-11-25")
@@ -1205,7 +1228,7 @@ WHERE s.id=$1 AND active.input_id=$2 AND active.status='running' AND t.turn_no=1
 		handler.ServeHTTP(response, request)
 		if input == currentInput {
 			if response.Code != http.StatusUnauthorized {
-				t.Fatalf("old Work token bound to a new Input: HTTP %d", response.Code)
+				t.Fatalf("old progress token bound to a new Input: HTTP %d", response.Code)
 			}
 			continue
 		}
@@ -1221,7 +1244,7 @@ WHERE s.id=$1 AND active.input_id=$2 AND active.status='running' AND t.turn_no=1
 		}
 		if err := json.Unmarshal(response.Body.Bytes(), &rpc); err != nil || response.Code != http.StatusOK ||
 			!rpc.Result.IsError || rpc.Result.StructuredContent.Error.Code != "work_tool_forbidden" {
-			t.Fatalf("preceding Input's exact Work credential must be rejected by active-Turn authorization: HTTP %d, error %t, code %q, parse %v",
+			t.Fatalf("preceding Input's exact progress credential must be rejected by active-Turn authorization: HTTP %d, error %t, code %q, parse %v",
 				response.Code, rpc.Result.IsError, rpc.Result.StructuredContent.Error.Code, err)
 		}
 	}

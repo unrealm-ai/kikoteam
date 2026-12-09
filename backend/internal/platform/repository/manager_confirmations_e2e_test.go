@@ -85,7 +85,7 @@ func confirmationModelReply(t *testing.T, w http.ResponseWriter, body runtimeReq
 	return true
 }
 
-func testRuntimeConfirmations(t *testing.T, ctx context.Context, db *sql.DB, base, agent string, call func(string, string, any, string) map[string]any, wait func(func() bool)) {
+func testRuntimeConfirmations(t *testing.T, ctx context.Context, db *sql.DB, base, agent string, call func(string, string, any, string) map[string]any, wait func(func() bool), restart func()) {
 	t.Helper()
 	for _, mode := range []string{"chat", "task"} {
 		c := call("POST", base+"/conversations", map[string]string{"agent_id": agent}, "")["id"].(string)
@@ -110,10 +110,13 @@ func testRuntimeConfirmations(t *testing.T, ctx context.Context, db *sql.DB, bas
 		q := call("POST", path+"/inputs", map[string]string{"text": "ordinary-queued", "delivery_mode": "queue"}, "ordinary")["id"]
 		if mode == "task" {
 			wait(func() bool {
-				var released bool
-				err := db.QueryRowContext(ctx, `SELECT engine_id IS NULL AND active_turn_id IS NULL AND required_actions<>'[]' FROM manager_sessions WHERE id=$1`, s).Scan(&released)
-				return err == nil && released
+				var parked bool
+				err := db.QueryRowContext(ctx, `SELECT active_turn_id IS NULL AND required_actions<>'[]' FROM manager_sessions WHERE id=$1`, s).Scan(&parked)
+				return err == nil && parked
 			})
+			// Cold continuation requires a fresh Engine, not a particular
+			// idle-retirement policy for the parked Session.
+			restart()
 		}
 		if input := call("GET", path+"/inputs/"+q.(string), nil, ""); input["status"] != "queued" {
 			t.Fatal(input)

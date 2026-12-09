@@ -147,6 +147,17 @@ func runtimeTaskReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 			}
 		}
 	}
+	switch {
+	case strings.Contains(text, "[系统消息] 命令执行结果"):
+		// A command stopped during Engine transfer can report its terminal
+		// result after recovery. The fixture must not start a new command.
+		humanTextStream(t, w, "已记录命令结果。")
+		return
+	case strings.Contains(text, "[系统消息] 原发起方补充了本任务的要求：") && strings.Contains(text, runtimeDelegationChange):
+		// Keep the amended delivery edition open for the subsequent stop.
+		humanTextStream(t, w, "已记录任务变更。")
+		return
+	}
 	if !strings.Contains(text, "task-") {
 		t.Error("chat exposed builtin tools")
 	}
@@ -178,7 +189,7 @@ func runtimeTaskReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 			suffix, arguments = "__bash_list", map[string]any{}
 		}
 		if checkBackground && results == 2 {
-			suffix, arguments = "__work_item_list_handoff_employees", map[string]any{}
+			suffix, arguments = "__task_card_update_progress", map[string]any{"base_plan_version": "0", "summary": taskBProgressSummary}
 		}
 		name := ""
 		for _, tool := range body.Tools {
@@ -219,9 +230,11 @@ func runtimeTaskReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 	}
 }
 
+const runtimeDelegationChange = "启智改蓝色"
+
 func runtimeDelegationReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) bool {
 	t.Helper()
-	text, target := "", ""
+	text, cardID := "", ""
 	retainRestriction := false
 	for _, m := range body.Messages {
 		raw := fmt.Sprint(m.Content)
@@ -229,9 +242,9 @@ func runtimeDelegationReply(t *testing.T, w http.ResponseWriter, body runtimeReq
 			text = raw
 			retainRestriction = retainRestriction || strings.Contains(text, "不回滚")
 		}
-		if m.Role == "tool" {
-			if id := childFieldID.FindStringSubmatch(strings.ReplaceAll(raw, `\"`, `"`)); id != nil {
-				target = id[1]
+		if m.Role == "tool" && cardID == "" {
+			if id := cardFieldID.FindStringSubmatch(strings.ReplaceAll(raw, `\"`, `"`)); id != nil {
+				cardID = id[1]
 			}
 		}
 	}
@@ -250,30 +263,40 @@ func runtimeDelegationReply(t *testing.T, w http.ResponseWriter, body runtimeReq
 		fixtureHandoff(t, w, body, "处理启智", instruction, nil)
 		return true
 	}
-	last := body.Messages[len(body.Messages)-1]
-	if last.Role == "tool" {
-		humanTextStream(t, w, "delegation query completed")
+	if cardID == "" {
+		t.Error("the source chat lost its task-card receipt")
+		humanTextStream(t, w, "没有找到原任务卡。")
 		return true
 	}
-	var suffix string
-	var args map[string]any
+	last := body.Messages[len(body.Messages)-1]
+	if last.Role == "tool" {
+		result := strings.ReplaceAll(fmt.Sprint(last.Content), `\"`, `"`)
+		id := cardFieldID.FindStringSubmatch(result)
+		if id == nil || id[1] != cardID || strings.Contains(result, `"error"`) ||
+			strings.Contains(text, "delegate-query") && !strings.Contains(result, "不回滚") {
+			t.Errorf("task-card command %q did not return the original card: %.550s", text, result)
+		}
+		humanTextStream(t, w, "任务卡操作已处理。")
+		return true
+	}
+	var name string
+	args := map[string]any{"task_id": cardID}
 	switch {
 	case strings.Contains(text, "delegate-list"):
-		suffix, args = "list_tasks", map[string]any{}
+		name, args = "task_card_list", map[string]any{"q": "处理启智"}
 	case strings.Contains(text, "delegate-query"):
-		suffix, args = "inspect_sub_session", map[string]any{"sub_session_id": target}
+		name = "task_card_get"
 	case strings.Contains(text, "delegate-send"):
-		suffix, args = "send_to_sub_session", map[string]any{"sub_session_id": target, "message": "启智改蓝色"}
+		name, args["changes"] = "task_card_supplement", runtimeDelegationChange
 	case strings.Contains(text, "delegate-stop"):
-		suffix, args = "stop_sub_session", map[string]any{"sub_session_id": target}
+		name = "task_card_stop"
 	}
-	for _, tool := range body.Tools {
-		if strings.HasSuffix(tool.Function.Name, "__"+suffix) {
-			humanToolStream(t, w, []string{tool.Function.Name}, []any{args})
-			return true
-		}
+	tool := "mcp__task_cards__" + name
+	if name == "" || reportToolCatalog(body)[tool] == "" {
+		t.Errorf("task-card tool %q missing for %q", tool, text)
+		humanTextStream(t, w, "任务卡工具未配置。")
+		return true
 	}
-	t.Errorf("delegation tool %s missing", suffix)
-	w.WriteHeader(500)
+	humanToolStream(t, w, []string{tool}, []any{args})
 	return true
 }

@@ -212,10 +212,20 @@ const processCompletionCardInput = `(s.mode='chat' AND i.focus_task_id IS NOT NU
 
 // A card continuation has a separate trusted admission from ordinary user
 // chat; do not grant it unrelated delegation or channel-message authority.
-const cardChatExecutionInput = `(` + ordinaryChatInput + ` OR ` + webCardCommentInput + ` OR (` + processCompletionInput + ` AND manager_input_actor_allowed(i.id)) OR EXISTS(SELECT FROM manager_human_requests hr
+const cardConfirmationResumeInput = `EXISTS(SELECT FROM manager_human_requests hr
  WHERE hr.id=i.human_request_id AND hr.resume_input_id=i.id AND hr.state='approved'
  AND hr.card_task_id=i.focus_task_id AND manager_task_card_confirmation_current(hr,s)
- AND s.stop_revision=hr.stop_revision AND manager_input_actor_allowed(i.id)))`
+ AND s.stop_revision=hr.stop_revision)`
+
+const cardChatExecutionInput = `(` + ordinaryChatInput + ` OR ` + webCardCommentInput + ` OR ((` +
+	processCompletionInput + ` OR ` + cardConfirmationResumeInput + `) AND manager_input_actor_allowed(i.id)))`
+
+// The completion reconciler checks the actor on every eligible source exactly
+// once, independently from this source-type predicate.
+const ordinaryChatSource = `manager_ordinary_chat_source(i.id)`
+
+const cardChatExecutionSource = `(` + ordinaryChatSource + ` OR ` + webCardCommentInput + ` OR ` +
+	processCompletionInput + ` OR ` + cardConfirmationResumeInput + `)`
 
 func (s *Store) HarnessConfig(ctx context.Context, engine, session, assignment string, generation int64, input string) (service.HarnessConfig, string, error) {
 	var cfg service.HarnessConfig

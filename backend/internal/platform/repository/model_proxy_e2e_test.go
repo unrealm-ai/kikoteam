@@ -28,6 +28,7 @@ import (
 	mr "github.com/unrealm-ai/kikoteam/backend/internal/manager/repository"
 	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/controller"
+	modelprovider "github.com/unrealm-ai/kikoteam/backend/internal/platform/integration"
 	proxy "github.com/unrealm-ai/kikoteam/backend/internal/platform/modelproxy"
 	pc "github.com/unrealm-ai/kikoteam/backend/internal/platform/modelproxy/controller"
 	pi "github.com/unrealm-ai/kikoteam/backend/internal/platform/modelproxy/integration"
@@ -66,7 +67,8 @@ func modelProxyFixtureOnDB(t *testing.T, db *sql.DB) *proxyFixture {
 	t.Cleanup(f.provider.Close)
 	upstream := pi.Upstream{HTTP: pi.Client()}
 	auth := &service.AuthService{Store: &AuthStore{DB: f.db, InitCredits: pr.Signup}, Secret: f.secrets.Root, EmailCodeDisabled: true}
-	models := &service.ModelService{Store: NewModelStore(f.db)}
+	models := &service.ModelService{Store: NewModelStore(f.db), Secret: f.secrets.Root, AllowLoopbackHTTP: true,
+		NormalizeEndpoint: modelprovider.NormalizeModelEndpoint, Prober: &modelprovider.ModelProber{AllowLoopbackHTTP: true}}
 	mux := http.NewServeMux()
 	managerStore := &mr.Store{DB: f.db, SnapshotCapabilities: SnapshotCapabilities, EnsureAssistantModelKey: f.secrets.EnsureKey}
 	managerService := &manager.Service{Store: managerStore, CursorSecret: f.secrets.Root}
@@ -85,6 +87,7 @@ func modelProxyFixtureOnDB(t *testing.T, db *sql.DB) *proxyFixture {
 			if c.Protocol == "anthropic_messages" {
 				c.BaseURL = origin + "/model-proxy"
 			}
+			c.ModelID = c.PlatformModelID
 			return f.secrets.RuntimeKey(ctx, f.db, workspace, agent, c.PlatformModelID, c.Protocol)
 		}}).Routes(mux)
 	delegate, e := delegation.Handler(&manager.Delegation{Manager: managerService, Store: managerStore, Secret: f.engineToken}, nil)

@@ -129,6 +129,23 @@ func TestPostgresLocalCodexModelsRequireProofAndDoNotExecuteViaPi(t *testing.T) 
 		t.Fatal("local model ID edited")
 	}
 
+	// A different configuration using the same Mac login is still a
+	// different bound profile and cannot replace a local-login employee's model.
+	alternate := service.ModelConfig{Protocol: service.LocalCodexProtocol, Name: "Another local profile", ModelID: "gpt-test-sol"}
+	alternateReceipt, err := models.Test(ctx, workspace, actor, service.ModelTestRequest{ModelConfig: alternate})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alternateProfile, err := models.Save(ctx, workspace, actor, "", service.ModelSaveRequest{ModelConfig: alternate, TestReceipt: alternateReceipt.Receipt})
+	if err != nil || alternateProfile.ID == saved.ID {
+		t.Fatalf("alternate workspace profile: %+v %v", alternateProfile, err)
+	}
+	_, err = agents.Update(ctx, workspace, actor, other.ID, service.AgentPatch{ModelProfileID: &alternateProfile.ID, Version: other.Version})
+	var locked *service.Error
+	if !errors.As(err, &locked) || locked.Code != "agent_model_locked" {
+		t.Fatalf("local employee model lock was not enforced for another local profile: %v", err)
+	}
+
 	pi := saveTestModel(t, models, workspace, actor)
 	cc := configForTest()
 	cc.Protocol, cc.Harness, cc.Name = "openai_responses", "codex", "CX Responses"

@@ -55,9 +55,15 @@ func TestAppServerResponsesProvider(t *testing.T) {
 	defer c.Close()
 	var output strings.Builder
 	_, err = c.Prompt(ctx, "Return a synthetic result.", nil, func(u pi.Update) {
-		if e, ok := u["assistantMessageEvent"].(map[string]any); ok {
-			if s, ok := e["delta"].(string); ok {
-				output.WriteString(s)
+		message, _ := u["message"].(map[string]any)
+		if u["type"] != "message_end" || message["role"] != "assistant" || u["intermediate"] == true {
+			return
+		}
+		blocks, _ := message["content"].([]any)
+		for _, raw := range blocks {
+			block, _ := raw.(map[string]any)
+			if text, ok := block["text"].(string); block["type"] == "text" && ok {
+				output.WriteString(text)
 			}
 		}
 	})

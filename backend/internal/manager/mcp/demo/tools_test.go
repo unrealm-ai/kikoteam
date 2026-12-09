@@ -52,7 +52,7 @@ func TestDemoToolSchemaScopesCaseIDsAndKeepsOrderLookupWorking(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = client.Close() })
 	list, err := client.ListTools(ctx, nil)
-	if err != nil || len(list.Tools) != len(Specs) {
+	if err != nil || len(list.Tools) != len(toolNames) {
 		t.Fatal(list, err)
 	}
 	for _, tool := range list.Tools {

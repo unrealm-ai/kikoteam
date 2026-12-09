@@ -1,6 +1,6 @@
 # 会话委派 MCP：task_delegation
 
-状态：2026-11-16 最小查询式实现已接通。机器契约为 [tools.json](../contracts/taskdelegation/tools.json)，适配在 internal/manager/mcp/taskdelegation，业务与关系在 Manager。使用官方 Go MCP SDK 1.8.0 stateless Streamable HTTP，已通过 Pi 原生客户端实际调用；自动回报/唤醒已接入，见第 6 节。原聊天的事项查询和修改见[事项要求](work-items.md#在原聊天补充事项要求)。对象关系以[生命周期](../../docs/architecture/conversation-lifecycle.md)为准。
+状态：2026-11-16 最小查询式实现已接通。机器契约为 [自有 MCP 工具契约](../../contracts/mcp/README.md)，适配在 internal/manager/mcp/taskdelegation，业务与关系在 Manager。使用官方 Go MCP SDK 1.8.0 stateless Streamable HTTP，已通过 Pi 原生客户端实际调用；自动回报/唤醒已接入，见第 6 节。原聊天的事项查询和修改见[事项要求](work-items.md#在原聊天补充事项要求)。对象关系以[生命周期](../../docs/architecture/conversation-lifecycle.md)为准。
 
 **本期取舍**：只委派给自身员工；来源从当前 chat assignment 和 started Input 取得，专用签名 token 绑定 Session/Engine/assignment/generation，每次重新核验主体、准入和归属，不随 Turn 更新 Pi 配置。创建、追加和停止在 Manager 事务内再次锁定来源。立即建任务的去重键由 Manager 从来源输入及创建参数生成，并与首条 Input 同事务保存。结果响应上限 512 KiB，历史游标绑定主体/来源/目标/所选 Turn/高水位；list_sessions 首版复用 Session 概况，最近 Turn 通过 get_session 获取。轮次回报与主动唤醒按专项设计交付，静默追加仍未交付。
 
@@ -20,8 +20,8 @@
 | --- | --- |
 | 固定平台指令和普通轮指令（[prompts.go](../internal/manager/service/prompts.go)） | 固定指令保留身份、表达和授权；普通轮明确上下文答复、工具能简单办完就直接处理、讨论不建任务、明确复杂任务直接委派。保留续办、并行拆分、真正缺信息才问和受理即结束；不加生图、视频、价格等专项话术，不削弱确认轮、回报轮及权限规则。 |
 | 员工岗位配置（[engines.go](../internal/manager/repository/engines.go)） | 当前主对话也读取完整岗位行为规范。先明确它用于角色、范围和用户体验，不能把实施 SOP 变成用户要求；如需拆字段，后续再区分沟通规范与执行 SOP，不静默删改用户已有配置。 |
-| 委派工具与字段（[tools.json](../contracts/taskdelegation/tools.json)） | 创建工具描述只解释何时创建、何时不创建或改走续办。普通任务的 `user_requirements` 与待办、定时的 `instruction` 对齐共同边界：不重不漏地交接已确定内容，不要求栏目，删掉把「执行假设」写入交接的引导。新建写完整；运行中的普通任务只写变化；未启动待办或定时改正文时全量替换，只补附件或只改时间分别省略正文。事项变更 `content` 仍只写本次变化。标题只概括用户目标；原文证据留在原字段，不加字段；附件只带本任务必要且获准的引用。 |
-| 目录定义、曝光与结果（[tools.json](../contracts/taskdelegation/tools.json)、[capability_directory.go](../internal/manager/service/capability_directory.go)） | 查询工具仍直接可用，目录内容按需取。说明覆盖范围与未知项，避免用 `complete` 暗示所有执行能力都已核定；`next_cursor` 只表分页。从授权员工能力包、助手体验包和普通任务实际选用的平台登记 MCP／Skill 返回摘要；不收录沙箱和内部流程工具。模拟能力明确是模拟，既有权限和分页保持。 |
+| 委派工具与字段（[自有 MCP 工具契约](../../contracts/mcp/README.md)） | 创建工具描述只解释何时创建、何时不创建或改走续办。普通任务的 `user_requirements` 与待办、定时的 `instruction` 对齐共同边界：不重不漏地交接已确定内容，不要求栏目，删掉把「执行假设」写入交接的引导。新建写完整；运行中的普通任务只写变化；未启动待办或定时改正文时全量替换，只补附件或只改时间分别省略正文。事项变更 `content` 仍只写本次变化。标题只概括用户目标；原文证据留在原字段，不加字段；附件只带本任务必要且获准的引用。 |
+| 目录定义、曝光与结果（[自有 MCP 工具契约](../../contracts/mcp/README.md)、[capability_directory.go](../internal/manager/service/capability_directory.go)） | 查询工具仍直接可用，目录内容按需取。说明覆盖范围与未知项，避免用 `complete` 暗示所有执行能力都已核定；`next_cursor` 只表分页。从授权员工能力包、助手体验包和普通任务实际选用的平台登记 MCP／Skill 返回摘要；不收录沙箱和内部流程工具。模拟能力明确是模拟，既有权限和分页保持。 |
 | 历史、轮次上下文与回执 | 用户已确认事实优先于旧助手建议、既有任务摘要和工具结果。查证来源与状态，不用压缩摘要替用户批准，不把注册成功、受理、单轮结束和实际交付混为一谈。保留可信轮次来源、定时时钟、报告与确认隔离；不注入宿主目录、完整工具目录或员工未授权资源，也不为此新增 Pi 扩展。 |
 
 **主对话工具的首版边界**：主对话不挂通用沙箱。保留已有任务查询、补充、停止、提醒等可在当前轮简单办完的操作，不限于只读，也不要求只调用一次。能否直办看目标和授权是否明确、结果是否可短时核实、异常是否可安全处理；高风险不会因为调用短而自动开放。暂不整体搬运任务层工具。若有高频场景证明值得提到主对话，优先按独立只读能力评审，例如一次返回明确时间范围内已经获准的本群文字摘要，或当前任务的精简交付结果；必须有近期响应预算、范围限制和逐次授权，未就绪则走后台。原文件内容处理、通用 Bash、第三方业务工具、生图／视频、后台进度上报、轮询进程、产物登记与跨员工交接继续留在各自的授权路径，不当作主对话的通用直调工具。
@@ -30,7 +30,7 @@
 
 ## 主 chat 交互策略（已实现）
 
-平台指令由 `internal/manager/service/prompts.go` 维护，工具的模型可见说明以 `contracts/taskdelegation/tools.json` 为唯一契约源。委派沿用 Conversation → Task / task Session → Input / Turn。待办使用稳定 Task 与惰性 Session，见[待办与回执](chat-planned-tasks.md)。
+平台指令由 `internal/manager/service/prompts.go` 维护，工具的模型可见说明以 `contracts/mcp/<tool>.json` 为唯一契约源。委派沿用 Conversation → Task / task Session → Input / Turn。待办使用稳定 Task 与惰性 Session，见[待办与回执](chat-planned-tasks.md)。
 
 | 用户意图 | 主 chat 行为 |
 | --- | --- |
@@ -54,7 +54,7 @@
 | 独立工作与续办、指代与权限、保留最新结论/未改限制/原文证据、先确认再继续 | 有委派权限的本轮规则；文件边界同处，不再由 Engine 和 Manager 分别重复提示 |
 | 待办、定时、事项、查进度、补充或停止的回执 | 有委派权限的本轮规则；参数填法仍在对应工具；未知停止先只读核对，不自动重试 |
 | 员工配置管理与 Skill 核查；原通知群查询触发结果 | 分别仅进入允许委派的私聊、群聊 |
-| 人工确认定位、短答关联、明确批准及确认后续跑的表述 | 只在有可调用确认权限的非回报轮；仅确认轮不带普通委派。申请/提交表单、澄清、证据、唯一标识和未知回执等操作细节以[确认工具契约](../contracts/humanconfirmation/tools.json)为准 |
+| 人工确认定位、短答关联、明确批准及确认后续跑的表述 | 只在有可调用确认权限的非回报轮；仅确认轮不带普通委派。申请/提交表单、澄清、证据、唯一标识和未知回执等操作细节以[确认答复工具契约](../../contracts/mcp/task_card_confirmation_answer.json)为准 |
 | 主动回报、文件候选与详情 | 只在可信回报轮；仅具备投递能力时附加候选和详情说明。候选 ID 错误后的有限重试在产物选择工具中 |
 
 Engine 将本轮规则与当前工具快照一起装载，不把轮次差异变成 Pi 启动变更；员工设定变更仍会替换 Pi 并继续原生 Session。见[逐轮授权](../../agent-engine/docs/chat-and-task.md#pi-复用与逐轮授权)。

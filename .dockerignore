@@ -4,6 +4,8 @@
 **/backend.local.json
 **/node_modules
 **/dist
+**/vendor/pi-tools/lib
+sandbox-runner/builtin-mcp/*.tgz
 **/bin
 **/.venv
 **/*.log

@@ -10,30 +10,14 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
+	toolcontract "github.com/unrealm-ai/kikoteam/contracts/mcp"
 )
 
 type identityKey struct{}
-type query struct {
-	File service.FileRef `json:"file" jsonschema:"仅接受当前输入或当前会话授权的 input_attachment，使用完整 id"`
-}
 
 func Register(mux *http.ServeMux, reader service.InputAttachmentReader, manager *service.Service, secret string) {
-	server := sdk.NewServer(&sdk.Implementation{Name: "input_attachments", Version: "1.0.0"}, nil)
-	sdk.AddTool(server, &sdk.Tool{Name: "file_materialize", Description: "将当前会话获准的用户附件变成可读的项目路径。传 {kind: input_attachment, id: 完整附件ID}。只有 ready 才返回 path；已有回执 path 时直接读取。"}, func(ctx context.Context, _ *sdk.CallToolRequest, args query) (*sdk.CallToolResult, any, error) {
-		id, ok := ctx.Value(identityKey{}).(service.DelegationIdentity)
-		if !ok {
-			return nil, nil, errors.New("unauthenticated")
-		}
-		if args.File.Kind != service.FileInput {
-			return &sdk.CallToolResult{IsError: true}, attachmentErrorResult(service.Fail("invalid_file_ref", 400, "这里只支持用户附件")), nil
-		}
-		result, conv, err := reader.ReadInputAttachment(ctx, id, args.File.ID)
-		if err != nil {
-			return &sdk.CallToolResult{IsError: true}, attachmentErrorResult(err), nil
-		}
-		return nil, service.InputFileProjection(*manager, conv, args.File, result), nil
-	})
-	handler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, &sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	chat := attachmentServer(reader, manager, false)
+	task := attachmentServer(reader, manager, true)
 	mux.HandleFunc("/mcp/input-attachments", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -49,8 +33,35 @@ func Register(mux *http.ServeMux, reader service.InputAttachmentReader, manager 
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		handler := chat
+		if r.URL.Query().Get("profile") == "task" {
+			handler = task
+		}
 		handler.ServeHTTP(w, r.WithContext(context.WithValue(ctx, identityKey{}, id)))
 	})
+}
+
+func attachmentServer(reader service.InputAttachmentReader, manager *service.Service, task bool) http.Handler {
+	server := sdk.NewServer(&sdk.Implementation{Name: "task_cards", Version: "1.0.0"}, nil)
+	file, err := toolcontract.Load("file_materialize", task)
+	if err != nil {
+		panic(err)
+	}
+	sdk.AddTool(server, &sdk.Tool{Name: file.Name, Description: file.Description, InputSchema: file.InputSchema}, func(ctx context.Context, _ *sdk.CallToolRequest, args service.WorkArguments) (*sdk.CallToolResult, any, error) {
+		id, ok := ctx.Value(identityKey{}).(service.DelegationIdentity)
+		if !ok {
+			return nil, nil, errors.New("unauthenticated")
+		}
+		if args.File == nil || args.File.Kind != service.FileInput || args.TaskID != "" {
+			return &sdk.CallToolResult{IsError: true}, attachmentErrorResult(service.Fail("invalid_file_ref", 400, "这里只支持用户附件")), nil
+		}
+		result, conv, err := reader.ReadInputAttachment(ctx, id, args.File.ID)
+		if err != nil {
+			return &sdk.CallToolResult{IsError: true}, attachmentErrorResult(err), nil
+		}
+		return nil, service.InputFileProjection(*manager, conv, *args.File, result), nil
+	})
+	return sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, &sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 }
 
 func attachmentErrorResult(err error) map[string]any {

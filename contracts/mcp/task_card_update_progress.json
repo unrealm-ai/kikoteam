@@ -1,6 +1,10 @@
 {
-  "name": "task_card_update_progress",
   "description": "开工、计划步骤有变化或取得实质阶段成果时，更新当前任务本轮向用户展示的进展。待确认时只能追加事实进展；不改计划。不要为每个小动作上报；进展上报失败本身不阻塞其他有权限的工作。",
+  "taskBinding": "current_task",
+  "source": {
+    "registration": "backend/internal/manager/mcp/workitems/progress.go",
+    "implementation": "backend/internal/manager/repository/reported_progress.go"
+  },
   "inputSchema": {
     "type": "object",
     "additionalProperties": false,
@@ -9,7 +13,11 @@
       "summary"
     ],
     "properties": {
-      "task_id": {"type":"string","format":"uuid","description":"主聊办理或任务待确认时明确填当前任务卡 ID；其他卡片已绑定的任务可省略。"},
+      "task_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "主对话办任务时明确填要更新的任务卡 ID。"
+      },
       "base_plan_version": {
         "type": "string",
         "pattern": "^(0|[1-9][0-9]*)$",

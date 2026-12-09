@@ -82,6 +82,10 @@ func testManagerRuntime(t *testing.T, mode string) {
 	imageHandoff := mode == "handoff-images" || editMode
 	imageMode := mode == "images" || imageHandoff
 	videoGenMode := mode == "video-generation"
+	cardBrowser := os.Getenv("KIKO_TEST_CARD_CONFIRMATION_BROWSER")
+	if !strings.HasPrefix(mode, "card-human") {
+		cardBrowser = ""
+	}
 	liveEventModel := mode == "events" && os.Getenv("KIKO_EVENT_MODEL_BASE_URL") != ""
 	if os.Getenv("KIKO_RUNTIME_E2E") != "1" {
 		t.Skip("set KIKO_RUNTIME_E2E=1 for actual Engine/Pi process acceptance")
@@ -411,6 +415,14 @@ func testManagerRuntime(t *testing.T, mode string) {
 	origin := "http://" + backend.Listener.Addr().String()
 	if mode == "workspace-mcp" {
 		mountWorkspaceMCPFixture(t, mux, db, auth, agents, models, capabilities, svc, origin, root)
+	}
+	if cardBrowser != "" {
+		mux.Handle("/api/", (&platformcontroller.Server{Auth: auth, Workspaces: &service.WorkspaceService{Store: NewWorkspaceStore(db)}, Agents: agents, Models: models, Origin: origin}).Handler())
+		dist := os.Getenv("KIKO_PROXY_WEB_DIST")
+		if dist == "" {
+			dist = filepath.Join(root, "web", "dist")
+		}
+		mux.Handle("/", http.FileServer(http.Dir(dist)))
 	}
 	videoFixture := videoRuntimeFixture{}
 	if videoGenMode {
@@ -752,7 +764,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 		return
 	}
 	if strings.HasPrefix(mode, "card-human") {
-		testRuntimeCardHuman(t, db, store, base, workspace, actor, agent.ID, sessionPath, mode == "card-human-background", call, wait, func() { stopEngine(); stopEngine = nil }, func() { host = "card-confirm-replacement"; stopEngine = startEngine() })
+		testRuntimeCardHuman(t, db, store, base, workspace, actor, agent.ID, sessionPath, mode == "card-human-background", cardBrowser, origin, token, call, wait, func() { stopEngine(); stopEngine = nil }, func() { host = "card-confirm-replacement"; stopEngine = startEngine() })
 		return
 	}
 	if mode == "human" {

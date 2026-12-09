@@ -1,0 +1,32 @@
+{
+  "description": "Request bounded text-only history from a listed context_ref. Returns a query_id; pending is not completion. Continue polling group_history_get_query until completed or failed before ending the task; ending the active input revokes this query access. No files or automatic thread expansion. Range [start_ms,end_ms) has a fixed cutoff; WeCom permits only the recent 7 days, other supported providers allow older ranges. Limit is at most 50. Shared-history restrictions do not enforce general shell or external MCP data-loss prevention.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "context_ref"
+    ],
+    "properties": {
+      "context_ref": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "start_ms": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "end_ms": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      }
+    }
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/grouphistory/http.go"
+  }
+}

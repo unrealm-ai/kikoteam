@@ -156,7 +156,7 @@ func runtimeTaskReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 	if results == 1 && strings.Contains(text, "task-delegated") {
 		const submit = "mcp__task_cards__task_card_submit_result"
 		if match := cardFieldID.FindStringSubmatch(text); match != nil && reportToolCatalog(body)[submit] != "" {
-			humanToolStream(t, w, []string{submit}, []any{map[string]string{"task_id": match[1], "result": "联调任务已交付"}})
+			humanToolStream(t, w, []string{submit}, []any{map[string]string{"result": "联调任务已交付"}})
 			return
 		}
 	}

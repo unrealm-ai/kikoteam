@@ -40,6 +40,7 @@ func TestXiaohongshuModelConfirmationAndScopedClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	input, turn := *task.InitialInputID, manager.NewID()
+	attachHumanTestCard(t, db, task.ID, input)
 	reviewExec(t, db, `INSERT INTO manager_turns(id,workspace_id,session_id,input_id,turn_no,assignment_id,generation,status) VALUES($1,$2,$3,$4,1,$5,1,'running')`, turn, workspace, task.ID, input, identity.AssignmentID)
 	reviewExec(t, db, `UPDATE manager_inputs SET status='started',turn_id=$2 WHERE id=$1`, input, turn)
 	reviewExec(t, db, `UPDATE manager_sessions SET active_turn_id=$2,engine_id=$3,assignment_id=$4,generation=1 WHERE id=$1`, task.ID, turn, identity.EngineID, identity.AssignmentID)
@@ -58,7 +59,12 @@ func TestXiaohongshuModelConfirmationAndScopedClaim(t *testing.T) {
 		t.Fatalf("proposal replay not identical: %v %v", same, err)
 	}
 	ids := []string{binding}
-	res, err := store.HumanTaskTool(ctx, scope, "request", "", &manager.HumanQuestion{RecipientID: rules.Recipients[0].ID, RulesVersion: rules.Version, Question: "请批准测试评论", AnswerType: "decision", ProposedAction: "经人工复核后，用指定账号发表测试评论"})
+	yes := true
+	res, err := store.HumanTaskTool(ctx, scope, "request", "", &manager.HumanQuestion{
+		CandidateID: rules.Recipients[0].ID, RulesVersion: rules.Version, Goal: "请批准测试评论", Background: "已经生成待人工复核的测试评论",
+		KnownFacts: []manager.HumanFact{}, DecisionRequired: &yes, ProposedAction: "用指定账号发表测试评论",
+		ImpactScope: "测试评论及其指定账号", IfNotConfirmed: "保持提案，不发表评论",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

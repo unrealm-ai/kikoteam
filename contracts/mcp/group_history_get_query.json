@@ -1,0 +1,22 @@
+{
+  "description": "Read a query page for this exact active input, or request its next page with next=true. Pending is not success: keep polling this query before ending the task. Provider cursors remain server-side. Each read rechecks policy, execution and inherited source permissions; revocation may deny even a cached page.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "query_id"
+    ],
+    "properties": {
+      "query_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "next": {
+        "type": "boolean"
+      }
+    }
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/grouphistory/http.go"
+  }
+}

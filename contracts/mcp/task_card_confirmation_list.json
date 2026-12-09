@@ -1,0 +1,36 @@
+{
+  "description": "只在当前真实用户消息涉及人工确认时，分页查询实际发言人有权查看的确认单；待确认项不影响普通聊天或独立请求。referencedRequests 包含当前可信引用，不受当页限制。用真实入站片段、可信引用或已证实送达的追问定位；能定位就不要求另报编号，不按列表顺序或最近请求猜。已处理只读；旧单 cancelled 时不提交答复，也不把答复转填新单。外部群 groupTextOnly：只用普通文字展示本人有权处理的单，不主动推送确认、不发互动卡片、不引用其他发言人的查询结果。",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "requestId": {
+        "type": "string",
+        "maxLength": 36,
+        "description": "可用确认单完整 ID 或 H- 短码精确查询。"
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "resolved"
+        ],
+        "description": "不传编号时默认 pending（待确认），按创建时间倒序；传编号且省略此字段时跨状态精确查单。resolved 只查询已处理结果。"
+      },
+      "page": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "从 1 开始，默认 1。"
+      },
+      "pageSize": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50,
+        "description": "每页条数，默认 20。"
+      }
+    },
+    "additionalProperties": false
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/humanconfirmation/http.go"
+  }
+}

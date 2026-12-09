@@ -1,0 +1,11 @@
+{
+  "description": "查看可用的确认职责范围。按问题语义匹配 items 的 questionScope，能够确定时使用对应 candidateId；没有匹配或人选不明确时使用 default_recipient 的 candidateId，默认范围无需匹配。没有默认人就报告阻塞。把选中的 candidateId 与 version 一同交给 task_card_confirmation_request。",
+  "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/humanconfirmation/http.go"
+  }
+}

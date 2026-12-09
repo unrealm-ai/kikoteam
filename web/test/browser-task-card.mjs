@@ -18,15 +18,21 @@ try {
   assert.equal(await page.locator('[data-task-card]').count(),0);
   await send('CARD-BEGIN 用这份原图分步做好海报，我来验收。原图 '+original);
   const card=page.locator('[data-task-card]');
-  await card.getByText('核对原图',{exact:true}).waitFor();
+  await card.getByText('执行计划',{exact:true}).click();
+  await card.getByRole('region',{name:'当前进展'}).getByText('核对原图',{exact:true}).waitFor();
   await card.locator('img').waitFor();
   const id=await card.getAttribute('data-task-card');
   assert.ok(id);
   async function supplement(text){await card.getByRole('button',{name:'继续修改'}).click();await send(text)}
   await supplement('CARD-HANDOFF 转到后台接着做。');
   await page.getByRole('button',{name:'执行实况',exact:true}).click();
-  const live=page.getByLabel('子会话执行实况');
-  await live.getByText('执行命令',{exact:true}).first().waitFor();
+  const live=page.locator('[aria-label="子会话执行实况"]');
+  try {
+    await live.getByText('执行命令',{exact:true}).first().waitFor({timeout:25000});
+  } catch (err) {
+    console.error('子会话实况:', await live.textContent({timeout:2000}).catch(()=>'未显示'), (await page.locator('body').innerText()).slice(-1900));
+    throw err;
+  }
   await page.getByRole('button',{name:'任务概览',exact:true}).click();
   assert.equal(await card.getAttribute('data-task-card'),id);
   assert.equal(await page.locator('.chat-column [data-task-card]').count(),0);

@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -173,20 +174,39 @@ func videoGenerationReply(t *testing.T, w http.ResponseWriter, body runtimeReque
 		return
 	}
 	const name = "mcp__video_generation__generate_video"
-	var path string
+	var path, input, output string
 	count := 0
 	for _, m := range body.Messages {
 		if m.Role == "user" {
-			count = 0
-			path = videoOutputPath.FindString(fmt.Sprint(m.Content))
+			input = fmt.Sprint(m.Content)
+			count, output = 0, ""
+			path = videoOutputPath.FindString(input)
 		}
 		if m.Role == "tool" {
 			count++
+			output = fmt.Sprint(m.Content)
 		}
+	}
+	if strings.Contains(input, "VIDEO-QA-OPEN") && !strings.Contains(input, "VIDEO-QA-RUN") {
+		switch count {
+		case 0:
+			humanToolStream(t, w, []string{"mcp__task_cards__task_card_create"}, []any{map[string]any{"request_key": "tea-video", "title": "验证任务视频", "goal": "生成一条 4 秒竖屏茶杯短片并发布 MP4。", "deliverables": []map[string]string{{"media_type": "video/mp4"}}}})
+		case 1:
+			match := cardFieldID.FindStringSubmatch(strings.ReplaceAll(output, `\"`, `"`))
+			if len(match) != 2 {
+				t.Error("card creation did not return task_id")
+				humanTextStream(t, w, "视频任务未受理。")
+				return
+			}
+			humanToolStream(t, w, []string{"mcp__task_delegation__task_card_start_sub_session"}, []any{map[string]any{"task_id": match[1], "instructions": "VIDEO-QA-RUN 按原卡生成视频。"}})
+		default:
+			humanTextStream(t, w, "开始制作短片。")
+		}
+		return
 	}
 	if path != "" {
 		if count == 0 {
-			humanToolStream(t, w, []string{"mcp__work_items__save_artifact_to_task_card"}, []any{map[string]string{"path": path}})
+			humanToolStream(t, w, []string{"mcp__task_cards__save_artifact_to_task_card"}, []any{map[string]string{"path": path}})
 		} else {
 			humanTextStream(t, w, "MP4 已发布。")
 		}
@@ -238,8 +258,22 @@ func (f *videoRuntimeFixture) verify(t *testing.T, call func(string, string, any
 			call("PATCH", config, p, "")
 		}
 	}
-	conv := call("POST", base+"/conversations", map[string]any{"agent_id": agent.ID}, "")["id"].(string)
-	task := call("POST", base+"/sessions", map[string]any{"conversation_id": conv, "mode": "task", "input": map[string]string{"text": "生成一条 4 秒竖屏茶杯短片并发布 MP4。"}}, "tea-video")["task_id"].(string)
+	conv := call("POST", base+"/conversations/web-direct", map[string]any{"agent_id": agent.ID}, "")["id"].(string)
+	chat := call("POST", base+"/sessions", map[string]any{"conversation_id": conv, "mode": "chat", "input": map[string]string{"text": "VIDEO-QA-OPEN 生成一条 4 秒竖屏茶杯短片并发布 MP4。"}}, "tea-video-chat")["id"].(string)
+	var task string
+	for deadline := time.Now().Add(45 * time.Second); time.Now().Before(deadline); {
+		err := f.service.DB.QueryRowContext(t.Context(), `SELECT id FROM manager_tasks WHERE source_chat_session_id=$1 AND card_title='验证任务视频'`, chat).Scan(&task)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			t.Fatal(err)
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	if task == "" {
+		t.Fatal("main chat did not create the video task card")
+	}
 	path := base + "/tasks/" + task
 	var artifact, last string
 	deadline := time.Now().Add(9 * time.Minute)
@@ -262,8 +296,18 @@ func (f *videoRuntimeFixture) verify(t *testing.T, call func(string, string, any
 				t.Fatalf("generation %s: %s", state, code)
 			}
 		}
-		if videos, ok := detail["videos"].([]any); ok && len(videos) == 1 {
-			artifact = videos[0].(map[string]any)["id"].(string)
+		if card, ok := detail["card"].(map[string]any); ok {
+			if files, ok := card["files"].([]any); ok {
+				for _, item := range files {
+					file := item.(map[string]any)
+					if file["media_type"] == "video/mp4" {
+						artifact, _ = file["artifact_id"].(string)
+						break
+					}
+				}
+			}
+		}
+		if artifact != "" {
 			break
 		}
 		time.Sleep(time.Second)
@@ -322,6 +366,7 @@ func (f *videoRuntimeFixture) verify(t *testing.T, call func(string, string, any
 	}
 	if script := os.Getenv("KIKO_TEST_VIDEO_BROWSER"); script != "" {
 		cmd := exec.CommandContext(t.Context(), "node", script, server, token, w, task, digest)
+		cmd.Env = append(os.Environ(), "KIKO_TEST_VIDEO_CARD=1")
 		out, e := cmd.CombinedOutput()
 		if e != nil {
 			t.Fatal(e, string(out))
@@ -330,7 +375,13 @@ func (f *videoRuntimeFixture) verify(t *testing.T, call func(string, string, any
 	}
 	t.Logf("task=%s sha256=%s wallet=20->12 one video_charge, one employee POST", task, digest)
 	if !f.live {
-		verifyChatGeneration(t, call, f.service.DB, w, agent.ID, "video", server, token, f.calls.Load, func() error { return f.service.Reconcile(t.Context()) })
+		// The standalone chat case must start without a task card or a
+		// previous report. Use a separate employee so it tests that route
+		// independently from the card-bound generation above.
+		direct := call("POST", base+"/agents", map[string]any{"name": "Direct video fixture", "model_profile_id": agent.ModelProfileID}, "")
+		directID := direct["id"].(string)
+		call("PUT", base+"/agents/"+directID+"/payer-binding", map[string]any{"version": direct["version"], "confirm_self": true}, "")
+		verifyChatGeneration(t, call, f.service.DB, w, directID, "video", server, token, f.calls.Load, func() error { return f.service.Reconcile(t.Context()) })
 		verifyCardVideo(t, call, f, w, agent.ID)
 	}
 }

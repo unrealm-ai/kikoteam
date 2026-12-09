@@ -189,7 +189,6 @@ func imageRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest)
 		tools[tool.Function.Name] = true
 	}
 	chat := tools[reply]
-	var taskID string
 	if !chat {
 		match := cardFieldID.FindStringSubmatch(strings.ReplaceAll(user, `\"`, `"`))
 		if len(match) != 2 || !tools[save] || !tools[progress] || !tools[submit] {
@@ -197,7 +196,6 @@ func imageRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest)
 			humanTextStream(t, w, "后台任务卡配置缺失。")
 			return
 		}
-		taskID = match[1]
 	}
 	if !tools[generate] {
 		t.Error("task model did not receive the official image tool")
@@ -231,7 +229,7 @@ func imageRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest)
 			humanToolStream(t, w, []string{reply}, []any{map[string]any{"files": []map[string]string{{"kind": "project_file", "path": path}}}})
 			return
 		}
-		humanToolStream(t, w, []string{save}, []any{map[string]string{"task_id": taskID, "path": path}})
+		humanToolStream(t, w, []string{save}, []any{map[string]string{"path": path}})
 	case 3:
 		if chat {
 			if !strings.Contains(results[2], "queued_for_reply") {
@@ -240,9 +238,9 @@ func imageRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest)
 			humanTextStream(t, w, "翠鸟图已附上。")
 			return
 		}
-		humanToolStream(t, w, []string{progress}, []any{map[string]string{"task_id": taskID, "base_plan_version": "0", "summary": imageProgressSummary}})
+		humanToolStream(t, w, []string{progress}, []any{map[string]string{"base_plan_version": "0", "summary": imageProgressSummary}})
 	case 4:
-		humanToolStream(t, w, []string{submit}, []any{map[string]string{"task_id": taskID, "result": imageProgressSummary}})
+		humanToolStream(t, w, []string{submit}, []any{map[string]string{"result": imageProgressSummary}})
 	default:
 		humanTextStream(t, w, imageProgressSummary)
 	}

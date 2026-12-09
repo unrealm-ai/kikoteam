@@ -68,8 +68,7 @@ func (s *Server) registerXiaohongshuActions(mcp *sdk.Server, cfg manager.Harness
 		return
 	}
 	op := xiaohongshuOperation{server: s, store: store, config: cfg, scope: scope, accounts: accounts}
-	const submission = "首次传内容只生成提案，不发送。按本轮 Skill 和用户要求决定是否用现有人工确认流程；不要求确认时可直接提交原提案。提交只传 proposal_id。提案不表示已发送，结果不确定不要新建提案重发。"
-	sdk.AddTool(mcp, &sdk.Tool{Name: "post_comment", Description: "用获授权的小红书账号评论指定笔记。首次传 account_id、包含分享参数的 note_url、最终 text；多个账号须由用户明确选定。" + submission},
+	sdk.AddTool(mcp, xiaohongshuPostCommentTool,
 		func(ctx context.Context, _ *sdk.CallToolRequest, in xiaohongshuCommentInput) (*sdk.CallToolResult, any, error) {
 			out, err := op.comment(ctx, in)
 			return xiaohongshuToolResult(out, err)
@@ -78,7 +77,7 @@ func (s *Server) registerXiaohongshuActions(mcp *sdk.Server, cfg manager.Harness
 	if cfg.ConversationID == "" || s.Service == nil {
 		return
 	}
-	sdk.AddTool(mcp, &sdk.Tool{Name: "publish_note", Description: "在小红书公开发布图文或视频。首次传 account_id、最终 title/content，以及当前项目内的 image_paths（1–9 张图，每张不超过 32 MB）或 video_path（一个不超过 500 MB 的 MP4），二选一。不接受网址。多个账号须由用户明确选定。" + submission},
+	sdk.AddTool(mcp, xiaohongshuPublishNoteTool,
 		func(ctx context.Context, _ *sdk.CallToolRequest, in xiaohongshuPublishInput) (*sdk.CallToolResult, any, error) {
 			out, err := op.publish(ctx, in)
 			return xiaohongshuToolResult(out, err)

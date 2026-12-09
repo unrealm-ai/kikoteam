@@ -85,6 +85,16 @@ func (s *Store) cardHandoffTool(ctx context.Context, hs service.HumanRuntimeScop
 		err = tx.QueryRowContext(ctx, `SELECT fenced_at IS NOT NULL FROM manager_task_card_handoffs WHERE id=$1 AND source_session_id=$2 AND source_turn_id=$3`, args.BoundaryID, src.session, src.turn).Scan(&fenced)
 		return map[string]bool{"fenced": fenced}, visibleError(err)
 	}
+	if src.role != "chat" {
+		taskID, err := currentCardTaskID(ctx, tx, src.session)
+		if err != nil {
+			return nil, err
+		}
+		if taskID == "" || args.TaskID != "" && args.TaskID != taskID {
+			return nil, cardHandoffConflict()
+		}
+		args.TaskID = taskID
+	}
 	if !service.ValidID(args.TaskID) {
 		return nil, service.Fail("invalid_card", 400, "请提供任务卡 ID")
 	}

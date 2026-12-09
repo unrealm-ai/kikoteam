@@ -1,0 +1,17 @@
+{
+  "name": "work_item_get_current",
+  "description": "按本会话委派的准确 task_id，只读查询关联的交接事项。返回当前经办员工、目标、验收标准、要求版本 requirements_version，以及可查到的最新变更投递状态，并提供与当前输入绑定的 amendment_basis（原样使用，不解析）。指代不明先澄清，不推断已送达或已完成。",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "task_id"
+    ],
+    "properties": {
+      "task_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    }
+  }
+}

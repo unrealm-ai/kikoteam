@@ -1,0 +1,22 @@
+{
+  "description": "支付告警：只有值班手册授权时才在样例中撤回对应灰度；返回复查所需回执。不操作真实系统。",
+  "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "case_id": {
+        "description": "须与当前子任务中的样例编号一致；不要改用另一个场景的编号。",
+        "enum": [
+          "INC-207"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "case_id"
+    ],
+    "type": "object"
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/demo/tools.go"
+  }
+}

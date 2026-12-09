@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	toolcontract "github.com/unrealm-ai/kikoteam/contracts/mcp"
 )
 
 func TestNativeChatShowsDirectToolsAndKeepsHiddenToolsOut(t *testing.T) {
@@ -21,16 +23,6 @@ func TestNativeChatShowsDirectToolsAndKeepsHiddenToolsOut(t *testing.T) {
 		name, input string
 	}
 	var mu sync.Mutex
-	schemaBytes, err := os.ReadFile("../../../backend/contracts/taskdelegation/tools.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var specs []struct {
-		Name, Description string
-	}
-	if err = json.Unmarshal(schemaBytes, &specs); err != nil {
-		t.Fatal(err)
-	}
 	actions := map[string]string{
 		"有哪些没开始的待办": "task_card_todo_list",
 		"创建待办":      "task_card_todo_create", "启动已有待办": "task_card_todo_start",
@@ -44,12 +36,39 @@ func TestNativeChatShowsDirectToolsAndKeepsHiddenToolsOut(t *testing.T) {
 	for _, name := range actions {
 		exposure[name] = "direct"
 	}
+	schemaBytes, err := os.ReadFile("../../../backend/contracts/taskdelegation/names.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	if err := json.Unmarshal(schemaBytes, &names); err != nil {
+		t.Fatal(err)
+	}
 	var offered []map[string]any
-	for _, spec := range specs {
-		if spec.Name == direct || exposure[spec.Name] != "" {
-			offered = append(offered, map[string]any{"name": spec.Name, "description": spec.Description,
-				"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}})
+	for _, name := range names {
+		if name != direct && exposure[name] == "" {
+			continue
 		}
+		var description string
+		if name == "work_item_get_current" {
+			raw, e := os.ReadFile("../../../backend/contracts/taskdelegation/legacy_work_item_get_current.json")
+			if e != nil {
+				t.Fatal(e)
+			}
+			var legacy struct{ Description string }
+			if e = json.Unmarshal(raw, &legacy); e != nil {
+				t.Fatal(e)
+			}
+			description = legacy.Description
+		} else {
+			def, e := toolcontract.Load(name, false)
+			if e != nil {
+				t.Fatal(e)
+			}
+			description = def.Description
+		}
+		offered = append(offered, map[string]any{"name": name, "description": description,
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}})
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/tools" {

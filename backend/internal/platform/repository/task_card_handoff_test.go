@@ -180,7 +180,13 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 	idTurnForFiles := turn
 	handoff := func(scope manager.HumanRuntimeScope, turn, destination, facts string, files []string) (string, string, string) {
 		t.Helper()
-		out, err := store.CardHandoffTool(ctx, scope, "card_handoff_candidates", manager.WorkArguments{TaskID: card.ID})
+		var mode string
+		check(db.QueryRow("SELECT mode FROM manager_sessions WHERE id=$1", scope.Identity.SessionID).Scan(&mode))
+		selector := card.ID
+		if mode == "task" {
+			selector = "" // the task declaration cannot take a card selector
+		}
+		out, err := store.CardHandoffTool(ctx, scope, "card_handoff_candidates", manager.WorkArguments{TaskID: selector})
 		check(err)
 		candidates := out.(map[string]any)["items"].([]map[string]string)
 		found := false
@@ -190,7 +196,7 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		if !found {
 			t.Fatalf("receiver missing: %v", candidates)
 		}
-		args := manager.WorkArguments{TaskID: card.ID, TargetEmployeeID: destination, Summary: facts, OperationID: "handoff-current-turn", FilePaths: files}
+		args := manager.WorkArguments{TaskID: selector, TargetEmployeeID: destination, Summary: facts, OperationID: "handoff-current-turn", FilePaths: files}
 		if len(files) != 0 && turn == idTurnForFiles {
 			for _, forbidden := range [][]string{{"../private.txt"}, {"alias.txt"}, {"missing.csv"}, {"selected.csv", "selected.csv"}} {
 				bad := args
@@ -365,11 +371,16 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 	}
 	bid, bturn := startHistoryTestTask(t, store, workspace, second, next)
 	bScope := manager.WorkScope{Identity: bid.DelegationIdentity, InputID: next}
-	if _, err := store.WorkTool(ctx, bScope, "get_card", manager.WorkArguments{TaskID: card.ID}); err != nil {
+	if _, err := store.WorkTool(ctx, bScope, "get_card", manager.WorkArguments{}); err != nil {
 		t.Fatalf("recipient cannot get own card: %v", err)
 	}
 	if _, err := store.WorkTool(ctx, bScope, "get_card", manager.WorkArguments{TaskID: manager.NewID()}); err == nil {
 		t.Fatal("recipient can query arbitrary card")
+	}
+	current, err := store.UpdateTaskProgress(ctx, bScope, manager.ProgressUpdate{BaseVersion: "0", Summary: "已核对接手材料"})
+	check(err)
+	if !current.TaskCardBound || current.PlanVersion != "1" {
+		t.Fatalf("implicit task progress missed the current card: %+v", current)
 	}
 	for _, op := range []string{"supplement_card", "stop_card"} {
 		if _, err := store.WorkTool(ctx, bScope, op, manager.WorkArguments{TaskID: card.ID, Goal: "not authorized"}); err == nil {
@@ -383,8 +394,8 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		t.Helper()
 		token, err := manager.SignWorkTool(secret, "mcp-task-cards", scope.InputID, scope.Identity)
 		check(err)
-		req := httptest.NewRequest(http.MethodPost, "/mcp/work-items/task-cards", strings.NewReader(
-			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"file_materialize","arguments":{"task_id":"`+card.ID+`","file":{"kind":"handoff_file","id":"`+fileID+`"}}}}`))
+		req := httptest.NewRequest(http.MethodPost, "/mcp/work-items/task-cards?profile=task", strings.NewReader(
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"file_materialize","arguments":{"file":{"kind":"handoff_file","id":"`+fileID+`"}}}}`))
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set(manager.WorkInputHeader, scope.InputID)
 		req.Header.Set("Content-Type", "application/json")
@@ -540,7 +551,19 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 	} else if projected.TaskSpaceID != nil {
 		t.Fatal("Web task detail exposed internal handoff grouping")
 	}
-	_, err = store.WorkTool(ctx, manager.WorkScope{Identity: cid.DelegationIdentity, InputID: last}, "finish_task", manager.WorkArguments{TaskID: card.ID, Result: "已按原要求核对完毕"})
+	cActive := manager.WorkScope{Identity: cid.DelegationIdentity, InputID: last}
+	if withFiles {
+		check(os.MkdirAll(project(third), 0700))
+		check(os.WriteFile(filepath.Join(project(third), "finished.txt"), []byte("done"), 0600))
+		published, err := store.WorkTool(ctx, cActive, "artifact_publish", manager.WorkArguments{Path: "finished.txt"})
+		check(err)
+		var attached bool
+		check(db.QueryRow(`SELECT EXISTS(SELECT 1 FROM manager_task_card_artifacts WHERE task_id=$1 AND artifact_id=$2)`, card.ID, published.(manager.Artifact).ID).Scan(&attached))
+		if !attached {
+			t.Fatal("implicit task artifact was not attached to the current card")
+		}
+	}
+	_, err = store.WorkTool(ctx, cActive, "finish_task", manager.WorkArguments{Result: "已按原要求核对完毕"})
 	check(err)
 	var cards, active, work int
 	check(db.QueryRow(`SELECT (SELECT count(*) FROM manager_tasks WHERE card_title IS NOT NULL),

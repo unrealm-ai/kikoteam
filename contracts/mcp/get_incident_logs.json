@@ -1,0 +1,27 @@
+{
+  "description": "支付告警：根据告警号和告警消息中的 trace_id 查询支付日志。不用于客诉订单或会议。",
+  "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "case_id": {
+        "description": "须与当前子任务中的样例编号一致；不要改用另一个场景的编号。",
+        "enum": [
+          "INC-207"
+        ],
+        "type": "string"
+      },
+      "trace_id": {
+        "description": "告警消息给出的完整 trace ID。",
+        "type": "string"
+      }
+    },
+    "required": [
+      "case_id",
+      "trace_id"
+    ],
+    "type": "object"
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/demo/tools.go"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "description": "停止整张任务卡及其当前经办执行，不关闭主对话。只有用户明确取消任务时才调用；stopping 不代表已停稳。",
+  "source": {
+    "registration": "backend/internal/manager/mcp/workitems/http.go",
+    "implementation": "backend/internal/manager/repository/work_items.go"
+  },
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "task_id"
+    ],
+    "properties": {
+      "task_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    }
+  }
+}

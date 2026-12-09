@@ -13,16 +13,11 @@ const WechatDraftTool = "wechat_create_draft"
 func IsWechatDraftPlugin(id string) bool { return id == CatalogID("plugin", WechatDraftKey) }
 
 func WechatDraftTools() ([]MCPTool, error) {
-	var plugins []CatalogPlugin
-	if err := readCatalogJSON("plugins/manifest", &plugins); err != nil {
+	tool, _, err := platformMCPContract(WechatDraftTool, false)
+	if err != nil {
 		return nil, err
 	}
-	for _, p := range plugins {
-		if p.Key == WechatDraftKey {
-			return p.PublicTools, nil
-		}
-	}
-	return nil, Fail("mcp_unavailable", 503, "公众号插件契约不可用")
+	return []MCPTool{tool}, nil
 }
 
 type WechatDraftInput struct {

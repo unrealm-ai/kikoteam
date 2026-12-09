@@ -53,9 +53,10 @@ func (s *Store) controlChatCard(ctx context.Context, tx *sql.Tx, src workSource,
 	}
 	var edition int
 	var actor string
-	err := tx.QueryRowContext(ctx, `SELECT k.card_edition,COALESCE(i.submitted_by,i.channel_principal_id) FROM manager_tasks k JOIN manager_inputs i ON i.id=$3
+	var hasFocusedAsset bool
+	err := tx.QueryRowContext(ctx, `SELECT k.card_edition,COALESCE(i.submitted_by,i.channel_principal_id), (i.focus_artifact_id IS NOT NULL AND i.focus_task_id IS NOT DISTINCT FROM k.id) FROM manager_tasks k JOIN manager_inputs i ON i.id=$3
  WHERE k.id=$1 AND k.source_chat_session_id=$2 AND k.card_title IS NOT NULL AND k.planning_state='started' AND i.source_kind='user'
- AND (i.focus_task_id IS NULL OR i.focus_task_id=k.id) AND `+channelCardOwner+` FOR UPDATE OF k`, arg.TaskID, src.session, src.input).Scan(&edition, &actor)
+ AND (i.focus_task_id IS NULL OR i.focus_task_id=k.id) AND `+channelCardOwner+` FOR UPDATE OF k`, arg.TaskID, src.session, src.input).Scan(&edition, &actor, &hasFocusedAsset)
 	if err != nil {
 		return nil, visibleError(err)
 	}
@@ -81,7 +82,27 @@ func (s *Store) controlChatCard(ctx context.Context, tx *sql.Tx, src workSource,
 		return readCardReceipt(ctx, tx, arg.TaskID)
 	}
 	out, err := applyCardInput(ctx, tx, t, arg.TaskID, edition, arg, files, false)
-	if err != nil || t != nil {
+	if err != nil {
+		return nil, err
+	}
+	if t != nil && !hasFocusedAsset {
+		return out, nil
+	}
+	if t != nil {
+		if receipt, ok := out.(map[string]any); ok {
+			if input, ok := receipt["input_id"].(string); ok {
+				// Preserve the exact version explicitly selected in Web chat
+				// when the same employee continues this card in the background.
+				// An isolated recipient must still get files via the handoff grant.
+				_, err = tx.ExecContext(ctx, `UPDATE manager_inputs queued SET focus_artifact_id=source.focus_artifact_id
+ FROM manager_inputs source JOIN manager_sessions chat ON chat.id=source.session_id
+ JOIN manager_sessions worker ON worker.conversation_id=chat.conversation_id
+   AND worker.workspace_id=chat.workspace_id AND worker.agent_id=chat.agent_id AND NOT worker.card_handoff_execution
+ WHERE source.id=$1 AND source.session_id=$2 AND source.source_kind='user' AND source.focus_task_id=$3
+ AND queued.id=$4 AND queued.session_id=worker.id AND queued.focus_task_id=$3
+ AND EXISTS(SELECT FROM manager_task_card_artifacts f WHERE f.task_id=$3 AND f.artifact_id=source.focus_artifact_id)`, src.input, src.session, arg.TaskID, input)
+			}
+		}
 		return out, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO manager_task_card_inputs(input_id,task_id,edition)

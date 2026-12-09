@@ -1,0 +1,26 @@
+{
+  "description": "查指定任务卡可以交接的员工。只返回员工身份和职责；不派发任务。",
+  "taskBinding": "current_task",
+  "source": {
+    "registration": "agent-engine/extensions/human-tools.mjs",
+    "implementation": "backend/internal/manager/repository/task_card_handoff.go"
+  },
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "task_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "主对话指定要操作的任务卡 ID。"
+      },
+      "query": {
+        "type": "string",
+        "maxLength": 100
+      }
+    },
+    "required": [
+      "task_id"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,5 +1,7 @@
 # 运行时、沙箱与接管
 
+提示词、KIKO 自有 MCP Schema 与上游工具的维护边界见[模型上下文契约](model-context-contracts.md)。
+
 > **2026-11-16 关系与生命周期已确认**：一 Task 一 task Session，共享环境归 Conversation；创建、停止、归档、首版放置及三层回收按[业务会话与共享环境生命周期](conversation-lifecycle.md)。下文保留完整目标范围；当前最小实现与限制见仓库运行说明和实施计划。
 
 backend 负责 Engine 注册、心跳和 Session 分配。Engine 在自己这一侧为每个活跃 Session 启动专属 Pi RPC 进程，跨 Turn 复用；Sandbox 内运行常驻 sandbox-runner，负责配置获取、环境管理和 stdio MCP 代理。当前产品边界见[会话底座需求](../product/agent-sessions.md)。

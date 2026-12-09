@@ -1,0 +1,23 @@
+{
+  "description": "有哪些没开始的待办？查询本会话有权查看的未启动待办列表。只读，不启动或修改待办；不列已启动、取消或归档的待办，也不列定时计划。返回任务标题、task_id、状态和版本；需查看用户要求或修改时优先用 task_card_get；旧目录用 get_session。多项同名且指代不明确时请用户确认。",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 20,
+        "description": "每页最多 20 项，默认 20。"
+      },
+      "cursor": {
+        "type": "string",
+        "maxLength": 4096,
+        "description": "继续翻页时原样使用本工具上一次返回的 next_cursor。"
+      }
+    }
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/taskdelegation/http.go"
+  }
+}

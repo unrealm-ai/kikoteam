@@ -1,0 +1,28 @@
+{
+  "description": "在当前经办环节开始收尾前，为已交接事项追加用户明确要求的变更。先调用 work_item_get_current。平台核验事项、原用户消息及要求版本，由平台确定经办人和完整验收标准。入队不表示已收到或已生效。收到 version_conflict 时本次变更未生效；用回执中的 original_message、拟议变更和最新验收标准对照。仅当要求明确、与当前要求兼容且尚未包含时，最多重试一次；已包含不再写入。若有冲突或重试失败，说明未生效，需要时向用户澄清。不得改走普通任务补充或另建任务来绕过拒绝。",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "amendment_basis",
+      "content"
+    ],
+    "properties": {
+      "amendment_basis": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2048,
+        "description": "原样使用 work_item_get_current 返回的 amendment_basis。结果不明沿用同一凭据；version_conflict 且允许重试时，使用冲突回执中新的 amendment_basis。"
+      },
+      "content": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4000,
+        "description": "只写用户本次新增或变更的要求，不重写整套验收标准。结果不明或版本冲突且可重试时，原样复用相同 content。"
+      }
+    }
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/taskdelegation/http.go"
+  }
+}

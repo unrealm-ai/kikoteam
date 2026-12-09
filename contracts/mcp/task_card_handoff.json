@@ -1,0 +1,62 @@
+{
+  "description": "单独调用。把指定任务卡交给另一员工继续，不另建卡，也不要求原员工验收。原始需求从卡片读取，不自行添加目标、约束或验收标准。需要移交时，在 files 中填选中的项目文件路径，无需先保存到任务卡。不会自动转交前手的附件。",
+  "taskBinding": "current_task",
+  "source": {
+    "registration": "agent-engine/extensions/human-tools.mjs",
+    "implementation": "backend/internal/manager/repository/task_card_handoff.go"
+  },
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "task_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "主对话指定要操作的任务卡 ID。"
+      },
+      "target_employee_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "从 task_card_list_eligible_employees 的返回中选择实际接手的员工 ID。"
+      },
+      "summary": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4000,
+        "description": "只写已做且核实的事实、未完成的工作和未知结果；不重述任务卡的原始要求。"
+      },
+      "files": {
+        "type": "array",
+        "maxItems": 8,
+        "uniqueItems": true,
+        "description": "只列本次显式选中的当前项目文件，最多 8 个，合计 32 MiB。收到的交接附件先用 file_materialize 取到自己的项目，再选返回的路径。",
+        "items": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "project_file"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "task_id",
+      "target_employee_id",
+      "summary"
+    ],
+    "additionalProperties": false
+  }
+}

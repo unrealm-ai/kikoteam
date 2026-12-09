@@ -1,0 +1,50 @@
+{
+  "description": "向已启动的子会话提交本次新增要求，或明确替换、撤销哪条既有要求，保留未改的要求和权限，返回输入回执。可只补附件；受理不代表已应用。",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "sub_session_id"
+    ],
+    "properties": {
+      "sub_session_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "message": {
+        "type": "string",
+        "minLength": 1,
+        "description": "只写本次用户明确新增、替换或撤销的要求及必要事实，点明受影响的原要求、对象或交付物。未变更的要求、限制和独立审批继续有效。仅在需要时逐字引用相关用户原话。只补附件可省略；不要重写任务或编造要求。"
+      },
+      "attachment_paths": {
+        "type": "array",
+        "uniqueItems": true,
+        "maxItems": 32,
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "description": "按来源顺序，只转交本会话当前用户通过结构化项目文件引用提供、且本任务所需的准确项目相对路径。没有适用引用就省略。若仅在对话里提到要读或改某个文件或目录，把它写进 message；单纯提名不是文件引用。"
+      },
+      "attachment_ids": {
+        "type": "array",
+        "uniqueItems": true,
+        "maxItems": 32,
+        "items": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 56
+        },
+        "description": "只转交本会话当前用户通过结构化附件引用提供、且本任务所需的准确原始附件 ID。没有适用附件就省略。不得用文件名或路径代替 ID、猜测 ID 或引用其他发送者的附件。"
+      },
+      "source_files_unused": {
+        "type": "boolean",
+        "description": "仅当任务独立于来源消息中的所有文件，且没有其他文件输入时设为 true；否则转交本任务需要的文件。重试须保留所有必需引用，不得用此标记丢弃。"
+      }
+    }
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/taskdelegation/http.go"
+  }
+}

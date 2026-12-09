@@ -9,16 +9,33 @@ import { turnMCPTransport } from "./turn-mcp-transport.mjs";
 // The same boundary policy is consumed by Engine receipt handling.
 const boundaryRules = JSON.parse(readFileSync(new URL("../../contracts/harness/tool-boundary.json", import.meta.url), "utf8"));
 const schema = (properties = {}, required = []) => ({ type: "object", properties, required, additionalProperties: false });
-const string = { type: "string" };
 const askName = "task_card_confirmation_request";
 const replaceAskName = "task_card_confirmation_replace";
 const handoffName = "task_card_handoff";
 const handoffList = "task_card_list_eligible_employees";
+function loadTool(name) {
+  const { description, inputSchema, taskBinding } = JSON.parse(readFileSync(new URL(`../../contracts/mcp/${name}.json`, import.meta.url), "utf8"));
+  if (!description || inputSchema?.type !== "object") throw new Error(`Invalid tool contract: ${name}`);
+  if (taskBinding === undefined) return { description, chat: inputSchema, task: inputSchema };
+  if (taskBinding !== "current_task" || !inputSchema.properties?.task_id) throw new Error(`Invalid task binding: ${name}`);
+  const { task_id: _taskID, ...properties } = inputSchema.properties;
+  const task = { ...inputSchema, properties };
+  if (inputSchema.required) task.required = inputSchema.required.filter((field) => field !== "task_id");
+  return { description, chat: inputSchema, task };
+}
+const confirmationContract = loadTool(askName);
+const replaceContract = loadTool(replaceAskName);
+const handoffContract = loadTool(handoffName);
+const handoffListContract = loadTool(handoffList);
+const confirmationCandidates = "task_card_confirmation_list_candidates";
+const confirmationCandidatesContract = loadTool(confirmationCandidates);
+const legacyConfirmationList = loadTool("task_card_confirmation_list");
+const legacyConfirmationAnswer = loadTool("task_card_confirmation_answer");
+const legacyConfirmationReceipt = loadTool("task_card_confirmation_receipt");
 const approvalMode = "审批用 type=approval，不传 questions。同意／拒绝是确认决定，不得作为一道题或一组选项。goal 是给确认人看的简短审批问题（标题），background 单独写背景。";
 const informationMode = "提交表单（收集信息）用 type=form，questions 至少一道实际问题。选择题用 choice 或 multi_choice 并提供 options，文字或数字填空用 text 或 number。提交表单不能替代审批。";
-function askQuestionModeError({ type, questions }, reapprovalOnly) {
+function askQuestionModeError({ type, questions }) {
   if (type === "approval") return questions === undefined ? "" : approvalMode;
-  if (reapprovalOnly) return approvalMode;
   if (type !== "form") return approvalMode + informationMode;
   return Array.isArray(questions) && questions.length > 0 ? "" : informationMode;
 }
@@ -369,34 +386,11 @@ export default function humanTools(pi) {
   };
 
   function registerAsk(getCredentials, closeGate, requireTask, markCardBoundary) {
-    const questionFields = {
-      ...(!reapproval_only ? { task_id: {type:"string",description:"任务卡 ID。已有任务卡务必填写；主对话必须填写。"} } : {}),
-      candidateId: { type: "string", description: "确认职责列表中选定的候选 ID；没有明确匹配时使用有效默认确认人。" },
-      rules_version: { type: "string", description: "与选定候选来自同一次查询的 version。" },
-      type: { type: "string", enum: reapproval_only ? ["approval"] : ["approval", "form"], description: reapproval_only ? approvalMode : approvalMode + informationMode },
-      background: { type: "string", description: "独立的背景说明：交代与这次确认直接相关的用户或触发器原始需求，不用重复标题，不披露无关内容。" },
-      goal: { type: "string", description: "确认人实际需要回答的简短问题：审批写要决定什么，信息表单写需要补齐什么。" },
-      knownFacts: { type: "array", description: "只列已完成或已核实的事实；明确哪些还没查实，不写猜测或新约束。没有事实就传空数组。", items: schema({ text: string, evidenceRefs: { type: "array", items: string } }, ["text"]) },
-      ...(!reapproval_only ? { questions: { type: "array", description: "仅提交表单时必填，至少一道实际问题。审批不传。", minItems: 1, maxItems: 12, items: schema({
-        id: string, text: string, required: { type: "boolean" }, answerType: { enum: ["text", "choice", "multi_choice", "boolean", "number"] },
-        constraints: { type: "array", items: string },
-        options: { type: "array", minItems: 1, maxItems: 20, items: schema({ id: string, label: string }, ["id", "label"]) },
-      }, ["id", "text", "required", "answerType"]) } } : {}),
-      completionCriteria: { type: "array", description: "仅写用户明确提供的标准；任务卡没有约定时可以省略，非任务卡确认沿用原要求。", items: string },
-      proposedAction: { ...string, description: "获批后拟执行的具体动作；信息表单只写收到信息后的用途，不把填写表单视为操作授权。" },
-      impactScope: { ...string, description: "写这次确认涉及的对象和影响范围，不扩大到其他任务、渠道或后续动作。" },
-      ifNotConfirmed: string,
-    };
+    const profile = requireTask ? "chat" : "task";
     if (!reapproval_only) {
-      const { candidateId: _candidate, rules_version: _rules, ...replacementFields } = questionFields;
-      register(replaceAskName, "仅当用户要更改尚待确认的事项时调用。先用 task_card_get 取 pending_confirmation 的编号和版本。填写完整的新问题；沿用原确认人。旧单已回复不能更换，必要时在同一张任务卡重新发起。普通事实补充不要调用，不自行决定确认结论。结果未知先查同一张卡，不用新单 ID 重试旧动作。",
-        schema({
-          ...replacementFields,
-          request_id: { type: "string", format: "uuid", description: "当前未处理的旧确认单 ID，不是任务卡 ID。" },
-          request_version: { type: "string", pattern: "^[1-9][0-9]*$", description: "旧单当前版本，不是卡片版本。" },
-        }, [...Object.keys(replacementFields).filter(name => name !== "questions" && name !== "completionCriteria"), "request_id", "request_version"]),
+      register(replaceAskName, replaceContract.description, replaceContract[profile],
         async (_id, { request_id, request_version, ...question }, signal) => {
-          const message = askQuestionModeError(question, false);
+          const message = askQuestionModeError(question);
           if (message) return result({ status: "invalid_question_mode", code: "human_question_mode_conflict", message }, { isError: true });
           const { type, ...internalQuestion } = question;
           const credentials = getCredentials();
@@ -415,12 +409,9 @@ export default function humanTools(pi) {
           }
         }, { executionMode: "sequential" });
     }
-    register(askName, reapproval_only
-      ? "提交修改后的方案，向已选职责对应的确认人请求明确批准。交代目标、完成标准、拟执行动作和影响范围。" + approvalMode + "单独调用，成功后等待新批准。"
-      : "向已选职责对应的确认人提问，每次只选一种模式。" + approvalMode + informationMode + "明确写出拟执行动作和影响范围。单独调用。任务卡等待确认；仍可回复用户，不继续待确认动作。",
-      schema(questionFields, Object.keys(questionFields).filter((name) => name !== "questions" && name !== "completionCriteria" && (name !== "task_id" || requireTask))),
+    register(askName, confirmationContract.description, confirmationContract[profile],
       async (_id, question, signal) => {
-        const message = askQuestionModeError(question, reapproval_only);
+        const message = askQuestionModeError(question);
         if (message) {
           return result({ status: "invalid_question_mode", code: "human_question_mode_conflict", message }, { isError: true });
         }
@@ -437,11 +428,14 @@ export default function humanTools(pi) {
             request = await call(credentials, "request", body, signal);
           }
           if (!request?.id) throw new Error("missing confirmation receipt");
-          if (question.task_id && markCardBoundary) markCardBoundary();
+          // The Manager normalizes and binds the card before committing.
+          // Task projections no longer accept a model-supplied ID.
+          const cardBoundary = !reapproval_only && request.question?.task_id && markCardBoundary;
+          if (cardBoundary) markCardBoundary();
           else closeGate();
           return result({ status: "accepted", request_id: request.id }, {
             details: { human_request_id: request.id },
-            ...(question.task_id && markCardBoundary ? {} : { terminate: true }),
+            ...(cardBoundary ? {} : { terminate: true }),
           });
         } catch (error) {
           if (error.rejected && !ambiguous) throw error;
@@ -459,11 +453,10 @@ export default function humanTools(pi) {
       if (!round?.card_confirmation_token) throw new Error("本轮无任务卡交接权限");
       return {input: round.input, token: round.card_confirmation_token, url: round.card_confirmation_url};
     };
-    const identifier = {type:"string", format:"uuid"};
-    register(handoffList, "查指定任务卡可以交接的员工。只返回员工身份和职责；不派发任务。", schema({task_id:identifier,query:{type:"string",maxLength:100}}, ["task_id"]),
+    const profile = mode === "chat" ? "chat" : "task";
+    register(handoffList, handoffListContract.description, handoffListContract[profile],
       async (_id,{task_id,query},signal)=>result(await call(credentials(),"card_handoff_candidates",{arguments:{task_id,q:query}},signal)));
-    register(handoffName, "单独调用。把指定任务卡交给另一员工继续，不另建卡，也不要求原员工验收。原始需求从卡片读取，不自行添加目标、约束或验收标准。需要移交时，在 files 中填选中的项目文件路径，无需先保存到任务卡。不会自动转交前手的附件。",
-      schema({task_id:identifier,target_employee_id:{...identifier,description:"从 task_card_list_eligible_employees 的返回中选择实际接手的员工 ID。"},summary:{type:"string",minLength:1,maxLength:4000,description:"只写已做且核实的事实、未完成的工作和未知结果；不重述任务卡的原始要求。"},files:{type:"array",maxItems:8,uniqueItems:true,description:"只列本次显式选中的当前项目文件，最多 8 个，合计 32 MiB。收到的交接附件先用 file_materialize 取到自己的项目，再选返回的路径。",items:schema({kind:{type:"string",enum:["project_file"]},path:{type:"string",minLength:1,maxLength:4096}},["kind","path"])}},["task_id","target_employee_id","summary"]),
+    register(handoffName, handoffContract.description, handoffContract[profile],
       async (id,args,signal)=>{
         const auth = credentials();
         const body = {arguments:{...args,operation_id:id}};
@@ -502,7 +495,7 @@ export default function humanTools(pi) {
       if (!current?.card_confirmation_token) throw new Error("当前轮无权发起任务卡确认");
       return {input: current.input, token: current.card_confirmation_token, url: current.card_confirmation_url};
     };
-    if (pi.registerTool && !initial.confirmation_only) register("task_card_confirmation_list_candidates", "查询可处理任务卡确认的候选人与职责。选定 candidateId 和 version 后再调用 task_card_confirmation_request。", schema(),
+    if (pi.registerTool && !initial.confirmation_only) register(confirmationCandidates, confirmationCandidatesContract.description, confirmationCandidatesContract.chat,
       async (_id, _args, signal) => result(await call(cardCredentials(), "recipients", {}, signal)));
     if (pi.registerTool && !initial.confirmation_only) {
       registerAsk(cardCredentials, () => { cardGate = true; }, true, () => { cardBoundary = true; });
@@ -584,22 +577,15 @@ export default function humanTools(pi) {
       if (!current?.token) throw new Error(chatUnavailable);
       return current;
     };
-    const operationId = { type: "string", pattern: "^[A-Za-z0-9_-]{1,64}$" };
-    register("task_card_confirmation_list", "按创建时间倒序分页查询当前用户的确认单及当前消息证据。不带编号默认查 pending；提供编号但不传 status 时，精确查该单的待确认或已处理状态。明确传 status 时只查指定状态。已处理结果仅供查询。可传完整 ID 或短码精确定位。", schema({
-        requestId: string, status: { enum: ["pending", "resolved"] }, page: { type: "integer", minimum: 1 }, pageSize: { type: "integer", minimum: 1, maximum: 50 },
-      }), async (_id, { requestId, status, page, pageSize }, signal) =>
+    register("task_card_confirmation_list", legacyConfirmationList.description, legacyConfirmationList.chat,
+      async (_id, { requestId, status, page, pageSize }, signal) =>
         result(await call(credentials(), "pending", { request_id: requestId, status, page, pageSize }, signal)));
-    register("task_card_confirmation_answer", "提交当前消息中明确对应一张确认单的答复。先查询问题。每题统一传 values 字符串数组：选择题填选项 ID，单选及填空恰好一项，多选按实际选择传一项或多项。没有小题答案时传 answers: []。题目不明确就直接追问；若答复不完整或回执返回 explicit_decision_required，提交 needs_more 和 clarificationText，最终回复原样发出追问。approve 或 reject 的 text 只填用户明确提供的说明，没有就省略，不替用户写理由。revise 的 text 填入用户修改意见。每次提交指定当前消息内唯一的 operationId，例如 submit-1；超时用原标识查回执，原样重试沿用，变更内容用新标识。",
-      schema({ request_id: string, operationId, version: string, questionDigest: string,
-        association: { enum: ["current_message", "clarification", "unclear"] },
-        decision: { enum: ["approve", "reject", "information", "needs_more", "revise"] },
-        text: string, clarificationText: string, evidenceSegmentIds: { type: "array", items: string },
-        answers: { type: "array", maxItems: 12, description: "提交实际表单答案；无小题答案传空数组。同意或拒绝写在 decision，不填进表单。", items: schema({ questionId: { ...string, description: "复制查询返回的业务小题 ID，不使用题目序号。" }, values: { type: "array", minItems: 1, maxItems: 20, uniqueItems: true, description: "单选和填空恰好一项；选择题传选项 ID，数字填空传数字字符串。", items: { type: "string", minLength: 1, maxLength: 2000 } } }, ["questionId", "values"]) },
-      }, ["request_id", "operationId", "version", "questionDigest", "association", "decision", "answers"]),
-      async (_id, { request_id, operationId, answers, ...answer }, signal) => result(await call(credentials(), "propose", { request_id, operationId, answer, modelAnswers: answers }, signal)));
-    register("task_card_confirmation_receipt", "提交超时或结果未知时，按当前用户消息内的原提交标识和确认单 ID 查回执。unknown 表示暂未查到，已排队不代表任务完成。",
-      schema({ request_id: string, operationId }, ["request_id", "operationId"]),
-      async (_id, { request_id, operationId }, signal) => result(await call(credentials(), "receipt", { request_id, operationId }, signal)));
+    register("task_card_confirmation_answer", legacyConfirmationAnswer.description, legacyConfirmationAnswer.chat,
+      async (_id, { request_id, operationId, answers, ...answer }, signal) =>
+        result(await call(credentials(), "propose", { request_id, operationId, answer, modelAnswers: answers }, signal)));
+    register("task_card_confirmation_receipt", legacyConfirmationReceipt.description, legacyConfirmationReceipt.chat,
+      async (_id, { request_id, operationId }, signal) =>
+        result(await call(credentials(), "receipt", { request_id, operationId }, signal)));
     return;
   }
 
@@ -746,8 +732,8 @@ export default function humanTools(pi) {
   if (!token) return;
 
   if (!recipients_mcp) {
-    register("task_card_confirmation_list_candidates", "查看可用的确认职责范围。按问题语义匹配 items 的 questionScope，能够确定时使用对应 candidateId；没有匹配或人选不明确时使用 default_recipient 的 candidateId，默认范围无需匹配。没有默认人就报告阻塞。把选中的 candidateId 与 version 一同交给 task_card_confirmation_request。",
-      schema(), async (_id, _args, signal) => result(await call(config(), "recipients", {}, signal)));
+    register(confirmationCandidates, confirmationCandidatesContract.description, confirmationCandidatesContract.task,
+      async (_id, _args, signal) => result(await call(config(), "recipients", {}, signal)));
   }
   registerAsk(() => roundConfig ?? config(), ()=> { gate = true; }, false, () => { cardBoundary = true; });
 }

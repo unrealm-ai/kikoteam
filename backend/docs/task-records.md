@@ -40,7 +40,7 @@ Web 私聊用 `task_id` 标识一项可独立验收的工作。主会话用 `tas
 
 普通 task 和有任务卡授权的 Web 私聊使用内部 MCP `/mcp/task-progress` 的 `task_card_update_progress`。专用 Bearer 和 `X-Kiko-Progress-Input` 绑定当前执行归属和输入。服务端在 Session 锁内重验归属、代次、活动 Turn、输入主体和停止状态。仅回报和仅修订计划的执行不挂载此工具。任务空间共享摘要继续使用原有独立接口。
 
-开工或阶段变化时提交一句业务摘要。主聊和子会话均以当前卡片返回的 `plan_version` 为 `base_plan_version`；未建立计划的历史任务从 `"0"` 开始。成功返回 `plan_version`、`event_seq` 和 UTC 更新时间。可选的 `steps` 提交完整计划，省略保留现状，空数组清空。稳定步骤 ID 可跨更新复用，状态为 pending、in_progress、done 或 skipped。重复提交同一版本和内容返回原回执；冲突返回 progress_conflict 和最新快照，调用者重新核对。上报不会创建主对话输入或触发模型。详见[工具契约](../contracts/taskprogress/tool.json)。
+开工或阶段变化时提交一句业务摘要。主聊用 `task_id` 指定目标卡；子会话不传该字段，由 Manager 绑定当前卡。两者均以当前卡片返回的 `plan_version` 为 `base_plan_version`；未建立计划的历史任务从 `"0"` 开始。成功返回 `plan_version`、`event_seq` 和 UTC 更新时间。可选的 `steps` 提交完整计划，省略保留现状，空数组清空。稳定步骤 ID 可跨更新复用，状态为 pending、in_progress、done 或 skipped。重复提交同一版本和内容返回原回执；冲突返回 progress_conflict 和最新快照，调用者重新核对。上报不会创建主对话输入或触发模型。详见[工具契约](../../contracts/mcp/task_card_update_progress.json)。
 
 计数只来自实际执行器。首个生产接入为 `work_item_read_file`，调用时可指定 `progress_step_id` 与 `progress_plan_version`。后端按同一固定文件版本连续读出的实际字节数更新，忽略已读范围、跳读和迟到版本。尚无可测总量时只展示摘要和计划。渲染器等后续执行器须显式关联当前步骤和执行身份，并使用可验证的计量结果。
 

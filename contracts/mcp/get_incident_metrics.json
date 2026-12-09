@@ -1,0 +1,34 @@
+{
+  "description": "支付告警：按告警号查询监控。恢复后传回滚回执，并分别查询 window=1 和 window=2 两个五分钟窗口。",
+  "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "case_id": {
+        "description": "须与当前子任务中的样例编号一致；不要改用另一个场景的编号。",
+        "enum": [
+          "INC-207"
+        ],
+        "type": "string"
+      },
+      "rollback_receipt": {
+        "description": "回滚工具原样返回的回执。查询基线时不填。",
+        "type": "string"
+      },
+      "window": {
+        "description": "回滚后分别指定两个窗口；查询基线时不填。",
+        "enum": [
+          "1",
+          "2"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "case_id"
+    ],
+    "type": "object"
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/demo/tools.go"
+  }
+}

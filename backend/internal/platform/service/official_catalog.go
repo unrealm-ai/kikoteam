@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	toolcontract "github.com/unrealm-ai/kikoteam/contracts/mcp"
 )
 
 // Repository keys are permanent. Database IDs are independent of insertion order
@@ -113,6 +115,55 @@ func (p CatalogPlugin) Definition() Plugin {
 	return d
 }
 
+// ManagedVideoContract is both the catalog source and the live input contract.
+func ManagedVideoContract(task bool) (MCPTool, error) {
+	tool, canonical, err := platformMCPContract("generate_video", task)
+	tool.InputSchema = canonical
+	return tool, err
+}
+
+func platformMCPContract(name string, task bool) (MCPTool, json.RawMessage, error) {
+	spec, err := toolcontract.Load(name, task)
+	if err != nil {
+		return MCPTool{}, nil, err
+	}
+	var schema map[string]any
+	if err := json.Unmarshal(spec.InputSchema, &schema); err != nil {
+		return MCPTool{}, nil, err
+	}
+	canonical, err := json.Marshal(schema)
+	if err != nil {
+		return MCPTool{}, nil, err
+	}
+	hash := sha256.Sum256(canonical)
+	// CatalogPlugin.Ref hashes this raw schema in addition to the canonical
+	// digest. Preserve authored key order for existing immutable versions.
+	tool := MCPTool{Name: spec.Name, Description: spec.Description, InputSchema: spec.InputSchema, SchemaDigest: hex.EncodeToString(hash[:])}
+	return tool, canonical, nil
+}
+
+func loadPlatformMCPContracts(p *CatalogPlugin) error {
+	switch p.Key {
+	case "video-generation", "image-generation", WechatDraftKey:
+	default:
+		return nil // Definition and compatibility of provider tools stays in the manifest.
+	}
+	if len(p.PublicTools) != 0 {
+		return fmt.Errorf("duplicate platform MCP contract for %s", p.Key)
+	}
+	for _, name := range p.Tools {
+		tool, canonical, err := platformMCPContract(name, false)
+		if err != nil {
+			return err
+		}
+		if p.Key == "video-generation" {
+			tool.InputSchema = canonical
+		}
+		p.PublicTools = append(p.PublicTools, tool)
+	}
+	return nil
+}
+
 func loadResources(c *TemplateCatalog) (map[string]TemplateResource, error) {
 	if err := readCatalogJSON("skills/manifest", &c.Skills); err != nil {
 		return nil, err
@@ -128,7 +179,11 @@ func loadResources(c *TemplateCatalog) (map[string]TemplateResource, error) {
 		}
 		refs[r.Key] = r
 	}
-	for _, p := range c.Plugins {
+	for i := range c.Plugins {
+		p := &c.Plugins[i]
+		if err := loadPlatformMCPContracts(p); err != nil {
+			return nil, err
+		}
 		r := p.Ref()
 		d := p.Definition()
 		if refs[r.Key].ID != "" || !templateKey.MatchString(r.Key) || len(p.Tools) == 0 {
@@ -154,7 +209,7 @@ func loadResources(c *TemplateCatalog) (map[string]TemplateResource, error) {
 			baseline[tool.Name] = tool.SchemaDigest
 		}
 		if p.ExecutionKind == "platform_managed" {
-			if p.Distribution != "all_agents" || !validManagedDefinition(p) || p.Endpoint != "/mcp/platform-plugins/"+p.Key || len(p.DefaultScenes) == 0 {
+			if p.Distribution != "all_agents" || !validManagedDefinition(*p) || p.Endpoint != "/mcp/platform-plugins/"+p.Key || len(p.DefaultScenes) == 0 {
 				return nil, fmt.Errorf("invalid managed plugin %q", p.Key)
 			}
 		} else if err := ValidatePlugin(&d); err != nil {

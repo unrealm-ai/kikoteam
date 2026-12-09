@@ -1,0 +1,168 @@
+{
+  "description": "按任务卡 ID 补充或修改主聊直办、后台执行中的同一件事。只提交本次变化，系统按卡片状态续当前版或开新版，并保留未变的要求。待确认不绕过原确认；受理不表示已执行。",
+  "source": {
+    "registration": "backend/internal/manager/mcp/workitems/http.go",
+    "implementation": "backend/internal/manager/repository/work_items.go"
+  },
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "task_id"
+    ],
+    "anyOf": [
+      {
+        "required": [
+          "changes"
+        ]
+      },
+      {
+        "required": [
+          "files"
+        ]
+      },
+      {
+        "required": [
+          "deliverables"
+        ]
+      },
+      {
+        "required": [
+          "needs_acceptance"
+        ]
+      }
+    ],
+    "dependentRequired": {
+      "restart_edition": [
+        "changes"
+      ]
+    },
+    "properties": {
+      "task_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "changes": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 65536,
+        "description": "仅记录用户本次明确新增、替换或撤销的要求和必要事实；点明受影响的原要求。保留未改的要求、限制和独立审批。不重写整单，不编新目标或验收。目标或被修改的要求不明时先查原卡，再澄清。"
+      },
+      "restart_edition": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "仅用户明确要求重开且原卡已停稳时填写，取 task_card_get 返回的 edition；此时 changes 必填，不与 preserve_confirmation 同用。普通评论不得重开。"
+      },
+      "preserve_confirmation": {
+        "type": "boolean",
+        "description": "仅本次补充完全不影响待确认的动作、对象、范围和依据时设为 true；否则省略。保留等待状态，不继续执行。"
+      },
+      "deliverables": {
+        "type": "array",
+        "maxItems": 32,
+        "description": "仅用户明确修改必交文件时填写。传变更后的完整必交清单，不是只填增删项；省略保留原清单，空数组仅用于明确取消全部必交文件。这里不是用户补给任务的附件。",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "media_type": {
+              "type": "string",
+              "description": "精确 MIME 类型，如 video/mp4。与 filename 二选一。"
+            },
+            "filename": {
+              "type": "string",
+              "description": "不含目录且带扩展名的完整文件名。与 media_type 二选一。"
+            },
+            "criteria": {
+              "type": "string",
+              "description": "仅记录用户明确提出或确认的核验条件；否则省略。"
+            }
+          },
+          "oneOf": [
+            {
+              "required": [
+                "media_type"
+              ]
+            },
+            {
+              "required": [
+                "filename"
+              ]
+            }
+          ]
+        }
+      },
+      "needs_acceptance": {
+        "type": "boolean",
+        "const": true,
+        "description": "仅用户明确新增人工验收要求时设为 true；省略时保留原设置。不能用它替代对当前操作的人工确认。"
+      },
+      "files": {
+        "type": "array",
+        "maxItems": 32,
+        "uniqueItems": true,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "input_attachment",
+                "project_file"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 56,
+              "description": "使用回执返回的完整 ID。kind=project_file 时不传 id。"
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096,
+              "description": "仅 kind=project_file 使用项目内相对路径；其他种类不传 path。"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "oneOf": [
+            {
+              "required": [
+                "id"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "input_attachment"
+                }
+              },
+              "not": {
+                "required": [
+                  "path"
+                ]
+              }
+            },
+            {
+              "required": [
+                "path"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "project_file"
+                }
+              },
+              "not": {
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          ]
+        },
+        "description": "仅选本次所需、由当前用户通过结构化引用提供的文件。用户附件用 input_attachment + 完整 ID；用户选中的项目文件用 project_file + 相对路径。不猜 ID 或路径。"
+      }
+    }
+  }
+}

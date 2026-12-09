@@ -1,0 +1,28 @@
+{
+  "description": "按用户明确要求创建 AI 员工，仅 Web 身份支持；平台会自动选头像。",
+  "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "instruction": {
+        "type": "string"
+      },
+      "model_id": {
+        "description": "不指定时省略。指定时用模型列表返回的短 ID（如 m42）；省略时优先工作区默认模型，其次平台默认模型",
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "role": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "type": "object"
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/platform/tools.go"
+  }
+}

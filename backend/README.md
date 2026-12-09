@@ -69,7 +69,7 @@ Web 私聊的项目目录与[文件接口](docs/conversation-files.md)使用会�
 
 **官方模型与积分（2026-11-18，已实现）**　独立功能模块位于 `internal/platform/modelproxy`，沿用单进程、单 Go module。官方模型合并到现有模型选择入口，员工 Key 内部创建和下发；请求完成后按员工固定扣费账户结算，允许余额为负，不做任务冻结或独立 Key 管理。API、六张业务表、事务、目录与验收见[模型代理技术设计](docs/model-proxy.md)，UI 见[产品设计](../docs/product/official-models-and-credits.md)。官方代理按单次模型请求裁决停用，不保证当前整轮后续模型请求继续放行。集成验收及环境边界见[实施验证](docs/model-proxy.md#12-实施验证)。
 
-`internal/manager/mcp/taskdelegation` 已实现主 chat 的八个主对话任务工具，入口 `/mcp/task-delegation`，机器契约在 contracts/taskdelegation/tools.json；业务授权、受理和持久化复用 Manager。个人 Agent 等通用 MCP 后续实现，边界见[系统模块](../docs/architecture/system-modules.md#远程-mcp-接入边界)。
+`internal/manager/mcp/taskdelegation` 已实现主 chat 的八个主对话任务工具，入口 `/mcp/task-delegation`，机器契约在 [contracts/mcp](../contracts/mcp/README.md)；业务授权、受理和持久化复用 Manager。个人 Agent 等通用 MCP 后续实现，边界见[系统模块](../docs/architecture/system-modules.md#远程-mcp-接入边界)。
 
 `internal/manager/mcp/taskspacehistory` 为 TaskSpace 的执行任务提供同空间任务列表、状态、执行过程和结果查询。见 [TaskSpace 执行历史](docs/task-spaces.md#执行-agent-读取同空间任务)。
 

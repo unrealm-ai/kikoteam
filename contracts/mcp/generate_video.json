@@ -1,0 +1,46 @@
+{
+  "description": "提交一条短片，返回生成记录。主对话收到受理回执可先回复，平台处理成片回传；不要称视频已完成。任务将在成片保存后收到项目路径。待核对时不要重复创建，查询沿用原 request_key。",
+  "taskBinding": "current_task",
+  "source": {
+    "registration": "backend/internal/manager/controller/generation_mcp.go",
+    "implementation": "backend/internal/platform/videogen/run.go"
+  },
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "prompt": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 7000
+      },
+      "aspect_ratio": {
+        "type": "string",
+        "enum": [
+          "square",
+          "landscape",
+          "portrait"
+        ]
+      },
+      "request_key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "seconds": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 15
+      },
+      "task_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "主对话有多个任务时明确填写要绑定的任务卡 ID；不绑卡时省略。"
+      }
+    },
+    "required": [
+      "prompt",
+      "request_key"
+    ]
+  }
+}

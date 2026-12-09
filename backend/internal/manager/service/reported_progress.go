@@ -28,13 +28,14 @@ type StepMetric struct {
 }
 
 type ReportedProgress struct {
-	TurnID      string         `json:"turn_id"`
-	Seq         string         `json:"seq"`
-	UpdatedAt   time.Time      `json:"occurred_at"`
-	PlanVersion string         `json:"plan_version"`
-	Summary     string         `json:"summary"`
-	Steps       []ProgressStep `json:"steps"`
-	Metric      *StepMetric    `json:"metric"`
+	TaskCardBound bool           `json:"-"`
+	TurnID        string         `json:"turn_id"`
+	Seq           string         `json:"seq"`
+	UpdatedAt     time.Time      `json:"occurred_at"`
+	PlanVersion   string         `json:"plan_version"`
+	Summary       string         `json:"summary"`
+	Steps         []ProgressStep `json:"steps"`
+	Metric        *StepMetric    `json:"metric"`
 }
 
 type ProgressUpdate struct {

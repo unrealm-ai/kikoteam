@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,7 +18,7 @@ import (
 )
 
 func TestTaskCardConfirmationAfterExecutionEnds(t *testing.T) {
-	for _, mode := range []string{"inline", "background", "stopped", "control-stop", "replace-inline", "replace-background-form"} {
+	for _, mode := range []string{"inline", "background", "stopped", "control-stop", "replace-inline", "replace-background-form", "revise-inline", "revise-background"} {
 		t.Run(mode, func(t *testing.T) { testCardConfirmation(t, mode) })
 	}
 }
@@ -94,12 +95,15 @@ func testCardConfirmation(t *testing.T, mode string) {
 	question := manager.HumanQuestion{TaskID: target, CandidateID: rules.Recipients[0].ID, RulesVersion: rules.Version,
 		Goal: "是否同意提交报表？", Background: "报表已核对", KnownFacts: []manager.HumanFact{}, DecisionRequired: &yes,
 		ProposedAction: "提交报表", ImpactScope: "测试工作区", IfNotConfirmed: "暂不提交", CompletionCriteria: []string{"取得明确决定"}}
+	if !inline {
+		question.TaskID = "" // the model-facing task schema omits the selector
+	}
 	out, err := store.HumanTaskTool(ctx, scope, "request", "", &question)
 	if err != nil {
 		t.Fatal(err)
 	}
 	req := out.(manager.HumanRequest)
-	if req.Fenced || req.State != "preparing" {
+	if req.Fenced || req.State != "preparing" || req.Question.TaskID != target {
 		t.Fatalf("receipt reported drain before Engine: %+v", req)
 	}
 
@@ -191,6 +195,10 @@ func testCardConfirmation(t *testing.T, mode string) {
 		if err = db.QueryRow(`SELECT queued_input_id IS NULL AND held_for_confirmation FROM manager_task_card_comments WHERE id=$1`, comment.ID).Scan(&held); err != nil || !held {
 			t.Fatalf("pending comment woke the agent: %v %v", held, err)
 		}
+	}
+	if strings.HasPrefix(mode, "revise-") {
+		testCardReapproval(t, store, w, owner, target, other, active, req, question)
+		return
 	}
 	if strings.HasPrefix(mode, "replace-") {
 		sourceInput := input
@@ -290,6 +298,52 @@ func testCardConfirmation(t *testing.T, mode string) {
 		if err != nil || second.(manager.HumanRequest).ID == req.ID {
 			t.Fatalf("next confirmation should be distinct: %+v %v", second, err)
 		}
+	}
+}
+
+func testCardReapproval(t *testing.T, store *managerrepo.Store, workspace, owner, target, other string, active manager.DelegationIdentity, old manager.HumanRequest, question manager.HumanQuestion) {
+	t.Helper()
+	ctx, db := t.Context(), store.DB
+	if _, err := store.AnswerHumanRequest(ctx, workspace, owner, old.ID, manager.HumanAnswer{Version: 1, Decision: "revise", Text: "仅保留本月数据"}); err != nil {
+		t.Fatal(err)
+	}
+	var input string
+	if err := db.QueryRowContext(ctx, "SELECT resume_input_id FROM manager_human_requests WHERE id=$1", old.ID).Scan(&input); err != nil {
+		t.Fatal(err)
+	}
+	turn := manager.NewID()
+	reviewExec(t, db, `INSERT INTO manager_turns(id,workspace_id,session_id,input_id,turn_no,assignment_id,generation,status) VALUES($1,$2,$3,$4,2,$5,1,'running')`, turn, workspace, active.SessionID, input, active.AssignmentID)
+	reviewExec(t, db, `UPDATE manager_inputs SET status='started',turn_id=$2 WHERE id=$1`, input, turn)
+	reviewExec(t, db, `UPDATE manager_sessions SET active_turn_id=$2,engine_id=$3,assignment_id=$4 WHERE id=$1`, active.SessionID, turn, active.EngineID, active.AssignmentID)
+	scope := manager.HumanRuntimeScope{Identity: active, InputID: input}
+	no, required := false, true
+	form := question
+	form.TaskID = ""
+	form.DecisionRequired = &no
+	form.Questions = []manager.HumanQuestionItem{{ID: "period", Text: "统计周期", Required: &required, AnswerType: "text"}}
+	_, err := store.HumanTaskTool(ctx, scope, "request", "", &form)
+	var denied *manager.Error
+	if !errors.As(err, &denied) || denied.Code != "human_reapproval_required" {
+		t.Fatalf("Manager accepted form or gave wrong rejection in correction: %v", err)
+	}
+	wrong := question
+	wrong.TaskID = other
+	if _, err = store.HumanTaskTool(ctx, scope, "request", "", &wrong); err == nil {
+		t.Fatal("correction can address an unrelated card")
+	}
+	var gateStillHeld bool
+	if err = db.QueryRowContext(ctx, "SELECT card_gate_released_at IS NULL FROM manager_human_requests WHERE id=$1", old.ID).Scan(&gateStillHeld); err != nil || !gateStillHeld {
+		t.Fatalf("rejected correction changed the old gate: %v %v", gateStillHeld, err)
+	}
+	question.TaskID = ""
+	question.Goal = "仅保留本月数据，是否批准提交？"
+	out, err := store.HumanTaskTool(ctx, scope, "request", "", &question)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := out.(manager.HumanRequest)
+	if next.ID == old.ID || next.Question.TaskID != target || next.Question.AnswerType != "decision" {
+		t.Fatalf("reapproval did not bind to the original card: %+v", next)
 	}
 }
 
@@ -403,6 +457,32 @@ func runtimeCardHumanReply(t *testing.T, w http.ResponseWriter, req runtimeReque
 		}
 	}
 	taskID := strings.Fields(tail)[0]
+	// Check the actual schema Pi sends to the model, not just the arguments
+	// that this deterministic model will choose to submit.
+	var confirmationSchema *struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+		Required   []string                   `json:"required"`
+	}
+	for _, tool := range req.Tools {
+		if tool.Function.Name == "task_card_confirmation_request" {
+			if err := json.Unmarshal(tool.Function.Parameters, &confirmationSchema); err != nil {
+				t.Error(err)
+			}
+			break
+		}
+	}
+	if confirmationSchema == nil {
+		t.Error("Pi did not expose the confirmation schema")
+	} else {
+		_, exposesTaskID := confirmationSchema.Properties["task_id"]
+		requiresTaskID := false
+		for _, field := range confirmationSchema.Required {
+			requiresTaskID = requiresTaskID || field == "task_id"
+		}
+		if exposesTaskID == background || requiresTaskID == background {
+			t.Errorf("wrong task_id on confirmation schema: background=%t exposed=%t required=%t", background, exposesTaskID, requiresTaskID)
+		}
+	}
 	switch outputs {
 	case 0:
 		candidate := "task_card_confirmation_list_candidates"
@@ -422,9 +502,13 @@ func runtimeCardHumanReply(t *testing.T, w http.ResponseWriter, req runtimeReque
 			w.WriteHeader(500)
 			return true
 		}
-		humanToolStream(t, w, []string{"task_card_confirmation_request"}, []any{map[string]any{
-			"task_id": taskID, "candidateId": list.Default.Candidate, "rules_version": list.Version, "type": "approval", "background": "测试确认", "goal": "批准提交报表吗？", "knownFacts": []any{}, "completionCriteria": []string{"明确是否批准"}, "proposedAction": "提交测试报表", "impactScope": "测试", "ifNotConfirmed": "不提交",
-		}})
+		args := map[string]any{
+			"candidateId": list.Default.Candidate, "rules_version": list.Version, "type": "approval", "background": "测试确认", "goal": "批准提交报表吗？", "knownFacts": []any{}, "completionCriteria": []string{"明确是否批准"}, "proposedAction": "提交测试报表", "impactScope": "测试", "ifNotConfirmed": "不提交",
+		}
+		if !background {
+			args["task_id"] = taskID
+		}
+		humanToolStream(t, w, []string{"task_card_confirmation_request"}, []any{args})
 	case 2:
 		if !strings.Contains(tool, "accepted") {
 			t.Errorf("card receipt did not reach the model: %s", tool)
@@ -437,7 +521,7 @@ func runtimeCardHumanReply(t *testing.T, w http.ResponseWriter, req runtimeReque
 	return true
 }
 
-func testRuntimeCardHuman(t *testing.T, db *sql.DB, store *managerrepo.Store, base, workspace, actor, agent, path string, background bool, call func(string, string, any, string) map[string]any, wait func(func() bool), stop, restart func()) {
+func testRuntimeCardHuman(t *testing.T, db *sql.DB, store *managerrepo.Store, base, workspace, actor, agent, path string, background bool, browser, origin, token string, call func(string, string, any, string) map[string]any, wait func(func() bool), stop, restart func()) {
 	t.Helper()
 	_, err := store.HumanRecipients(t.Context(), workspace, actor, agent, &manager.HumanRecipients{Version: 1, Recipients: []manager.HumanRecipient{{
 		Ref: service.SelectionRef{Provider: "web", Kind: "user", WorkspaceID: workspace, AgentID: agent, ExternalID: actor}, Scope: "报表", IsDefault: true,
@@ -445,7 +529,25 @@ func testRuntimeCardHuman(t *testing.T, db *sql.DB, store *managerrepo.Store, ba
 	if err != nil {
 		t.Fatal(err)
 	}
-	call("POST", path+"/inputs", map[string]string{"text": "card-human-create", "delivery_mode": "queue"}, "make-confirm-card")
+	browserPhase := func(phase string, ids ...string) {
+		t.Helper()
+		mode := "inline"
+		if background {
+			mode = "background"
+		}
+		cmd := exec.CommandContext(t.Context(), "node", append([]string{browser, origin, workspace, agent, phase, mode}, ids...)...)
+		cmd.Stdin = strings.NewReader(token)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("Chrome %s: %v\n%s", phase, err, output)
+		} else {
+			t.Logf("%s", output)
+		}
+	}
+	if browser == "" {
+		call("POST", path+"/inputs", map[string]string{"text": "card-human-create", "delivery_mode": "queue"}, "make-confirm-card")
+	} else {
+		browserPhase("begin")
+	}
 	var id string
 	wait(func() bool {
 		return db.QueryRow(`SELECT id FROM manager_tasks WHERE card_title='E2E confirmation'`).Scan(&id) == nil
@@ -454,7 +556,9 @@ func testRuntimeCardHuman(t *testing.T, db *sql.DB, store *managerrepo.Store, ba
 	if background {
 		action = "card-human-send:"
 	}
-	call("POST", path+"/inputs", map[string]string{"text": action + id, "delivery_mode": "queue"}, "ask-confirm-card")
+	if browser == "" {
+		call("POST", path+"/inputs", map[string]string{"text": action + id, "delivery_mode": "queue"}, "ask-confirm-card")
+	}
 	var request string
 	wait(func() bool {
 		return db.QueryRow(`SELECT r.id FROM manager_human_requests r JOIN manager_sessions s ON s.id=r.session_id WHERE card_task_id=$1 AND r.state='pending' AND s.active_turn_id IS NULL AND s.required_actions='[]'`, id).Scan(&request) == nil
@@ -466,12 +570,19 @@ func testRuntimeCardHuman(t *testing.T, db *sql.DB, store *managerrepo.Store, ba
 		t.Fatalf("card request did not allow a final reply on the initiating turn: %t %v", replied, err)
 	}
 	stop()
-	call("POST", base+"/human-requests/"+request+"/answer", map[string]any{"version": "1", "decision": "approve"}, "")
+	if browser == "" {
+		call("POST", base+"/human-requests/"+request+"/answer", map[string]any{"version": "1", "decision": "approve"}, "")
+	} else {
+		browserPhase("approve", id, request)
+	}
 	restart()
 	wait(func() bool {
 		var count int
 		return db.QueryRow(`SELECT count(*) FROM manager_human_requests r JOIN manager_inputs i ON i.id=r.resume_input_id JOIN manager_turns t ON t.id=i.turn_id WHERE r.id=$1 AND i.focus_task_id=$2 AND t.status='completed' AND t.result_summary='TASK-CARD-RESUMED'`, request, id).Scan(&count) == nil && count == 1
 	})
+	if browser != "" {
+		browserPhase("verify", id)
+	}
 }
 
 // The confirmation rules and channel fixtures exercise the production task-card

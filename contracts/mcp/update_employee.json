@@ -1,0 +1,88 @@
+{
+  "description": "按 config_key 保存用户明确要求的一项配置，先读取对应版本。仅手动分发的 MCP 可增删。平台预置 MCP 已由全员继承，直接向用户说明当前状态。",
+  "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "binding": {
+        "additionalProperties": false,
+        "description": "仅 config_key=capability_packages，填写一项共享 Skill 或 MCP 的增删动作",
+        "properties": {
+          "action": {
+            "description": "add 或 remove",
+            "type": "string"
+          },
+          "package_id": {
+            "description": "从 get_employee 的 capability_packages 取目标能力包的 id",
+            "type": "string"
+          },
+          "resource_id": {
+            "description": "添加时用资源列表的 id；移除时用目标包已挂载的 skill_id 或 plugin_id",
+            "type": "string"
+          },
+          "resource_type": {
+            "description": "skill 或 mcp",
+            "type": "string"
+          },
+          "resource_version_id": {
+            "description": "添加时填写查询到的资源版本 ID，移除时无需填写",
+            "type": "string"
+          }
+        },
+        "required": [
+          "package_id",
+          "resource_type",
+          "action",
+          "resource_id"
+        ],
+        "type": [
+          "null",
+          "object"
+        ]
+      },
+      "config_key": {
+        "description": "profile、instruction 或 capability_packages",
+        "type": "string"
+      },
+      "employee_id": {
+        "description": "仅 KIKO 助手可指定同工作区其他员工的 ID；省略则是当前员工",
+        "type": "string"
+      },
+      "instruction": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "name": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "role": {
+        "type": [
+          "null",
+          "string"
+        ]
+      },
+      "version": {
+        "description": "从同一 config_key 读取的当前版本；能力包填该包版本",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "config_key",
+      "version"
+    ],
+    "type": "object"
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/platform/tools.go"
+  },
+  "employeeSelf": {
+    "description": "仅当前员工。按 config_key 保存用户明确要求的一项配置，先读取对应版本。仅手动分发的 MCP 可增删。平台预置 MCP 已由全员继承，直接向用户说明当前状态。",
+    "omitProperties": [
+      "employee_id"
+    ]
+  }
+}

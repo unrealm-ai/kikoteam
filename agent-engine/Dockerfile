@@ -22,11 +22,12 @@ ENV npm_config_nodedir=/usr/local
 WORKDIR /src/agent-engine
 COPY agent-engine/package*.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
-WORKDIR /src/builtin-mcp
+WORKDIR /src/sandbox-runner/builtin-mcp
 COPY sandbox-runner/builtin-mcp/package*.json ./
 RUN npm ci --no-audit --no-fund && npm rebuild node-pty
 COPY sandbox-runner/builtin-mcp/ ./
-COPY contracts/builtin/catalog.json /tmp/expected-builtin-catalog.json
+COPY contracts/mcp/bash_*.json /src/contracts/mcp/
+COPY agent-engine/internal/builtin/catalog.json /tmp/expected-builtin-catalog.json
 RUN npm run build && node dist/catalog.js --all >/tmp/generated-builtin-catalog.json && \
     node -e "const f=require('node:fs'); if(!f.readFileSync('/tmp/generated-builtin-catalog.json').equals(f.readFileSync('/tmp/expected-builtin-catalog.json'))) process.exit(1)" && \
     npm prune --omit=dev --no-audit --no-fund
@@ -54,14 +55,15 @@ COPY --from=node-build /src/agent-engine/node_modules ./agent-engine/node_module
 COPY agent-engine/scripts/pi.sh ./agent-engine/scripts/pi.sh
 COPY agent-engine/extensions/capability-policy.mjs agent-engine/extensions/human-tools.mjs agent-engine/extensions/turn-mcp-transport.mjs agent-engine/extensions/chat-context.mjs agent-engine/extensions/chat-compaction.mjs ./agent-engine/extensions/
 COPY contracts/harness/tool-boundary.json ./contracts/harness/
+COPY contracts/mcp/*.json ./contracts/mcp/
 # Fail the build if a required chat extension or prompt asset cannot load.
 RUN node --input-type=module -e "await import('file:///opt/kikoteam/agent-engine/extensions/human-tools.mjs')"
 WORKDIR /opt/kikoteam/sandbox-runner/builtin-mcp
-COPY --from=node-build /src/builtin-mcp/package.json ./
-COPY --from=node-build /src/builtin-mcp/dist ./dist
-COPY --from=node-build /src/builtin-mcp/vendor/pi-tools/lib ./vendor/pi-tools/lib
-COPY --from=node-build /src/builtin-mcp/vendor/pi-tools/LICENSE ./vendor/pi-tools/LICENSE
-COPY --from=node-build /src/builtin-mcp/node_modules ./node_modules
+COPY --from=node-build /src/sandbox-runner/builtin-mcp/package.json ./
+COPY --from=node-build /src/sandbox-runner/builtin-mcp/dist ./dist
+COPY --from=node-build /src/sandbox-runner/builtin-mcp/vendor/pi-tools/lib ./vendor/pi-tools/lib
+COPY --from=node-build /src/sandbox-runner/builtin-mcp/vendor/pi-tools/LICENSE ./vendor/pi-tools/LICENSE
+COPY --from=node-build /src/sandbox-runner/builtin-mcp/node_modules ./node_modules
 WORKDIR /opt/kikoteam
 USER node
 ENTRYPOINT ["/opt/kikoteam/agent-engine/bin/agent-engine"]

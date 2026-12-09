@@ -1,6 +1,6 @@
 # KIKO 平台提示词契约
 
-这里是 Backend、Agent Engine、Pi 扩展和评测共用的平台提示词来源。找文案或新增平台提示词，先到这里。不要直接在 Go 或 JS 中另写一份，也不要把仓库模板当成运行时的权限配置。工具 Schema 和工具返回契约仍归各提供方，本次不迁移。
+这里是 Backend、Agent Engine、Pi 扩展和评测共用的平台提示词来源。找文案或新增平台提示词，先到这里。不要直接在 Go 或 JS 中另写一份，也不要把仓库模板当成运行时的权限配置。KIKO 自有 MCP 的模型侧描述和输入 Schema 按 [MCP 工具契约](../../docs/architecture/model-context-contracts.md) 维护；工具返回契约仍归各提供方。
 
 ## 装配索引
 

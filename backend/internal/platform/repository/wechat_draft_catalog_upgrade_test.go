@@ -32,9 +32,10 @@ func TestWechatDraftCatalogUpgradesExistingRelease(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var revision, count int
+	var revision int64
+	var count int
 	err = db.QueryRowContext(ctx, `SELECT revision, (SELECT count(*) FROM platform_plugins WHERE builtin_key='wechat-official-drafts') FROM platform_template_catalog_state WHERE singleton`).Scan(&revision, &count)
-	if err != nil || revision != 17 || count != 1 {
+	if err != nil || revision != current.Revision || count != 1 {
 		t.Fatalf("catalog revision=%d plugin count=%d: %v", revision, count, err)
 	}
 }

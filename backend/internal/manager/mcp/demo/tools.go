@@ -9,6 +9,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/mcp/assistant"
+	toolcontract "github.com/unrealm-ai/kikoteam/contracts/mcp"
 )
 
 type Args struct {
@@ -18,43 +19,11 @@ type Args struct {
 	TraceID string `json:"trace_id,omitempty"`
 }
 
-type Spec struct {
-	Name, Description string
-	Cases             []string
-}
-
-var orderCases = []string{"ORD-1042", "ORD-1087"}
-var meetingCases = []string{"MEET-301"}
-var incidentCases = []string{"INC-207"}
-
-var Specs = []Spec{
-	{"get_order", "客诉订单：按当前订单号查询订单和商品。只用于订单，不用于会议或告警。", orderCases},
-	{"get_logistics", "客诉订单：按当前订单号查询物流和签收。只用于订单，不用于会议或告警。", orderCases},
-	{"get_support_history", "客诉订单：按当前订单号查询已有客服记录。只用于订单，不用于会议或告警。", orderCases},
-	{"get_meeting_notes", "会后跟进：按会议号查询会议决议、承诺和待定项。不用于查订单或告警。", meetingCases},
-	{"get_release_plan", "会后跟进：按会议号查询发布里程碑和依赖。不用于查订单或支付告警。", meetingCases},
-	{"list_project_chat", "会后跟进：按会议号查询会后项目群进展。不用于查订单或支付告警。", meetingCases},
-	{"get_incident_logs", "支付告警：根据告警号和告警消息中的 trace_id 查询支付日志。不用于客诉订单或会议。", incidentCases},
-	{"get_incident_metrics", "支付告警：按告警号查询监控。恢复后传回滚回执，并分别查询 window=1 和 window=2 两个五分钟窗口。", incidentCases},
-	{"get_release_changes", "支付告警：按告警号查近期发布变更。不用于查订单或会议。", incidentCases},
-	{"get_oncall_runbook", "支付告警：按告警号查处置条件、范围和恢复验收标准。不用于查订单或会议。", incidentCases},
-	{"rollback_release", "支付告警：只有值班手册授权时才在样例中撤回对应灰度；返回复查所需回执。不操作真实系统。", incidentCases},
-}
-
-func (spec Spec) schema() map[string]any {
-	props := map[string]any{
-		"case_id": map[string]any{"type": "string", "enum": spec.Cases, "description": "须与当前子任务中的样例编号一致；不要改用另一个场景的编号。"},
-	}
-	required := []string{"case_id"}
-	switch spec.Name {
-	case "get_incident_logs":
-		props["trace_id"] = map[string]any{"type": "string", "description": "告警消息给出的完整 trace ID。"}
-		required = append(required, "trace_id")
-	case "get_incident_metrics":
-		props["rollback_receipt"] = map[string]any{"type": "string", "description": "回滚工具原样返回的回执。查询基线时不填。"}
-		props["window"] = map[string]any{"type": "string", "enum": []string{"1", "2"}, "description": "回滚后分别指定两个窗口；查询基线时不填。"}
-	}
-	return map[string]any{"type": "object", "properties": props, "required": required, "additionalProperties": false}
+var toolNames = []string{
+	"get_order", "get_logistics", "get_support_history",
+	"get_meeting_notes", "get_release_plan", "list_project_chat",
+	"get_incident_logs", "get_incident_metrics", "get_release_changes",
+	"get_oncall_runbook", "rollback_release",
 }
 
 var fixtures = map[string]map[string]string{
@@ -114,10 +83,24 @@ func Run(secret, task, tool string, args Args) (map[string]any, error) {
 	return out, nil
 }
 
+// Definitions lists the exact public tool copy used by registration and the
+// authenticated assistant capability directory.
+func Definitions() []toolcontract.Definition {
+	defs := make([]toolcontract.Definition, 0, len(toolNames))
+	for _, name := range toolNames {
+		spec, err := toolcontract.Load(name, false)
+		if err != nil {
+			panic(err)
+		}
+		defs = append(defs, spec)
+	}
+	return defs
+}
+
 func Server(secret string) *sdk.Server {
 	s := sdk.NewServer(&sdk.Implementation{Name: "sample-operations", Version: "1.0.0"}, nil)
-	for _, spec := range Specs {
-		sdk.AddTool(s, &sdk.Tool{Name: spec.Name, Description: spec.Description, InputSchema: spec.schema()},
+	for _, spec := range Definitions() {
+		sdk.AddTool(s, &sdk.Tool{Name: spec.Name, Description: spec.Description, InputSchema: spec.InputSchema},
 			func(ctx context.Context, _ *sdk.CallToolRequest, args Args) (*sdk.CallToolResult, map[string]any, error) {
 				out, err := Run(secret, assistant.Config(ctx).TaskID, spec.Name, args)
 				if err != nil {

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	contract "github.com/unrealm-ai/kikoteam/backend/contracts/workitems"
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 )
 
@@ -29,13 +28,13 @@ func TestCardReplyTimeoutAndIdempotentRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var specs map[string]*sdk.Tool
-	if err = json.Unmarshal(contract.Tools, &specs); err != nil {
+	spec, err := loadCardTool("task_card_create", false)
+	if err != nil {
 		t.Fatal(err)
 	}
 	handler := func(f cardDeadlineStore) http.Handler {
 		server := sdk.NewServer(&sdk.Implementation{Name: "task_cards", Version: "1.0.0"}, nil)
-		addCardTool(server, specs["task_card_create"], f, "create_task", nil, 40*time.Millisecond)
+		addCardTool(server, spec, f, "create_task", nil, 40*time.Millisecond)
 		return cardHandler(server, secret, nil, 180*time.Millisecond)
 	}
 	call := func(h http.Handler, m string, hasID bool) map[string]json.RawMessage {

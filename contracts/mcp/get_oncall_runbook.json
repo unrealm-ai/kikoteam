@@ -1,0 +1,22 @@
+{
+  "description": "支付告警：按告警号查处置条件、范围和恢复验收标准。不用于查订单或会议。",
+  "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "case_id": {
+        "description": "须与当前子任务中的样例编号一致；不要改用另一个场景的编号。",
+        "enum": [
+          "INC-207"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "case_id"
+    ],
+    "type": "object"
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/demo/tools.go"
+  }
+}

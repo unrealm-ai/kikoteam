@@ -1,0 +1,46 @@
+{
+  "description": "分页查共享模型、Skill 或 MCP，支持名称搜索或 ID 精确过滤。MCP 的 distribution=all_agents 表示全员默认继承，请用 get_employee 查看状态并直接答复；manual 才可按权限挂载。 创建员工前可用 purpose=create、resource_type=model 查询，返回的短 id 可直接作为可选的 model_id。",
+  "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "employee_id": {
+        "description": "仅 KIKO 助手可指定同工作区其他员工的 ID；省略则是当前员工",
+        "type": "string"
+      },
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "page": {
+        "type": "integer"
+      },
+      "page_size": {
+        "type": "integer"
+      },
+      "purpose": {
+        "description": "为创建员工选模型时填 create，且不要传 employee_id；省略用于修改已有员工",
+        "type": "string"
+      },
+      "resource_type": {
+        "description": "model、skill 或 mcp",
+        "type": "string"
+      }
+    },
+    "required": [
+      "resource_type"
+    ],
+    "type": "object"
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/platform/tools.go"
+  },
+  "employeeSelf": {
+    "description": "分页查共享模型、Skill 或 MCP，支持名称搜索或 ID 精确过滤。MCP 的 distribution=all_agents 表示全员默认继承，请用 get_employee 查看状态并直接答复；manual 才可按权限挂载。 渠道私聊仍按当前员工管理权限查询。",
+    "omitProperties": [
+      "employee_id",
+      "purpose"
+    ]
+  }
+}

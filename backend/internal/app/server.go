@@ -415,8 +415,9 @@ func noReferrer(next http.Handler) http.Handler {
 func assistantToolDescriptions(key string) []service.AssistantToolDescription {
 	switch key {
 	case "demo":
-		out := make([]service.AssistantToolDescription, 0, len(demomcp.Specs))
-		for _, spec := range demomcp.Specs {
+		specs := demomcp.Definitions()
+		out := make([]service.AssistantToolDescription, 0, len(specs))
+		for _, spec := range specs {
 			out = append(out, service.AssistantToolDescription{Name: spec.Name, Description: spec.Description})
 		}
 		return out

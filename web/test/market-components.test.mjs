@@ -174,8 +174,8 @@ test('template creation preserves every preset ability and submits once without 
  }finally{await m.cleanup()}
 });
 test('Template creation only preselects Pi when the mixed list starts with CX',async()=>{
- const cx={id:'cx-first',name:'CX Responses',protocol:'openai_responses',harness:'codex',enabled:true,validated:true,is_default:false};
- const pi={...cx,id:'pi-second',name:'Pi Responses',harness:'pi'};
+ const cx={id:'cx-first',name:'Local Codex',protocol:'codex_local',enabled:true,validated:true,is_default:false};
+ const pi={...cx,id:'pi-second',name:'Responses API',protocol:'openai_responses'};
  for(const models of [[cx,pi],[cx]]){
   const m=await mount('owner',undefined,fixture,{},{models});
   try {
@@ -188,11 +188,13 @@ test('Template creation only preselects Pi when the mixed list starts with CX',a
     assert.ok(selection);selection.dispatchEvent(new window.MouseEvent('click',{bubbles:true}));await pause();
     selection.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await pause();
    }else{
-    assert.match(document.querySelector('.n-drawer').textContent,/执行引擎：Pi/);
+    assert.match(document.querySelector('.n-drawer').textContent,/Responses API/);
    }
    drawerButton('下一步').click();await pause();
    drawerButton('创建员工').click();await pause();
-   assert.equal(m.calls.find(c=>c.url.endsWith('/agents/from-template'))?.body.model_profile_id,models.length===1?cx.id:pi.id);
+   const body=m.calls.find(c=>c.url.endsWith('/agents/from-template'))?.body;
+   assert.equal(body?.model_profile_id,models.length===1?cx.id:pi.id);
+   assert.equal(body?.harness,models.length===1?'codex':'pi');
   }finally{await m.cleanup()}
  }
 });

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { supportsEmployeeHarness } from '../api/models';
 import { computed, inject, provide, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import {
   NAlert, NButton, NCheckbox, NDrawer, NDrawerContent, NInput, NModal, NSelect, NSkeleton, NTabs, NTabPane, NTag, useDialog, useMessage
@@ -136,7 +137,7 @@ const feishuRegexTemplates = ref<FeishuRegexTemplateItem[]>([]);
 const workspaceCapabilityPackagesCatalog = ref<CapabilityPackageBinding[]>([]);
 const workspaceSkillsCatalog = ref<WorkspaceSkill[]>([]);
 const workspaceMcpCatalog = ref<McpServerEndpoint[]>([]);
-const modelsCatalog = ref<Pick<ModelItem,'id'|'name'|'enabled'|'isDefault'|'protocol'|'harness'>[]>([]);
+const modelsCatalog = ref<Pick<ModelItem,'id'|'name'|'enabled'|'isDefault'|'protocol'>[]>([]);
 
 const selectedFilter = ref('all');
 const confirmPlatformBilling = ref(false);
@@ -411,7 +412,7 @@ const personaEngineMeta = computed(() =>
 
 const personaCompatibleModels = computed(() =>
   realPlatform
-    ? modelsCatalog.value.filter(m => m.enabled && (m.harness ?? 'pi') === personaExecutionEngine.value && m.protocol !== 'codex_local')
+    ? modelsCatalog.value.filter(m => m.enabled && supportsEmployeeHarness(m.protocol,personaExecutionEngine.value) && m.protocol !== 'codex_local')
     : filterModelsByEngine(modelsCatalog.value, personaExecutionEngine.value)
 );
 
@@ -471,7 +472,7 @@ function validatePersonaEngineAndModel(draft: DigitalEmployee): { ok: true; engi
     message.warning(`当前「${engineMeta.shortLabel}」引擎下尚未选择有效的已启用基座模型，请先选择兼容模型`);
     return { ok: false };
   }
-  if (realPlatform ? (selectedModel.harness ?? 'pi') !== engine || selectedModel.protocol === 'codex_local' : !isModelCompatibleWithEngine(selectedModel.protocol, engine)) {
+  if (realPlatform ? !supportsEmployeeHarness(selectedModel.protocol,engine) || selectedModel.protocol === 'codex_local' : !isModelCompatibleWithEngine(selectedModel.protocol, engine)) {
     message.warning(
       `所选模型「${selectedModel.name}」与「${engineMeta.shortLabel}」引擎不兼容，请选择 ${engineMeta.requiredProtocolLabel} 协议模型`
     );

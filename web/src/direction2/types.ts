@@ -907,7 +907,6 @@ export interface GoogleOAuthStartResponse {
 }
 
 export interface ModelItem {
-  harness?: ExecutionEngine;
   id: string;
   name: string;
   modelCode: string;

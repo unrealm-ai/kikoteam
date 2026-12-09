@@ -302,6 +302,7 @@ schemas:
         maxLength: 100
       model_profile_id: *id002
       platform_model_id: *id002
+      harness: {type: string, enum: [pi, codex], description: Employee execution engine; defaults to Pi for API models and Codex for local Codex.}
       parameters:
         type: object
         additionalProperties: true

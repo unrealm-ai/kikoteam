@@ -30,19 +30,19 @@ func HarnessSupportsModel(harness, protocol string) bool {
 	return false
 }
 
-func DefaultModelHarness(protocol string) string {
+func DefaultEmployeeHarness(protocol string) string {
 	if protocol == LocalCodexProtocol {
 		return "codex"
 	}
 	return "pi"
 }
 
-func NormalizeModelHarness(harness, protocol string) (string, error) {
+func NormalizeEmployeeHarness(harness, protocol string) (string, error) {
 	if harness == "" {
-		harness = DefaultModelHarness(protocol)
+		harness = DefaultEmployeeHarness(protocol)
 	}
 	if !HarnessSupportsModel(harness, protocol) {
-		return "", Fail("model_harness_protocol_mismatch", 400, "模型协议与所选执行引擎不兼容")
+		return "", Fail("agent_harness_model_mismatch", 409, "模型协议与所选执行引擎不兼容")
 	}
 	return harness, nil
 }

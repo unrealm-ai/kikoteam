@@ -1,6 +1,6 @@
 # Codex Engine：标准镜像与本机验证
 
-Pi 仍是默认执行引擎。同一个 Engine 可以同时运行 Pi 和 Codex 员工，不再有全局实验开关。普通模型（含 Responses）默认 Pi；本地登录 Codex 固定 Codex；新建兼容的 Responses 配置时可以选 Codex。员工创建时从模型继承且锁定引擎。API 模型只能换同引擎的 API 模型。本机登录 Codex 员工不能换任何模型，模型设置也不能改既有本机登录配置的 Model ID；需要其他模型时新建配置和员工。已有会话继续使用原快照，不迁移原生历史，不自动回退。
+Pi 仍是默认执行引擎。同一个 Engine 可以同时运行 Pi 和 Codex 员工，不再有全局实验开关。API 模型配置不绑定引擎；创建员工时普通 API 模型默认 Pi，Responses 可选 Codex，本地登录 Codex 强制 Codex。员工创建后锁定引擎。API 模型只能换同引擎的 API 模型。本机登录 Codex 员工不能换任何模型，模型设置也不能改既有本机登录配置的 Model ID；需要其他模型时新建配置和员工。已有会话继续使用原快照，不迁移原生历史，不自动回退。
 
 | 执行引擎 | 可选协议或连接方式 | 状态 |
 | --- | --- | --- |
@@ -8,14 +8,14 @@ Pi 仍是默认执行引擎。同一个 Engine 可以同时运行 Pi 和 Codex �
 | Codex | Responses API、本地 Codex 登录（无需模型 API Key） | API 模式由标准镜像启动内部 App Server；本机登录使用独立的宿主 App Server |
 | Claude Code | Anthropic Messages | 预留，不开放 |
 
-兼容矩阵由 Backend 的 `harness_config.go` 维护。Event Hub 启动迁移 149–151 给现有模型和员工补上字段（148 仍是 main 的 Bash 回执队列）：已有正式模型和员工默认 Pi。迁移只执行一次，重启不覆盖。系统默认模型仍只从 Pi 选择。工作区 Responses 使用已授权 API 凭据，平台 Responses 经现有平台模型代理计费。本机登录仅能由工作区单独配置，不走积分代理；可以由多个工作区共用一个已登录的宿主 App Server，各自保留模型记录、原生 thread、Runner 项目及 MCP 授权。旧实验数据不作兼容，用新测试库。Codex 首版允许异步压缩与工具搜索降级，Pi 不变，不能降低工具授权。Responses 配置页的测试验证模型 API，不能替代 Codex 完整业务端到端测试。
+兼容矩阵由 Backend 的 `harness_config.go` 维护。Event Hub 启动迁移 149–152：从 main 升级时已有员工默认 Pi，模型不再保存引擎字段。迁移只执行一次，重启不覆盖。系统默认助手仍使用 Pi，本地 Codex 不参与默认模型选择。工作区 Responses 使用已授权 API 凭据，平台 Responses 经现有平台模型代理计费。本机登录仅能由工作区单独配置，不走积分代理；可以由多个工作区共用一个已登录的宿主 App Server，各自保留模型记录、原生 thread、Runner 项目及 MCP 授权。旧实验数据不作兼容，用新测试库。Codex 首版允许异步压缩与工具搜索降级，Pi 不变，不能降低工具授权。Responses 配置页的测试验证模型 API，不能替代 Codex 完整业务端到端测试。
 
 ## 本机复现
 
 在 Mac 上构建 Backend、Event Hub、Engine、Runner、Web 和 Runner builtin MCP，再用 `agent-engine/tools/start-local-codex-lab.sh` 启动。脚本绑定回环端口及独立 PostgreSQL，不重用 Pi 环境数据库；用受保护的临时 Codex home 和本机已有登录，退出时清除临时认证文件。不能把这个临时栈用于发布，也不能把 Mac 登录文件挂进容器。
 
 - `local-codex-engine-lab.cjs`：模型绑定、会话和工作区隔离、Runner 文件、Engine 重启、任务会话、停止。
-- `local-codex-workspace-e2e.cjs`：Chrome 工作区模型配置和真实主聊、任务卡、后台回告、附件和 Bash 完成回执。与上一个脚本使用相同的 `KIKO_LAB_DIR`、`KIKO_LAB_BASE`、`KIKO_PLAYWRIGHT`；可用 `KIKO_LAB_EXTENDED=1` 运行上传、续办和触发器扩展用例。用 `KIKO_LAB_CASE=bash-steer` 验证在 Bash 回告进行中发送附件，当前轮须成功读取文件，不可等到另起一轮才成功。
+- `local-codex-workspace-e2e.cjs`：Chrome 工作区模型配置和真实主聊、任务卡、后台回告、附件和 Bash 完成回执。与上一个脚本使用相同的 `KIKO_LAB_DIR`、`KIKO_LAB_BASE`、`KIKO_PLAYWRIGHT`；可用 `KIKO_LAB_EXTENDED=1` 运行上传、续办和触发器扩展用例。用 `KIKO_LAB_CASE=bash-steer` 验证在 Bash 回告进行中发送附件，当前轮须成功读取文件，不可等到另起一轮才成功。用 `KIKO_LAB_CASE=employee-engine-choice` 验证创建员工的选择、锁定及重启后的绑定；`KIKO_LAB_API_PROVIDER` 指向支持 Chat Completions 与 Responses 探测的回环测试服务。
 - Codex 主聊与 Pi 使用相同的静态 Runner 目录和获准的 Manager 业务工具；只有真的调用 Runner 工具才等沙箱并打开当前轮的窗口。Bash 完成照常走系统回执，不因需要唤醒原任务而提前依赖 Runner 就绪。只有 Manager 受理并关联到当前输入的回执，才会用当前固定版本的 App Server 将回执以 developer 角色写入原 thread。已在运行的 thread 重新连接未必应用新的线程指令，不能靠覆盖提示词标记来源。用户写出的同名标签不能改变来源或权限。
 
 针对 Responses，可用独立、无登录的 Codex App Server（配置 `KIKO_RESPONSES_CODEX_WS_URL/TOKEN`）运行 `go test ./internal/codexlab -run TestAppServerResponsesProvider -v`，它只请求本机模拟服务器，不调用真实提供商。MCP 仍限定当前已授权的本机目录；旧事项的跨员工经办/验收仍不开放。测试脚本此处只用于本地验证，不可用来部署。

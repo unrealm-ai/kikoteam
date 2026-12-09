@@ -73,7 +73,7 @@ export function createWorkforcePlatformActions(workspace=()=>activeWorkspaceId.v
   },
   async createEmployee(payload:Record<string,unknown>){
     if(payload.executionEngine!==undefined&&payload.executionEngine!=='pi'&&payload.executionEngine!=='codex')throw new Error('当前平台仅支持 Pi 和 Codex 执行引擎');
-    const w=workspace();const created=await agentsApi.create(w,{name:String(payload.name||''),role:String(payload.role||''),avatar:String(payload.avatar||''),instruction:String(payload.prompt||''),...modelSelection(String(payload.modelId||''))});
+    const w=workspace();const created=await agentsApi.create(w,{name:String(payload.name||''),role:String(payload.role||''),avatar:String(payload.avatar||''),...(payload.executionEngine ? {harness:payload.executionEngine as 'pi'|'codex'} : {}),instruction:String(payload.prompt||''),...modelSelection(String(payload.modelId||''))});
     return workforceAgentSummary(created,{mode:'all',group_members_enabled:true,allow:[],deny:[]});
   },
   updateEmployeeBasics:updateBasics,

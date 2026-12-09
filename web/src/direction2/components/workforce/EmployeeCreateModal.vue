@@ -8,7 +8,8 @@ import D2EmployeeAvatar from '../D2EmployeeAvatar.vue';
 import { useWorkforcePorts } from '../../api/workforce-ports';
 import { activeWorkspaceId } from '../../api/client';
 import { realPlatform } from '../../api/platform';
-import { isPiEmployeeModel } from '../../api/models';
+import { defaultEmployeeHarness, isPiEmployeeModel } from '../../api/models';
+import EmployeeHarnessField from './EmployeeHarnessField.vue';
 import { EMPLOYEE_ROLE_PLACEHOLDER } from '../../utils/workforce';
 import {
   EXECUTION_ENGINE_OPTIONS,
@@ -20,7 +21,7 @@ import { PORTRAIT_AVATAR_PRESETS, type DigitalEmployee, type ExecutionEngine, ty
 
 const props = defineProps<{
   canManage: boolean;
-  modelsCatalog: Pick<ModelItem, 'id' | 'name' | 'enabled' | 'isDefault' | 'protocol' | 'harness'>[];
+  modelsCatalog: Pick<ModelItem, 'id' | 'name' | 'enabled' | 'isDefault' | 'protocol'>[];
   showCreateModal: boolean;
 }>();
 
@@ -89,9 +90,14 @@ const createModelSelectOptions = computed(() =>
 );
 
 const createEngineMeta = computed(() =>
-  getExecutionEngineMeta(realPlatform ? props.modelsCatalog.find(m => m.id === createForm.value.modelId)?.harness : createForm.value.executionEngine)
+  getExecutionEngineMeta(createForm.value.executionEngine)
 );
 
+const selectedProtocol = computed(()=>props.modelsCatalog.find(m=>m.id===createForm.value.modelId)?.protocol);
+function setCreateModel(id: string) {
+  createForm.value.modelId = id;
+  if (realPlatform) createForm.value.executionEngine = defaultEmployeeHarness(selectedProtocol.value);
+}
 function handleCreateEngineChange(engine: ExecutionEngine) {
   createForm.value.executionEngine = engine;
   createForm.value.modelId = resolveCompatibleModelId(
@@ -153,7 +159,7 @@ watch(
   compatibleModelsForCreate,
   () => {
     if (props.showCreateModal && !compatibleModelsForCreate.value.some(m => m.id === createForm.value.modelId)) {
-      createForm.value.modelId = initialModelId(createForm.value.executionEngine);
+      setCreateModel(initialModelId(createForm.value.executionEngine));
     }
   }
 );
@@ -193,7 +199,7 @@ async function handleCreateEmployee() {
       name: createForm.value.name.trim(),
       role: createForm.value.role.trim() || '通用业务协作者',
       avatar: createForm.value.avatar,
-      executionEngine: realPlatform ? foundModel.harness ?? 'pi' : createForm.value.executionEngine,
+      executionEngine: createForm.value.executionEngine,
       modelId: foundModel.id,
       modelName: foundModel.name,
       ...(realPlatform ? {} : {thinkingLevel: createForm.value.thinkingLevel})
@@ -257,11 +263,9 @@ function close() {
           :input-props="{ 'aria-label': '岗位职责' }"
         />
       </NFormItem>
-      <NFormItem label="底层执行引擎" path="executionEngine">
+      <NFormItem v-if="!realPlatform" label="底层执行引擎" path="executionEngine">
         <div class="create-engine-field">
-          <span v-if="realPlatform">{{ createForm.modelId ? createEngineMeta.shortLabel + ' · ' : '' }}随模型绑定，创建后不可更换</span>
           <NSelect
-            v-else
             :value="createForm.executionEngine"
             :options="EXECUTION_ENGINE_OPTIONS"
             @update:value="v => handleCreateEngineChange((v as ExecutionEngine) || 'pi')"
@@ -276,7 +280,7 @@ function close() {
             :disabled="canManage === false || !compatibleModelsForCreate.length"
             :options="createModelSelectOptions"
             :placeholder="realPlatform ? '选择已通过测试且已启用的模型' : compatibleModelsForCreate.length ? '请选择与当前引擎兼容的已启用模型' : `暂无兼容 ${createEngineMeta.shortLabel} 的可用模型`"
-            @update:value="v => createForm.modelId = v || ''"
+            @update:value="v => setCreateModel(v || '')"
           />
           <span v-if="realPlatform" class="create-engine-hint">所选模型用于该员工的对话和任务执行。</span>
           <NAlert v-if="realPlatform && createForm.modelId.startsWith('platform:') && modelsCatalog.find(m=>m.id===createForm.modelId)?.protocol!=='codex_local'" type="warning" :bordered="false" style="margin-top:6px">选择官方模型创建员工后，官方模型费用将由工作区所有者的积分账户支付。</NAlert>
@@ -289,6 +293,9 @@ function close() {
             当前工作区暂无兼容 {{ createEngineMeta.requiredProtocolLabel }} 的已启用模型，请切换执行引擎或前往「资源中心 -&gt; 模型管理」添加对应协议模型。
           </NAlert>
         </div>
+      </NFormItem>
+      <NFormItem v-if="realPlatform && selectedProtocol" label="执行引擎">
+        <EmployeeHarnessField :protocol="selectedProtocol" :value="createForm.executionEngine === 'codex' ? 'codex' : 'pi'" @update:value="engine=>createForm.executionEngine=engine" />
       </NFormItem>
     </NForm>
     <template #footer>

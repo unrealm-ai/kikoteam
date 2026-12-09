@@ -6,7 +6,7 @@ import {
 } from 'naive-ui';
 import { activeWorkspaceId } from '../api/client';
 import { platformRequest } from '../api/platform';
-import { modelProfilesApi, modelProtocolLabel, modelProtocols, effectiveCodexDefault, modelHarness, selectedModelHarness, harnessLabel, harnessOptions, type ModelProfile, type ModelConfiguration, type ModelTestResult, type ModelCaseResult } from '../api/models';
+import { modelProfilesApi, modelProtocolLabel, modelProtocols, effectiveCodexDefault, type ModelProfile, type ModelConfiguration, type ModelTestResult, type ModelCaseResult } from '../api/models';
 
 const message = useMessage();
 const profiles = ref<ModelProfile[]>([]);
@@ -60,14 +60,14 @@ function open(profile?: ModelProfile) {
   invalidate();
   existing.value = profile;
   defaultEffort.value = profile?.codex_reasoning?.configured_default || '';
-  form.value = profile ? { name: profile.name, description: profile.description || '', protocol: profile.protocol, harness: modelHarness(profile), base_url: profile.base_url, model_id: profile.model_id } : fresh();
+  form.value = profile ? { name: profile.name, description: profile.description || '', protocol: profile.protocol, base_url: profile.base_url, model_id: profile.model_id } : fresh();
   key.value = '';
   show.value = true;
 }
 function config(): ModelConfiguration {
   const f = form.value;
   return {
-    name: f.name.trim(), description: f.description.trim(), protocol: f.protocol, harness: selectedModelHarness(f.protocol,f.harness), model_id: f.model_id.trim(),
+    name: f.name.trim(), description: f.description.trim(), protocol: f.protocol, model_id: f.model_id.trim(),
     ...(!localCodex.value ? {base_url: f.base_url.trim(), ...(key.value.trim() ? {api_key: key.value.trim()} : {})} : {})
   };
 }
@@ -231,7 +231,7 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
                 {{ m.enabled ? '停用' : '启用' }}
               </NButton>
               <NButton
-                v-if="modelHarness(m) === 'pi' && !m.is_default && m.enabled && m.validated !== false"
+                v-if="m.protocol !== 'codex_local' && !m.is_default && m.enabled && m.validated !== false"
                 size="tiny"
                 type="primary"
                 quaternary
@@ -266,7 +266,7 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
         <NForm label-placement="top" :disabled="saving">
           <NFormItem label="配置名称" label-for="workspace-model-name"><NInput :input-props="{ id: 'workspace-model-name' }" v-model:value="form.name" :maxlength="100" placeholder="例如：研发模型" /></NFormItem>
           <NFormItem label="说明"><NInput v-model:value="form.description" :maxlength="2000" placeholder="用途说明（选填）" /></NFormItem>
-          <NFormItem label="执行引擎"><NSelect v-if="!existing && form.protocol==='openai_responses'" :value="selectedModelHarness(form.protocol,form.harness)" @update:value="v=>form.harness=v" :options="harnessOptions"/><span v-else>{{harnessLabel(selectedModelHarness(form.protocol,form.harness))}}</span></NFormItem>
+          <NFormItem v-if="form.protocol==='codex_local'" label="执行引擎"><span>Codex（固定）</span></NFormItem>
           <NFormItem label="接入方式"><NSelect aria-label="接入方式" v-model:value="form.protocol" :options="allowedProtocols" :virtual-scroll="false" :disabled="existing?.protocol === 'codex_local'" /></NFormItem>
           <NFormItem label="Model ID" label-for="workspace-model-id"><NInput :input-props="{ id: 'workspace-model-id' }" v-model:value="form.model_id" :disabled="existing?.protocol==='codex_local'" :maxlength="256" :placeholder="localCodex ? '例如：gpt-6-sol' : '模型标识'" /></NFormItem>
           <NFormItem v-if="!localCodex" label="API Base URL"><NInput v-model:value="form.base_url" :maxlength="2048" placeholder="https://api.example.com/v1" /></NFormItem>

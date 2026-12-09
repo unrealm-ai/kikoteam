@@ -67,4 +67,4 @@ Goose **000005** 新增，既有1–4迁移保持原文：
 
 ### 本地 Codex 连接
 
-工作区模型可选 `codex_local`，手填 `model_id`，地址留空、不得填写 API Key。文字探测成功后按原回执机制保存；不验证图片能力。已验证记录可管理及启停，暂不用于员工执行或默认模型。部署与执行适配边界见[本地 Codex 方案](../../docs/proposal/local-codex-models.md)。
+工作区模型可选 `codex_local`，手填 `model_id`，地址留空、不得填写 API Key。文字探测成功后按原回执机制保存；不验证图片能力。已验证记录可用于新建固定 Codex 引擎的员工，不参与默认模型选择。普通 API 模型配置不记录引擎，由员工创建时按协议选择。部署与执行适配边界见[本地 Codex 方案](../../docs/proposal/local-codex-models.md)。

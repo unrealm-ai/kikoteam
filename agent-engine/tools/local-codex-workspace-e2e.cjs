@@ -68,6 +68,78 @@ async function main() {
     const saved = await saving;
     assert.ok(saved.ok(), 'workspace-only profile save');
     const profile = await saved.json();
+    if (process.env.KIKO_LAB_CASE === 'employee-engine-choice') {
+      const provider = process.env.KIKO_LAB_API_PROVIDER;
+      assert.match(provider, /^http:\/\/127\.0\.0\.1:\d+\/v1$/);
+      async function apiModel(name, protocol) {
+        const config = { name, protocol, base_url: provider, model_id: 'local-fixture' };
+        const tested = await q('POST', path + '/model-profiles/test', config);
+        const row = await q('POST', path + '/model-profiles', { ...config, test_receipt: tested.receipt });
+        assert.equal(Object.hasOwn(row, 'harness'), false);
+        return row;
+      }
+      const responses = await apiModel('Shared Responses', 'openai_responses');
+      const chat = await apiModel('Chat Completions only', 'chat_completions');
+      await page.goto(base + '/#/?' + new URLSearchParams({ ws: w, view: 'employees' }));
+      const modal = page.locator('.n-modal:visible');
+      const field = name => modal.locator('.n-form-item').filter({ has: page.locator('.n-form-item-label').getByText(name, {exact:true}) });
+      async function choose(name, option) {
+        const menu = page.locator('.n-base-select-menu:visible');
+        await menu.waitFor({ state:'hidden' });
+        await field(name).locator('.n-base-selection').click();
+        await menu.locator('.n-base-select-option').filter({ hasText: option }).click();
+        await menu.waitFor({ state:'hidden' });
+      }
+      async function newEmployee(name) {
+        await button('+ 新建 AI 员工').click();
+        await modal.locator('input[placeholder^="例如：SRE"]').fill(name);
+      }
+      async function createFromUI() {
+        const creating = post('/agents');
+        await button('创建并进入渠道配置', modal).click();
+        const resp = await creating;
+        assert.equal(resp.status(), 201);
+        return resp.json();
+      }
+      await newEmployee('Local CX stays locked');
+      await choose('基座模型', modelName);
+      await field('执行引擎').getByText(/本地 Codex 固定/).waitFor();
+      assert.equal(await field('执行引擎').locator('.n-base-selection').count(), 0);
+      const local = await createFromUI();
+      assert.equal(local.harness, 'codex');
+      assert.equal(local.model_profile_id, profile.id);
+      assert.equal(local.model_locked, true);
+
+      await page.reload();
+      await newEmployee('Responses runs on CX');
+      await choose('基座模型', modelName);
+      await choose('基座模型', responses.name);
+      assert.match(await field('执行引擎').locator('.n-base-selection').innerText(), /Pi/);
+      await choose('执行引擎', 'Codex');
+      await choose('基座模型', chat.name);
+      await field('执行引擎').getByText(/仅支持 Pi/).waitFor();
+      await choose('基座模型', responses.name);
+      assert.match(await field('执行引擎').locator('.n-base-selection').innerText(), /Pi/);
+      await choose('执行引擎', 'Codex');
+      const cx = await createFromUI();
+      assert.equal(cx.harness, 'codex');
+      assert.equal(cx.model_profile_id, responses.id);
+      const pi = await q('POST', path + '/agents', { name: 'Same model runs on Pi', model_profile_id: responses.id });
+      assert.equal(pi.harness, 'pi');
+      assert.equal(pi.model_profile_id, cx.model_profile_id);
+      const deny = await ctx.request.patch('/api/v1' + path + '/agents/' + cx.id, {
+        headers: { Origin: base, 'X-CSRF-Protection': '1' }, data: { version: cx.version, harness: 'pi' },
+      });
+      assert.equal(deny.status(), 400);
+      const beforeRestart = fs.readFileSync(join(dir, 'engine.pid'), 'utf8');
+      fs.writeFileSync(join(dir, 'restart-engine'), '');
+      await eventual('Engine process replaced', () => fs.readFileSync(join(dir, 'engine.pid'), 'utf8') !== beforeRestart, 60000);
+      await page.reload();
+      assert.equal((await q('GET', path + '/agents/' + cx.id)).harness, 'codex');
+      assert.equal((await q('GET', path + '/agents/' + pi.id)).harness, 'pi');
+      console.log('PASS: Chrome user can select local Codex or choose an API engine; a shared Responses model serves Pi and CX; restart preserves both employee bindings');
+      return;
+    }
     const agent = await q('POST', path + '/agents', {
       name: 'CX 本地执行验收', role: '合成数据测试', avatar: '',
       instruction: '这是无真实业务数据的环境。只用 KIKO 授权工具，测试要求明确时按指定工具做，不编造结果。',
@@ -93,10 +165,12 @@ async function main() {
     const caseName = ['trigger-only', 'bash-only', 'bash-steer', 'upload-only', 'connection-recovery', 'human-workflow', 'handoff-only'].includes(process.env.KIKO_LAB_CASE) ? process.env.KIKO_LAB_CASE : 'full';
     fs.writeFileSync(join(dir, 'workspace-e2e-' + caseName + '.json'), JSON.stringify({ w, agent: agent.id, sid }));
     async function stageFixture(name, contents) {
+      const uploaded = page.waitForResponse(r => r.url().includes('/attachments/') && r.url().endsWith('/upload') && r.request().method() === 'POST');
       await page.locator('.chat-column input[type="file"]').first().setInputFiles({
         name, mimeType: 'text/plain', buffer: Buffer.from(contents),
       });
       await page.getByRole('button', { name: '移除 ' + name, exact: true }).waitFor();
+      assert.equal((await uploaded).status(), 201);
     }
     async function uploadFixture() {
       await stageFixture('cx-upload.txt', 'CX_UPLOAD_READ_781');

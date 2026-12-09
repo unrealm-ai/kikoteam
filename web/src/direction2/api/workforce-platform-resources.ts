@@ -1,5 +1,5 @@
 import { allPages, skillsApi, pluginsApi, packagesApi, type Skill, type Plugin, type CapabilityPackage, type Page } from './capabilities';
-import { modelProfilesApi, choiceValue, modelHarness, type ModelChoice } from './models';
+import { modelProfilesApi, choiceValue, type ModelChoice } from './models';
 import { platformRequest } from './platform';
 import { selectorsApi, type SelectorPurpose } from './selectors';
 import { activeWorkspaceId } from './client';
@@ -30,7 +30,7 @@ export type WorkforceInvitationResource = Omit<WorkspaceEmailInvitation,'name'|'
 
 export function modelResourceForWorkforce(raw:ModelChoice):WorkforceModelResource {
  const workspace=raw.source!=='platform'?raw:null;
- return {id:choiceValue(raw),name:raw.name,protocol:raw.protocol,harness:modelHarness(raw),modelCode:workspace?.model_id??null,
+ return {id:choiceValue(raw),name:raw.name,protocol:raw.protocol,modelCode:workspace?.model_id??null,
  endpoint:workspace?.base_url??null,apiKeyMasked:workspace?workspace.has_key?'••••':null:null,
  boundEmployeesCount:null,supportsThinking:null,enabled:raw.enabled,isDefault:raw.is_default,
  selectable:raw.enabled&&raw.validated===true,platformResource:structuredClone(raw)};

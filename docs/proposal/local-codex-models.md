@@ -61,9 +61,9 @@ Go Engine ── 私有 App Server RPC ── Codex（会话、模型、工具�
 外部参考：[OpenAI Codex App Server](https://learn.chatgpt.com/docs/app-server) · [Codex MCP 配置](https://learn.chatgpt.com/docs/extend/mcp) · [Sign in with ChatGPT 条款](https://openai.com/policies/sign-in-with-chatgpt-terms/)。
 
 
-## 按模型固定执行引擎
+## 员工创建时选择执行引擎
 
-平台和工作区创建模型时记录其执行引擎；普通协议默认 Pi，本地登录 Codex 固定 Codex；Responses 可配置为 Codex。员工创建由所选模型继承，创建后只能切换同引擎的 API 模型；本地登录 Codex 员工固定创建时的模型，两种 Codex 登录方式不可互换。默认模型和系统助手保持 Pi。已有正式模型与员工一次性默认 Pi，不修改原生会话。运行时不再使用全局实验开关，App Server 连接仅是一项基础设施配置。见 [运行说明和能力边界](../../agent-engine/docs/local-codex-engine-lab.md)。
+平台和工作区 API 模型配置只保存接口协议与访问配置。同一条 Responses API 配置可由 Pi 和 Codex 员工复用。创建员工时，选普通 API 模型默认 Pi，Responses 可切到 Codex，Chat Completions 和 Anthropic Messages 仅支持 Pi；选本地登录 Codex 时执行引擎固定为 Codex，模型管理只读显示。改选模型在创建表单中恢复对应默认；一旦创建，后端锁定员工引擎，只能更换同引擎兼容的 API 模型，本地登录员工固定创建时的模型。默认助手仍以 Pi 运行。从 main 升级时迁移 150 为既有员工设置 Pi；迁移 152 删除预览版模型引擎字段，不改员工引擎或已有会话。部署端需要先停稳读取旧模型字段的预览版进程，再执行迁移；不要在已经删除字段的库上启动旧预览版。
 
 旧实验配置不兼容、不迁移。Codex 首版允许异步压缩和工具搜索降级，Pi 保持原行为；权限校验与结果隔离不在降级范围。
 

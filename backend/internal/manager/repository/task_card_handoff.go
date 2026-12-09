@@ -214,10 +214,10 @@ func (s *Store) cardHandoffTool(ctx context.Context, hs service.HumanRuntimeScop
 func cardHandoffReceiverReady(piProtocols, source, codexProtocols string) string {
 	return `((` + workReceiverReady(piProtocols) + `) OR
  (a.enabled AND a.harness='codex' AND (
- EXISTS(SELECT FROM platform_model_profiles p WHERE p.id=a.model_profile_id AND p.workspace_id=a.workspace_id AND p.enabled AND p.validated AND p.harness='codex' AND p.protocol='codex_local')
+ EXISTS(SELECT FROM platform_model_profiles p WHERE p.id=a.model_profile_id AND p.workspace_id=a.workspace_id AND p.enabled AND p.validated AND p.protocol='codex_local')
  OR (EXISTS(SELECT FROM manager_sessions origin WHERE origin.id=` + source + ` AND origin.configuration->>'harness'='codex') AND (
- EXISTS(SELECT FROM platform_model_profiles p WHERE p.id=a.model_profile_id AND p.workspace_id=a.workspace_id AND p.enabled AND p.validated AND p.harness='codex' AND p.protocol=ANY(` + codexProtocols + `::text[]))
- OR EXISTS(SELECT FROM platform_proxy_models p JOIN platform_agent_model_keys k ON k.agent_id=a.id WHERE p.id=a.platform_model_id AND p.enabled AND p.validated AND p.harness='codex' AND p.protocol='openai_responses')
+ EXISTS(SELECT FROM platform_model_profiles p WHERE p.id=a.model_profile_id AND p.workspace_id=a.workspace_id AND p.enabled AND p.validated AND p.protocol=ANY(` + codexProtocols + `::text[]))
+ OR EXISTS(SELECT FROM platform_proxy_models p JOIN platform_agent_model_keys k ON k.agent_id=a.id WHERE p.id=a.platform_model_id AND p.enabled AND p.validated AND p.protocol='openai_responses')
  )))))`
 }
 

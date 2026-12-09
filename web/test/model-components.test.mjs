@@ -122,7 +122,7 @@ test('Workspace local Codex uses manual ID without endpoint or key, and requires
   assert.doesNotMatch(document.body.textContent,/图片测试 ·/);
   assert.equal(button('保存配置').disabled,false);
   const probe=m.calls.find(c=>c.url.endsWith('/test'));
-  assert.deepEqual(probe.body,{name:'Mac Codex',description:'',protocol:'codex_local',harness:'codex',model_id:'gpt-6-sol'});
+  assert.deepEqual(probe.body,{name:'Mac Codex',description:'',protocol:'codex_local',model_id:'gpt-6-sol'});
   await inputValue('workspace-model-id','gpt-6-astra');
   assert.equal(button('保存配置').disabled,true);
   button('测试连接').click(); await pause();
@@ -176,6 +176,8 @@ test('Official models offer API protocols only and keep usage receipt and prices
   button('保存').click(); await pause();
   const save=calls.find(c=>c.method==='POST'&&c.url.endsWith('/platform-models'));
   assert.equal(save.body.test_receipt,'api-verified');
+  assert.equal('harness' in save.body,false);
+  assert.doesNotMatch(document.body.textContent,/执行引擎/);
   assert.equal(save.body.prices.input,'120');
   assert.equal(save.body.prices.output,'450');
  } finally { app.unmount(); host.remove(); await pause(); }

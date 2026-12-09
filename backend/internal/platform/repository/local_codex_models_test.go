@@ -148,20 +148,20 @@ func TestPostgresLocalCodexModelsRequireProofAndDoNotExecuteViaPi(t *testing.T) 
 
 	pi := saveTestModel(t, models, workspace, actor)
 	cc := configForTest()
-	cc.Protocol, cc.Harness, cc.Name = "openai_responses", "codex", "CX Responses"
+	cc.Protocol, cc.Name = "openai_responses", "Shared Responses"
 	receipt, err = models.Test(ctx, workspace, actor, service.ModelTestRequest{ModelConfig: cc})
 	if err != nil {
 		t.Fatal(err)
 	}
 	response, err := models.Save(ctx, workspace, actor, "", service.ModelSaveRequest{ModelConfig: cc, TestReceipt: receipt.Receipt})
-	if err != nil || response.Harness != "codex" {
+	if err != nil {
 		t.Fatalf("Responses model: %+v %v", response, err)
 	}
 	if _, err = agents.Update(ctx, workspace, actor, other.ID, service.AgentPatch{ModelProfileID: &response.ID, Version: other.Version}); err == nil {
 		t.Fatal("local-to-API change succeeded")
 	}
-	api, err := agents.Create(ctx, workspace, actor, service.AgentCreate{Name: "CX API", ModelProfileID: response.ID})
-	if err != nil || api.ModelLocked {
+	api, err := agents.Create(ctx, workspace, actor, service.AgentCreate{Name: "CX API", ModelProfileID: response.ID, Harness: "codex"})
+	if err != nil || api.ModelLocked || api.Harness != "codex" {
 		t.Fatalf("API employee: %+v %v", api, err)
 	}
 	if _, err = agents.Update(ctx, workspace, actor, api.ID, service.AgentPatch{ModelProfileID: &saved.ID, Version: api.Version}); err == nil {
@@ -181,14 +181,40 @@ func TestPostgresLocalCodexModelsRequireProofAndDoNotExecuteViaPi(t *testing.T) 
 		t.Fatalf("Responses model switch: %+v %v", updated, err)
 	}
 	if _, err = agents.Update(ctx, workspace, actor, api.ID, service.AgentPatch{ModelProfileID: &pi.ID, Version: updated.Version}); err == nil {
-		t.Fatal("API CX switched to Pi model")
+		t.Fatal("API CX switched to an incompatible Chat Completions model")
 	}
 	legacy, err := agents.Create(ctx, workspace, actor, service.AgentCreate{Name: "Pi employee", ModelProfileID: pi.ID})
 	if err != nil || legacy.Harness != "pi" {
 		t.Fatalf("new Pi employee: %+v %v", legacy, err)
 	}
-	if _, err = agents.Update(ctx, workspace, actor, legacy.ID, service.AgentPatch{ModelProfileID: &response.ID, Version: legacy.Version}); err == nil {
-		t.Fatal("Pi switched to a CX Responses model")
+	sharedPi, err := agents.Create(ctx, workspace, actor, service.AgentCreate{Name: "Pi on shared Responses", ModelProfileID: response.ID})
+	if err != nil || sharedPi.Harness != "pi" || sharedPi.ModelProfileID != api.ModelProfileID {
+		t.Fatalf("the same Responses configuration must support independent Pi and CX employees: %+v %v", sharedPi, err)
+	}
+	legacy, err = agents.Update(ctx, workspace, actor, legacy.ID, service.AgentPatch{ModelProfileID: &response.ID, Version: legacy.Version})
+	if err != nil || legacy.Harness != "pi" {
+		t.Fatalf("Pi couldn't switch to a compatible shared Responses profile: %+v %v", legacy, err)
+	}
+	if _, err = agents.Create(ctx, workspace, actor, service.AgentCreate{Name: "Incompatible CX", ModelProfileID: pi.ID, Harness: "codex"}); err == nil {
+		t.Fatal("CX was allowed on Chat Completions")
+	}
+	if _, err = agents.Create(ctx, workspace, actor, service.AgentCreate{Name: "Incompatible Pi", ModelProfileID: saved.ID, Harness: "pi"}); err == nil {
+		t.Fatal("Pi was allowed on local Codex")
+	}
+	incompatible := cc
+	incompatible.Protocol = "chat_completions"
+	proof, err := models.Test(ctx, workspace, actor, service.ModelTestRequest{
+		ModelConfig: incompatible, ProfileID: r2saved.ID, Version: r2saved.Version,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = models.Save(ctx, workspace, actor, r2saved.ID, service.ModelSaveRequest{
+		ModelConfig: incompatible, Version: r2saved.Version, TestReceipt: proof.Receipt,
+	})
+	var mismatch *service.Error
+	if !errors.As(err, &mismatch) || mismatch.Code != "agent_harness_model_mismatch" {
+		t.Fatalf("API protocol change would leave an existing CX employee unable to run: %v", err)
 	}
 	if _, err = agents.Update(ctx, workspace, actor, legacy.ID, service.AgentPatch{Version: legacy.Version, ReasoningEffort: &effort}); err == nil {
 		t.Fatal("Pi accepted Codex effort")
@@ -221,18 +247,29 @@ func TestPostgresEmployeeHarnessBackfill(t *testing.T) {
 		reviewExec(t, db, `INSERT INTO platform_agents(id,workspace_id,name,platform_model_id,version,config_version,admission_epoch,creator_account_id)
  VALUES($1,$2,$3,$4,4,3,2,$5)`, b.platformAgent, workspace, "legacy platform "+protocol, b.official, actor)
 	}
-	applyTestMigrations(t, ctx, db, cutoff, "000151_codex_reasoning_effort.sql")
+	const previewCutoff = "000151_codex_reasoning_effort.sql"
+	applyTestMigrations(t, ctx, db, cutoff, previewCutoff)
+	previewModel, previewAgent := service.NewID(), service.NewID()
+	reviewExec(t, db, `INSERT INTO platform_model_profiles(id,workspace_id,name,protocol,harness,base_url,model_id,version,validated,enabled,has_key,credential,credential_revision,vision_status,tested_at)
+ VALUES($1,$2,'Preview Responses','openai_responses','codex',$3,'legacy-preview',1,true,true,false,''::bytea,1,'unknown',now())`, previewModel, workspace, oldEndpoint)
+	reviewExec(t, db, `INSERT INTO platform_agents(id,workspace_id,name,model_profile_id,version,config_version,admission_epoch,creator_account_id,harness)
+ VALUES($1,$2,'Preview CX employee',$3,1,1,1,$4,'codex')`, previewAgent, workspace, previewModel, actor)
+	applyTestMigrations(t, ctx, db, previewCutoff, "000152_employee_owned_harness.sql")
+	var preserved bool
+	if err := db.QueryRowContext(ctx, `SELECT harness='codex' AND model_profile_id=$2 FROM platform_agents WHERE id=$1`, previewAgent, previewModel).Scan(&preserved); err != nil || !preserved {
+		t.Fatalf("removing the model's harness reset a preview CX employee: %v", err)
+	}
 	for _, b := range before {
 		var workspaceOK, platformOK bool
 		preferred := b.protocol == "chat_completions"
 		if err := db.QueryRowContext(ctx, `SELECT a.harness='pi' AND a.reasoning_effort='' AND a.version=4 AND a.config_version=3 AND a.admission_epoch=2
- AND m.harness='pi' AND m.protocol=$1 AND m.model_id='legacy-model' AND m.base_url=$4 AND m.version=7 AND m.enabled AND m.validated AND m.is_default=$5
+ AND m.protocol=$1 AND m.model_id='legacy-model' AND m.base_url=$4 AND m.version=7 AND m.enabled AND m.validated AND m.is_default=$5
  FROM platform_agents a JOIN platform_model_profiles m ON m.id=a.model_profile_id WHERE a.id=$2 AND m.id=$3`,
 			b.protocol, b.workspaceAgent, b.profile, oldEndpoint, preferred).Scan(&workspaceOK); err != nil || !workspaceOK {
 			t.Fatalf("legacy workspace %s changed on upgrade: %v", b.protocol, err)
 		}
 		if err := db.QueryRowContext(ctx, `SELECT a.harness='pi' AND a.reasoning_effort='' AND a.version=4 AND a.config_version=3 AND a.admission_epoch=2
- AND m.harness='pi' AND m.protocol=$1 AND m.upstream_model_id='legacy-platform-model' AND m.base_url=$4 AND m.version=9 AND m.enabled AND m.validated AND m.is_default=$5
+ AND m.protocol=$1 AND m.upstream_model_id='legacy-platform-model' AND m.base_url=$4 AND m.version=9 AND m.enabled AND m.validated AND m.is_default=$5
  AND m.input_price_units=2 AND m.output_price_units=3
  FROM platform_agents a JOIN platform_proxy_models m ON m.id=a.platform_model_id WHERE a.id=$2 AND m.id=$3`,
 			b.protocol, b.platformAgent, b.official, oldEndpoint, preferred).Scan(&platformOK); err != nil || !platformOK {

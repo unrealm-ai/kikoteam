@@ -30,7 +30,6 @@ type Rates struct {
 }
 
 type Model struct {
-	Harness    string     `json:"harness"`
 	ID         string     `json:"id"`
 	Name       string     `json:"name"`
 	Protocol   string     `json:"protocol"`
@@ -47,7 +46,6 @@ type Model struct {
 }
 
 type ModelPatch struct {
-	Harness    *string `json:"harness,omitempty"`
 	Version    int64   `json:"version,omitempty"`
 	Name       *string `json:"name,omitempty"`
 	Protocol   *string `json:"protocol,omitempty"`

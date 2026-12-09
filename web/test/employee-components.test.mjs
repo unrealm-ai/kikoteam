@@ -12,8 +12,7 @@ const built=await esbuild.build({stdin:{contents:"export {default as PlatformEmp
 const {PlatformEmployeesView,activeWorkspaceId,createApp,h,NMessageProvider,NDialogProvider,nextTick}=await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 const pause=async()=>{await new Promise(r=>setTimeout(r,40));await nextTick()};
 const model={id:'model-1',name:'Test Model',enabled:true,validated:true,is_default:true};
-const localCX={...model,id:'local-cx',name:'Local CX',protocol:'codex_local',harness:'codex',is_default:false};
-const apiCX={...model,id:'api-cx',name:'API CX',protocol:'openai_responses',harness:'codex',is_default:false};
+const localCX={...model,id:'local-cx',name:'Local CX',protocol:'codex_local',is_default:false};
 const modelsPage=items=>Response.json({items,total:items.length,page:1,page_size:20});
 const agent={id:'agent-1',name:'Assistant',role:'Engineering',avatar:'研',instruction:'',model_profile_id:'model-1',model_name:'Test Model',enabled:true,version:3,config_version:2,admission_epoch:1,harness:'pi'};
 const button=text=>[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===text);
@@ -37,11 +36,11 @@ function input(value,next){const node=[...document.querySelectorAll('input')].fi
 test('Employee foundation loads only real platform resources; does not depend on unimplemented mock APIs',async()=>{
  const m=await mount();try{assert.match(document.body.textContent,/Assistant/);assert.match(document.body.textContent,/尚未接入/);assert.ok(m.calls.every(c=>c.url.startsWith('/api/v1/')));assert.ok(m.calls.every(c=>!/(skills|mcp|invitations|directory)/.test(c.url)));assert.equal(document.body.textContent.includes('Claude Code'),false);}finally{await m.cleanup()}
 });
-test('Create allows empty instructions, prefills explicit model and sends no harness or thinking configuration',async()=>{
- const m=await mount({items:[]});try{button('新建 AI 员工').click();await pause();assert.ok(button('创建员工').disabled);assert.doesNotMatch(document.body.textContent,/岗位行为规范/);input('','New employee');await pause();assert.equal(button('创建员工').disabled,false);button('创建员工').click();await pause();const call=m.calls.find(c=>c.init.method==='POST');assert.ok(call);assert.equal(call.body.instruction,'');assert.equal(call.body.model_profile_id,'model-1');assert.equal('harness' in call.body,false);assert.equal('thinkingLevel' in call.body,false);assert.equal(call.init.credentials,'include');assert.equal(call.init.headers.get('X-CSRF-Protection'),'1');assert.equal(call.init.headers.has('Authorization'),false);assert.match(document.body.textContent,/员工配置已保存/);}finally{await m.cleanup()}
+test('Create allows empty instructions, prefills explicit model and sends Pi without thinking configuration',async()=>{
+ const m=await mount({items:[]});try{button('新建 AI 员工').click();await pause();assert.ok(button('创建员工').disabled);assert.doesNotMatch(document.body.textContent,/岗位行为规范/);input('','New employee');await pause();assert.equal(button('创建员工').disabled,false);button('创建员工').click();await pause();const call=m.calls.find(c=>c.init.method==='POST');assert.ok(call);assert.equal(call.body.instruction,'');assert.equal(call.body.model_profile_id,'model-1');assert.equal(call.body.harness,'pi');assert.equal('thinkingLevel' in call.body,false);assert.equal(call.init.credentials,'include');assert.equal(call.init.headers.get('X-CSRF-Protection'),'1');assert.equal(call.init.headers.has('Authorization'),false);assert.match(document.body.textContent,/员工配置已保存/);}finally{await m.cleanup()}
 });
 test('Create prefills a verified Pi model after newer CX and unverified models',async()=>{
- const choices=[localCX,apiCX,{...model,id:'untested-pi',validated:false},{...model,protocol:'openai_responses',harness:'pi',is_default:false}];
+ const choices=[localCX,{...model,id:'untested-pi',validated:false},{...model,protocol:'openai_responses',is_default:true}];
  const m=await mount({items:[],modelHandler:()=>modelsPage(choices)});
  try {
   button('新建 AI 员工').click();await pause();
@@ -49,25 +48,25 @@ test('Create prefills a verified Pi model after newer CX and unverified models',
   button('创建员工').click();await pause();
   const created=m.calls.find(c=>c.init.method==='POST');
   assert.equal(created?.body.model_profile_id,model.id);
-  assert.equal('harness' in created.body,false);
+  assert.equal(created.body.harness,'pi');
  }finally{await m.cleanup()}
 });
-test('Create with only CX profiles requires explicitly choosing a model, and accepts either CX option',async()=>{
- for(const choice of [localCX,apiCX]){
-  const m=await mount({items:[],modelHandler:()=>modelsPage([localCX,apiCX])});
-  try {
-   button('新建 AI 员工').click();await pause();
-   input('','CX employee');await pause();
-   assert.ok(button('创建员工').disabled);
-   const selection=document.querySelector('.employee-detail-container .n-base-selection');
-   assert.ok(selection);selection.dispatchEvent(new window.MouseEvent('click',{bubbles:true}));await pause();
-   if(choice===apiCX)selection.dispatchEvent(new window.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
-   selection.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await pause();
-   assert.equal(button('创建员工').disabled,false);
-   button('创建员工').click();await pause();
-   assert.equal(m.calls.find(c=>c.init.method==='POST')?.body.model_profile_id,choice.id);
-  }finally{await m.cleanup()}
- }
+test('Creating with only local Codex requires explicitly selecting it and locks the engine',async()=>{
+ const m=await mount({items:[],modelHandler:()=>modelsPage([localCX])});
+ try {
+  button('新建 AI 员工').click();await pause();
+  input('','Local employee');await pause();
+  assert.ok(button('创建员工').disabled);
+  const selection=document.querySelector('.employee-detail-container .n-base-selection');
+  selection.dispatchEvent(new window.MouseEvent('click',{bubbles:true}));await pause();
+  selection.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await pause();
+  assert.match(document.body.textContent,/本地 Codex 固定/);
+  assert.equal(button('创建员工').disabled,false);
+  button('创建员工').click();await pause();
+  const req=m.calls.find(c=>c.init.method==='POST');
+  assert.equal(req.body.model_profile_id,localCX.id);
+  assert.equal(req.body.harness,'codex');
+ }finally{await m.cleanup()}
 });
 test('Update preserves explicit model, sends optimistic version and registers dirty navigation guard',async()=>{
  const m=await mount();try{button('配置员工').click();await pause();input('Assistant','Renamed');await pause();assert.equal(m.guards[0].hasUnsaved(),true);button('保存配置').click();await pause();const call=m.calls.find(c=>c.init.method==='PATCH');assert.equal(call.body.version,3);assert.equal(call.body.model_profile_id,'model-1');assert.equal(call.body.name,'Renamed');assert.equal('enabled' in call.body,false);assert.equal(m.guards[0].hasUnsaved(),false);}finally{await m.cleanup()}

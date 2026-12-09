@@ -40,7 +40,7 @@ export const agentsApi = {
     return platformRequest<AgentPage>(`${base(workspace)}?${query}`, signal ? {signal} : {});
   },
   get: (workspace: string, id: string, signal?: AbortSignal) => platformRequest<Agent>(path(workspace, id), { ...(signal ? { signal } : {}) }),
-  create: (workspace: string, config: AgentConfiguration) => platformRequest<Agent>(base(workspace), post(config)),
+  create: (workspace: string, config: AgentConfiguration & { harness?: 'pi' | 'codex' }) => platformRequest<Agent>(base(workspace), post(config)),
   update: (workspace: string, agent: Agent, config: Partial<AgentConfiguration> & { confirm_platform_billing?: boolean; reasoning_effort?: string }) => platformRequest<Agent>(path(workspace, agent.id), { method: 'PATCH', body: JSON.stringify({ ...config, version: agent.version }) }),
   setEnabled: (workspace: string, agent: Agent) => platformRequest<Agent>(path(workspace, agent.id), { method: 'PATCH', body: JSON.stringify({ enabled: !agent.enabled, version: agent.version }) })
 };

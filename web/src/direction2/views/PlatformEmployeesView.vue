@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmployeeHarnessField from '../components/workforce/EmployeeHarnessField.vue';
 import { computed, inject, provide, onUnmounted, ref, watch } from 'vue';
 import {
   NAlert, NButton, NCheckbox, NEmpty, NForm, NFormItem,
@@ -17,7 +18,7 @@ import { PORTRAIT_AVATAR_PRESETS } from '../types';
 import { activeWorkspaceId } from '../api/client';
 import { platformRequest } from '../api/platform';
 import { agentsApi, type Agent, type AgentConfiguration } from '../api/agents';
-import { modelProfilesApi, modelOptions, modelSelection, codexEffortOptions, choiceValue, canRunModel, harnessLabel, modelHarness, preferredPiModel, type ModelChoice } from '../api/models';
+import { modelProfilesApi, modelOptions, modelSelection, codexEffortOptions, choiceValue, canRunModel, harnessLabel, defaultEmployeeHarness, preferredPiModel, type EmployeeHarness, type ModelChoice } from '../api/models';
 
 const props = defineProps<{ selectedEmployeeId?: string | undefined }>();
 const emit = defineEmits<{ navigate: [target: string, param?: string, targetId?: string] }>();
@@ -80,6 +81,12 @@ const fresh = (): AgentConfiguration & { model_profile_id: string; reasoning_eff
   name: '', role: '', avatar: 'cn-v2-01', instruction: '', model_profile_id: '', reasoning_effort: ''
 });
 const form = ref(fresh());
+const createHarness = ref<EmployeeHarness>('pi');
+const selectedProtocol = computed(()=>models.value.find(m=>choiceValue(m)===form.value.model_profile_id)?.protocol);
+function changeModel(id: string) {
+  form.value.model_profile_id=id;
+  if (!selected.value) createHarness.value=defaultEmployeeHarness(selectedProtocol.value);
+}
 const baseline = ref('');
 let generation = 0;
 let detailGeneration = 0;
@@ -104,6 +111,7 @@ const validModel = computed(() => models.value.some(m => choiceValue(m) === form
 const canSave = computed(() => canManage.value && !!form.value.name.trim() && (validModel.value || (!!selected.value && form.value.model_profile_id === initialChoice(selected.value))) && (!firstBinding.value || confirmBilling.value || form.value.model_profile_id === initialChoice(selected.value!)) && !saving.value && !detailLoading.value && !modelError.value && !detailFailed.value);
 function reset(agent?: Agent) {
   selected.value = agent;
+  createHarness.value = 'pi';
   confirmBilling.value = false;
   const preferred = preferredPiModel(models.value);
   form.value = agent ? { name: agent.name, role: agent.role, avatar: agent.avatar, instruction: agent.instruction, model_profile_id: initialChoice(agent), reasoning_effort: agent.reasoning_effort ?? '' } : { ...fresh(), model_profile_id: preferred ? choiceValue(preferred) : '' };
@@ -163,7 +171,7 @@ async function save(): Promise<boolean> {
   const config = { ...fields, name: fields.name.trim(), role: fields.role.trim(), ...(include ? modelSelection(choice) : {}) };
   saving.value = true; detailError.value = '';
   try {
-    const saved = selected.value ? await agentsApi.update(workspace, selected.value, { ...config, ...(selected.value.codex_reasoning && reasoning_effort !== (selected.value.reasoning_effort ?? '') ? {reasoning_effort} : {}), ...(confirmBilling.value ? { confirm_platform_billing: true } : {}) }) : await agentsApi.create(workspace, config);
+    const saved = selected.value ? await agentsApi.update(workspace, selected.value, { ...config, ...(selected.value.codex_reasoning && reasoning_effort !== (selected.value.reasoning_effort ?? '') ? {reasoning_effort} : {}), ...(confirmBilling.value ? { confirm_platform_billing: true } : {}) }) : await agentsApi.create(workspace, {...config,harness:createHarness.value});
     if (workspace !== activeWorkspaceId.value || current !== detailGeneration) return false;
     reset(saved); message.success('员工配置已保存');
     await load(); // list errors never overwrite successful write.
@@ -377,7 +385,7 @@ onUnmounted(() => { ++generation; ++detailGeneration; controller?.abort(); guard
           <button class="back-link-btn" :disabled="saving || setupBusy" @click="close">← 返回员工列表</button>
           <div class="emp-profile-summary">
             <D2EmployeeAvatar :name="form.name || 'AI 员工'" :preset="form.avatar" :identity-key="selected?.id" size="lg" />
-            <div class="profile-titles"><div class="pt-row"><h2>{{ selected?.name || '新建 AI 员工' }}</h2><span class="engine-label">{{ harnessLabel(selected?.harness) }}</span><span v-if="selected" class="ec-code">v{{ selected.config_version }}</span><NTag v-if="dirty" size="small" type="warning">未保存</NTag></div><p>{{ selected?.role || '配置员工职责、模型与工作渠道' }}</p></div>
+            <div class="profile-titles"><div class="pt-row"><h2>{{ selected?.name || '新建 AI 员工' }}</h2><span v-if="selected || selectedProtocol" class="engine-label">{{ harnessLabel(selected?.harness ?? createHarness) }}</span><span v-if="selected" class="ec-code">v{{ selected.config_version }}</span><NTag v-if="dirty" size="small" type="warning">未保存</NTag></div><p>{{ selected?.role || '配置员工职责、模型与工作渠道' }}</p></div>
           </div>
         </div>
         <div v-if="selected" class="detail-hero-actions">
@@ -432,15 +440,16 @@ onUnmounted(() => { ++generation; ++detailGeneration; controller?.abort(); guard
 
             <div class="form-block">
               <h4 class="fb-title">2. 执行引擎与基座模型</h4>
-              <NFormItem label="执行引擎">
-                <div class="engine-readonly-row">
-                  <span v-if="selected || form.model_profile_id" class="engine-label">{{ harnessLabel(selected?.harness ?? modelHarness(models.find(m => choiceValue(m) === form.model_profile_id) ?? {protocol:"chat_completions"})) }}</span>
-                  <span class="field-note">随模型绑定，员工创建后不可更换</span>
-                </div>
-              </NFormItem>
               <NFormItem label="员工模型（必填）">
                 <span v-if="selected?.model_locked">{{ selected.model_name || '本地 Codex' }}（创建后不可更换）</span>
-                <NSelect v-else :value="form.model_profile_id || null" :options="options" placeholder="选择已通过测试且已启用的模型" @update:value="v => form.model_profile_id = v || ''" />
+                <NSelect v-else :value="form.model_profile_id || null" :options="options" placeholder="选择已通过测试且已启用的模型" @update:value="v => changeModel(v || '')" />
+              </NFormItem>
+              <NFormItem v-if="selected || selectedProtocol" label="执行引擎">
+                <div v-if="selected" class="engine-readonly-row">
+                  <span class="engine-label">{{ harnessLabel(selected.harness) }}</span>
+                  <span class="field-note">创建后不可更换</span>
+                </div>
+                <EmployeeHarnessField v-else-if="selectedProtocol" :protocol="selectedProtocol" v-model:value="createHarness" />
               </NFormItem>
               <NFormItem v-if="selected?.codex_reasoning" label="推理强度">
                 <NSelect :value="selected.codex_reasoning.options.includes(form.reasoning_effort) ? form.reasoning_effort : ''"

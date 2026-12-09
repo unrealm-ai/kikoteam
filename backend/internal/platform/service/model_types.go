@@ -38,7 +38,6 @@ type ModelProbe interface {
 	Probe(context.Context, ProbeInput) (ProbeResult, error)
 }
 type ModelConfig struct {
-	Harness     string  `json:"harness,omitempty"`
 	Name        string  `json:"name"`
 	Description string  `json:"description"`
 	Protocol    string  `json:"protocol"`
@@ -59,7 +58,6 @@ type ModelSaveRequest struct {
 }
 type ModelProfile struct {
 	CodexReasoning     *CodexReasoning `json:"codex_reasoning,omitempty"`
-	Harness            string          `json:"harness"`
 	Source             string          `json:"source,omitempty"`
 	Prices             *proxy.Price    `json:"prices,omitempty"`
 	Replayed           bool            `json:"-"`

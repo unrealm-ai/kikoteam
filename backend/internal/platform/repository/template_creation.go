@@ -153,7 +153,7 @@ func (s *TemplateStore) CommitCreation(ctx context.Context, w, a string, r servi
 			}
 		}
 		at := &agentTx{model: m, ensureKey: s.EnsureKey}
-		selection := service.Agent{ModelProfileID: r.ModelProfileID, PlatformModelID: r.PlatformModelID}
+		selection := service.Agent{ModelProfileID: r.ModelProfileID, PlatformModelID: r.PlatformModelID, Harness: r.Harness}
 		if err := service.ValidateAgentModel(ctx, at, &selection); err != nil {
 			return err
 		}

@@ -123,6 +123,7 @@ type TemplatePublish struct {
 	TemplateVersionID string `json:"template_version_id"`
 }
 type TemplateCreation struct {
+	Harness              string         `json:"harness,omitempty"`
 	RequiredPackagesOnly bool           `json:"required_packages_only,omitempty"`
 	TemplateID           string         `json:"template_id"`
 	TemplateVersionID    string         `json:"template_version_id"`

@@ -54,6 +54,7 @@ type AgentPayer struct {
 	Name string `json:"name"`
 }
 type AgentCreate struct {
+	Harness                 string `json:"harness,omitempty"`
 	DefaultHumanRecipientID string `json:"default_human_recipient_id,omitempty"`
 	Name                    string `json:"name"`
 	Role                    string `json:"role"`
@@ -270,15 +271,11 @@ func validateAgentModel(ctx context.Context, t AgentTx, v *Agent, changing bool)
 	if changing && (v.ModelLocked || m.Protocol == LocalCodexProtocol) {
 		return Fail("agent_model_locked", 409, "本地登录 Codex 员工的模型在创建时固定；请新建员工")
 	}
-	if m.Harness == "" {
-		m.Harness = DefaultModelHarness(m.Protocol)
+	harness, err := NormalizeEmployeeHarness(v.Harness, m.Protocol)
+	if err != nil {
+		return err
 	}
-	if v.Harness == "" {
-		v.Harness = m.Harness
-	}
-	if v.Harness != m.Harness || !HarnessSupportsModel(v.Harness, m.Protocol) {
-		return Fail("agent_harness_model_mismatch", 409, "所选模型与员工固定的执行引擎不兼容")
-	}
+	v.Harness = harness
 	if !m.Enabled || !m.Validated {
 		return Fail("model_unavailable", 409, "模型未通过验证或已停用")
 	}
@@ -289,7 +286,7 @@ func (s *AgentService) Create(ctx context.Context, w, a string, r AgentCreate) (
 	if r.DefaultHumanRecipientID != "" && !ValidWorkspaceSubject(r.DefaultHumanRecipientID) {
 		return Agent{}, Fail("invalid_recipient", 400, "默认确认人标识无效")
 	}
-	v := Agent{DefaultHumanRecipientID: r.DefaultHumanRecipientID, ID: NewID(), Name: r.Name, Role: r.Role, Avatar: r.Avatar, Instruction: r.Instruction, ModelProfileID: r.ModelProfileID, PlatformModelID: r.PlatformModelID, Enabled: true, Version: 1, ConfigVersion: 1, AdmissionEpoch: 1}
+	v := Agent{DefaultHumanRecipientID: r.DefaultHumanRecipientID, ID: NewID(), Name: r.Name, Role: r.Role, Avatar: r.Avatar, Instruction: r.Instruction, ModelProfileID: r.ModelProfileID, PlatformModelID: r.PlatformModelID, Harness: r.Harness, Enabled: true, Version: 1, ConfigVersion: 1, AdmissionEpoch: 1}
 	if e := validateAgent(&v); e != nil {
 		return Agent{}, e
 	}

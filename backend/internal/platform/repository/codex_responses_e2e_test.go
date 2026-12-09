@@ -39,7 +39,7 @@ func TestCodexResponsesWorkspaceAndPlatformEndToEnd(t *testing.T) {
 		id := "resp_caps"
 		text := "OK"
 		input := fmt.Sprint(body["input"])
-		for _, marker := range []string{"MATRIX_WORKSPACE", "MATRIX_PLATFORM", "MATRIX_SWITCHED"} {
+		for _, marker := range []string{"MATRIX_WORKSPACE", "MATRIX_PLATFORM", "MATRIX_SWITCHED", "MATRIX_SHARED_PI"} {
 			if strings.Contains(input, marker) {
 				text = marker + "_REPLY"
 			}
@@ -81,7 +81,7 @@ func TestCodexResponsesWorkspaceAndPlatformEndToEnd(t *testing.T) {
 	owner, w := f.register(t, c, "codex-matrix@example.test")
 	base := "/workspaces/" + w
 	piModel := f.createModel(t, c, "chat_completions", true)
-	platformModel := map[string]any{"name": "CX official", "protocol": "openai_responses", "harness": "codex",
+	platformModel := map[string]any{"name": "CX official", "protocol": "openai_responses",
 		"base_url": f.provider.URL + "/v1", "upstream_model_id": "actual", "api_key": "supplier-only", "enabled": true,
 		"prices": map[string]string{"input": "1000000", "output": "1000000", "cache_read": "0", "cache_write": "0"}}
 	platformProof := f.api(t, c, "POST", "/platform-models/test", platformModel, "", 200)
@@ -90,7 +90,7 @@ func TestCodexResponsesWorkspaceAndPlatformEndToEnd(t *testing.T) {
 	}
 	platformModel["test_receipt"] = platformProof["receipt"]
 	platformID := f.api(t, c, "POST", "/platform-models", platformModel, "", 201)["id"]
-	workspaceModel := map[string]any{"name": "CX workspace API", "protocol": "openai_responses", "harness": "codex",
+	workspaceModel := map[string]any{"name": "CX workspace API", "protocol": "openai_responses",
 		"base_url": f.provider.URL + "/v1", "model_id": "actual", "api_key": "supplier-only"}
 	proof := f.api(t, c, "POST", base+"/model-profiles/test", workspaceModel, "", 200)
 	if proof["receipt"] == nil {
@@ -99,10 +99,11 @@ func TestCodexResponsesWorkspaceAndPlatformEndToEnd(t *testing.T) {
 	workspaceModel["test_receipt"] = proof["receipt"]
 	workspaceID := f.api(t, c, "POST", base+"/model-profiles", workspaceModel, "", 201)["id"]
 	legacy := f.api(t, c, "POST", base+"/agents", map[string]any{"name": "Pi stays Pi", "platform_model_id": piModel}, "", 201)
-	workspace := f.api(t, c, "POST", base+"/agents", map[string]any{"name": "Workspace API on CX", "model_profile_id": workspaceID}, "", 201)
-	official := f.api(t, c, "POST", base+"/agents", map[string]any{"name": "Official API on CX", "platform_model_id": platformID}, "", 201)
-	if legacy["harness"] != "pi" || workspace["harness"] != "codex" || official["harness"] != "codex" {
-		t.Fatalf("employees did not inherit their model harnesses")
+	sharedPi := f.api(t, c, "POST", base+"/agents", map[string]any{"name": "Workspace API on Pi", "model_profile_id": workspaceID}, "", 201)
+	workspace := f.api(t, c, "POST", base+"/agents", map[string]any{"name": "Workspace API on CX", "model_profile_id": workspaceID, "harness": "codex"}, "", 201)
+	official := f.api(t, c, "POST", base+"/agents", map[string]any{"name": "Official API on CX", "platform_model_id": platformID, "harness": "codex"}, "", 201)
+	if legacy["harness"] != "pi" || sharedPi["harness"] != "pi" || workspace["harness"] != "codex" || official["harness"] != "codex" {
+		t.Fatalf("employees did not retain their selected or default harnesses")
 	}
 	root, err := filepath.Abs("../../../..")
 	if err != nil {
@@ -134,6 +135,7 @@ func TestCodexResponsesWorkspaceAndPlatformEndToEnd(t *testing.T) {
 		}
 	}
 	run(legacy, "MATRIX_PI", "Model proxy fixture reply", "chat")
+	run(sharedPi, "MATRIX_SHARED_PI", "MATRIX_SHARED_PI_REPLY", "chat")
 	run(workspace, "MATRIX_WORKSPACE", "MATRIX_WORKSPACE_REPLY", "chat")
 	run(official, "MATRIX_PLATFORM", "MATRIX_PLATFORM_REPLY", "task")
 	assertUsage := func(agent map[string]any, want int, checkPayer bool) {

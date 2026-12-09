@@ -8,13 +8,13 @@ import (
 )
 
 const candidates = `
- SELECT id,created_at,is_default AND enabled AND validated AND harness='pi' AND protocol<>'codex_local' AS preferred,0 AS rank,
- jsonb_build_object('id',id,'name',name,'description',description,'protocol',protocol,'harness',harness,'base_url',base_url,'model_id',model_id,
+ SELECT id,created_at,is_default AND enabled AND validated AND protocol<>'codex_local' AS preferred,0 AS rank,
+ jsonb_build_object('id',id,'name',name,'description',description,'protocol',protocol,'base_url',base_url,'model_id',model_id,
  'version',version,'validated',validated,'has_key',has_key,'vision_status',vision_status,'enabled',enabled,'tested_at',tested_at,'source','workspace','codex_reasoning',codex_reasoning) AS item
  FROM platform_model_profiles WHERE workspace_id=$1 AND (protocol<>'codex_local' OR (enabled AND validated))
  UNION ALL
- SELECT id,created_at,is_default AND harness='pi',1,
- jsonb_build_object('id',id,'name',name,'description','','protocol',protocol,'harness',harness,'base_url','','model_id',id,'version',version,
+ SELECT id,created_at,is_default,1,
+ jsonb_build_object('id',id,'name',name,'description','','protocol',protocol,'base_url','','model_id',id,'version',version,
  'validated',validated,'has_key',false,'vision_status','unknown','enabled',enabled,'tested_at',tested_at,'source','platform',
  'prices',jsonb_build_object('input',(input_price_units::numeric/1000000)::numeric(25,6)::text,
  'output',(output_price_units::numeric/1000000)::numeric(25,6)::text,

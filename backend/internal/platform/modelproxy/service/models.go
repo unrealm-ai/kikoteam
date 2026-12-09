@@ -46,7 +46,7 @@ func (s Models) candidate(ctx context.Context, actor, id string, p proxy.ModelPa
 	for _, field := range []struct {
 		target *string
 		input  *string
-	}{{&m.Name, p.Name}, {&m.Protocol, p.Protocol}, {&m.Harness, p.Harness}, {&m.BaseURL, p.BaseURL}, {&m.UpstreamID, p.UpstreamID}} {
+	}{{&m.Name, p.Name}, {&m.Protocol, p.Protocol}, {&m.BaseURL, p.BaseURL}, {&m.UpstreamID, p.UpstreamID}} {
 		if field.input != nil {
 			*field.target = strings.TrimSpace(*field.input)
 		}
@@ -65,18 +65,6 @@ func (s Models) candidate(ctx context.Context, actor, id string, p proxy.ModelPa
 	}
 	if old.Protocol == platform.LocalCodexProtocol || m.Protocol == platform.LocalCodexProtocol {
 		e = platform.Fail("local_codex_workspace_only", 400, "本地 Codex 仅支持在工作区配置")
-		return
-	}
-	m.Harness, e = platform.NormalizeModelHarness(m.Harness, m.Protocol)
-	if e != nil {
-		return
-	}
-	if id != "" && old.Harness != m.Harness {
-		e = platform.Fail("model_harness_immutable", 409, "模型的执行引擎不可变更，请新建模型")
-		return
-	}
-	if m.Default && m.Harness != "pi" {
-		e = platform.Fail("model_default_requires_pi", 409, "Codex 模型不能设为平台默认，请手动指定员工模型")
 		return
 	}
 	m.BaseURL, e = existing.NormalizeModelEndpoint(m.Protocol, m.BaseURL)
@@ -109,7 +97,7 @@ func loopback(host string) bool { return host == "localhost" || net.ParseIP(host
 
 func (s Models) signature(actor, id string, m proxy.Model, key, stamp string) string {
 	mac := hmac.New(sha256.New, s.Secrets.Root)
-	for _, v := range []string{"model-proxy-test-v1", actor, id, strconv.FormatInt(m.Version, 10), m.Protocol, m.BaseURL, m.UpstreamID, m.Harness, key, stamp} {
+	for _, v := range []string{"model-proxy-test-v1", actor, id, strconv.FormatInt(m.Version, 10), m.Protocol, m.BaseURL, m.UpstreamID, key, stamp} {
 		// Length prefixes keep fields distinct even when they contain delimiters.
 		mac.Write(strconv.AppendInt(nil, int64(len(v)), 10))
 		mac.Write([]byte{':'})

@@ -54,10 +54,10 @@ test('Actual root app provides dialog context and employee page remains mounted 
 });
 
 test('Employee directory quick create preselects only a usable Pi model and keeps CX selectable',async()=>{
- const local={id:'local-cx',name:'Mac Codex',protocol:'codex_local',harness:'codex',enabled:true,validated:true,is_default:false};
+ const local={id:'local-cx',name:'Mac Codex',protocol:'codex_local',enabled:true,validated:true,is_default:false};
  const cx={...local,id:'responses-cx',name:'Responses CX',protocol:'openai_responses'};
- const pi={...cx,id:'responses-pi',name:'Responses Pi',harness:'pi'};
- for(const models of [[local,cx,{...pi,id:'disabled-pi',enabled:false},pi],[local,cx]]){
+ const pi={...cx,id:'responses-pi',name:'Responses Default',is_default:true};
+ for(const models of [[local,cx,{...pi,id:'disabled-pi',enabled:false},pi],[local]]){
   const calls=[];
   globalThis.fetch=async(url,init={})=>{
    if(url==='/api/v1/me')return Response.json({user:{id:'u',name:'Owner',email:'owner@example.test'}});
@@ -67,7 +67,7 @@ test('Employee directory quick create preselects only a usable Pi model and keep
    if(url.includes('/agents?'))return Response.json({items:[],total:0,page:1,page_size:20});
    if(url.endsWith('/agents')&&init.method==='POST'){
     const body=JSON.parse(init.body);calls.push(body);
-    return Response.json({id:'new-agent',...body,model_name:'New model',enabled:true,version:1,config_version:1,admission_epoch:1,harness:models.find(m=>m.id===body.model_profile_id)?.harness});
+    return Response.json({id:'new-agent',...body,model_name:'New model',enabled:true,version:1,config_version:1,admission_epoch:1,harness:body.harness});
    }
    return Response.json({error:{message:'not implemented'}},{status:404});
   };
@@ -81,18 +81,18 @@ test('Employee directory quick create preselects only a usable Pi model and keep
    button('+ 新建 AI 员工').click();await pause();await pause();
    const field=document.querySelector('.n-modal input[placeholder^="例如：SRE"]');
    assert.ok(field);field.value='New employee';field.dispatchEvent(new window.Event('input',{bubbles:true}));await pause();
-   if(models.length===2){
+   if(models.length===1){
     assert.ok(button('创建并进入渠道配置').disabled);
     const selection=document.querySelector('.n-modal .n-base-selection');
     assert.ok(selection);selection.dispatchEvent(new window.MouseEvent('click',{bubbles:true}));await pause();
     selection.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await pause();
    }else{
-    assert.match(document.querySelector('.n-modal .n-base-selection').textContent,/Responses Pi/);
+    assert.match(document.querySelector('.n-modal .n-base-selection').textContent,/Responses Default/);
    }
    button('创建并进入渠道配置').click();await pause();
    assert.equal(calls.length,1);
-   assert.equal(calls[0].model_profile_id,models.length===2?local.id:pi.id);
-   assert.equal('harness' in calls[0],false);
+   assert.equal(calls[0].model_profile_id,models.length===1?local.id:pi.id);
+   assert.equal(calls[0].harness, models.length===1?'codex':'pi');
    assert.deepEqual(errors,[]);
   }finally{app.unmount();host.remove();await pause()}
  }

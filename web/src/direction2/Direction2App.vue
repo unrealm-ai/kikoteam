@@ -107,11 +107,17 @@ function leaveReferralEntry() {
   window.history.replaceState(null, '', '/');
   referralEntry.value = false;
 }
-function leaveAuthEntryPath() {
-  if (!/^\/(login|register)\/?$/.test(window.location.pathname)) return;
-  window.history.replaceState(null, '', '/' + window.location.search + window.location.hash);
+function leaveAuthEntryPath(push = false): boolean {
+  if (!/^\/(login|register)\/?$/.test(window.location.pathname)) return false;
+  const target = '/' + window.location.search + window.location.hash;
+  if (push) {
+    window.history.pushState(null, '', target);
+  } else {
+    window.history.replaceState(null, '', target);
+  }
   registerEntry.value = false;
   loginEntry.value = false;
+  return push;
 }
 const showCreateWorkspace = ref(false);
 const newWorkspaceName = ref('');
@@ -273,7 +279,7 @@ function handleGlobalKeydown(e: KeyboardEvent) {
   }
 }
 
-async function enterAuthenticatedShell(me: UserProfile, wsList: WorkspaceInfo[], landing?: { invitedWorkspaceId?: string; registration?: boolean }) {
+async function enterAuthenticatedShell(me: UserProfile, wsList: WorkspaceInfo[], landing?: { invitedWorkspaceId?: string; registration?: boolean; fromAuthSubmit?: boolean }) {
   if (!me?.id || !Array.isArray(wsList)) {
     throw new Error(t('shell.bootstrap.invalidSession'));
   }
@@ -284,9 +290,10 @@ async function enterAuthenticatedShell(me: UserProfile, wsList: WorkspaceInfo[],
       ? { ws: wsList[0]?.id, view: defaultView }
       : readStateFromHash();
   currentUser.value = me;
+  let pushedAuthPath = false;
   if (me) {
     leaveReferralEntry();
-    leaveAuthEntryPath();
+    pushedAuthPath = leaveAuthEntryPath(Boolean(landing?.fromAuthSubmit));
   }
   workspaces.value = wsList;
   setCrossWorkspaceTask(routeState);
@@ -303,7 +310,7 @@ async function enterAuthenticatedShell(me: UserProfile, wsList: WorkspaceInfo[],
   }
   shellStatus.value = 'ready';
   void refreshHumanCount();
-  syncUrlHash(true);
+  syncUrlHash(pushedAuthPath || !landing?.fromAuthSubmit);
 }
 
 async function bootstrapShell(invitedWorkspaceId?: string) {
@@ -332,7 +339,7 @@ async function handleAuthenticated(session: AuthSessionResponse, entry?: 'regist
   shellError.value = '';
   try {
     const wsList = session.workspaces?.length ? session.workspaces : await authApi.getWorkspaces();
-    await enterAuthenticatedShell(session.user, wsList, { registration: entry === 'registration' });
+    await enterAuthenticatedShell(session.user, wsList, { registration: entry === 'registration', fromAuthSubmit: true });
   } catch (err) {
     currentUser.value = null;
     workspaces.value = [];

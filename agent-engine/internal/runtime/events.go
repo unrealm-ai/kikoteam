@@ -36,19 +36,20 @@ type toolState struct {
 	StartedAt, FinishedAt             *time.Time
 }
 type eventWriter struct {
-	workBoundary    string
-	workUnresolved  bool
-	humanRequest    string
-	humanUnresolved bool
-	ctx             context.Context
-	store           *repository.Store
-	work            repository.Work
-	turn            repository.Turn
-	text            strings.Builder
-	tools           map[string]*toolState
-	err             error
-	answer          string
-	intermediate    map[string]struct{}
+	workBoundary          string
+	workUnresolved        bool
+	humanRequest          string
+	humanUnresolved       bool
+	ctx                   context.Context
+	store                 *repository.Store
+	work                  repository.Work
+	turn                  repository.Turn
+	text                  strings.Builder
+	tools                 map[string]*toolState
+	err                   error
+	answer                string
+	intermediate          map[string]struct{}
+	allowNativeCommentary bool
 }
 
 func (e *eventWriter) update(u pi.Update) {
@@ -212,6 +213,17 @@ func (e *eventWriter) endMessage(u pi.Update) {
 	}
 	// Pi closes the assistant message before starting its tool calls. Only
 	// finalized user-facing text with a native continuation is eligible.
+	if intermediate, _ := u["intermediate"].(bool); intermediate {
+		// Codex explicitly marks completed commentary. Only a user chat
+		// can deliver it; task, restricted-confirmation and report turns
+		// must not publish this as a final response.
+		if e.work.Mode == "chat" && !e.turn.Input.CorrectionOnly && e.allowNativeCommentary {
+			e.flushMessage(status, true)
+		} else {
+			e.text.Reset()
+		}
+		return
+	}
 	if e.work.Mode == "chat" && !e.turn.Input.CorrectionOnly && status == "completed" && continuesWithTool(message) {
 		e.flushMessage(status, true)
 		return

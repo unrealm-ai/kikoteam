@@ -40,6 +40,7 @@ type Input struct {
 	ConfirmationRequestID *string
 	NeedsContextReceipt   bool
 	HasImageReference     bool
+	ProcessCompletion     bool
 	CorrectionOnly        bool
 	ID, Text, SubmittedBy string
 	ChannelPrincipalID    *string
@@ -196,11 +197,11 @@ func (s *Store) Claim(ctx context.Context, w Work, newID string) (*Turn, error) 
 		}
 	}
 	v := &Turn{ID: newID}
-	err = tx.QueryRowContext(ctx, `SELECT id,seq,text,COALESCE(submitted_by::text,''),channel_principal_id,CASE WHEN work_assignment_id IS NOT NULL THEN 'work_item' WHEN notification_id IS NOT NULL THEN 'notification' WHEN trigger_event_id IS NOT NULL THEN 'trigger' WHEN platform_is_workspace_mcp(submitted_by) THEN 'workspace_mcp' WHEN channel_principal_id IS NULL THEN 'web' ELSE 'channel' END,context_state IS NOT NULL,confirmation_request_id,human_request_id,work_submission_id,created_at FROM manager_inputs q WHERE session_id=$1 AND status='queued' AND trigger_agent_loop AND NOT EXISTS(
+	err = tx.QueryRowContext(ctx, `SELECT id,seq,text,COALESCE(submitted_by::text,''),channel_principal_id,CASE WHEN work_assignment_id IS NOT NULL THEN 'work_item' WHEN notification_id IS NOT NULL THEN 'notification' WHEN trigger_event_id IS NOT NULL THEN 'trigger' WHEN platform_is_workspace_mcp(submitted_by) THEN 'workspace_mcp' WHEN channel_principal_id IS NULL THEN 'web' ELSE 'channel' END,context_state IS NOT NULL,(q.source_kind='system' AND q.process_completion_id IS NOT NULL),confirmation_request_id,human_request_id,work_submission_id,created_at FROM manager_inputs q WHERE session_id=$1 AND status='queued' AND trigger_agent_loop AND NOT EXISTS(
  SELECT FROM manager_human_requests h JOIN manager_sessions card_session ON card_session.id=q.session_id
  WHERE h.card_task_id=COALESCE(q.focus_task_id,card_session.task_id) AND h.card_gate_released_at IS NULL AND h.state IN ('preparing','pending','blocked','revised')
  AND NOT (h.state='revised' AND h.resume_input_id IS NOT DISTINCT FROM q.id))
- AND (work_submission_id IS NULL OR manager_work_review_ready(session_id)) AND (human_request_id IS NOT NULL OR confirmation_request_id IS NOT NULL OR work_submission_id IS NOT NULL OR (SELECT required_actions='[]' FROM manager_sessions WHERE id=$1)) ORDER BY (human_request_id IS NULL),(confirmation_request_id IS NULL),(work_submission_id IS NULL),seq LIMIT 1`, w.SessionID).Scan(&v.Input.ID, &v.Input.Seq, &v.Input.Text, &v.Input.SubmittedBy, &v.Input.ChannelPrincipalID, &v.Input.PrincipalType, &v.Input.NeedsContextReceipt, &v.Input.ConfirmationRequestID, &v.Input.HumanRequestID, &v.Input.WorkSubmissionID, &v.Input.CreatedAt)
+ AND (work_submission_id IS NULL OR manager_work_review_ready(session_id)) AND (human_request_id IS NOT NULL OR confirmation_request_id IS NOT NULL OR work_submission_id IS NOT NULL OR (SELECT required_actions='[]' FROM manager_sessions WHERE id=$1)) ORDER BY (human_request_id IS NULL),(confirmation_request_id IS NULL),(work_submission_id IS NULL),seq LIMIT 1`, w.SessionID).Scan(&v.Input.ID, &v.Input.Seq, &v.Input.Text, &v.Input.SubmittedBy, &v.Input.ChannelPrincipalID, &v.Input.PrincipalType, &v.Input.NeedsContextReceipt, &v.Input.ProcessCompletion, &v.Input.ConfirmationRequestID, &v.Input.HumanRequestID, &v.Input.WorkSubmissionID, &v.Input.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		if len(rejects) > 0 {
 			if err = snapshot(ctx, tx, w); err != nil {

@@ -8,11 +8,15 @@ Pi 仍是默认执行引擎。同一个 Engine 可以同时运行 Pi 和 Codex �
 | Codex | Responses API、本地 Codex 登录（无需模型 API Key） | 需连接经过隔离的本机 App Server |
 | Claude Code | Anthropic Messages | 预留，不开放 |
 
-兼容矩阵由 Backend 的 `harness_config.go` 维护。Event Hub 启动迁移 133 给现有模型和员工补上字段：已有正式模型和员工默认 Pi。迁移只执行一次，重启不覆盖。系统默认模型仍只从 Pi 选择。工作区 Responses 使用已授权 API 凭据，平台 Responses 经现有平台模型代理计费。本机登录仅能由工作区单独配置，不走积分代理；可以由多个工作区共用一个已登录的宿主 App Server，各自保留模型记录、原生 thread、Runner 项目及 MCP 授权。旧实验数据不作兼容，用新测试库。Codex 首版允许异步压缩与工具搜索降级，Pi 不变，不能降低工具授权。Responses 配置页的测试验证模型 API，不能替代 Codex 完整业务端到端测试。
+兼容矩阵由 Backend 的 `harness_config.go` 维护。Event Hub 启动迁移 149–151 给现有模型和员工补上字段（148 仍是 main 的 Bash 回执队列）：已有正式模型和员工默认 Pi。迁移只执行一次，重启不覆盖。系统默认模型仍只从 Pi 选择。工作区 Responses 使用已授权 API 凭据，平台 Responses 经现有平台模型代理计费。本机登录仅能由工作区单独配置，不走积分代理；可以由多个工作区共用一个已登录的宿主 App Server，各自保留模型记录、原生 thread、Runner 项目及 MCP 授权。旧实验数据不作兼容，用新测试库。Codex 首版允许异步压缩与工具搜索降级，Pi 不变，不能降低工具授权。Responses 配置页的测试验证模型 API，不能替代 Codex 完整业务端到端测试。
 
 ## 本机复现
 
-沿用本目录的隔离脚本与测试。独立临时库、限定 loopback App Server，构建 Backend、Event Hub、Engine、Runner 和 Web，按 Runner README 构建 builtin MCP。启动后用 `agent-engine/tools/local-codex-engine-lab.cjs` 跑本机登录验收。开发机需安装并登录 Codex；同机 Pi 员工仍需要可用 Pi 及其模型凭据。结束后停止实验栈，不在正式工作区复制个人登录态。环境变量仅保留 App Server 地址、认证等部署连接配置。
+在 Mac 上构建 Backend、Event Hub、Engine、Runner、Web 和 Runner builtin MCP，再用 `agent-engine/tools/start-local-codex-lab.sh` 启动。脚本绑定回环端口及独立 PostgreSQL，不重用 Pi 环境数据库；用受保护的临时 Codex home 和本机已有登录，退出时清除临时认证文件。不能把这个临时栈用于发布，也不能把 Mac 登录文件挂进容器。
+
+- `local-codex-engine-lab.cjs`：模型绑定、会话和工作区隔离、Runner 文件、Engine 重启、任务会话、停止。
+- `local-codex-workspace-e2e.cjs`：Chrome 工作区模型配置和真实主聊、任务卡、后台回告、附件和 Bash 完成回执。与上一个脚本使用相同的 `KIKO_LAB_DIR`、`KIKO_LAB_BASE`、`KIKO_PLAYWRIGHT`；可用 `KIKO_LAB_EXTENDED=1` 运行上传、续办和触发器扩展用例。
+- Codex 主聊与 Pi 使用相同的静态 Runner 目录和获准的 Manager 业务工具；只有真的调用 Runner 工具才等沙箱并打开当前轮的窗口。Bash 完成照常走系统回执，不因需要唤醒原任务而提前依赖 Runner 就绪。只有 Manager 受理并关联到当前输入的回执，才会给 Codex 添加本轮来源说明；用户写出的同名标签不能改变来源或权限。
 
 针对 Responses，可用独立、无登录的 Codex App Server（配置 `KIKO_RESPONSES_CODEX_WS_URL/TOKEN`）运行 `go test ./internal/codexlab -run TestAppServerResponsesProvider -v`，它只请求本机模拟服务器，不调用真实提供商。MCP 仍限定当前已授权的本机目录；人工确认发起、跨员工经办/验收等未适配能力不开放。测试脚本此处只用于本地验证，不可用来部署。
 
@@ -31,6 +35,21 @@ Pi 仍是默认执行引擎。同一个 Engine 可以同时运行 Pi 和 Codex �
 - 可以按「普通对话 / 任务 / 回报 / 确认 / 整改」及能力版本复用工具目录和长期连接，不需要普通每轮物理重挂相同 MCP 或用每轮目录发现代替执行授权。敏感读和写在网关按实时授权复核；纯计算不必每次查库。
 - 复用连接不等于复用权。Engine 将 actor、渠道、Session、Input、Turn、assignment generation 绑定给调用，迟到调用不能借当前轮效力。纯转发代理若只能读取“当前轮”且看不到来自哪轮，不能承担这项绑定。
 - 不用“Pi 的同批工具结构”定义产品。真正的约束是：审批范围内不能提前写，终态/交接后旧执行不能写，结果未知不能重试副作用；用业务事务、幂等键与封窗落实。确实要求同批原子判定的功能必须验证整批证据，未做到就不开放。
+
+## 把轮中回复发回原主对话
+
+2026-12-08 在 macOS 单独运行 Codex CLI 0.174.0 的 App Server，使用已登录的 `gpt-6.2-sol` 做了四个隔离样本，不经过 KIKO 投递：三个工具任务都先产生完整的 `commentary`，普通短问答只产生 `final_answer`。一条 8 秒命令执行期间，用 `turn/steer` 加一条无关算术题；约 1.8 秒后收到了答复段，当时命令还在跑。最终段只报原任务结果，没有重复算术答案。这不是对所有模型、工具阻塞点或真实渠道的保证。
+
+- 在 Codex 适配器读取 `item/completed` 的 `agentMessage`。仅把完整、可向用户展示的 `phase=commentary` 转成与 Pi 共用的 KIKO 主对话轮中回复事件；按原始 thread／turn／item 去重。不把 `agentMessage/delta` 逐字发给 IM，不把推理、计划、命令输出或工具内文当回复。`partial_answer`、未提供 phase、受审核抑制的文字都不能假定为 commentary；保留现有收尾行为并分别补回归。
+- 锚定原主对话、当前轮和可信已进入上下文的发言人；同一作者的 steer 可跟随新消息，不承接别人的群聊权限。停止、撤权、归档以后按已有发送规则检查；后台、触发、受限确认、系统回告不走这条自动发出路径。
+- `final_answer` 继续走现有轮末回复、附件和回告；完整原有轮中段落不再拼回结尾，保留新结果和失败信息。不恢复 `reply_now` 工具。不因没有轮中文字而自动替模型编回复。
+- 当前实现限已授权的普通主聊：完整 commentary 经 KIKO 中间消息事件投递；原生最终段仍走轮末投递。未标 phase 的旧模型行为保留，片段、推理与后台 commentary 不直接发给用户。Web 浏览器用例核对普通聊天中的真实中间消息；飞书、钉钉和企微须分别实测，不因共享投递路径而记为已验收。
+
+## 当前兼容边界
+
+- 保留平台业务 MCP：普通主聊与后台执行任务卡、Runner 文件与 Bash、受当前轮范围约束的附件和主动回告。任务卡字段复用同一份 JSON 契约。只选已知平台工具及本轮签发的路径，不从 Pi 或 Codex 个人配置继承工具。
+- 暂不开放依赖 Pi 专用事务和停稳边界的发起人工确认、退回整改及跨员工交接；不给 Codex 原生审批弹窗或 Shell 代替。Pi 异步压缩、专用工具搜索、Skill / 三方插件自动装配暂不对齐。付费媒体和真实 IM 投递另测。
+- 普通 Pi 员工及历史仍走 Pi，配置和权限不变化。CX 不自动回退 Pi，不读取 Pi 原生历史。共享 Mac 的本地目录/登录不能视为跨不可信租户的操作系统隔离。
 
 ## 前一版本实验实测结果
 

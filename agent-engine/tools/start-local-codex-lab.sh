@@ -25,6 +25,8 @@ export KIKO_HUB_CONTROL_URL="http://127.0.0.1:${array[3]}" KIKO_BACKEND_URL="$KI
 export KIKO_CONTEXT_ROOT="$d/ctx" KIKO_RUNTIME_TEMP_ROOT="$d/temp" KIKO_ENGINE_IDLE_TIMEOUT=25s KIKO_ENGINE_ADDRESS=127.0.0.1:0
 export KIKO_LOCAL_CODEX_WS_URL="ws://127.0.0.1:${array[4]}/"
 export KIKO_LOCAL_CODEX_WS_TOKEN="$(openssl rand -hex 32)"
+export KIKO_CODEX_MCP_BRIDGE_LISTEN="127.0.0.1:${array[5]}"
+export KIKO_CODEX_MCP_BRIDGE_INNER_ORIGIN="http://$KIKO_CODEX_MCP_BRIDGE_LISTEN"
 printf '%s\n' "$KIKO_LOCAL_CODEX_WS_TOKEN" > "$d/capability"
 printf '%s\n' "$KIKO_PUBLIC_ORIGIN" > "$d/base"
 printf '%s\n' "$DATABASE_URL" > "$d/dsn"

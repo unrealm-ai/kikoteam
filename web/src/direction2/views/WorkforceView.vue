@@ -7,6 +7,7 @@ import D2EmployeeAvatar from '../components/D2EmployeeAvatar.vue';
 import D2ChannelLogo from '../components/D2ChannelLogo.vue';
 import UnifiedDirectoryPicker, { type DirectoryPickItem, type DirectorySourceOption } from '../components/UnifiedDirectoryPicker.vue';
 import WorkforceDebugTab from '../components/workforce/WorkforceDebugTab.vue';
+import WorkforceCodexReasoning from '../components/workforce/WorkforceCodexReasoning.vue';
 import WorkforceEmployeeReuse from '../components/workforce/WorkforceEmployeeReuse.vue';
 import WorkforceDirectoryList from '../components/workforce/WorkforceDirectoryList.vue';
 import WorkforcePackagesTab from '../components/workforce/WorkforcePackagesTab.vue';
@@ -407,15 +408,6 @@ const personaExecutionEngine = computed<ExecutionEngine>(() =>
 const personaEngineMeta = computed(() =>
   getExecutionEngineMeta(personaExecutionEngine.value)
 );
-
-const personaReasoningOptions = computed(() => {
-  const c = currentEditingEmp.value?.codexReasoning;
-  return c ? [{label:`模型默认（${c.configured_default || c.default}）`,value:''},...c.options.map(value=>({label:value,value}))] : [];
-});
-const personaReasoningValue = computed(() => {
-  const e = currentEditingEmp.value?.thinkingLevel;
-  return e && personaReasoningOptions.value.some(o=>o.value===e) ? e : '';
-});
 
 const personaCompatibleModels = computed(() =>
   realPlatform
@@ -1460,12 +1452,10 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
                   <p v-if="realPlatform" class="field-note">员工对话和任务执行都使用所选模型，不会回退到工作区默认模型。</p>
                 </div>
                 <div v-if="realPlatform && currentEditingEmp.codexReasoning" class="fb-item">
-                  <label>推理强度</label>
-                  <NSelect :value="personaReasoningValue" :disabled="!canManage" :options="personaReasoningOptions"
-                    @update:value="v => { if (currentEditingEmp) { currentEditingEmp.thinkingLevel = v || null; recomputeDirty(); } }"/>
-                  <p class="field-note">只影响该员工，从下一轮开始生效。</p>
+                  <WorkforceCodexReasoning :reasoning="currentEditingEmp.codexReasoning" :value="currentEditingEmp.thinkingLevel"
+                    :disabled="!canManage" @update:value="v => { if (currentEditingEmp) { currentEditingEmp.thinkingLevel = v; recomputeDirty(); } }" />
                 </div>
-                <div v-else-if="!realPlatform" class="fb-item">
+                <div v-else class="fb-item">
                   <label>深度思考等级</label>
                   <NSelect
                     v-model:value="currentEditingEmp.thinkingLevel"

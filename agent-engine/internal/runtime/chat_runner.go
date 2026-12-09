@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -99,6 +100,8 @@ type chatToolPhase struct {
 	turn       repository.Turn
 	harness    string
 	bearer     string
+	codex      bool
+	onFailure  func(error)
 	waitRunner func(context.Context) (*integration.Runner, error)
 	check      func(context.Context) error
 	verify     func(context.Context, *integration.Runner) error
@@ -219,8 +222,12 @@ func (b *chatToolBridge) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch rpc.Method {
 	case "initialize":
+		version := rpc.Params.ProtocolVersion
+		if p.codex {
+			version = codexRunnerWireVersion
+		}
 		writeChatToolResult(w, rpc.ID, map[string]any{
-			"protocolVersion": rpc.Params.ProtocolVersion, "serverInfo": map[string]string{"name": "kiko-builtin", "version": "1"},
+			"protocolVersion": version, "serverInfo": map[string]string{"name": "kiko-builtin", "version": "1"},
 			"capabilities": map[string]any{"tools": map[string]any{}},
 		})
 	case "tools/list":
@@ -239,12 +246,20 @@ func (b *chatToolBridge) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := forwardChatTool(w, r, p, body); err != nil {
+			if p.onFailure != nil {
+				p.onFailure(err)
+			}
 			writeChatToolError(w, rpc.ID, "沙箱工具暂不可用，或执行结果未确认；不要自动重试写操作")
 		}
 	default:
 		w.WriteHeader(http.StatusBadRequest)
 	}
 }
+
+// Codex and Runner support the legacy stateless JSON-RPC transport at this
+// revision. The fixed Engine discovery response and the upstream call must
+// agree rather than advertise the client version without negotiating it.
+const codexRunnerWireVersion = "2025-11-25"
 
 func forwardChatTool(w http.ResponseWriter, r *http.Request, p *chatToolPhase, body []byte) error {
 	wait, stop := context.WithTimeout(r.Context(), 20*time.Second)
@@ -268,15 +283,20 @@ func forwardChatTool(w http.ResponseWriter, r *http.Request, p *chatToolPhase, b
 	for _, name := range []string{"Content-Type", "Accept", "MCP-Protocol-Version"} {
 		req.Header.Set(name, r.Header.Get(name))
 	}
+	if p.codex {
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("MCP-Protocol-Version", codexRunnerWireVersion)
+	}
 	req.Header.Set("Authorization", "Bearer "+ep.Token)
 	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return errors.New("sandbox tool transport failed")
 	}
 	defer func() { _ = resp.Body.Close() }() //nolint:errcheck // No writes are made to the upstream response body.
 	if resp.StatusCode != http.StatusOK {
-		return errors.New("sandbox tool transport failed")
+		return fmt.Errorf("sandbox tool transport HTTP %d", resp.StatusCode)
 	}
 	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
 	w.WriteHeader(http.StatusOK)

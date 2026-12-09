@@ -410,10 +410,19 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 	if err == nil {
 		setupStage = "runner_prepare"
 		at := time.Now()
-		if !isCodex && bridge != nil && (cfg.FixedChatCatalog || current.Mode == "task" && runner != nil) && cfg.EmployeeResourcesAllowed() && !turn.Input.CorrectionOnly {
+		if bridge != nil && (cfg.FixedChatCatalog || !isCodex && current.Mode == "task" && runner != nil) && cfg.EmployeeResourcesAllowed() && !turn.Input.CorrectionOnly {
 			phase = w.newChatToolPhase(ctx, current, turn, runner, warmup)
 			defer phase.cancel()
 			endpoint = integration.Endpoint{URL: bridge.url, Token: phase.bearer, LocalCatalog: true}
+			if isCodex {
+				endpoint.URL += "/" // The round-scoped MCP reverse proxy pins this exact path.
+				phase.codex = true
+				if w.Log != nil {
+					phase.onFailure = func(err error) {
+						w.Log.Warn("Codex Runner tool failed", "event", "codex.runner_tool_failed", "session_id", current.SessionID, "turn_id", turn.ID, "error", err)
+					}
+				}
+			}
 		} else if isCodex || bridge == nil || !cfg.FixedChatCatalog {
 			if runner == nil && warmup != nil {
 				runner, err = warmup.wait(ctx)
@@ -459,8 +468,14 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 		if turn.Input.CorrectionOnly || cfg.WorkRole == "assignee" || cfg.WorkRole == "review" {
 			err = errors.New("Codex does not support this execution scope")
 		} else {
+			if !cfg.EmployeeResourcesAllowed() {
+				endpoint = integration.Endpoint{}
+			}
 			servers = labServers(prepared, endpoint, w.Backend.URL, current.Mode == "chat" && cfg.SubSessions && cfg.CardToken != "" && !cfg.ReportOnly)
-			instruction = prepared.Instruction
+			instruction = prepared.Instruction + "\n" + prompts.Text("session/codex-tool-boundary")
+			if turn.Input.ProcessCompletion {
+				instruction += "\n" + prompts.Text("turn/codex-process-completion")
+			}
 			if prepared.HumanTools.ChatTurnInstruction != "" {
 				instruction += "\n" + prepared.HumanTools.ChatTurnInstruction
 			}
@@ -492,6 +507,13 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 			}
 			at := time.Now()
 			if isCodex {
+				// App Server lists tools before turn/start. The shared local
+				// catalogue needs no Runner; only a tool call opens its window.
+				if phase != nil {
+					phase.harness = harness
+					bridge.configure(phase)
+					defer bridge.configure(nil)
+				}
 				client, err = w.startCodex(ctx, current, cfg, instruction, nativeID, servers)
 			} else {
 				var nativeClient *pi.Client
@@ -554,9 +576,10 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 		w.logPromptFailure(ctx, current, turn, promptFailure(setupStage, err), nil)
 	}
 	if err == nil {
-		status, code, summary = w.prompt(ctx, current, turn, client, runner, phase, renderPromptInput(current, cfg, turn.Input), !isCodex && (prepared.HumanTools.Token != "" || prepared.HumanTools.CardConfirmationToken != ""), !isCodex && (prepared.HumanTools.WorkToken != "" || prepared.HumanTools.CardConfirmationToken != ""), cfg.ConfirmationOnly)
+		status, code, summary = w.prompt(ctx, current, turn, client, runner, phase, renderPromptInput(current, cfg, turn.Input), !isCodex && (prepared.HumanTools.Token != "" || prepared.HumanTools.CardConfirmationToken != ""), !isCodex && (prepared.HumanTools.WorkToken != "" || prepared.HumanTools.CardConfirmationToken != ""), cfg.ConfirmationOnly,
+			isCodex && cfg.EmployeeResourcesAllowed() && (turn.Input.PrincipalType == "web" || turn.Input.PrincipalType == "channel"))
 	}
-	// The Docker bridge is bound to this turn's tool routes, not a lease
+	// The bridge is bound to this turn's tool routes, not a lease
 	// that a later Turn or an idle native thread can reuse.
 	if isCodex && w.CodexMCP != nil && client != nil {
 		if e := client.Close(); e != nil {
@@ -638,7 +661,7 @@ func wait(ctx context.Context, t *time.Ticker) bool {
 	}
 }
 
-func (w *Worker) prompt(ctx context.Context, work repository.Work, turn repository.Turn, client harnessClient, runner *integration.Runner, phase *chatToolPhase, inputText string, humanEnabled, workEnabled, confirmationOnly bool) (string, string, string) {
+func (w *Worker) prompt(ctx context.Context, work repository.Work, turn repository.Turn, client harnessClient, runner *integration.Runner, phase *chatToolPhase, inputText string, humanEnabled, workEnabled, confirmationOnly, allowNativeCommentary bool) (string, string, string) {
 	entered := time.Now()
 	latest, err := w.Store.Refresh(ctx, work.Assignment)
 	refresh := time.Since(entered)
@@ -655,7 +678,7 @@ func (w *Worker) prompt(ctx context.Context, work repository.Work, turn reposito
 	root := turn.Input
 	root.Text = inputText
 	steeringState.pending.Store(&root)
-	writer := &eventWriter{ctx: ctx, store: w.Store, work: work, turn: turn, tools: map[string]*toolState{}}
+	writer := &eventWriter{ctx: ctx, store: w.Store, work: work, turn: turn, tools: map[string]*toolState{}, allowNativeCommentary: allowNativeCommentary}
 	done := make(chan error, 1)
 	requests := make(chan pi.Update)
 	pending := make(map[string]nativeConfirmation)

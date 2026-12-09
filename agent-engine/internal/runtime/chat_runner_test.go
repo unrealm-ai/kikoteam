@@ -144,3 +144,40 @@ func TestChatSandboxChecksAuthorityBeforePreparing(t *testing.T) {
 		t.Fatal("unknown runtime cannot skip reconciliation")
 	}
 }
+
+func TestCodexChatRunnerNegotiatesAndForwardsStatelessWire(t *testing.T) {
+	var calls atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Header.Get("MCP-Protocol-Version") != codexRunnerWireVersion ||
+			r.Header.Get("Accept") != "application/json, text/event-stream" ||
+			r.Header.Get("Authorization") != "Bearer runner-bound" {
+			t.Error("Runner did not receive the agreed wire or bound credentials")
+		}
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"content":[]}}`)
+	}))
+	defer target.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	bridge := &chatToolBridge{active: &chatToolPhase{
+		ctx: ctx, cancel: cancel, bearer: "fixture", codex: true,
+		check:  func(context.Context) error { return nil },
+		opened: integration.Endpoint{URL: target.URL, Token: "runner-bound"},
+	}}
+	request := func(raw string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/", strings.NewReader(raw)).WithContext(t.Context())
+		r.Header.Set("Authorization", "Bearer fixture")
+		w := httptest.NewRecorder()
+		bridge.serveHTTP(w, r)
+		return w
+	}
+	init := request(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2099-01-01"}}`)
+	if init.Code != 200 || !strings.Contains(init.Body.String(), codexRunnerWireVersion) || calls.Load() != 0 {
+		t.Fatalf("discovery should negotiate the known revision without starting Runner: %d %s", init.Code, init.Body.String())
+	}
+	out := request(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read","arguments":{"path":"fixture.txt"}}}`)
+	if out.Code != 200 || calls.Load() != 1 {
+		t.Fatalf("wanted one forwarded call, got %d and %d", calls.Load(), out.Code)
+	}
+}

@@ -17,6 +17,11 @@ func TestCodexLabSelectsCurrentAuthorizedTaskCardTools(t *testing.T) {
 			RequiredTools: []string{"task_card_create", "task_card_get", "file_materialize", "task_card_submit_result"},
 			ToolExposure:  map[string]string{"task_card_list": "direct", "task_card_stop": "hidden"},
 		},
+		"unrelated_plugin": {
+			URL:           backend + "/mcp/plugin-relay",
+			Headers:       map[string]string{"Authorization": "Bearer plugin-fixture"},
+			RequiredTools: []string{"task_card_create"},
+		},
 		"task_delegation": {
 			URL:           backend + "/mcp/task-delegation?profile=conversation",
 			Headers:       map[string]string{"X-Kiko-Chat-Catalog": "fixture"},
@@ -24,6 +29,9 @@ func TestCodexLabSelectsCurrentAuthorizedTaskCardTools(t *testing.T) {
 		},
 	}}
 	servers := labServers(c, integration.Endpoint{}, backend, true)
+	if _, ok := servers["unrelated_plugin"]; ok {
+		t.Fatal("matching tool name must not change a plugin grant into a platform grant")
+	}
 	if _, ok := servers["task_delegation"]; ok {
 		t.Fatal("catalogue-only grant enabled a Codex tool route")
 	}
@@ -36,8 +44,30 @@ func TestCodexLabSelectsCurrentAuthorizedTaskCardTools(t *testing.T) {
 	if got := labServers(c, integration.Endpoint{}, backend, true)["task_delegation"].Tools; !reflect.DeepEqual(got, []string{"task_card_start_sub_session"}) {
 		t.Fatalf("Codex sub-session tools = %v", got)
 	}
-	want := []string{"task_card_create", "task_card_get", "task_card_list"}
+	want := []string{"file_materialize", "task_card_create", "task_card_get", "task_card_list", "task_card_submit_result"}
 	if got := servers["task_cards"].Tools; !reflect.DeepEqual(got, want) {
 		t.Fatalf("Codex task-card tools = %v, want %v", got, want)
+	}
+}
+
+func TestCodexBindsFullRunnerAndTaskFacingCardsSeparately(t *testing.T) {
+	const backend = "http://127.0.0.1:8080"
+	c := pi.Config{
+		RelayServers: map[string]pi.RelayServer{
+			"task_cards": {URL: backend + "/mcp/work-items/task-cards?profile=task", ToolExposure: map[string]string{
+				"task_card_submit_result": "direct", "task_card_get": "direct", "save_artifact_to_task_card": "direct",
+				"task_card_create": "hidden", "task_card_supplement": "deferred",
+			}},
+		},
+		RelayHeaders: map[string]map[string]string{"task_cards": {"Authorization": "Bearer fixture"}},
+	}
+	servers := labServers(c, integration.Endpoint{URL: "http://127.0.0.1:8082/mcp", Token: "runner"}, backend, false)
+	card := servers["task_cards"]
+	want := []string{"save_artifact_to_task_card", "task_card_get", "task_card_submit_result"}
+	if !reflect.DeepEqual(card.Tools, want) || card.RequiredTool != "task_card_submit_result" {
+		t.Fatalf("task grant projected incorrectly: %v", card.Tools)
+	}
+	if runner := servers["kiko_runner"]; !reflect.DeepEqual(runner.Tools, chatBuiltinNames) || runner.RequiredTool != "read" {
+		t.Fatalf("Runner grant projected incorrectly: %v", runner.Tools)
 	}
 }

@@ -2,13 +2,14 @@ package codexlab
 
 import (
 	"context"
-	"github.com/gorilla/websocket"
-	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
 )
 
 func TestRejectsMissingModelOrNonLocalEndpoint(t *testing.T) {
@@ -114,5 +115,29 @@ func TestConfiguredEffortSentOnEveryTurn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestProjectCompletedUserFacingMessages(t *testing.T) {
+	item := map[string]any{"type": "agentMessage", "id": "fixture", "text": "completed paragraph"}
+	for _, tt := range []struct {
+		phase, method         string
+		visible, intermediate bool
+	}{
+		{"commentary", "item/completed", true, true},
+		{"commentary", "item/started", false, false},
+		{"final_answer", "item/completed", true, false},
+		{"", "item/completed", true, false},
+		{"partial_answer", "item/completed", false, false},
+	} {
+		item["phase"] = tt.phase
+		got := projectItem(tt.method, item)
+		if (got != nil) != tt.visible || tt.visible && (got["type"] != "message_end" || got["intermediate"] != tt.intermediate) {
+			t.Fatalf("phase %s %s: %v", tt.phase, tt.method, got)
+		}
+	}
+	item["type"] = "reasoning"
+	if got := projectItem("item/completed", item); got != nil {
+		t.Fatalf("reasoning projected as a user reply: %v", got)
 	}
 }

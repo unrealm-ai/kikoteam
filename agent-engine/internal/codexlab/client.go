@@ -1,6 +1,5 @@
-// Package codexlab is a local-only experiment, not a replacement for Pi.
-// The adapter exposes only the Runner's read tool, never write tools or
-// personal Codex plugins, and reuses KIKO's existing event projection.
+// Package codexlab adapts a trusted local App Server to KIKO's execution
+// lifecycle. Tools are supplied by the Engine's per-turn MCP bridge.
 package codexlab
 
 import (
@@ -112,7 +111,11 @@ func Start(ctx context.Context, model, cwd, instructions, native string, servers
 		return nil, errors.New("Codex lab App Server connection failed")
 	}
 	conn.SetReadLimit(4 << 20)
-	c := &Client{conn: conn, effort: provider.Effort, pending: map[string]chan message{}, events: make(chan message, 512), done: make(chan struct{})}
+	effort := provider.Effort
+	if effort == "" && provider.Protocol == "openai_responses" {
+		effort = "low" // Preserve the existing Responses API default.
+	}
+	c := &Client{conn: conn, effort: effort, pending: map[string]chan message{}, events: make(chan message, 512), done: make(chan struct{})}
 	go c.read()
 	good := false
 	defer func() {
@@ -135,7 +138,7 @@ func Start(ctx context.Context, model, cwd, instructions, native string, servers
 			return nil, errors.New("Codex requires a locally signed-in ChatGPT account for this model")
 		}
 	}
-	opts := map[string]any{"model": model, "cwd": cwd, "approvalPolicy": "never", "sandbox": "read-only", "developerInstructions": instructions + "\nUse only your configured KIKO MCP tools. Do not use native shell or native file tools. Never invent a tool result.", "config": map[string]any{"mcp_servers": mcp, "web_search": "disabled", "features": map[string]bool{"shell_tool": false, "unified_exec": false, "apps": false, "plugins": false, "hooks": false}}}
+	opts := map[string]any{"model": model, "cwd": cwd, "approvalPolicy": "never", "sandbox": "read-only", "developerInstructions": instructions, "config": map[string]any{"mcp_servers": mcp, "web_search": "disabled", "features": map[string]bool{"shell_tool": false, "unified_exec": false, "apps": false, "plugins": false, "hooks": false}}}
 	if provider.Protocol == "openai_responses" {
 		base, err := url.Parse(provider.BaseURL)
 		if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Hostname() == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" || provider.APIKey == "" {
@@ -336,11 +339,11 @@ func (c *Client) Prompt(ctx context.Context, text string, accepted func(), updat
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
-	effort := c.effort
-	if effort == "" {
-		effort = "low"
-	} // Non-local Codex API behavior is unchanged.
-	if e := c.call(startup, "turn/start", map[string]any{"threadId": c.thread, "effort": effort, "input": textInput(text)}, &started); e != nil {
+	params := map[string]any{"threadId": c.thread, "input": textInput(text)}
+	if c.effort != "" {
+		params["effort"] = c.effort
+	}
+	if e := c.call(startup, "turn/start", params, &started); e != nil {
 		return "", e
 	}
 	id := started.Turn.ID
@@ -361,6 +364,7 @@ func (c *Client) Prompt(ctx context.Context, text string, accepted func(), updat
 		}
 	}()
 	var exhausted <-chan struct{}
+	completedItems := make(map[string]struct{})
 	for {
 		select {
 		case <-stop:
@@ -380,12 +384,20 @@ func (c *Client) Prompt(ctx context.Context, text string, accepted func(), updat
 			if json.Unmarshal(m.Params, &p) != nil || p["threadId"] != c.thread {
 				continue
 			}
-			if turn, ok := p["turnId"].(string); ok && turn != id {
+			if m.Method != "turn/completed" && p["turnId"] != id {
 				continue
 			}
 			switch m.Method {
 			case "item/completed", "item/started":
 				item, _ := p["item"].(map[string]any)
+				if m.Method == "item/completed" {
+					if itemID, _ := item["id"].(string); itemID != "" {
+						if _, duplicate := completedItems[itemID]; duplicate {
+							continue
+						}
+						completedItems[itemID] = struct{}{}
+					}
+				}
 				if m.Method == "item/completed" && item["type"] == "userMessage" && !observed && userText(item) == text {
 					observed = true
 					if accepted != nil {
@@ -395,8 +407,6 @@ func (c *Client) Prompt(ctx context.Context, text string, accepted func(), updat
 				if u := projectItem(m.Method, item); u != nil {
 					update(u)
 				}
-			case "item/agentMessage/delta":
-				update(pi.Update{"type": "message_update", "assistantMessageEvent": map[string]any{"type": "text_delta", "delta": p["delta"]}})
 			case "turn/completed":
 				turn, _ := p["turn"].(map[string]any)
 				if turn["id"] != id {
@@ -440,12 +450,17 @@ func projectItem(method string, item map[string]any) pi.Update {
 		if item["type"] == "userMessage" {
 			role, text = "user", userText(item)
 		}
-		return pi.Update{"type": "message_end", "message": map[string]any{"role": role, "content": []any{map[string]any{"type": "text", "text": text}}}}
+		if role == "assistant" && item["phase"] == "partial_answer" {
+			return nil
+		}
+		return pi.Update{"type": "message_end", "intermediate": role == "assistant" && item["phase"] == "commentary",
+			"message": map[string]any{"role": role, "content": []any{map[string]any{"type": "text", "text": text}}}}
 	case "mcpToolCall":
 		e := pi.Update{"type": "tool_execution_start", "toolCallId": item["id"], "toolName": item["tool"], "args": item["arguments"]}
 		if method == "item/completed" {
 			e["type"] = "tool_execution_end"
-			e["isError"] = item["status"] != "completed"
+			result, _ := item["result"].(map[string]any)
+			e["isError"] = item["status"] != "completed" || result["isError"] == true
 			e["result"] = map[string]any{"content": item["result"], "details": map[string]any{"server": item["server"], "tool": item["tool"]}}
 		}
 		return e

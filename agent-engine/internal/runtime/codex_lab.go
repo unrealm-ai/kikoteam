@@ -16,22 +16,22 @@ import (
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
 )
 
-// This isolated lab reuses the existing KIKO authorization snapshots. It does
-// not wire native Pi-extension writes or unmanaged third-party endpoints.
+// Codex uses the same signed Manager routes as Pi, never the Pi extension's
+// privileged endpoints. Only a grant for the current input can open a route.
 func labServers(c pi.Config, endpoint integration.Endpoint, backend string, allowStart bool) map[string]codexlab.MCPServer {
 	out := map[string]codexlab.MCPServer{}
 	base, _ := url.Parse(backend)
 	permit := map[string]bool{}
 	for _, n := range []string{
-		"task_delegation_create_session", "task_delegation_list_sessions", "task_delegation_get_session", "task_delegation_supplement_task", "task_delegation_stop_session",
-		"start_sub_session", "inspect_sub_session", "send_to_sub_session", "stop_sub_session",
-		"list_pending_human_confirmations", "submit_human_confirmation", "get_human_confirmation_receipt",
-		"work_item_get_current", "work_item_list_handoff_employees", "task_delegation_list_todos", "task_delegation_list_scheduled_tasks", "list_human_confirmation_scopes", "list_human_confirmation_recipients",
-		"begin_task", "create_task", "list_task_cards", "list_tasks", "get_task", "read_task_artifact",
-		"update_task_progress", "attachment_get", "group_history_list_contexts", "group_history_get_messages", "task_space_history_list_tasks",
-		// Current task-card names for capabilities already permitted above.
 		"task_card_create", "task_card_get", "task_card_list", "task_card_update_progress",
+		"task_card_supplement", "task_card_stop", "task_card_submit_result",
+		"file_materialize", "save_artifact_to_task_card", "reply_with_files", "send_task_detail_link", "get_trigger_run_result",
 		"task_card_confirmation_list", "task_card_confirmation_answer", "task_card_confirmation_receipt",
+		"task_card_todo_create", "task_card_todo_list", "task_card_todo_start", "task_card_todo_update", "task_card_todo_cancel",
+		"task_card_schedule_create", "task_card_schedule_list", "task_card_schedule_update", "task_card_schedule_cancel",
+		"group_history_list_contexts", "group_history_get_query", "group_history_read_messages",
+		"task_space_history_list_tasks", "task_space_history_get_task", "task_space_history_save_summary",
+		"generate_image", "edit_image", "generate_video",
 	} {
 		permit[n] = true
 	}
@@ -39,6 +39,12 @@ func labServers(c pi.Config, endpoint integration.Endpoint, backend string, allo
 		permit["task_card_start_sub_session"] = true
 	}
 	add := func(name, endpoint string, headers map[string]string, tools []string) {
+		switch name {
+		case "task_cards", "task_progress", "task_delegation", "artifacts", humanMCPServer,
+			attachmentMCPServer, "group_history", "task_space_history", "image_generation", "video_generation":
+		default:
+			return // A plugin's same-named tool is not a platform tool.
+		}
 		u, e := url.Parse(endpoint)
 		if e != nil || u.Scheme != "http" || (u.Hostname() != "localhost" && !net.ParseIP(u.Hostname()).IsLoopback() && (base == nil || u.Host != base.Host || u.Scheme != base.Scheme)) || u.User != nil || u.Fragment != "" {
 			return
@@ -51,14 +57,22 @@ func labServers(c pi.Config, endpoint integration.Endpoint, backend string, allo
 				set[t] = true
 			}
 		}
-		if len(selected) == 0 {
+		if len(selected) == 0 || headers["Authorization"] == "" {
 			return
 		}
 		sort.Strings(selected)
-		out[name] = codexlab.MCPServer{URL: endpoint, Headers: headers, Tools: selected}
+		var required string
+		for _, t := range selected {
+			if t == "task_card_create" || t == "task_card_submit_result" ||
+				t == "task_card_start_sub_session" || t == "task_card_confirmation_answer" {
+				required = t
+				break
+			}
+		}
+		out[name] = codexlab.MCPServer{URL: endpoint, Headers: headers, Tools: selected, RequiredTool: required}
 	}
-	if endpoint.URL != "" {
-		out["kiko_runner"] = codexlab.MCPServer{URL: endpoint.URL, Headers: map[string]string{"Authorization": "Bearer " + endpoint.Token}, Tools: []string{"read", "find", "grep", "ls", "write", "edit"}, RequiredTool: "read"}
+	if endpoint.URL != "" && endpoint.Token != "" {
+		out["kiko_runner"] = codexlab.MCPServer{URL: endpoint.URL, Headers: map[string]string{"Authorization": "Bearer " + endpoint.Token}, Tools: chatBuiltinNames, RequiredTool: "read"}
 	}
 	for name, entry := range c.ChatMCP {
 		if name == "builtin" || entry.Headers["Authorization"] == "" {
@@ -78,6 +92,21 @@ func labServers(c pi.Config, endpoint integration.Endpoint, backend string, allo
 			}
 		}
 		add(name, entry.URL, entry.Headers, tools)
+	}
+	// Some task-only tools use legacy stateless MCP registrations rather
+	// than the shared relay. Only known signed context endpoints qualify.
+	for _, item := range []struct{ server, tool string }{
+		{attachmentMCPServer, "file_materialize"}, {"group_history", "group_history_list_contexts"},
+	} {
+		entry, _ := c.MCP[item.server].(map[string]any)
+		address, _ := entry["url"].(string)
+		headers, _ := entry["headers"].(map[string]string)
+		add(item.server, address, headers, []string{item.tool})
+	}
+	if cfg := c.HumanTools; cfg.TaskSpaceHistoryToken != "" {
+		add("task_space_history", cfg.TaskSpaceHistoryURL, map[string]string{
+			"Authorization": "Bearer " + cfg.TaskSpaceHistoryToken, "X-Kiko-Task-Space-Input": cfg.Input,
+		}, []string{"task_space_history_list_tasks", "task_space_history_get_task", "task_space_history_save_summary"})
 	}
 	for name, entry := range c.RelayServers {
 		var tools []string
@@ -119,12 +148,12 @@ func (w *Worker) startCodex(ctx context.Context, current repository.Work, cfg in
 	} else if err = ensurePrivateDir(cwd); err != nil {
 		return nil, err
 	}
-	cleanup := func() {}
-	if w.CodexMCP != nil {
-		servers, cleanup, err = w.CodexMCP.Register(servers, onHost)
-		if err != nil {
-			return nil, err
-		}
+	if w.CodexMCP == nil {
+		return nil, errors.New("Codex requires a per-turn MCP bridge")
+	}
+	servers, cleanup, err := w.CodexMCP.Register(servers, onHost)
+	if err != nil {
+		return nil, err
 	}
 	c, err := codexlab.Start(ctx, cfg.Configuration.ModelID, cwd, instruction, nativeID, servers, codexlab.Provider{Protocol: protocol, BaseURL: cfg.Configuration.BaseURL, APIKey: cfg.APIKey, Effort: cfg.ReasoningEffort})
 	if err != nil {

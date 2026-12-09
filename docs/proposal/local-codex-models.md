@@ -50,6 +50,8 @@ Go Engine ── 私有 App Server RPC ── Codex（会话、模型、工具�
 - **继续用 Runner 管文件与执行。** 首版不给 Codex 一条绕开 Runner 的原生 Shell 或通用 HTTP 出口；原生工具、文件和网络的限制需实测，不靠提示词承诺。Skill 可以沿用 `SKILL.md`：KIKO 给模型授权清单，通过受控 MCP 读取相应正文及参考资料，脚本仍由 Runner 执行。若后续改用原生 Skill 发现，只给 Codex 看获准的只读快照，不让 Skill 声明自行扩权。当前裸 Runner 工作目录并非多租户的操作系统安全沙箱。
 - **凭据和订阅归属：** App Server RPC 凭据、平台的短时 MCP 调用凭据和 Codex 自身的厂商登录分别管理。同一可信本地部署中的多个工作区可复用同一受控 App Server，但不提供租户级硬隔离，也不将个人订阅当作企业共享的官方模型。背景运行需遵守账号权限及适用条款。共享部署使用适合企业的 API 凭据与产品配置。不复制个人登录数据到部署侧数据库或镜像，不把它们写进日志。
 
+本地运行、轮中完整回复和降级范围见 [Mac 上的 Codex 执行链](../../agent-engine/docs/local-codex-engine-lab.md)。当前由 KIKO 原有 Runner 和业务 MCP 执行；位于 Pi 扩展内部、尚未对齐业务停稳边界的能力暂不开放。
+
 ## 验收顺序
 
 1. **一期配置：** 用独立的本地 Docker 项目与数据卷运行。在两个工作区分别创建同一宿主登录的本地 Codex 配置；核对回执、对话和工具权限不跨区。手填模型 ID，检查无 URL/Key 字段、失败回执不能用于保存。平台界面不提供本地选项，直接提交平台测试或保存请求也拒绝；平台 API 模型计费不变。验证通过后可保存且不改变现有 Pi 执行，清理临时进程、凭据和 Docker。
@@ -59,7 +61,7 @@ Go Engine ── 私有 App Server RPC ── Codex（会话、模型、工具�
 外部参考：[OpenAI Codex App Server](https://learn.chatgpt.com/docs/app-server) · [Codex MCP 配置](https://learn.chatgpt.com/docs/extend/mcp) · [Sign in with ChatGPT 条款](https://openai.com/policies/sign-in-with-chatgpt-terms/)。
 
 
-## 按模型固定执行引擎（后续实现）
+## 按模型固定执行引擎
 
 平台和工作区创建模型时记录其执行引擎；普通协议默认 Pi，本地登录 Codex 固定 Codex；Responses 可配置为 Codex。员工创建由所选模型继承，创建后只能切换同引擎的 API 模型；本地登录 Codex 员工固定创建时的模型，两种 Codex 登录方式不可互换。默认模型和系统助手保持 Pi。已有正式模型与员工一次性默认 Pi，不修改原生会话。运行时不再使用全局实验开关，App Server 连接仅是一项基础设施配置。见 [运行说明和能力边界](../../agent-engine/docs/local-codex-engine-lab.md)。
 

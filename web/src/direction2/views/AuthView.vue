@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onUnmounted } from 'vue';
+import { ref, reactive, computed, nextTick, onMounted, onUnmounted } from 'vue';
 import {
   NTabs, NTabPane, NForm, NFormItem, NInput, NButton, NAlert, NModal, NDivider,
   useMessage, type FormInst, type FormItemInst, type FormRules
@@ -9,6 +9,7 @@ import { realPlatform, validPlatformPassword, platformAuth, type AuthConfig, typ
 import { D2ApiError, setAuthToken } from '../api/client';
 import type { AuthSessionResponse } from '../types';
 import LanguageSwitcher from '../components/LanguageSwitcher.vue';
+import { storePasswordCredential } from '../utils/password-credential';
 import { useI18n } from '../i18n';
 
 const { t, isZh, docsUrl, blogUrl } = useI18n();
@@ -408,6 +409,7 @@ async function handleEmailPasswordLogin(resend = false) {
       session = await authApi.loginWithEmail(credentials) as AuthSessionResponse;
     }
     if (controller.signal.aborted) return;
+    void storePasswordCredential(credentials.email, credentials.password, session.user.name);
     message.success(t('shell.auth.success.welcomeBack', { name: session.user.name }));
     clearPasswordVerification();
     completeSession(session);
@@ -458,21 +460,27 @@ async function handleResetPassword() {
   }
   isSubmitting.value = true;
   try {
+    const submittedEmail = forgotModel.email.trim();
+    const submittedPassword = forgotModel.newPassword;
     const res = await authApi.resetPassword({
-      email: forgotModel.email.trim(),
+      email: submittedEmail,
       code: forgotModel.code.trim(),
-      newPassword: forgotModel.newPassword
+      newPassword: submittedPassword
     });
+    const resolvedEmail = res.email || submittedEmail;
+    void storePasswordCredential(resolvedEmail, submittedPassword);
     if (realPlatform) emit('session-invalidated');
-    loginPasswordModel.email = res.email || forgotModel.email.trim();
+    loginPasswordModel.email = resolvedEmail;
     loginPasswordModel.password = '';
     forgotModel.code = '';
-    forgotModel.newPassword = '';
-    forgotModel.confirmPassword = '';
     forgotDebugCode.value = '';
     forgotCountdown.value = 0;
     hasSentForgotCode.value = false;
     loginMethod.value = 'password';
+    void nextTick(() => {
+      forgotModel.newPassword = '';
+      forgotModel.confirmPassword = '';
+    });
     authSuccess.value = t('shell.auth.success.passwordReset');
     message.success(t('shell.auth.success.passwordReset'));
   } catch (err) {
@@ -493,13 +501,19 @@ async function handleRegister() {
   }
   isSubmitting.value = true;
   try {
+    const submittedName = registerModel.name.trim();
+    const submittedEmail = registerModel.email.trim();
+    const submittedPassword = registerModel.password;
     const session = await authApi.registerWithEmail({
-      name: registerModel.name.trim(),
-      email: registerModel.email.trim(),
+      name: submittedName,
+      email: submittedEmail,
       code: registerModel.code.trim(),
       ...(realPlatform ? { method: registrationNeedsCode.value ? 'code' as const : 'password' as const, ...(props.referralCode ? { referral_code: props.referralCode } : {}) } : {}),
-      password: registerModel.password
+      password: submittedPassword
     });
+    if (submittedPassword) {
+      void storePasswordCredential(submittedEmail, submittedPassword, session.user.name || submittedName);
+    }
     message.success(realPlatform && session.user.isPlatformAdmin ? t('shell.auth.success.registeredAdmin') : t('shell.auth.success.registered'));
     completeSession(session, 'registration');
   } catch (err) {
@@ -688,7 +702,11 @@ onUnmounted(() => {
         <NTabPane name="login" :tab="t('shell.auth.tab.login')">
           <NForm
             v-if="loginMethod === 'password'"
+            id="kiko-login-form"
             ref="loginPasswordFormRef"
+            name="login"
+            method="post"
+            action="/login"
             :model="loginPasswordModel"
             :rules="loginPasswordRules"
             label-placement="top"
@@ -699,22 +717,24 @@ onUnmounted(() => {
             <NFormItem :label="t('shell.auth.field.email')" path="email">
               <NInput
                 v-model:value="loginPasswordModel.email"
-                :disabled="isSubmitting || Boolean(passwordVerification)"
+                :readonly="isSubmitting || Boolean(passwordVerification)"
+                :class="{ 'is-locked-input': Boolean(passwordVerification) }"
                 placeholder="name@company.com"
                 size="large"
-                :input-props="{ type: 'email', autocomplete: 'email' }"
+                :input-props="{ id: 'kiko-login-email', name: 'username', type: 'email', autocomplete: 'username', autocapitalize: 'none', spellcheck: false }"
               />
             </NFormItem>
 
             <NFormItem :label="t('shell.auth.field.password')" path="password">
               <NInput
                 v-model:value="loginPasswordModel.password"
-                :disabled="isSubmitting || Boolean(passwordVerification)"
+                :readonly="isSubmitting || Boolean(passwordVerification)"
+                :class="{ 'is-locked-input': Boolean(passwordVerification) }"
                 type="password"
                 show-password-on="click"
                 :placeholder="t('shell.auth.placeholder.password')"
                 size="large"
-                :input-props="{ autocomplete: 'current-password' }"
+                :input-props="{ id: 'kiko-login-password', name: 'password', autocomplete: 'current-password' }"
               />
             </NFormItem>
 
@@ -726,11 +746,12 @@ onUnmounted(() => {
                   size="large"
                   maxlength="6"
                   class="verify-code-input"
-                  :disabled="isSubmitting"
-                  :input-props="{ inputmode: 'numeric', autocomplete: 'one-time-code', autofocus: true }"
+                  :readonly="isSubmitting"
+                  :input-props="{ id: 'kiko-login-otp', name: 'one-time-code', inputmode: 'numeric', autocomplete: 'one-time-code', autofocus: true }"
                 />
                 <NButton
                   size="large"
+                  attr-type="button"
                   class="send-code-btn"
                   :disabled="passwordVerificationCountdown > 0 || isSubmitting"
                   @click="handleEmailPasswordLogin(true)"
@@ -766,7 +787,11 @@ onUnmounted(() => {
 
           <NForm
             v-else-if="loginMethod === 'code'"
+            id="kiko-code-login-form"
             ref="loginCodeFormRef"
+            name="code-login"
+            method="post"
+            action="/login"
             :model="loginCodeModel"
             :rules="loginCodeRules"
             label-placement="top"
@@ -779,7 +804,7 @@ onUnmounted(() => {
                 v-model:value="loginCodeModel.email"
                 placeholder="name@company.com"
                 size="large"
-                :input-props="{ type: 'email', autocomplete: 'email' }"
+                :input-props="{ id: 'kiko-code-login-email', name: 'username', type: 'email', autocomplete: 'username', autocapitalize: 'none', spellcheck: false }"
               />
             </NFormItem>
 
@@ -791,10 +816,11 @@ onUnmounted(() => {
                   size="large"
                   maxlength="6"
                   class="verify-code-input"
-                  :input-props="{ inputmode: 'numeric', autocomplete: 'one-time-code' }"
+                  :input-props="{ id: 'kiko-code-login-otp', name: 'one-time-code', inputmode: 'numeric', autocomplete: 'one-time-code' }"
                 />
                 <NButton
                   size="large"
+                  attr-type="button"
                   class="send-code-btn"
                   :loading="sendingPurpose === 'login'"
                   :disabled="loginCountdown > 0 || sendingPurpose !== null || isSubmitting"
@@ -835,7 +861,11 @@ onUnmounted(() => {
 
           <NForm
             v-else
+            id="kiko-reset-password-form"
             ref="forgotFormRef"
+            name="reset-password"
+            method="post"
+            action="/login"
             :model="forgotModel"
             :rules="forgotRules"
             label-placement="top"
@@ -846,9 +876,10 @@ onUnmounted(() => {
             <NFormItem :label="t('shell.auth.field.registeredEmail')" path="email">
               <NInput
                 v-model:value="forgotModel.email"
+                :readonly="isSubmitting"
                 placeholder="name@company.com"
                 size="large"
-                :input-props="{ type: 'email', autocomplete: 'email' }"
+                :input-props="{ id: 'kiko-reset-email', name: 'username', type: 'email', autocomplete: 'username', autocapitalize: 'none', spellcheck: false }"
               />
             </NFormItem>
 
@@ -856,14 +887,16 @@ onUnmounted(() => {
               <div class="verify-code-row">
                 <NInput
                   v-model:value="forgotModel.code"
+                  :readonly="isSubmitting"
                   :placeholder="t('shell.auth.placeholder.codeInput')"
                   size="large"
                   maxlength="6"
                   class="verify-code-input"
-                  :input-props="{ inputmode: 'numeric', autocomplete: 'one-time-code' }"
+                  :input-props="{ id: 'kiko-reset-otp', name: 'one-time-code', inputmode: 'numeric', autocomplete: 'one-time-code' }"
                 />
                 <NButton
                   size="large"
+                  attr-type="button"
                   class="send-code-btn"
                   :loading="sendingPurpose === 'reset_password'"
                   :disabled="forgotCountdown > 0 || sendingPurpose !== null || isSubmitting"
@@ -884,22 +917,24 @@ onUnmounted(() => {
             <NFormItem :label="t('shell.auth.field.newPassword')" path="newPassword">
               <NInput
                 v-model:value="forgotModel.newPassword"
+                :readonly="isSubmitting"
                 type="password"
                 show-password-on="click"
                 :placeholder="realPlatform ? t('shell.auth.placeholder.passwordBytes') : t('shell.auth.placeholder.passwordMin')"
                 size="large"
-                :input-props="{ autocomplete: 'new-password' }"
+                :input-props="{ id: 'kiko-reset-new-password', name: 'new-password', autocomplete: 'new-password' }"
               />
             </NFormItem>
 
             <NFormItem :label="t('shell.auth.field.confirmPassword')" path="confirmPassword">
               <NInput
                 v-model:value="forgotModel.confirmPassword"
+                :readonly="isSubmitting"
                 type="password"
                 show-password-on="click"
                 :placeholder="t('shell.auth.placeholder.confirmPassword')"
                 size="large"
-                :input-props="{ autocomplete: 'new-password' }"
+                :input-props="{ id: 'kiko-reset-confirm-password', name: 'confirm-password', autocomplete: 'new-password' }"
               />
             </NFormItem>
 
@@ -927,7 +962,11 @@ onUnmounted(() => {
 
         <NTabPane name="register" :tab="t('shell.auth.tab.register')">
           <NForm
+            id="kiko-register-form"
             ref="registerFormRef"
+            name="register"
+            method="post"
+            action="/register"
             :model="registerModel"
             :rules="registerRules"
             label-placement="top"
@@ -938,18 +977,20 @@ onUnmounted(() => {
             <NFormItem :label="t('shell.auth.field.name')" path="name">
               <NInput
                 v-model:value="registerModel.name"
+                :readonly="isSubmitting"
                 :placeholder="t('shell.auth.placeholder.name')"
                 size="large"
-                :input-props="{ autocomplete: 'name' }"
+                :input-props="{ id: 'kiko-register-name', name: 'display_name', autocomplete: 'name' }"
               />
             </NFormItem>
 
             <NFormItem :label="t('shell.auth.field.email')" path="email">
               <NInput
                 v-model:value="registerModel.email"
+                :readonly="isSubmitting"
                 placeholder="name@company.com"
                 size="large"
-                :input-props="{ type: 'email', autocomplete: 'email' }"
+                :input-props="{ id: 'kiko-register-email', name: 'username', type: 'email', autocomplete: 'username', autocapitalize: 'none', spellcheck: false }"
               />
             </NFormItem>
 
@@ -957,11 +998,12 @@ onUnmounted(() => {
               <div class="verify-code-row">
                 <NInput
                   v-model:value="registerModel.code"
+                  :readonly="isSubmitting"
                   :placeholder="t('shell.auth.placeholder.codeInput')"
                   size="large"
                   maxlength="6"
                   class="verify-code-input"
-                  :input-props="{ inputmode: 'numeric', autocomplete: 'one-time-code' }"
+                  :input-props="{ id: 'kiko-register-otp', name: 'one-time-code', inputmode: 'numeric', autocomplete: 'one-time-code' }"
                 />
                 <NButton
                   size="large"
@@ -986,11 +1028,12 @@ onUnmounted(() => {
             <NFormItem :label="realPlatform && registrationNeedsCode ? t('shell.auth.field.setPasswordOptional') : t('shell.auth.field.setPassword')" path="password">
               <NInput
                 v-model:value="registerModel.password"
+                :readonly="isSubmitting"
                 type="password"
                 show-password-on="click"
                 :placeholder="realPlatform ? t('shell.auth.placeholder.passwordBytes') : t('shell.auth.placeholder.passwordMin')"
                 size="large"
-                :input-props="{ autocomplete: 'new-password' }"
+                :input-props="{ id: 'kiko-register-password', name: 'password', autocomplete: 'new-password' }"
               />
             </NFormItem>
 
@@ -1327,6 +1370,11 @@ onUnmounted(() => {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.auth-form .is-locked-input :deep(.n-input__input-el) {
+  opacity: 0.72;
+  cursor: default;
 }
 
 @media (max-width: 640px) {

@@ -8,7 +8,8 @@ import D2EmployeeAvatar from '../D2EmployeeAvatar.vue';
 import { useWorkforcePorts } from '../../api/workforce-ports';
 import { activeWorkspaceId } from '../../api/client';
 import { realPlatform } from '../../api/platform';
-import { EMPLOYEE_ROLE_PLACEHOLDER } from '../../utils/workforce';
+import { getEmployeeRolePlaceholder } from '../../utils/workforce';
+import { t } from '../../i18n';
 import {
   EXECUTION_ENGINE_OPTIONS,
   filterModelsByEngine,
@@ -74,9 +75,11 @@ const compatibleModelsForCreate = computed(() =>
   filterModelsByEngine(props.modelsCatalog, createForm.value.executionEngine)
 );
 
+const rolePlaceholder = computed(() => getEmployeeRolePlaceholder());
+
 const createModelSelectOptions = computed(() =>
   compatibleModelsForCreate.value.map(m => ({
-    label: m.isDefault ? `${m.name} (工作区默认)` : m.name,
+    label: m.isDefault ? t('workforce.create.modelDefaultLabel', { name: m.name }) : m.name,
     value: m.id
   }))
 );
@@ -94,23 +97,23 @@ function handleCreateEngineChange(engine: ExecutionEngine) {
   );
 }
 
-const createRules: FormRules = {
+const createRules = computed<FormRules>(() => ({
   name: [
     {
       required: true,
       whitespace: true,
-      message: '请输入员工岗位名称',
+      message: t('workforce.create.nameRequired'),
       trigger: ['blur', 'input']
     }
   ],
   modelId: [
     {
       required: true,
-      message: '请选择兼容当前执行引擎的基座模型',
+      message: t('workforce.create.modelRequired'),
       trigger: ['change', 'blur']
     }
   ]
-};
+}));
 
 function shuffleCreateAvatarBatch() {
   const nextBatch = buildNextAvatarBatch(createAvatarBatch.value);
@@ -157,24 +160,24 @@ watch(
 async function handleCreateEmployee() {
   if(creating.value)return;
   const workspace=activeWorkspaceId.value;
-  if(props.canManage===false){message.warning('创建员工需要有效工作区成员身份');return;}
+  if(props.canManage===false){message.warning(t('workforce.create.memberRequired'));return;}
   if (!enabledModels.value.length) {
-    message.warning('当前工作区暂无可用已启用模型，请先前往「资源中心 -> 模型管理」添加并启用模型');
+    message.warning(t('workforce.create.noEnabledModelsWarn'));
     return;
   }
   if (!compatibleModelsForCreate.value.length) {
     message.warning(
-      `当前工作区暂无兼容 ${createEngineMeta.value.requiredProtocolLabel} 的已启用模型，请切换执行引擎或前往「资源中心 -> 模型管理」添加对应协议模型`
+      t('workforce.create.noCompatibleModelsWarn', { protocol: createEngineMeta.value.requiredProtocolLabel })
     );
     return;
   }
   if (!createForm.value.name.trim()) {
-    message.warning('请输入员工岗位名称');
+    message.warning(t('workforce.create.nameRequired'));
     return;
   }
   const foundModel = compatibleModelsForCreate.value.find(m => m.id === createForm.value.modelId);
   if (!foundModel) {
-    message.warning('请选择与当前执行引擎兼容的已启用基座模型');
+    message.warning(t('workforce.create.selectCompatibleModelWarn'));
     return;
   }
   creating.value=true;
@@ -187,7 +190,7 @@ async function handleCreateEmployee() {
     if(!alive || workspace!==activeWorkspaceId.value || !props.showCreateModal)return;
     const newEmp = await workforceApi.createEmployee({
       name: createForm.value.name.trim(),
-      role: createForm.value.role.trim() || '通用业务协作者',
+      role: createForm.value.role.trim() || t('workforce.create.defaultRole'),
       avatar: createForm.value.avatar,
       executionEngine: createForm.value.executionEngine,
       modelId: foundModel.id,
@@ -197,9 +200,9 @@ async function handleCreateEmployee() {
     if(!alive || workspace!==activeWorkspaceId.value)return;
     emit('update:showCreateModal', false);
     emit('created', newEmp);
-    message.success(`员工「${newEmp.name}」已创建！请继续为其接入飞书、钉钉或企微渠道并配置群策略。`);
+    message.success(t('workforce.create.createdSuccess', { name: newEmp.name }));
   } catch (err) {
-    if(alive && workspace===activeWorkspaceId.value)message.error(err instanceof Error ? err.message : '创建 AI 员工失败');
+    if(alive && workspace===activeWorkspaceId.value)message.error(err instanceof Error ? err.message : t('workforce.create.createFailed'));
   }finally{creating.value=false;}
 }
 
@@ -209,14 +212,14 @@ function close() {
 </script>
 
 <template>
-  <NModal :show="showCreateModal" preset="card" title="新建 AI 员工" style="width: min(540px, 94vw);" :closable="!creating" :mask-closable="!creating" :close-on-esc="!creating" @update:show="v => { if (!v) close() }">
+  <NModal :show="showCreateModal" preset="card" :title="t('workforce.create.modalTitle')" style="width: min(540px, 94vw);" :closable="!creating" :mask-closable="!creating" :close-on-esc="!creating" @update:show="v => { if (!v) close() }">
     <NAlert v-if="!enabledModels.length" type="warning" :bordered="false" style="margin-bottom: 12px;">
-      当前工作区尚未配置可用模型，请先前往「资源中心 -&gt; 模型管理」添加并启用模型后再创建 AI 员工。
+      {{ t('workforce.create.noEnabledModelsAlert') }}
     </NAlert>
     <NForm ref="createFormRef" :model="createForm" :rules="createRules" label-placement="top" :disabled="creating">
-      <NFormItem label="员工头像">
+      <NFormItem :label="t('workforce.create.avatarLabel')">
         <div class="create-avatar-select">
-          <D2EmployeeAvatar :name="createForm.name || '新 AI 员工'" :preset="createForm.avatar" size="lg" />
+          <D2EmployeeAvatar :name="createForm.name || t('workforce.create.defaultAvatarName')" :preset="createForm.avatar" size="lg" />
           <div class="create-avatar-picker-body">
             <div class="av-mini-list">
               <button
@@ -225,35 +228,35 @@ function close() {
                 type="button"
                 class="av-mini-btn"
                 :class="{ active: createForm.avatar === av }"
-                :title="`选择头像 ${av}`"
+                :title="t('workforce.create.selectAvatarTitle', { preset: av })"
                 @click="createForm.avatar = av"
               >
                 <D2EmployeeAvatar :name="createForm.name || 'AI'" :preset="av" size="sm" />
               </button>
             </div>
             <div class="av-mini-actions">
-              <span class="av-batch-hint">每次随机展示 12 款（共 {{ PORTRAIT_AVATAR_PRESETS.length }} 款国风人像）</span>
+              <span class="av-batch-hint">{{ t('workforce.create.avatarBatchHint', { count: PORTRAIT_AVATAR_PRESETS.length }) }}</span>
               <NButton size="tiny" secondary @click="shuffleCreateAvatarBatch">
-                换一换
+                {{ t('workforce.create.shuffleAvatars') }}
               </NButton>
             </div>
           </div>
         </div>
       </NFormItem>
-      <NFormItem label="岗位名称" path="name">
-        <NInput v-model:value="createForm.name" placeholder="例如：SRE 故障值班助手" />
+      <NFormItem :label="t('workforce.create.nameLabel')" path="name">
+        <NInput v-model:value="createForm.name" :placeholder="t('workforce.create.namePlaceholder')" />
       </NFormItem>
-      <NFormItem label="岗位职责">
+      <NFormItem :label="t('workforce.create.roleLabel')">
         <NInput
           v-model:value="createForm.role"
           type="textarea"
           :autosize="{ minRows: 5, maxRows: 12 }"
           :maxlength="2000"
-          :placeholder="EMPLOYEE_ROLE_PLACEHOLDER"
-          :input-props="{ 'aria-label': '岗位职责' }"
+          :placeholder="rolePlaceholder"
+          :input-props="{ 'aria-label': t('workforce.create.roleLabel') }"
         />
       </NFormItem>
-      <NFormItem label="底层执行引擎" path="executionEngine">
+      <NFormItem :label="t('workforce.create.engineLabel')" path="executionEngine">
         <div class="create-engine-field">
           <NSelect
             :value="createForm.executionEngine"
@@ -263,33 +266,33 @@ function close() {
           <span class="create-engine-hint">{{ createEngineMeta.protocolHint }}</span>
         </div>
       </NFormItem>
-      <NFormItem label="基座模型" path="modelId">
+      <NFormItem :label="t('workforce.create.modelLabel')" path="modelId">
         <div class="create-engine-field">
           <NSelect
             :value="createForm.modelId || null"
             :disabled="canManage === false || !compatibleModelsForCreate.length"
             :options="createModelSelectOptions"
-            :placeholder="compatibleModelsForCreate.length ? '请选择与当前引擎兼容的已启用模型' : `暂无兼容 ${createEngineMeta.shortLabel} 的可用模型`"
+            :placeholder="compatibleModelsForCreate.length ? t('workforce.create.modelPlaceholder') : t('workforce.create.modelUnavailablePlaceholder', { engine: createEngineMeta.shortLabel })"
             @update:value="v => createForm.modelId = v || ''"
           />
-          <span v-if="realPlatform" class="create-engine-hint">所选模型用于该员工的对话和任务执行。</span>
-          <NAlert v-if="realPlatform && createForm.modelId.startsWith('platform:')" type="warning" :bordered="false" style="margin-top:6px">选择官方模型创建员工后，官方模型费用将由工作区所有者的积分账户支付。</NAlert>
+          <span v-if="realPlatform" class="create-engine-hint">{{ t('workforce.create.modelUsageHint') }}</span>
+          <NAlert v-if="realPlatform && createForm.modelId.startsWith('platform:')" type="warning" :bordered="false" style="margin-top:6px">{{ t('workforce.create.officialModelBillingAlert') }}</NAlert>
           <NAlert
             v-if="enabledModels.length && !compatibleModelsForCreate.length"
             type="warning"
             :bordered="false"
             style="margin-top: 6px;"
           >
-            当前工作区暂无兼容 {{ createEngineMeta.requiredProtocolLabel }} 的已启用模型，请切换执行引擎或前往「资源中心 -&gt; 模型管理」添加对应协议模型。
+            {{ t('workforce.create.noCompatibleModelsAlert', { protocol: createEngineMeta.requiredProtocolLabel }) }}
           </NAlert>
         </div>
       </NFormItem>
     </NForm>
     <template #footer>
       <div style="display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap;">
-        <NButton v-if="realPlatform" :disabled="creating" @click="emit('load-models')">刷新模型选项</NButton>
-        <NButton :disabled="creating" @click="close">取消</NButton>
-        <NButton type="primary" :disabled="creating || canManage === false || !compatibleModelsForCreate.length" :loading="creating" @click="handleCreateEmployee">创建并进入渠道配置</NButton>
+        <NButton v-if="realPlatform" :disabled="creating" @click="emit('load-models')">{{ t('workforce.create.refreshModels') }}</NButton>
+        <NButton :disabled="creating" @click="close">{{ t('common.action.cancel') }}</NButton>
+        <NButton type="primary" :disabled="creating || canManage === false || !compatibleModelsForCreate.length" :loading="creating" @click="handleCreateEmployee">{{ t('workforce.create.submitAction') }}</NButton>
       </div>
     </template>
   </NModal>

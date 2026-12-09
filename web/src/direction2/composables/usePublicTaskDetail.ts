@@ -2,11 +2,12 @@ import { computed, onScopeDispose, ref, shallowRef } from 'vue';
 import { eventTypes, mergeEvents, projectEvents, type SessionEvent } from '../api/manager';
 import { D2ApiError } from '../api/client';
 import { parseTaskSnapshot, publicTaskApi, type PublicTask, type TaskArtifact } from '../api/public-task';
+import { t, type MessageKey } from '../i18n';
 
 type SSEFrame = { id: string; event: string; data: string };
 
 export async function readTaskStream(response: Response, apply: (frame: SSEFrame) => void) {
-  if (!response.body || !response.headers.get('Content-Type')?.startsWith('text/event-stream')) throw new Error('未建立任务实时连接');
+  if (!response.body || !response.headers.get('Content-Type')?.startsWith('text/event-stream')) throw new Error(t('tasks.publicStream.error.notEstablished'));
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = '', id = '', event = '', data: string[] = [], dataSize = 0;
   try {
@@ -33,9 +34,9 @@ export async function readTaskStream(response: Response, apply: (frame: SSEFrame
           dataSize += value.length + 1;
           data.push(value);
         }
-        if (dataSize > 4_194_304) throw new Error('任务事件超过大小限制');
+        if (dataSize > 4_194_304) throw new Error(t('tasks.publicStream.error.eventTooLarge'));
       }
-      if (buffer.length > 4_194_304) throw new Error('任务事件超过大小限制');
+      if (buffer.length > 4_194_304) throw new Error(t('tasks.publicStream.error.eventTooLarge'));
     }
   } finally {
     await reader.cancel().catch(() => {});
@@ -52,8 +53,12 @@ function requestKey() {
 }
 
 export function usePublicTaskDetail(token: string) {
-  const task = shallowRef<PublicTask | null>(null), loading = ref(false), error = ref(''), connection = ref('');
-  const events = shallowRef<SessionEvent[]>([]), olderCursor = ref<string | null>(null), loadingOlder = ref(false), executionError = ref('');
+  const task = shallowRef<PublicTask | null>(null), loading = ref(false);
+  const errorKey = ref<MessageKey | ''>(''), connectionKey = ref<MessageKey | ''>(''), executionErrorKey = ref<MessageKey | ''>('');
+  const error = computed(() => (errorKey.value ? t(errorKey.value) : ''));
+  const connection = computed(() => (connectionKey.value ? t(connectionKey.value) : ''));
+  const executionError = computed(() => (executionErrorKey.value ? t(executionErrorKey.value) : ''));
+  const events = shallowRef<SessionEvent[]>([]), olderCursor = ref<string | null>(null), loadingOlder = ref(false);
   let executionTimer: ReturnType<typeof setTimeout> | undefined;
   let session = '';
   const lifetime = new AbortController();
@@ -73,8 +78,8 @@ export function usePublicTaskDetail(token: string) {
 
   function deny() {
     abandon();
-    task.value = null; events.value = []; session = ''; olderCursor.value = null; executionError.value = ''; loading.value = false; cursor = '';
-    connection.value = '订阅已停止'; error.value = '此任务详情链接无效、已过期或已撤销。';
+    task.value = null; events.value = []; session = ''; olderCursor.value = null; executionErrorKey.value = ''; loading.value = false; cursor = '';
+    connectionKey.value = 'tasks.publicStream.connection.stopped'; errorKey.value = 'tasks.publicStream.message.linkUnavailable';
   }
 
   function apply(next: PublicTask, eventID = next.cursor) {
@@ -85,13 +90,13 @@ export function usePublicTaskDetail(token: string) {
   function onFrame(frame: SSEFrame) {
     if (frame.event === 'task.updated') {
       const snapshot = parseTaskSnapshot(JSON.parse(frame.data));
-      if (!frame.id) throw new Error('任务事件缺少续读游标');
+      if (!frame.id) throw new Error(t('tasks.publicStream.error.missingCursor'));
       apply(snapshot, frame.id);
       attempts = 0; attemptedCursorRecovery = false;
     } else if (frame.event === 'stream.error') {
       const raw = JSON.parse(frame.data);
       const issue = (raw.error || raw) as { status?: number; code?: string; message?: string };
-      throw new D2ApiError(issue.status || 0, issue.code || '', issue.message || '实时连接已结束');
+      throw new D2ApiError(issue.status || 0, issue.code || '', issue.message || t('tasks.publicStream.error.streamEnded'));
     }
   }
 
@@ -99,30 +104,30 @@ export function usePublicTaskDetail(token: string) {
     try {
       const response = await publicTaskApi.stream(token, cursor, signal);
       if (g !== generation) return;
-      connection.value = '已连接'; error.value = '';
+      connectionKey.value = 'common.state.connected'; errorKey.value = '';
       await readTaskStream(response, frame => { if (g === generation) onFrame(frame); });
       if (g !== generation) return;
-      throw new Error('实时连接中断');
+      throw new Error(t('tasks.publicStream.error.interrupted'));
     } catch (err) {
       if (g !== generation) return;
       if (isDenied(err) || err instanceof D2ApiError && ['invalid_token', 'token_expired', 'token_revoked', 'task_link_invalid', 'task_detail_unavailable', 'task_detail_link_unavailable'].includes(err.code)) { deny(); return; }
       if (err instanceof D2ApiError && ['invalid_cursor', 'cursor_expired'].includes(err.code)) {
         if (!attemptedCursorRecovery) { attemptedCursorRecovery = true; await load(false); return; }
-        connection.value = '订阅已停止'; error.value = '无法续读任务，请重新加载。'; return;
+        connectionKey.value = 'tasks.publicStream.connection.stopped'; errorKey.value = 'tasks.publicStream.message.cannotResume'; return;
       }
       if (++attempts > 3) {
-        connection.value = '订阅已停止';
-        error.value = '无法继续接收执行进度，请重新加载。';
+        connectionKey.value = 'tasks.publicStream.connection.stopped';
+        errorKey.value = 'tasks.publicStream.message.cannotReceiveProgress';
         return;
       }
-      connection.value = '连接中断，正在重连';
+      connectionKey.value = 'tasks.publicStream.connection.reconnecting';
       timer = setTimeout(() => void connect(g, signal), 1000 * attempts);
     }
   }
 
   function merge(incoming: SessionEvent[]) {
     if (!session && incoming.length) session = incoming[0]!.session_id;
-    if (incoming.length && !session) throw new Error('任务事件缺少会话标识');
+    if (incoming.length && !session) throw new Error(t('tasks.publicStream.error.missingSessionId'));
     events.value = mergeEvents(events.value, incoming, session);
   }
 
@@ -130,19 +135,19 @@ export function usePublicTaskDetail(token: string) {
     try {
       const response = await publicTaskApi.execution(token, after, signal);
       if (g !== generation) return;
-      executionError.value = '';
+      executionErrorKey.value = '';
       await readTaskStream(response, frame => {
         if (g !== generation) return;
         if (frame.event === 'stream.error') {
           const value = JSON.parse(frame.data).error;
-          throw new D2ApiError(value?.code === 'task_detail_link_unavailable' ? 404 : 0, value?.code || '', value?.message || '执行事件连接中断');
+          throw new D2ApiError(value?.code === 'task_detail_link_unavailable' ? 404 : 0, value?.code || '', value?.message || t('tasks.publicStream.error.executionInterrupted'));
         }
-        if (!eventTypes.includes(frame.event) || !frame.id) throw new Error('无效的执行事件');
+        if (!eventTypes.includes(frame.event) || !frame.id) throw new Error(t('tasks.publicStream.error.invalidExecutionEvent'));
         const item = JSON.parse(frame.data) as SessionEvent;
-        if (item.type !== frame.event) throw new Error('执行事件类型不一致');
+        if (item.type !== frame.event) throw new Error(t('tasks.publicStream.error.mismatchedEventType'));
         merge([item]); after = frame.id; retries = 0;
       });
-      throw new Error('执行事件连接中断');
+      throw new Error(t('tasks.publicStream.error.executionInterrupted'));
     } catch (err) {
       if (g !== generation) return;
       if (isDenied(err)) { deny(); return; }
@@ -150,7 +155,7 @@ export function usePublicTaskDetail(token: string) {
         await loadExecution(g, signal, true);
         return;
       }
-      if (retries >= 3) { executionError.value = '执行过程连接已断开，请重新加载。'; return; }
+      if (retries >= 3) { executionErrorKey.value = 'tasks.publicStream.message.executionDisconnected'; return; }
       executionTimer = setTimeout(() => void execution(g, signal, after, retries + 1), 1000 * (retries + 1));
     }
   }
@@ -159,7 +164,7 @@ export function usePublicTaskDetail(token: string) {
     try {
       const page = await publicTaskApi.history(token, '', AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
       if (g !== generation) return;
-      if (!page.resume_cursor) throw new Error('执行历史缺少续读游标');
+      if (!page.resume_cursor) throw new Error(t('tasks.publicStream.error.historyMissingCursor'));
       if (recover) { events.value = []; session = ''; }
       merge(page.items);
       olderCursor.value = page.next_cursor;
@@ -167,7 +172,7 @@ export function usePublicTaskDetail(token: string) {
     } catch (err) {
       if (g !== generation) return;
       if (isDenied(err)) deny();
-      else executionError.value = '无法读取执行过程，请重新加载。';
+      else executionErrorKey.value = 'tasks.publicStream.message.loadExecutionFailed';
     }
   }
 
@@ -178,13 +183,13 @@ export function usePublicTaskDetail(token: string) {
     try {
       const page = await publicTaskApi.history(token, id, AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
       if (g !== generation) return;
-      if (page.next_cursor === id) throw new Error('执行历史游标重复');
+      if (page.next_cursor === id) throw new Error(t('tasks.publicStream.error.historyDuplicateCursor'));
       merge(page.items);
       olderCursor.value = page.next_cursor;
     } catch (err) {
       if (g !== generation) return;
       if (isDenied(err)) deny();
-      else executionError.value = '无法读取更早的执行记录，请重新加载。';
+      else executionErrorKey.value = 'tasks.publicStream.message.loadOlderFailed';
     } finally { if (g === generation) loadingOlder.value = false; }
   }
 
@@ -194,7 +199,7 @@ export function usePublicTaskDetail(token: string) {
     if (reset) attemptedCursorRecovery = false;
     const g = generation, handler = current = new AbortController();
     loading.value = !task.value;
-    error.value = ''; executionError.value = '';
+    errorKey.value = ''; executionErrorKey.value = '';
     try {
       const snapshot = await publicTaskApi.snapshot(token, AbortSignal.any([handler.signal, AbortSignal.timeout(15_000)]));
       if (g !== generation) return;
@@ -204,7 +209,7 @@ export function usePublicTaskDetail(token: string) {
     } catch (err) {
       if (g !== generation) return;
       if (isDenied(err)) deny();
-      else error.value = '读取任务详情失败，请重新加载。';
+      else errorKey.value = 'tasks.publicStream.message.loadFailed';
     } finally { if (g === generation) loading.value = false; }
   }
 

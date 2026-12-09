@@ -1,16 +1,21 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import D2EmployeeAvatar from './D2EmployeeAvatar.vue';
 import type { AgentTemplate } from '../api/templates';
+import { localizedTemplateContent } from '../api/template-display';
+import { useI18n } from '../i18n';
 
-defineProps<{ template: AgentTemplate; category?: string | undefined; industry?: string | undefined }>();
+const props = defineProps<{ template: AgentTemplate; category?: string | undefined; industry?: string | undefined }>();
+const { locale, t } = useI18n();
+const display = computed(() => localizedTemplateContent(props.template, locale.value));
 </script>
 
 <template>
-  <div class="identity" :data-category="template.content.category">
+  <div class="identity" :data-category="display.category">
     <D2EmployeeAvatar
       aria-hidden="true"
-      :name="template.content.name"
-      :preset="template.content.avatar"
+      :name="display.name"
+      :preset="display.avatar"
       :identity-key="template.id"
       size="xl"
     />
@@ -19,7 +24,7 @@ defineProps<{ template: AgentTemplate; category?: string | undefined; industry?:
         <span v-if="category" class="category">{{ category }}</span>
         <span v-if="industry" class="industry">{{ industry }}</span>
       </div>
-      <h2>{{ template.content.name || '未命名模板' }}</h2>
+      <h2>{{ display.name || t('market.identity.unnamed') }}</h2>
     </div>
   </div>
 </template>

@@ -8,6 +8,7 @@ order: 7
 diagram: hitl-flow
 publishedAt: "2026-12-06"
 updatedAt: "2026-12-06"
+translationKey: human-in-the-loop-approval-governance
 tags: ["Human-in-the-loop", "人工确认", "安全治理", "架构"]
 keywords: ["Human-in-the-loop", "待人工确认", "AI Agent审批机制", "企业AI数字员工安全", "KIKO", "Kikoteam"]
 related:

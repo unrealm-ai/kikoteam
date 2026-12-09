@@ -4,13 +4,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
-import {
-  buildPrincipalRefsFromIds,
-  buildUnifiedMemberAndDeptOptions,
-  mergeConnectionDirectoryData,
-  normalizeTriggerAllowedActions,
-  resolveMemberKeyToCanonicalKey
-} from '../src/direction2/utils/workforce.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,6 +20,14 @@ async function loadTsModule(relEntry) {
   const code = result.outputFiles[0].text;
   return import(`data:text/javascript;base64,${Buffer.from(code, 'utf-8').toString('base64')}`);
 }
+
+const {
+  buildPrincipalRefsFromIds,
+  buildUnifiedMemberAndDeptOptions,
+  mergeConnectionDirectoryData,
+  normalizeTriggerAllowedActions,
+  resolveMemberKeyToCanonicalKey
+} = await loadTsModule('src/direction2/utils/workforce.ts');
 
 const { D2MockBackend } = await loadTsModule('src/direction2/mock-server/handler.ts');
 const { toTriggerConfigInput } = await loadTsModule('src/direction2/api/index.ts');
@@ -395,9 +396,12 @@ test('Issue 7: Unbound channel connections on same platform are disabled; legacy
 
 test('Issue 8: Trigger run polling errors preserve operationId and allow resuming status check without resubmitting', () => {
   const triggersTab = readRel('src/direction2/components/workforce/WorkforceTriggersTab.vue');
+  const workforceZh = readRel('src/direction2/i18n/locales/zh-CN/workforce.ts');
   assert.match(triggersTab, /resumePollTriggerOperation/);
-  assert.match(triggersTab, /状态暂时获取失败/);
-  assert.match(triggersTab, /继续查询状态/);
+  assert.match(triggersTab, /t\('workforce\.triggers\.pollErrorMessage'/);
+  assert.match(workforceZh, /'triggers\.pollErrorMessage':[\s\S]*?状态暂时获取失败/);
+  assert.match(triggersTab, /t\('workforce\.triggers\.resumePollAction'\)/);
+  assert.match(workforceZh, /'triggers\.resumePollAction':\s*'继续查询状态'/);
   assert.match(triggersTab, /pollTimedOut/);
   assert.match(triggersTab, /isTriggerOperationInFlight/);
 });
@@ -563,12 +567,15 @@ test('Issue 12: Group availability switch (allowGroupMembers) is unified under u
   assert.equal(disableSave.body.unifiedAccess.allowGroupMembers, false);
 
   const rulesTab = readRel('src/direction2/components/workforce/WorkforceRulesTab.vue');
-  assert.match(rulesTab, /<strong>群内可用<\/strong>/);
+  const workforceZh = readRel('src/direction2/i18n/locales/zh-CN/workforce.ts');
+  assert.match(rulesTab, /<strong>\{\{\s*t\('workforce\.rules\.groupToggleTitle'\)\s*\}\}<\/strong>/);
+  assert.match(workforceZh, /'rules\.groupToggleTitle':\s*'群内可用'/);
   assert.match(rulesTab, /allowGroupMembers/);
   assert.match(rulesTab, /NTooltip/);
   assert.match(rulesTab, /NSwitch/);
 
   const channelsTab = readRel('src/direction2/components/workforce/WorkforceChannelsTab.vue');
   assert.doesNotMatch(channelsTab, /4\. 渠道使用者与群聊可用范围/);
+  assert.doesNotMatch(workforceZh, /4\. 渠道使用者与群聊可用范围/);
   assert.doesNotMatch(channelsTab, /feishuScope/);
 });

@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import { taskApi, type TaskRecord } from '../api/tasks';
 import { managerApi } from '../api/manager';
 import { taskCardState } from '../utils/session-presentation';
+import { availableLocales, getMessagesForLocale, listSeparator, t } from '../i18n';
 import PublishedArtifacts from './PublishedArtifacts.vue';
 import TaskStepProgress from './TaskStepProgress.vue';
 
@@ -23,9 +24,13 @@ const files = computed(() => {
 });
 const current = computed(() => files.value.filter(file => file.edition === card.value?.edition));
 const progress = computed(() => props.task.reported_progress);
+const defaultPlanSummaries = computed(() => new Set([
+  t('tasks.card.defaultPlanSummary'),
+  ...availableLocales.value.map(opt => getMessagesForLocale(opt.code)['tasks.card.defaultPlanSummary']),
+]));
 const reportedSummary = computed(() => {
   const summary = progress.value?.summary?.trim() || '';
-  return summary === '已建立执行计划' ? '' : summary;
+  return defaultPlanSummaries.value.has(summary) ? '' : summary;
 });
 const completed = computed(() => progress.value?.steps.filter(step => step.status === 'done') || []);
 const plan = computed(() => {
@@ -36,10 +41,10 @@ const plan = computed(() => {
 });
 const facts = computed(() => {
   const entries: string[] = [];
-  if (current.value.length) entries.push(`已发布 ${current.value.length} 份文件`);
-  if (submitted.value) entries.push(card.value?.state === 'review' ? '已提交，等待验收' : '本版已交付');
-  else if (card.value?.state === 'awaiting_files') entries.push('已提交，等待文件');
-  else if (card.value?.state === 'stopped') entries.push('本版已停止');
+  if (current.value.length) entries.push(t('tasks.card.facts.publishedFiles', { count: current.value.length }));
+  if (submitted.value) entries.push(card.value?.state === 'review' ? t('tasks.card.facts.review') : t('tasks.card.facts.delivered'));
+  else if (card.value?.state === 'awaiting_files') entries.push(t('tasks.card.facts.awaitingFiles'));
+  else if (card.value?.state === 'stopped') entries.push(t('tasks.card.facts.stopped'));
   return entries;
 });
 const history = computed(() => {
@@ -69,7 +74,7 @@ async function apply(action: () => Promise<unknown>) {
     await action();
     emit('changed');
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '任务更新失败';
+    error.value = cause instanceof Error ? cause.message : t('tasks.card.error.updateFailed');
   } finally {
     busy.value = false;
   }
@@ -93,32 +98,32 @@ function answer(confirmed: boolean) {
   <section v-if="card" class="task-card" :data-task-card="task.task_id" :aria-label="card.title">
     <header>
       <div>
-        <small>{{ task.planning_state === 'planned' ? '待办' : task.inline ? '主对话执行' : '后台执行' }} · 第 {{ card.edition }} 版</small>
+        <small>{{ task.planning_state === 'planned' ? t('tasks.card.mode.planned') : task.inline ? t('tasks.card.mode.inline') : t('tasks.card.mode.background') }} · {{ t('tasks.card.edition', { edition: card.edition }) }}</small>
         <h3>{{ card.title }}</h3>
       </div>
       <span class="state" :data-state="presentation.state">{{ presentation.label }}</span>
     </header>
     <div v-if="task.planning_state !== 'planned' && task.planning_state !== 'canceled'" class="card-progress">
       <details v-if="submitted || card.state === 'stopped'">
-        <summary><strong>执行记录</strong><span>{{ facts.join(' · ') }}</span></summary>
+        <summary><strong>{{ t('tasks.card.section.executionRecord') }}</strong><span>{{ facts.join(' · ') }}</span></summary>
         <p v-if="reportedSummary" class="facts">{{ reportedSummary }}</p>
         <ul class="record">
           <li v-for="step in completed" :key="step.id">{{ step.label }}</li>
-          <li v-for="file in current" :key="file.artifact_id">已发布 {{ file.name }}</li>
+          <li v-for="file in current" :key="file.artifact_id">{{ t('tasks.card.publishedFile', { name: file.name }) }}</li>
           <li>{{ facts.at(-1) }}</li>
         </ul>
       </details>
       <template v-else>
-        <strong>已记录进展</strong>
+        <strong>{{ t('tasks.card.section.recordedProgress') }}</strong>
         <p v-if="reportedSummary" class="facts">{{ reportedSummary }}</p>
         <ul v-if="completed.length" class="record">
           <li v-for="step in completed" :key="step.id">{{ step.label }}</li>
         </ul>
         <p v-if="facts.length" class="facts">{{ facts.join(' · ') }}</p>
-        <p v-if="!reportedSummary && !completed.length && !facts.length" class="facts">暂无执行记录</p>
+        <p v-if="!reportedSummary && !completed.length && !facts.length" class="facts">{{ t('tasks.card.noExecutionRecord') }}</p>
       </template>
       <details v-if="plan">
-        <summary>执行计划</summary>
+        <summary>{{ t('tasks.card.section.plan') }}</summary>
         <TaskStepProgress :progress="plan" :submitted="submitted" in-card />
       </details>
       <slot name="activity" />
@@ -126,15 +131,15 @@ function answer(confirmed: boolean) {
     <div v-if="pending" class="question">
       <p>{{ pending.message || pending.title }}</p>
       <template v-if="pending.type === 'confirmation' && canRevise && task.accepts_input">
-        <button type="button" :disabled="busy" @click="answer(false)">否</button>
-        <button type="button" :disabled="busy" @click="answer(true)">是</button>
+        <button type="button" :disabled="busy" @click="answer(false)">{{ t('tasks.card.confirm.no') }}</button>
+        <button type="button" :disabled="busy" @click="answer(true)">{{ t('tasks.card.confirm.yes') }}</button>
       </template>
-      <button v-else-if="canRevise && !task.inline" type="button" @click="emit('details')">查看待处理事项</button>
+      <button v-else-if="canRevise && !task.inline" type="button" @click="emit('details')">{{ t('tasks.card.action.viewPending') }}</button>
     </div>
     <p v-else-if="presentation.state === 'blocked' && presentation.message">{{ presentation.message }}</p>
     <p v-if="card.result && !submitted">{{ card.result }}</p>
     <details v-if="card.supporting_facts?.length || card.supporting_materials?.length">
-      <summary>补充记录</summary>
+      <summary>{{ t('tasks.card.section.supporting') }}</summary>
       <ul class="record">
         <li v-for="(fact, index) in card.supporting_facts" :key="'fact-' + index">{{ fact.summary }}</li>
         <li v-for="material in card.supporting_materials" :key="material.file.id">
@@ -144,29 +149,29 @@ function answer(confirmed: boolean) {
     </details>
     <PublishedArtifacts v-if="current.length" :workspace="workspace" :task-id="task.task_id" :files="current" :can-revise="!!canRevise" @revise="emit('revise', $event)" />
     <details v-if="submitted && card.result && card.result.length > 160">
-      <summary>提交说明</summary>
+      <summary>{{ t('tasks.card.section.submissionNotes') }}</summary>
       <p>{{ card.result }}</p>
     </details>
     <p v-else-if="submitted && card.result">{{ card.result }}</p>
 
     <details v-if="history.length">
-      <summary>历史交付</summary>
+      <summary>{{ t('tasks.card.section.history') }}</summary>
       <div v-for="entry in history" :key="entry.edition">
-        <strong>第 {{ entry.edition }} 版</strong>
+        <strong>{{ t('tasks.card.edition', { edition: entry.edition }) }}</strong>
         <PublishedArtifacts :files="entry.files" :workspace="workspace" :task-id="task.task_id" :can-revise="!!canRevise" @revise="emit('revise', $event)" />
       </div>
     </details>
     <details>
-      <summary>用户要求</summary>
+      <summary>{{ t('tasks.card.section.requirements') }}</summary>
       <p>{{ card.requirements }}</p>
-      <small v-if="card.required_files.length">交付文件 · {{ card.required_files.join('、') }}</small>
+      <small v-if="card.required_files.length">{{ t('tasks.card.requiredFiles', { files: card.required_files.join(listSeparator()) }) }}</small>
     </details>
     <footer>
-      <button v-if="card.state === 'review' && canRevise" class="accept" type="button" :disabled="busy" @click="decide('delivered')">确认验收</button>
-      <button v-if="canRevise && task.planning_state !== 'planned' && task.planning_state !== 'canceled'" type="button" @click="emit('revise')">继续修改</button>
-      <button v-if="canCancel" type="button" :disabled="busy" @click="decide('stopped')">取消任务</button>
-      <button v-if="card.related_task_id && canRevise" type="button" @click="emit('details', card.related_task_id)">查看关联任务</button>
-      <button v-if="canRevise" type="button" @click="emit('details')">查看任务</button>
+      <button v-if="card.state === 'review' && canRevise" class="accept" type="button" :disabled="busy" @click="decide('delivered')">{{ t('tasks.card.action.accept') }}</button>
+      <button v-if="canRevise && task.planning_state !== 'planned' && task.planning_state !== 'canceled'" type="button" @click="emit('revise')">{{ t('tasks.card.action.revise') }}</button>
+      <button v-if="canCancel" type="button" :disabled="busy" @click="decide('stopped')">{{ t('tasks.card.action.cancel') }}</button>
+      <button v-if="card.related_task_id && canRevise" type="button" @click="emit('details', card.related_task_id)">{{ t('tasks.card.action.viewRelated') }}</button>
+      <button v-if="canRevise" type="button" @click="emit('details')">{{ t('tasks.card.action.viewTask') }}</button>
     </footer>
     <p v-if="error" role="alert">{{ error }}</p>
   </section>

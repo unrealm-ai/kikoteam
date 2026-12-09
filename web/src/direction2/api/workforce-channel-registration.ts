@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import type { ChannelQrRegistrationSession, EmployeeChannelBinding, PlatformType } from '../types';
 import { feishuAuthorizationUrl, feishuVerificationURL, feishuPermissionReadiness, feishuRegistrationFailure, type FeishuRegistration } from './feishu-setup';
 import { dingTalkVerificationURL, type DingTalkRegistration } from './dingtalk-setup';
@@ -54,7 +55,7 @@ export function createWorkforceRegistrationTransport(options: {
   const creationKeys = new Map<string, string>();
   const confirmations = new Set<string>();
   function providerOnly(provider: PlatformType): asserts provider is Exclude<PlatformType,'wecom'> {
-    if (provider === 'wecom') throw new Error('企业微信通过官方授权窗口接入');
+    if (provider === 'wecom') throw new Error(t('api.workforce.channel.wecomOfficialWindow'));
   }
   const signal = () => AbortSignal.timeout(75000);
   async function project(context: Context, registration: FeishuRegistration | DingTalkRegistration | null) {
@@ -66,7 +67,7 @@ export function createWorkforceRegistrationTransport(options: {
   }
   function contextFor(id: string) {
     const context = contexts.get(id);
-    if (!context || context.workspace !== options.workspace()) throw new Error('扫码会话已变更，请重新读取当前员工状态');
+    if (!context || context.workspace !== options.workspace()) throw new Error(t('api.workforce.channel.qrSessionChanged'));
     return context;
   }
   return {
@@ -77,10 +78,10 @@ export function createWorkforceRegistrationTransport(options: {
     },
     async startChannelQrRegistration(employee: string, provider: PlatformType, workspace = options.workspace(), replaceId?: string) {
       providerOnly(provider); const context = { workspace: options.workspace(), employee, provider };
-      if (workspace !== context.workspace) throw new Error('工作区已变更，请重新读取接入状态');
+      if (workspace !== context.workspace) throw new Error(t('api.workforce.channel.workspaceChanged'));
       if (replaceId) {
         const old = contextFor(replaceId);
-        if (provider !== 'feishu' || old.provider !== provider || old.employee !== employee) throw new Error('扫码登记已更换，请重新读取');
+        if (provider !== 'feishu' || old.provider !== provider || old.employee !== employee) throw new Error(t('api.workforce.channel.qrRegistrationReplaced'));
       }
       const scope = JSON.stringify([context.workspace,employee,provider,replaceId]);
       let key = creationKeys.get(scope);
@@ -89,7 +90,7 @@ export function createWorkforceRegistrationTransport(options: {
         ? await feishuSetupApi.create(context.workspace,employee,key,signal(),replaceId)
         : await dingTalkSetupApi.create(context.workspace,employee,key,signal());
       const session = await project(context,value.registration);
-      if (!session) throw new Error('服务端未返回扫码登记');
+      if (!session) throw new Error(t('api.workforce.channel.qrRegistrationMissingFromServer'));
       // Only a known completed create can consume the client idempotency key.
       creationKeys.delete(scope); return session;
     },
@@ -105,9 +106,9 @@ export function createWorkforceRegistrationTransport(options: {
           registration = (await dingTalkSetupApi.action(context.workspace,context.employee,id,'confirm',signal())).registration;
         }
       }
-      if (registration?.id !== id) throw new Error('扫码登记已更换，请重新读取');
+      if (registration?.id !== id) throw new Error(t('api.workforce.channel.qrRegistrationReplaced'));
       const session = await project(context,registration);
-      if (!session) throw new Error('扫码登记不存在');
+      if (!session) throw new Error(t('api.workforce.channel.qrRegistrationNotFound'));
       return session;
     },
     async confirmChannelQrRegistration(id: string) {
@@ -118,12 +119,12 @@ export function createWorkforceRegistrationTransport(options: {
         // A lost confirmation response is not permission to create/confirm again.
         // Re-read the durable result first, including after refresh or remount.
         registration=(await dingTalkSetupApi.get(context.workspace,context.employee,signal())).registration;
-        if(registration?.id!==id)throw new Error('扫码登记已更换，请重新读取');
+        if(registration?.id!==id)throw new Error(t('api.workforce.channel.qrRegistrationReplaced'));
         if(registration.state==='ready') registration=(await dingTalkSetupApi.action(context.workspace,context.employee,id,'confirm',signal())).registration;
-        else if(registration.state!=='consumed')throw new Error('授权结果尚未确定，请继续查询当前登记，不要重复创建应用');
+        else if(registration.state!=='consumed')throw new Error(t('api.workforce.channel.authOutcomeUncertain'));
       }
       const session = await project(context,registration);
-      if (!session) throw new Error('扫码登记不存在');
+      if (!session) throw new Error(t('api.workforce.channel.qrRegistrationNotFound'));
       return session;
     },
     async cancelChannelQrRegistration(id: string) {

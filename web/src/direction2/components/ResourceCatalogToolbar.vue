@@ -1,22 +1,28 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { NInput } from 'naive-ui';
 import type { SummaryLanguage } from '../api/resource-display';
-defineProps<{ kind: string; platformAdmin: boolean; total: number; loading: boolean }>();
+import { t } from '../i18n';
+defineProps<{ kind: 'skill' | 'plugin'; platformAdmin: boolean; total: number; loading: boolean }>();
 const scope = defineModel<string>('scope', { required: true });
 const query = defineModel<string>('query', { required: true });
 const language = defineModel<SummaryLanguage>('language', { required: true });
-const sources = [{ key: 'all', label: '全部' }, { key: 'official', label: '官方' }, { key: 'workspace', label: '空间自建' }];
+const sources = computed(() => [
+  { key: 'all', label: t('common.state.all') },
+  { key: 'official', label: t('common.state.official') },
+  { key: 'workspace', label: t('resources.scope.workspace') },
+]);
 </script>
 <template>
   <div class="catalog-toolbar">
-    <div class="source-switch" role="group" aria-label="资源来源">
+    <div class="source-switch" role="group" :aria-label="t('resources.toolbar.sourceAria')">
       <button v-for="source in sources" :key="source.key" type="button" :aria-pressed="scope === source.key" @click="scope = source.key">{{ source.label }}</button>
-      <button v-if="platformAdmin" type="button" :aria-pressed="scope === 'manage'" @click="scope = 'manage'">官方目录管理</button>
+      <button v-if="platformAdmin" type="button" :aria-pressed="scope === 'manage'" @click="scope = 'manage'">{{ t('resources.toolbar.manageOfficial') }}</button>
     </div>
-    <div class="catalog-actions"><label>简介 <select v-model="language" aria-label="简介语言"><option value="zh">中文</option><option value="en">EN</option></select></label><slot /></div>
+    <div class="catalog-actions"><label>{{ t('resources.toolbar.summaryLabel') }} <select v-model="language" :aria-label="t('resources.toolbar.summaryLangAria')"><option value="zh">{{ t('resources.toolbar.langZh') }}</option><option value="en">{{ t('resources.toolbar.langEn') }}</option></select></label><slot /></div>
   </div>
-  <div class="catalog-toolbar"><small aria-live="polite">{{ loading ? '正在读取…' : total + (kind === '插件' ? ' 个插件' : ' 项技能') }}</small>
-    <NInput v-model:value="query" clearable size="small" :maxlength="200" :placeholder="'搜索' + kind + '名称或用途'" :input-props="{ 'aria-label': '搜索' + kind }" />
+  <div class="catalog-toolbar"><small aria-live="polite">{{ loading ? t('resources.toolbar.loading') : kind === 'plugin' ? t('resources.toolbar.countPlugins', { count: total }) : t('resources.toolbar.countSkills', { count: total }) }}</small>
+    <NInput v-model:value="query" clearable size="small" :maxlength="200" :placeholder="kind === 'plugin' ? t('resources.toolbar.searchPluginPlaceholder') : t('resources.toolbar.searchSkillPlaceholder')" :input-props="{ 'aria-label': kind === 'plugin' ? t('resources.toolbar.searchPluginAria') : t('resources.toolbar.searchSkillAria') }" />
   </div>
 </template>
 <style scoped>

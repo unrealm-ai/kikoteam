@@ -1,0 +1,844 @@
+{
+  "revision": 20,
+  "templates": [
+    {
+      "key": "business-analyst",
+      "rank": 60,
+      "category": "analytics",
+      "industry": "retail",
+      "avatar": "cn-v2-01",
+      "zh": {
+        "name": "经营数据分析师",
+        "role": "excel 汇总、公式校验、回款对账和可编辑的经营汇报。",
+        "tags": ["数据分析", "Excel", "经营汇报", "对账"],
+        "audience": "经营负责人、销售运营",
+        "deliverables": "商品明细、指标汇总、晨会结论",
+        "model_requirements": "需启用一个已验证的模型。首次试用可直接使用示例材料。",
+        "packages": [
+          {
+            "key": "core",
+            "name": "基础交付",
+            "description": "excel 汇总、公式校验、回款对账和可编辑的经营汇报。",
+            "onboarding": "required",
+            "skills": ["minimax_xlsx", "reconciliation", "pptx_generator"],
+            "plugins": []
+          }
+        ],
+        "examples": [
+          {
+            "key": "first_task",
+            "title": "首次试用",
+            "text": "A 卖了 12 件，单价 99 元；B 卖了 8 件，单价 149 元；C 卖了 5 件，单价 199 元。请做一份晨会销售简报。",
+            "output": "A 1,188 元，B 1,192 元，C 995 元。共 25 件、3,375 元。A 销量最高，B 销售额领先 A 4 元。"
+          }
+        ]
+      },
+      "en": {
+        "name": "Business Data Analyst",
+        "role": "Consolidate Excel workbooks, validate formulas, reconcile collections, and prepare editable business briefings.",
+        "tags": ["Data Analysis", "Excel", "Business Reporting", "Reconciliation"],
+        "audience": "Operations leads, sales operations",
+        "deliverables": "SKU breakdown, metric summary, morning standup takeaways",
+        "model_requirements": "Requires an enabled, verified model. You can try it right away with the sample input.",
+        "packages": [
+          {
+            "key": "core",
+            "name": "Core Delivery",
+            "description": "Consolidate Excel workbooks, validate formulas, reconcile collections, and prepare editable business briefings.",
+            "onboarding": "required",
+            "skills": ["minimax_xlsx", "reconciliation", "pptx_generator"],
+            "plugins": []
+          }
+        ],
+        "examples": [
+          {
+            "key": "first_task",
+            "title": "First Try",
+            "text": "Product A sold 12 units at $99 each; Product B sold 8 units at $149 each; Product C sold 5 units at $199 each. Please prepare a morning standup sales brief.",
+            "output": "A: $1,188, B: $1,192, C: $995. Total: 25 units, $3,375. Product A leads in unit volume, while Product B leads Product A in revenue by $4."
+          }
+        ]
+      }
+    },
+    {
+      "key": "market-reporter",
+      "rank": 55,
+      "category": "analytics",
+      "industry": "finance",
+      "avatar": "cn-v2-01",
+      "zh": {
+        "name": "行情简报员",
+        "role": "用实际行情整理最近交易日的指数和自选股简报。",
+        "tags": ["A股", "行情简报", "投研"],
+        "audience": "市场研究、经营管理",
+        "deliverables": "带交易日期、时间和来源的指数与个股简报",
+        "model_requirements": "需要可用的对话与任务模型。",
+        "packages": [
+          {
+            "key": "core",
+            "name": "基础交付",
+            "description": "用实际行情整理最近交易日的指数和自选股简报。",
+            "onboarding": "required",
+            "skills": ["market_close"],
+            "plugins": []
+          },
+          {
+            "key": "stock",
+            "name": "A 股行情快查",
+            "description": "社区公开行情，提供三大指数和个股快照。免认证，附上游报价时间。",
+            "onboarding": "required",
+            "skills": [],
+            "plugins": ["stock"]
+          },
+          {
+            "key": "hithink",
+            "name": "同花顺 A 股行情",
+            "description": "空间提供同花顺 API Key，查询 A 股现价、历史行情和财务指标。",
+            "onboarding": "deferred",
+            "skills": [],
+            "plugins": ["hithink"]
+          }
+        ],
+        "examples": [
+          {
+            "key": "try_stock",
+            "title": "A 股行情快查",
+            "text": "帮我核对最近一个交易日三大指数的点位、涨跌幅及行情时间，把简报发回这里。",
+            "output": "用实际行情整理最近交易日的指数和自选股简报。"
+          },
+          {
+            "key": "try_hithink",
+            "title": "同花顺 A 股行情",
+            "text": "用同花顺整理贵州茅台最近五个交易日的走势，标明行情日期。",
+            "output": "用实际行情整理最近交易日的指数和自选股简报。"
+          }
+        ]
+      },
+      "en": {
+        "name": "Market Brief Reporter",
+        "role": "Compile latest trading-day briefs for stock indices and watchlists using verified market quotes.",
+        "tags": ["A-Shares", "Market Brief", "Equity Research"],
+        "audience": "Market research, executive management",
+        "deliverables": "Index and stock briefs with trading dates, timestamps, and sources",
+        "model_requirements": "Requires available chat and background task models.",
+        "packages": [
+          {
+            "key": "core",
+            "name": "Core Delivery",
+            "description": "Compile latest trading-day briefs for stock indices and watchlists using verified market quotes.",
+            "onboarding": "required",
+            "skills": ["market_close"],
+            "plugins": []
+          },
+          {
+            "key": "stock",
+            "name": "A-Share Quick Quotes",
+            "description": "Public community feed providing the three major mainland China stock indices and stock snapshots. No auth required; includes upstream timestamps.",
+            "onboarding": "required",
+            "skills": [],
+            "plugins": ["stock"]
+          },
+          {
+            "key": "hithink",
+            "name": "iFinD (Hithink) A-Share Market",
+            "description": "Workspace provides a Hithink API key to query A-share spot prices, historical quotes, and financial indicators.",
+            "onboarding": "deferred",
+            "skills": [],
+            "plugins": ["hithink"]
+          }
+        ],
+        "examples": [
+          {
+            "key": "try_stock",
+            "title": "A-Share Quick Quotes",
+            "text": "Check the levels, daily change percentages, and quote timestamps for the three major mainland China indices on the latest trading day, and post the brief here.",
+            "output": "Compile latest trading-day briefs for stock indices and watchlists using verified market quotes."
+          },
+          {
+            "key": "try_hithink",
+            "title": "iFinD (Hithink) A-Share Market",
+            "text": "Use Hithink to summarize Kweichow Moutai's price movement over the last five trading days with exact trading dates.",
+            "output": "Compile latest trading-day briefs for stock indices and watchlists using verified market quotes."
+          }
+        ]
+      }
+    },
+    {
+      "key": "meeting-coordinator",
+      "rank": 50,
+      "category": "office",
+      "industry": "general",
+      "avatar": "cn-v2-02",
+      "zh": {
+        "name": "会议跟进专员",
+        "role": "从纪要和待办提取决定、截止日期、负责人并链接原始材料。",
+        "tags": ["会议纪要", "待办跟进", "项目协作"],
+        "audience": "项目经理、团队负责人",
+        "deliverables": "决议、行动表、待认领事项",
+        "model_requirements": "需启用一个已验证的模型。首次试用可直接使用示例材料。",
+        "packages": [
+          {
+            "key": "core",
+            "name": "基础交付",
+            "description": "从纪要和待办提取决定、截止日期、负责人并链接原始材料。",
+            "onboarding": "required",
+            "skills": ["status_report"],
+            "plugins": []
+          },
+          {
+            "key": "feishu",
+            "name": "飞书云文档",
+            "description": "应用凭证或用户身份，仅使用获授权文档的搜索及读取操作。",
+            "onboarding": "deferred",
+            "skills": [],
+            "plugins": ["feishu"]
+          },
+          {
+            "key": "tencent_meeting",
+            "name": "腾讯会议纪要",
+            "description": "使用腾讯会议个人 Token，查询已结束会议、录制和智能纪要。",
+            "onboarding": "deferred",
+            "skills": [],
+            "plugins": ["tencent_meeting"]
+          },
+          {
+            "key": "dingtalk",
+            "name": "钉钉待办",
+            "description": "从钉钉 MCP 广场复制待办专属服务 URL，按条件查询事项。",
+            "onboarding": "deferred",
+            "skills": [],
+            "plugins": ["dingtalk"]
+          }
+        ],
+        "examples": [
+          {
+            "key": "first_task",
+            "title": "首次试用",
+            "text": "试点定在周二。小周周五交报价，小林等报价后排上线时间。会上还提到需要培训客户。整理会后跟进单。",
+            "output": "决议：周二试点。小周｜周五交报价。小林｜收到报价后排期，日期待定。客户培训｜负责人待认领，日期待定。"
+          },
+          {
+            "key": "try_feishu",
+            "title": "飞书云文档",
+            "text": "汇总飞书项目文档里的已定事项，附原文。",
+            "output": "从纪要和待办提取决定、截止日期、负责人并链接原始材料。"
+          },
+          {
+            "key": "try_tencent_meeting",
+            "title": "腾讯会议纪要",
+            "text": "整理最近已结束会议中的行动项和负责人。",
+            "output": "从纪要和待办提取决定、截止日期、负责人并链接原始材料。"
+          },
+          {
+            "key": "try_dingtalk",
+            "title": "钉钉待办",
+            "text": "列出今天到期和已逾期待办，按负责人整理。",
+            "output": "从纪要和待办提取决定、截止日期、负责人并链接原始材料。"
+          }
+        ]
+      },
+      "en": {
+        "name": "Meeting Follow-up Coordinator",
+        "role": "Extract decisions, due dates, and owners from meeting notes and to-dos, with links to original sources.",
+        "tags": ["Meeting Minutes", "Action Items", "Project Collaboration"],
+        "audience": "Project managers, team leads",
+        "deliverables": "Decisions, action item tracker, unassigned items",
+        "model_requirements": "Requires an enabled, verified model. You can try it right away with the sample input.",
+        "packages": [
+          {
+            "key": "core",
+            "name": "Core Delivery",
+            "description": "Extract decisions, due dates, and owners from meeting notes and to-dos, with links to original sources.",
+            "onboarding": "required",
+            "skills": ["status_report"],
+            "plugins": []
+          },
+          {
+            "key": "feishu",
+            "name": "Feishu Docs",
+            "description": "Uses app credentials or user authorization for read-only search and retrieval of authorized Feishu documents.",
+            "onboarding": "deferred",
+            "skills": [],
+            "plugins": ["feishu"]
+          },
+          {
+            "key": "tencent_meeting",
+            "name": "Tencent Meeting Minutes",
+            "description": "Uses a personal Tencent Meeting token to look up completed meetings, recordings, and AI minutes.",
+            "onboarding": "deferred",
+            "skills": [],
+            "plugins": ["tencent_meeting"]
+          },
+          {
+            "key": "dingtalk",
+            "name": "DingTalk To-Dos",
+            "description": "Connects via a dedicated DingTalk MCP Marketplace service URL to query to-dos by criteria.",
+            "onboarding": "deferred",
+            "skills": [],
+            "plugins": ["dingtalk"]
+          }
+        ],
+        "examples": [
+          {
+            "key": "first_task",
+            "title": "First Try",
+            "text": "The pilot is set for Tuesday. Alex will send the quote on Friday, and Sam will schedule the launch after receiving it. Customer training was also mentioned. Organize a post-meeting follow-up sheet.",
+            "output": "Decision: Pilot on Tuesday. Alex | Deliver quote on Friday. Sam | Schedule launch after quote arrives, date TBD. Customer training | Owner unassigned, date TBD."
+          },
+          {
+            "key": "try_feishu",
+            "title": "Feishu Docs",
+            "text": "Summarize the finalized decisions from our Feishu project docs with links to the original passages.",
+            "output": "Extract decisions, due dates, and owners from meeting notes and to-dos, with links to original sources."
+          },
+          {
+            "key": "try_tencent_meeting",
+            "title": "Tencent Meeting Minutes",
+            "text": "Compile action items and owners from recently completed meetings.",
+            "output": "Extract decisions, due dates, and owners from meeting notes and to-dos, with links to original sources."
+          },
+          {
+            "key": "try_dingtalk",
+            "title": "DingTalk To-Dos",
+            "text": "List to-dos due today and overdue items, grouped by owner.",
+            "output": "Extract decisions, due dates, and owners from meeting notes and to-dos, with links to original sources."
+          }
+        ]
+      }
+    },
+    {
+      "key": "content-editor",
+      "rank": 40,
+      "category": "marketing",
+      "industry": "internet",
+      "avatar": "cn-v2-04",
+      "zh": {
+        "name": "内容运营编辑",
+        "role": "用公开资料形成竞品对照与公众号、企微、邮件成稿，按上传的素材剪辑短视频。",
+        "tags": ["内容运营", "竞品分析", "短视频剪辑"],
+        "audience": "运营、产品市场",
+        "deliverables": "群公告、公众号开头、演示话术、剪辑成片",
+        "model_requirements": "需启用一个已验证的模型。首次试用可直接使用示例材料。",
+        "packages": [
+          {
+            "key": "core",
+            "name": "基础交付",
+            "description": "整理竞品资料和渠道文案，剪辑视频片段并将图片与配乐合成 MP4。",
+            "onboarding": "required",
+            "skills": ["competitive_brief", "draft_content", "video_editing"],
+            "plugins": []
+          },
+          {
+            "key": "exa",
+            "name": "Exa 公开资料检索",
+            "description": "检索公开网页及来源，匿名服务受供应商限流。",
+            "onboarding": "deferred",
+            "skills": [],
+            "plugins": ["exa"]
+          },
+          {
+            "key": "zhipu",
+            "name": "智谱联网搜索",
+            "description": "使用支持联网搜索 MCP 的 GLM Coding Plan API Key。",
+            "onboarding": "deferred",
+            "skills": [],
+            "plugins": ["zhipu"]
+          }
+        ],
+        "examples": [
+          {
+            "key": "first_task",
+            "title": "首次试用",
+            "text": "上线了任务回报和执行过程查看。写一条 80 字以内的客户群公告、一个公众号开头和三句销售演示话术。",
+            "output": "群公告：任务有结果后，回到原对话看摘要，点「查看任务」了解执行过程。\n公众号：上次交给 AI 员工的任务，做到了哪一步？现在可以从原对话追踪。\n演示：先委派任务。回到对话看回报。点开任务看过程。"
+          },
+          {
+            "key": "try_exa",
+            "title": "Exa 公开资料检索",
+            "text": "调研国内协同办公产品的企业版功能，提供可核对的公开资料。",
+            "output": "用公开资料形成竞品对照与公众号、企微、邮件成稿。"
+          },
+          {
+            "key": "try_zhipu",
+            "title": "智谱联网搜索",
+            "text": "检索最新的企业数字化办公公告，整理三条有出处的简报。",
+            "output": "用公开资料形成竞品对照与公众号、企微、邮件成稿。"
+          }
+        ]
+      },
+      "en": {
+        "name": "Content Operations Editor",
+        "role": "Turn public sources into competitor comparisons and drafts for WeChat Official Accounts, WeCom, and email, and edit short videos from uploaded assets.",
+        "tags": ["Content Operations", "Competitive Analysis", "Video Editing"],
+        "audience": "Operations, product marketing",
+        "deliverables": "Group announcement, article intro, demo talking points, edited video",
+        "model_requirements": "Requires an enabled, verified model. You can try it right away with the sample input.",
+        "packages": [
+          {
+            "key": "core",
+            "name": "Core Delivery",
+            "description": "Organize competitor research and multi-channel copy, trim video clips, and combine images and audio into MP4 exports.",
+            "onboarding": "required",
+            "skills": ["competitive_brief", "draft_content", "video_editing"],
+            "plugins": []
+          },
+          {
+            "key": "exa",
+            "name": "Exa Web Search",
+            "description": "Searches public web pages with source links; anonymous access is subject to provider rate limits.",
+            "onboarding": "deferred",
+            "skills": [],
+            "plugins": ["exa"]
+          },
+          {
+            "key": "zhipu",
+            "name": "Zhipu Web Search",
+            "description": "Uses a GLM Coding Plan API key enabled for web-search MCP access.",
+            "onboarding": "deferred",
+            "skills": [],
+            "plugins": ["zhipu"]
+          }
+        ],
+        "examples": [
+          {
+            "key": "first_task",
+            "title": "First Try",
+            "text": "We just launched task result reports and execution trace views. Write a customer group announcement under 40 words, an article opening paragraph, and three short demo talking points.",
+            "output": "Announcement: Once a task finishes, check the summary back in the original thread and click \"View Task\" to inspect every step.\nArticle intro: Ever wonder how far along your AI employee is on a delegated task? You can now track progress straight from the original conversation.\nDemo: Delegate the task. Review the summary in chat. Open the task to inspect the full trace."
+          },
+          {
+            "key": "try_exa",
+            "title": "Exa Web Search",
+            "text": "Research enterprise edition features of major collaborative workspace tools in China and provide verifiable public sources.",
+            "output": "Turn public sources into competitor comparisons and drafts for WeChat Official Accounts, WeCom, and email."
+          },
+          {
+            "key": "try_zhipu",
+            "title": "Zhipu Web Search",
+            "text": "Search recent enterprise digital workplace announcements and compile three source-backed briefs.",
+            "output": "Turn public sources into competitor comparisons and drafts for WeChat Official Accounts, WeCom, and email."
+          }
+        ]
+      }
+    },
+    {
+      "key": "customer-followup",
+      "rank": 30,
+      "category": "sales",
+      "industry": "enterprise_service",
+      "avatar": "cn-v2-03",
+      "zh": {
+        "name": "客户跟进助理",
+        "role": "从现有材料整理跟进简报、停滞商机和拜访路线。",
+        "tags": ["客户跟进", "CRM", "商机管理"],
+        "audience": "销售、客户成功团队",
+        "deliverables": "客户跟进卡、消息草稿、待核实问题",
+        "model_requirements": "需启用一个已验证的模型。首次试用可直接使用示例材料。",
+        "packages": [
+          {
+            "key": "core",
+            "name": "基础交付",
+            "description": "从现有材料整理跟进简报、停滞商机和拜访路线。",
+            "onboarding": "required",
+            "skills": ["status_report"],
+            "plugins": []
+          },
+          {
+            "key": "fxiaoke",
+            "name": "纷享销客 CRM",
+            "description": "使用企业提供的 MCP 服务地址和授权，只查询商机、客户和跟进记录。",
+            "onboarding": "deferred",
+            "skills": [],
+            "plugins": ["fxiaoke"]
+          },
+          {
+            "key": "amap",
+            "name": "高德地图",
+            "description": "输入高德 Web 服务 Key，查询门店、距离和拜访路线。",
+            "onboarding": "deferred",
+            "skills": [],
+            "plugins": ["amap"]
+          }
+        ],
+        "examples": [
+          {
+            "key": "first_task",
+            "title": "首次试用",
+            "text": "客户想先让 5 人试用，最关心权限隔离，预算等下月审批。帮我写会后消息和下次通话的两个问题。",
+            "output": "草稿：建议先约一次权限验证，再确定五人试用范围。待问：试点需要验证哪些角色边界？下月预算评审安排在哪一天？"
+          },
+          {
+            "key": "try_fxiaoke",
+            "title": "纷享销客 CRM",
+            "text": "整理两周内没有跟进记录的商机，并列出最后一次沟通时间。",
+            "output": "从现有材料整理跟进简报、停滞商机和拜访路线。"
+          },
+          {
+            "key": "try_amap",
+            "title": "高德地图",
+            "text": "计算上海虹桥火车站到上海国际会议中心的驾车里程，附路线概览。",
+            "output": "从现有材料整理跟进简报、停滞商机和拜访路线。"
+          }
+        ]
+      },
+      "en": {
+        "name": "Customer Follow-up Assistant",
+        "role": "Compile follow-up briefs, stalled opportunities, and customer visit routes from existing records.",
+        "tags": ["Customer Follow-up", "CRM", "Opportunity Management"],
+        "audience": "Sales and customer success teams",
+        "deliverables": "Customer follow-up card, message draft, open questions to verify",
+        "model_requirements": "Requires an enabled, verified model. You can try it right away with the sample input.",
+        "packages": [
+          {
+            "key": "core",
+            "name": "Core Delivery",
+            "description": "Compile follow-up briefs, stalled opportunities, and customer visit routes from existing records.",
+            "onboarding": "required",
+            "skills": ["status_report"],
+            "plugins": []
+          },
+          {
+            "key": "fxiaoke",
+            "name": "Fxiaoke CRM",
+            "description": "Uses your organization's MCP endpoint and authorization for read-only queries on accounts, opportunities, and follow-up logs.",
+            "onboarding": "deferred",
+            "skills": [],
+            "plugins": ["fxiaoke"]
+          },
+          {
+            "key": "amap",
+            "name": "Amap",
+            "description": "Enter an Amap Web Service API key to look up store locations, distances, and visit routes.",
+            "onboarding": "deferred",
+            "skills": [],
+            "plugins": ["amap"]
+          }
+        ],
+        "examples": [
+          {
+            "key": "first_task",
+            "title": "First Try",
+            "text": "The customer wants a 5-seat pilot first, cares most about permission isolation, and expects budget approval next month. Draft a follow-up message and two questions for our next call.",
+            "output": "Draft: Recommend scheduling a permission-isolation walkthrough first, then finalizing the 5-seat pilot scope. Questions to ask: Which role boundaries need verification during the pilot? What date is next month's budget review?"
+          },
+          {
+            "key": "try_fxiaoke",
+            "title": "Fxiaoke CRM",
+            "text": "List opportunities with no follow-up activity in the past two weeks, along with the last contact timestamp.",
+            "output": "Compile follow-up briefs, stalled opportunities, and customer visit routes from existing records."
+          },
+          {
+            "key": "try_amap",
+            "title": "Amap",
+            "text": "Calculate the driving distance from Shanghai Hongqiao Railway Station to Shanghai International Convention Center, with a route overview.",
+            "output": "Compile follow-up briefs, stalled opportunities, and customer visit routes from existing records."
+          }
+        ]
+      }
+    },
+    {
+      "key": "feedback-analyst",
+      "rank": 20,
+      "category": "analytics",
+      "industry": "internet",
+      "avatar": "cn-v2-05",
+      "zh": {
+        "name": "用户反馈分析师",
+        "role": "从客服记录和已有材料归纳高频问题，并为已解决问题整理 FAQ。",
+        "tags": ["用户反馈", "FAQ", "产品调研"],
+        "audience": "产品经理、用户研究团队",
+        "deliverables": "反馈证据表、问题分组、访谈提纲",
+        "model_requirements": "需启用一个已验证的模型。首次试用可直接使用示例材料。",
+        "packages": [
+          {
+            "key": "core",
+            "name": "基础交付",
+            "description": "从客服记录和已有材料归纳高频问题，并为已解决问题整理 FAQ。",
+            "onboarding": "required",
+            "skills": ["synthesize_research", "kb_article"],
+            "plugins": []
+          },
+          {
+            "key": "feishu",
+            "name": "飞书云文档",
+            "description": "应用凭证或用户身份，仅使用获授权文档的搜索及读取操作。",
+            "onboarding": "deferred",
+            "skills": [],
+            "plugins": ["feishu"]
+          }
+        ],
+        "examples": [
+          {
+            "key": "first_task",
+            "title": "首次试用",
+            "text": "三位用户说「找不到任务结果」「不知道任务跑完没」「希望导出表格」。请归类并给出下一轮访谈问题。",
+            "output": "2 人提到任务可见性：一人找结果，一人查状态。1 人提到导出。优先追问：任务交出去后，你会去哪里判断它是否结束？"
+          },
+          {
+            "key": "try_feishu",
+            "title": "飞书云文档",
+            "text": "从授权项目文档中整理近期用户反馈，每个主题附来源。",
+            "output": "从客服记录和已有材料归纳高频问题，并为已解决问题整理 FAQ。"
+          }
+        ]
+      },
+      "en": {
+        "name": "User Feedback Analyst",
+        "role": "Synthesize recurring issues from support logs and existing materials, and write FAQs for resolved cases.",
+        "tags": ["User Feedback", "FAQ", "Product Research"],
+        "audience": "Product managers, user research teams",
+        "deliverables": "Feedback evidence table, issue clusters, interview guide",
+        "model_requirements": "Requires an enabled, verified model. You can try it right away with the sample input.",
+        "packages": [
+          {
+            "key": "core",
+            "name": "Core Delivery",
+            "description": "Synthesize recurring issues from support logs and existing materials, and write FAQs for resolved cases.",
+            "onboarding": "required",
+            "skills": ["synthesize_research", "kb_article"],
+            "plugins": []
+          },
+          {
+            "key": "feishu",
+            "name": "Feishu Docs",
+            "description": "Uses app credentials or user authorization for read-only search and retrieval of authorized Feishu documents.",
+            "onboarding": "deferred",
+            "skills": [],
+            "plugins": ["feishu"]
+          }
+        ],
+        "examples": [
+          {
+            "key": "first_task",
+            "title": "First Try",
+            "text": "Three users said: \"I can't find the task result,\" \"I don't know if the task finished,\" and \"I'd like to export a spreadsheet.\" Cluster these and propose a follow-up interview question.",
+            "output": "2 users cited task visibility (1 looking for results, 1 checking completion status). 1 user requested exports. Priority follow-up: After delegating a task, where do you look to tell whether it has finished?"
+          },
+          {
+            "key": "try_feishu",
+            "title": "Feishu Docs",
+            "text": "Summarize recent user feedback from authorized project docs, citing the source for each theme.",
+            "output": "Synthesize recurring issues from support logs and existing materials, and write FAQs for resolved cases."
+          }
+        ]
+      }
+    },
+    {
+      "key": "release-assistant",
+      "rank": 10,
+      "category": "engineering",
+      "industry": "internet",
+      "avatar": "cn-v2-06",
+      "zh": {
+        "name": "研发交付助理",
+        "role": "从变更记录和测试结果交付 PR 评审、风险清单和发布周报。",
+        "tags": ["PR评审", "发布周报", "研发交付"],
+        "audience": "研发负责人、测试、交付经理",
+        "deliverables": "变更摘要、测试覆盖表、交接清单",
+        "model_requirements": "需启用一个已验证的模型。首次试用可直接使用示例材料。",
+        "packages": [
+          {
+            "key": "core",
+            "name": "基础交付",
+            "description": "从变更记录和测试结果交付 PR 评审、风险清单和发布周报。",
+            "onboarding": "required",
+            "skills": ["code_review", "status_report"],
+            "plugins": []
+          },
+          {
+            "key": "github",
+            "name": "GitHub",
+            "description": "使用个人访问令牌（PAT）或 GitHub 网页授权，只读访问获准仓库的 PR、Issue、差异和提交记录。",
+            "onboarding": "deferred",
+            "skills": [],
+            "plugins": ["github"]
+          }
+        ],
+        "examples": [
+          {
+            "key": "first_task",
+            "title": "首次试用",
+            "text": "本次改了登录超时和报表导出。登录回归已通过，导出只测了空表，大表没测。准备发版交接。",
+            "output": "待验证：大表导出，补测典型大数据量并核对行数。登录超时回归已通过。空表导出有测试记录，结果待核对。"
+          },
+          {
+            "key": "try_github",
+            "title": "GitHub",
+            "text": "查询指定仓库本周已合并 PR，整理用户可见变化并附链接。",
+            "output": "从变更记录和测试结果交付 PR 评审、风险清单和发布周报。"
+          }
+        ]
+      },
+      "en": {
+        "name": "Release Delivery Assistant",
+        "role": "Produce PR reviews, risk checklists, and weekly release reports from changelogs and test results.",
+        "tags": ["PR Review", "Release Notes", "Engineering Delivery"],
+        "audience": "Engineering leads, QA, delivery managers",
+        "deliverables": "Change summary, test coverage matrix, handoff checklist",
+        "model_requirements": "Requires an enabled, verified model. You can try it right away with the sample input.",
+        "packages": [
+          {
+            "key": "core",
+            "name": "Core Delivery",
+            "description": "Produce PR reviews, risk checklists, and weekly release reports from changelogs and test results.",
+            "onboarding": "required",
+            "skills": ["code_review", "status_report"],
+            "plugins": []
+          },
+          {
+            "key": "github",
+            "name": "GitHub",
+            "description": "Connect with a personal access token (PAT) or GitHub OAuth for read-only access to pull requests, issues, diffs, and commits in authorized repositories.",
+            "onboarding": "deferred",
+            "skills": [],
+            "plugins": ["github"]
+          }
+        ],
+        "examples": [
+          {
+            "key": "first_task",
+            "title": "First Try",
+            "text": "This release updates login timeout and report export. Login regression passed; export was only tested with an empty table, not a large dataset. Prepare a release handoff.",
+            "output": "Pending verification: Large-table export — run a test with a typical high-volume dataset and verify row counts. Login timeout regression passed. Empty-table export has a test record; result pending confirmation."
+          },
+          {
+            "key": "try_github",
+            "title": "GitHub",
+            "text": "Query PRs merged this week in the target repository, summarize user-visible changes, and include links.",
+            "output": "Produce PR reviews, risk checklists, and weekly release reports from changelogs and test results."
+          }
+        ]
+      }
+    }
+  ],
+  "skills": {
+    "code_review": {
+      "name_zh": "GitHub PR 评审",
+      "name_en": "GitHub PR Review",
+      "summary_zh": "阅读代码差异，按影响程度整理问题、证据与修改建议。",
+      "summary_en": "Review code changes and organize findings, evidence, and suggested fixes by impact."
+    },
+    "competitive_brief": {
+      "name_zh": "竞品与行业简报",
+      "name_en": "Competitive & Industry Brief",
+      "summary_zh": "比较竞品变化和行业动态，整理可追溯的结论。",
+      "summary_en": "Compare competitor changes and industry developments in a source-backed brief."
+    },
+    "draft_content": {
+      "name_zh": "多渠道内容初稿",
+      "name_en": "Multi-Channel Content Drafts",
+      "summary_zh": "根据受众和渠道调整同一主题的写法，生成可编辑初稿。",
+      "summary_en": "Adapt a topic for different audiences and channels in editable drafts."
+    },
+    "kb_article": {
+      "name_zh": "客服 FAQ 整理",
+      "name_en": "Support FAQ Authoring",
+      "summary_zh": "将重复咨询和已确认答复整理为可复用的知识条目。",
+      "summary_en": "Turn recurring questions and verified answers into reusable support articles."
+    },
+    "market_close": {
+      "name_zh": "A 股收盘简报",
+      "name_en": "A-Share Market-Close Brief",
+      "summary_zh": "将带时间戳的行情整理为收盘简报，标明交易日、数据来源与缺失项。",
+      "summary_en": "Turn timestamped quotes into a market-close brief that identifies the trading date, sources, and missing data."
+    },
+    "minimax_xlsx": {
+      "name_zh": "Excel 合并与公式校验",
+      "name_en": "Excel Merge & Formula Audit",
+      "summary_zh": "合并工作表，核验公式和关键数值，整理需要复核的单元格。",
+      "summary_en": "Merge worksheets, validate formulas and key values, and flag cells for review."
+    },
+    "pptx_generator": {
+      "name_zh": "汇报 PPT 制作",
+      "name_en": "Presentation Deck Generator",
+      "summary_zh": "将材料组织成面向汇报对象的演示文稿，突出结论及依据。",
+      "summary_en": "Turn source material into a presentation tailored to its audience, highlighting conclusions and evidence."
+    },
+    "reconciliation": {
+      "name_zh": "账表对账",
+      "name_en": "Ledger Reconciliation",
+      "summary_zh": "逐项比对账表，定位差额和未匹配记录。",
+      "summary_en": "Compare financial records and locate discrepancies and unmatched entries."
+    },
+    "status_report": {
+      "name_zh": "项目周报与风险汇总",
+      "name_en": "Weekly Status & Risk Summary",
+      "summary_zh": "从进展、阻塞和待办中提炼本周变化，标出需要决策的风险。",
+      "summary_en": "Turn project updates, blockers, and next steps into a weekly report with risks that need a decision."
+    },
+    "synthesize_research": {
+      "name_zh": "用户反馈归纳",
+      "name_en": "User Feedback Synthesis",
+      "summary_zh": "按主题归纳反馈，保留代表性原话和需要跟进的问题。",
+      "summary_en": "Group feedback by theme, keeping representative quotes and questions for follow-up."
+    },
+    "video_editing": {
+      "name_zh": "视频剪辑与素材合成",
+      "name_en": "Video Editing & Assembly",
+      "summary_zh": "剪辑视频片段，将图片和音频合成为可下载的 MP4。",
+      "summary_en": "Trim video clips and combine them with stills and audio into a downloadable MP4."
+    }
+  },
+  "plugins": {
+    "amap": {
+      "name_zh": "高德地图",
+      "name_en": "Amap",
+      "summary_zh": "查询门店位置、距离及驾车路线，安排客户拜访。",
+      "summary_en": "Find store locations, distances, and driving routes to plan customer visits."
+    },
+    "dingtalk": {
+      "name_zh": "钉钉待办",
+      "name_en": "DingTalk To-Dos",
+      "summary_zh": "按条件查询待办事项，查看任务详情和子任务。",
+      "summary_en": "Look up to-dos by criteria and inspect task details and subtasks."
+    },
+    "exa": {
+      "name_zh": "Exa 公开资料检索",
+      "name_en": "Exa Web Search",
+      "summary_zh": "检索公开网页并返回来源，方便核对引用。",
+      "summary_en": "Search public web pages and return source links for verification."
+    },
+    "feishu": {
+      "name_zh": "飞书云文档",
+      "name_en": "Feishu Docs",
+      "summary_zh": "搜索并读取应用有权访问的飞书文档，提取正文和出处。",
+      "summary_en": "Find and read Feishu documents the connected app can access, with source references."
+    },
+    "fxiaoke": {
+      "name_zh": "纷享销客 CRM",
+      "name_en": "Fxiaoke CRM",
+      "summary_zh": "查询授权范围内的客户、商机和跟进记录。",
+      "summary_en": "Look up customers, sales opportunities, and follow-up records within the connected account’s scope."
+    },
+    "github": {
+      "name_zh": "GitHub",
+      "name_en": "GitHub",
+      "summary_zh": "使用个人访问令牌（PAT）或网页授权，读取仓库的 PR、Issue、代码差异和提交记录。",
+      "summary_en": "Connect with a personal access token (PAT) or OAuth to read pull requests, issues, diffs, and commits in authorized repositories."
+    },
+    "hithink": {
+      "name_zh": "同花顺 A 股行情",
+      "name_en": "iFinD (Hithink) A-Share Market",
+      "summary_zh": "查询 A 股现价、历史走势和财务指标，供行情简报引用。",
+      "summary_en": "Retrieve current A-share prices, historical quotes, and financial indicators for market reports."
+    },
+    "stock": {
+      "name_zh": "A 股行情快查",
+      "name_en": "A-Share Quick Quotes",
+      "summary_zh": "查询上证、深证、创业板指数和个股快照，附报价时间。",
+      "summary_en": "Look up the three major mainland China stock indices and individual stock quotes with timestamps."
+    },
+    "tencent_meeting": {
+      "name_zh": "腾讯会议纪要",
+      "name_en": "Tencent Meeting Minutes",
+      "summary_zh": "按会议查找录制、转写和智能纪要，回溯讨论内容。",
+      "summary_en": "Find recordings, transcripts, and AI minutes for completed Tencent Meetings."
+    },
+    "zhipu": {
+      "name_zh": "智谱联网搜索",
+      "name_en": "Zhipu Web Search",
+      "summary_zh": "检索公开网络资料，为待核实的问题寻找最新来源。",
+      "summary_en": "Search the public web for current sources to check a claim."
+    }
+  }
+}

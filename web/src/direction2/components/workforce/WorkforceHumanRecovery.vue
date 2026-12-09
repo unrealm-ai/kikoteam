@@ -2,6 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { NAlert, NButton, NInput, NSelect, NTag } from 'naive-ui';
 import { platformRequest, post } from '../../api/platform';
+import { t } from '../../i18n';
 
 const props = defineProps<{ workspace: string; employeeId: string }>();
 type Item = { id: string; version: string; provider: string; status: string; error_code?: string; can_retry: boolean; can_reassign: boolean };
@@ -19,14 +20,27 @@ const status = ref('');
 let controller = new AbortController();
 const endpoint = computed(() =>
   '/workspaces/' + encodeURIComponent(props.workspace) + '/agents/' + encodeURIComponent(props.employeeId) + '/human-recovery');
-const names: Record<string, string> = { web: 'Web', feishu: '飞书', dingtalk: '钉钉', wecom: '企微' };
-const states: Record<string, string> = {
-  unknown: '送达未知', failed: '投递失败', sent: '已送达', sending: '正在发送', accepted: '确认送达中',
-  cancelled: '投递已取消', leased: '等待发送', pending: '等待发送', not_sent: '尚未发送',
-  web_inbox: '工作台待确认', blocked: '任务停稳待核对',
-};
+const names = computed<Record<string, string>>(() => ({
+  web: t('common.channel.web'),
+  feishu: t('common.channel.feishu'),
+  dingtalk: t('common.channel.dingtalk'),
+  wecom: t('workforce.utils.platformWecomShort'),
+}));
+const states = computed<Record<string, string>>(() => ({
+  unknown: t('workforce.human.recovery.stateUnknown'),
+  failed: t('workforce.human.recovery.stateFailed'),
+  sent: t('workforce.human.recovery.stateSent'),
+  sending: t('workforce.human.recovery.stateSending'),
+  accepted: t('workforce.human.recovery.stateAccepted'),
+  cancelled: t('workforce.human.recovery.stateCancelled'),
+  leased: t('workforce.human.recovery.stateWaiting'),
+  pending: t('workforce.human.recovery.stateWaiting'),
+  not_sent: t('workforce.human.recovery.stateNotSent'),
+  web_inbox: t('workforce.human.recovery.stateWebInbox'),
+  blocked: t('workforce.human.recovery.stateBlocked'),
+}));
 const options = computed(() => data.value.recipients.flatMap(r =>
-  r.id ? [{ value: r.id, label: (r.name || '确认人') + ' · ' + (names[r.ref.provider] || r.ref.provider) }] : []));
+  r.id ? [{ value: r.id, label: (r.name || t('workforce.human.defaultRecipientLabel')) + ' · ' + (names.value[r.ref.provider] || r.ref.provider) }] : []));
 async function load() {
   const { signal } = controller;
   busy.value = true;
@@ -35,7 +49,7 @@ async function load() {
     const result = await platformRequest<Recovery>(endpoint.value, { signal });
     if (!signal.aborted) data.value = result;
   } catch (cause) {
-    if (!signal.aborted) error.value = cause instanceof Error ? cause.message : '读取待确认投递状态失败';
+    if (!signal.aborted) error.value = cause instanceof Error ? cause.message : t('workforce.human.recovery.loadFailed');
   } finally {
     if (!signal.aborted) busy.value = false;
   }
@@ -59,13 +73,13 @@ async function submit() {
     });
     if (signal.aborted) return;
     target.value = undefined;
-    status.value = '补救操作已记录。请以实际投递状态为准。';
+    status.value = t('workforce.human.recovery.submitted');
     await load();
   } catch (cause) {
     if (signal.aborted) return;
     target.value = undefined;
     await load();
-    if (!signal.aborted) error.value = cause instanceof Error ? cause.message : '补救操作失败';
+    if (!signal.aborted) error.value = cause instanceof Error ? cause.message : t('workforce.human.recovery.submitFailed');
   } finally {
     if (!signal.aborted) busy.value = false;
   }
@@ -85,25 +99,25 @@ onUnmounted(() => controller.abort());
 
 <template>
   <section class="recovery">
-    <h5>投递状态与补救</h5>
-    <p>只有确认未发送、且无人开始答复时，才可重试或改派。送达未知不会自动重发，管理员不能代答。</p>
-    <NButton size="small" :loading="busy" @click="opened = true; load()">{{ opened ? '刷新状态' : '查看状态' }}</NButton>
+    <h5>{{ t('workforce.human.recovery.title') }}</h5>
+    <p>{{ t('workforce.human.recovery.desc') }}</p>
+    <NButton size="small" :loading="busy" @click="opened = true; load()">{{ opened ? t('workforce.human.recovery.refreshStatus') : t('workforce.human.recovery.viewStatus') }}</NButton>
     <NAlert v-if="status" type="success" role="status">{{ status }}</NAlert>
     <NAlert v-if="error" type="error" role="alert">{{ error }}</NAlert>
-    <p v-if="opened && !busy && !data.items.length && !error">没有待处理的确认请求。</p>
+    <p v-if="opened && !busy && !data.items.length && !error">{{ t('workforce.human.recovery.empty') }}</p>
     <article v-for="item in data.items" :key="item.id" class="recovery-row">
       <span>{{ names[item.provider] || item.provider }} · {{ item.id }} · v{{ item.version }}</span>
       <NTag size="small" :title="item.error_code">{{ states[item.status] || item.status }}</NTag>
-      <NButton v-if="item.can_retry" size="small" :disabled="busy" @click="begin(item, 'retry')">重试通知</NButton>
-      <NButton v-if="item.can_reassign" size="small" :disabled="busy" @click="begin(item, 'reassign')">改派</NButton>
+      <NButton v-if="item.can_retry" size="small" :disabled="busy" @click="begin(item, 'retry')">{{ t('workforce.human.recovery.retryNotify') }}</NButton>
+      <NButton v-if="item.can_reassign" size="small" :disabled="busy" @click="begin(item, 'reassign')">{{ t('workforce.human.recovery.reassign') }}</NButton>
     </article>
     <div v-if="target" class="recovery-form-card">
-      <h6>{{ action === 'retry' ? '重试通知' : '改派确认人' }}</h6>
-      <NSelect v-if="action === 'reassign'" v-model:value="recipientId" :options="options" placeholder="选择当前已验证的确认人" />
-      <NInput v-model:value="reason" type="textarea" maxlength="1000" placeholder="填写补救原因" aria-label="补救原因" />
+      <h6>{{ action === 'retry' ? t('workforce.human.recovery.retryNotify') : t('workforce.human.recovery.reassignTitle') }}</h6>
+      <NSelect v-if="action === 'reassign'" v-model:value="recipientId" :options="options" :placeholder="t('workforce.human.recovery.selectRecipientPlaceholder')" />
+      <NInput v-model:value="reason" type="textarea" maxlength="1000" :placeholder="t('workforce.human.recovery.reasonPlaceholder')" :aria-label="t('workforce.human.recovery.reasonAria')" />
       <div class="recovery-row">
-        <NButton :disabled="busy" @click="target = undefined">取消</NButton>
-        <NButton type="primary" :disabled="busy || !reason.trim() || action === 'reassign' && !recipientId" @click="submit">确认提交</NButton>
+        <NButton :disabled="busy" @click="target = undefined">{{ t('common.action.cancel') }}</NButton>
+        <NButton type="primary" :disabled="busy || !reason.trim() || action === 'reassign' && !recipientId" @click="submit">{{ t('workforce.human.recovery.confirmSubmit') }}</NButton>
       </div>
     </div>
   </section>

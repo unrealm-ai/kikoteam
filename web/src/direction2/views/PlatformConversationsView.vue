@@ -17,21 +17,38 @@ import { activeWorkspaceId, D2ApiError } from '../api/client';
 import { agentsApi, type Agent } from '../api/agents';
 import { managerApi, type Conversation, type ManagerSession } from '../api/manager';
 import { taskApi, type TaskRecord } from '../api/tasks';
+import { useI18n, type MessageKey } from '../i18n';
 import { taskCardState, sessionStatus, workItemProgress, type TaskNavigationTarget } from '../utils/session-presentation';
+const { t } = useI18n();
+type ErrorState = { key: MessageKey } | { raw: string } | null;
+class LocalizedViewError extends Error {
+  readonly key: MessageKey;
+  constructor(key: MessageKey) {
+    super(t(key));
+    this.key = key;
+  }
+}
+function toErrorState(e: unknown, fallback: MessageKey): ErrorState {
+  if (e instanceof LocalizedViewError) return { key: e.key };
+  return e instanceof Error ? { raw: e.message } : { key: fallback };
+}
 const props = defineProps<{ accountId?: string | undefined; canConfigureModels?: boolean; canTrace?: boolean; selectedEmployeeId?: string | undefined; selectedConversationId?: string | undefined; assistantEntry?: AssistantEntry | undefined; assistantOpenRequest?: number | undefined;
  assistantDemo?: {card: AssistantCard; workspace: string; agent: string; key: string} | undefined }>();
 const emit = defineEmits<{configureModels: []; demoConsumed: [key: string]; selectConversation: [conversation: Conversation]; selectEmployee: [id: string, direct?: boolean]}>();
 const modelRequired = ref(false);
-function requireModel() { modelRequired.value = true; error.value = ''; }
-function showSendError(e: unknown, fallback: string) {
+function requireModel() { modelRequired.value = true; errorState.value = null; }
+function showSendError(e: unknown, fallback: MessageKey) {
   if (e instanceof D2ApiError && e.code === 'assistant_model_required') requireModel();
-  else error.value = e instanceof Error ? e.message : fallback;
+  else errorState.value = toErrorState(e, fallback);
 }
 const demoCards = computed(() => props.assistantEntry?.agent_id === selected.value && !props.selectedConversationId ? props.assistantEntry?.cards || [] : []);
-const agents = ref<Agent[]>([]), startedIds = ref<string[]>([]), selected = ref(''), search = ref(''), listError = ref(''), loading = ref(false);
+const agents = ref<Agent[]>([]), startedIds = ref<string[]>([]), selected = ref(''), search = ref(''), listErrorState = ref<ErrorState>(null), loading = ref(false);
+const listError = computed(() => !listErrorState.value ? '' : 'key' in listErrorState.value ? t(listErrorState.value.key) : listErrorState.value.raw);
 const newChatOpen = ref(false), modalSearch = ref('');
 const conversation = ref<Conversation | null>(null), chatID = ref(''), taskID = ref(''), tasks = ref<TaskRecord[]>([]), taskCursor = ref<string | null>(null);
-const error = ref(''), tasksError = ref(''), firstText = ref(''), sending = ref(false), opening = ref(false);
+const errorState = ref<ErrorState>(null), tasksErrorState = ref<ErrorState>(null), firstText = ref(''), sending = ref(false), opening = ref(false);
+const error = computed(() => !errorState.value ? '' : 'key' in errorState.value ? t(errorState.value.key) : errorState.value.raw);
+const tasksError = computed(() => !tasksErrorState.value ? '' : 'key' in tasksErrorState.value ? t(tasksErrorState.value.key) : tasksErrorState.value.raw);
 const showFiles=ref(false),treeMounted=ref(false),tree=ref<InstanceType<typeof ProjectFileTree>>(),dragDepth=ref(0),chatSending=ref(false);
 const filesAvailable=computed(()=>!!conversation.value&&(!!conversation.value.web_user_id||!props.selectedConversationId));
 const draft=useProjectDraft(()=>({workspace:activeWorkspaceId.value,conversation:conversation.value?.id||''}),()=>{void tree.value?.refresh();},true);
@@ -169,13 +186,13 @@ function startAgentChat(agentId: string) {
 }
 async function loadAgents() {
   listController.abort(); listController = new AbortController(); const signal = listController.signal, w = activeWorkspaceId.value;
-  loading.value = true; listError.value = ''; agents.value = []; startedIds.value = [];
+  loading.value = true; listErrorState.value = null; agents.value = []; startedIds.value = [];
   try {
     const convPromise = managerApi.conversations(w, '', signal).catch(() => null);
     const all: Agent[] = []; const seen = new Set<string>();
     for (let page = 1; ; page++) {
       const result = await agentsApi.list(w, page, signal); if (signal.aborted || w !== activeWorkspaceId.value) return;
-      if (result.page !== page || result.items.some(a => seen.has(a.id))) throw new Error('员工分页响应重复或页码错误');
+      if (result.page !== page || result.items.some(a => seen.has(a.id))) throw new LocalizedViewError('chat.platform.error.agentPageDuplicate');
       result.items.forEach(a => seen.add(a.id)); all.push(...result.items);
       if (!result.items.length || all.length >= result.total) break;
     }
@@ -195,7 +212,7 @@ async function loadAgents() {
     const requested = props.selectedEmployeeId && validIds.has(props.selectedEmployeeId) ? props.selectedEmployeeId : '';
     selected.value = requested || merged[0] || all[0]?.id || '';
     if (requested) mobileChat.value = true;
-  } catch (e) { if (!signal.aborted) listError.value = e instanceof Error ? e.message : '员工加载失败'; }
+  } catch (e) { if (!signal.aborted) listErrorState.value = toErrorState(e, 'chat.platform.error.loadAgentsFailed'); }
   finally { if (!signal.aborted) loading.value = false; }
 }
 async function refreshTasks(more = false) {
@@ -223,7 +240,7 @@ async function refreshTasks(more = false) {
       items.push(...page.items);
       pages++;
       cursor = page.next_cursor;
-      if (cursor && cursors.has(cursor)) throw new Error('任务分页游标重复');
+      if (cursor && cursors.has(cursor)) throw new LocalizedViewError('chat.platform.error.taskCursorDuplicate');
       if (cursor) cursors.add(cursor);
     } while (cursor && pages < requestedPages);
 
@@ -257,14 +274,14 @@ async function refreshTasks(more = false) {
     }
     taskCursor.value = cursor;
     loadedTaskPages = pages;
-    tasksError.value = '';
+    tasksErrorState.value = null;
   } catch (e) {
     if (g !== generation) return;
     if (e instanceof D2ApiError && [401, 403, 404].includes(e.status)) {
       tasks.value = [];
       olderCards.value = [];
     }
-    tasksError.value = e instanceof Error ? e.message : '任务列表加载失败';
+    tasksErrorState.value = toErrorState(e, 'chat.platform.error.loadTasksFailed');
   } finally {
     if (g === generation) {
       taskBusy = false;
@@ -277,13 +294,13 @@ async function open() {
   const g = ++generation; controller.abort(); controller = new AbortController();
   clearTimeout(taskRefreshTimer); taskRefreshTimer = undefined; refreshAfterRequest = false;
   autoSelect=true; followNewCards=true; inspectDetails.value=false; detailTaskID.value=''; conversation.value = null; chatID.value = ''; taskID.value = ''; taskFullscreen.value = false; tasks.value = []; taskCursor.value = null; taskBusy = false; lastTaskRefresh = 0; loadedTaskPages = 1; cardTargets=[]; olderCards.value=[];
-  opening.value = false; firstText.value = ''; firstRequest = null; error.value = ''; tasksError.value = ''; sending.value = false;
+  opening.value = false; firstText.value = ''; firstRequest = null; errorState.value = null; tasksErrorState.value = null; sending.value = false;
   if (!selected.value || !activeWorkspaceId.value) return;
   opening.value = true;
   const trialKey='kiko:template-trial:'+activeWorkspaceId.value+':'+selected.value;
   firstText.value=typeof sessionStorage==='undefined'?'':sessionStorage.getItem(trialKey)||'';
-  try { const c = props.selectedConversationId && selected.value === props.selectedEmployeeId ? await managerApi.conversation(activeWorkspaceId.value, props.selectedConversationId, controller.signal) : await managerApi.direct(activeWorkspaceId.value, selected.value, controller.signal); if (g !== generation) return; if (c.agent_id !== selected.value) throw new Error('来源对话与员工不匹配'); conversation.value = c; chatID.value = c.chat_session_id || ''; if (c.chat_session_id) markStarted(c.agent_id); if(!chatID.value&&typeof sessionStorage!=='undefined')sessionStorage.removeItem(trialKey); void refreshTasks(); }
-  catch (e) { if (g === generation) error.value = e instanceof Error ? e.message : '对话加载失败'; }
+  try { const c = props.selectedConversationId && selected.value === props.selectedEmployeeId ? await managerApi.conversation(activeWorkspaceId.value, props.selectedConversationId, controller.signal) : await managerApi.direct(activeWorkspaceId.value, selected.value, controller.signal); if (g !== generation) return; if (c.agent_id !== selected.value) throw new LocalizedViewError('chat.platform.error.conversationAgentMismatch'); conversation.value = c; chatID.value = c.chat_session_id || ''; if (c.chat_session_id) markStarted(c.agent_id); if(!chatID.value&&typeof sessionStorage!=='undefined')sessionStorage.removeItem(trialKey); void refreshTasks(); }
+  catch (e) { if (g === generation) errorState.value = toErrorState(e, 'chat.platform.error.loadConversationFailed'); }
   finally { if (g === generation) opening.value = false; }
 }
 function onFirstEnter(event: KeyboardEvent) { if (event.isComposing || event.keyCode === 229) return; event.preventDefault(); void firstSend(); }
@@ -291,32 +308,32 @@ async function firstSend() {
   if (!conversation.value || conversation.value.lifecycle !== 'active' || sending.value || draft.unreserved.value || (!firstText.value.trim()&&!draft.paths.value.length&&!draft.attachmentIds.value.length)) return;
   const g = generation, w = activeWorkspaceId.value, cid = conversation.value.id, signal = controller.signal;
   if (!firstRequest || firstRequest.text !== firstText.value || JSON.stringify(firstRequest.paths)!==JSON.stringify(draft.paths.value) || JSON.stringify(firstRequest.ids)!==JSON.stringify(draft.attachmentIds.value)) firstRequest = { paths:[...draft.paths.value], ids:[...draft.attachmentIds.value], text: firstText.value, key: crypto.randomUUID(), inputKey: crypto.randomUUID() };
-  const request = firstRequest; sending.value = true; error.value = '';
+  const request = firstRequest; sending.value = true; errorState.value = null;
   try {
     let session: ManagerSession;
     try { session = await managerApi.createChat(w, cid, request.text, request.key, signal, request.paths, request.ids); }
     catch (e) {
       if (g !== generation) return;
       if (!(e instanceof D2ApiError) || e.code !== 'chat_session_exists') throw e;
-      const c = await managerApi.conversation(w, cid, signal); if (g !== generation) return; if (!c.chat_session_id) throw new Error('主对话尚不可读取，请重试');
+      const c = await managerApi.conversation(w, cid, signal); if (g !== generation) return; if (!c.chat_session_id) throw new LocalizedViewError('chat.platform.error.chatNotReadable');
       await managerApi.input(w, c.chat_session_id, request.text, request.inputKey, signal,'steer',request.paths,request.ids);
       if (g !== generation) return;
       session = await managerApi.session(w, c.chat_session_id, signal);
     }
     if (g !== generation) return; modelRequired.value = false; chatID.value = session.id; markStarted(selected.value); firstText.value = ''; draft.clearSent(); firstRequest = null;
-  } catch (e) { if (g === generation) showSendError(e, '发送结果未知，请原样重试'); }
+  } catch (e) { if (g === generation) showSendError(e, 'chat.platform.error.sendUnknown'); }
   finally { if (g === generation) sending.value = false; }
 }
 async function sendDemo(card: AssistantCard, key: string) {
   if (!demoCards.value.some(item => item.key === card.key && item.input === card.input) || !conversation.value || locked.value) return;
   const g = generation, w = activeWorkspaceId.value, cid = conversation.value.id, signal = controller.signal;
   sending.value = true;
-  error.value = '';
+  errorState.value = null;
   try {
     const live = await assistantApi.entry(w, signal);
     if (g !== generation) return;
     if (live.agent_id !== selected.value || !live.cards.some(item => item.key === card.key && item.input === card.input)) {
-      throw new Error('体验权限或样例已更新，请重新打开体验入口。');
+      throw new LocalizedViewError('chat.platform.error.demoChanged');
     }
     if (chatID.value) {
       await managerApi.input(w, chatID.value, card.input, key, signal, 'queue');
@@ -335,7 +352,7 @@ async function sendDemo(card: AssistantCard, key: string) {
     }
     if (g === generation) { modelRequired.value = false; chatID.value = session.id; markStarted(selected.value); }
   } catch (e) {
-    if (g === generation) showSendError(e, '体验消息未确认发送，请检查对话后重试');
+    if (g === generation) showSendError(e, 'chat.platform.error.demoSendUnconfirmed');
   } finally {
     if (g === generation) sending.value = false;
   }
@@ -366,7 +383,7 @@ async function openTask(target: TaskNavigationTarget, turn = '', automatic = fal
     if (!cardTasks.value.some(item => item.task_id === task.task_id)) olderCards.value.push(task);
     if (detailTaskID.value !== task.task_id) taskFullscreen.value = false;
     autoSelect=false; inspectDetails.value=false; rememberTask(task.task_id); taskID.value = task.task_id; detailTaskID.value = task.task_id; detailTurnID.value = turn; rightTab.value = 'tasks'; showTasks.value = true; showFiles.value = false;
-  } catch (e) { if (g === generation && attempt === taskOpenGeneration) tasksError.value = e instanceof Error ? e.message : '任务详情不可读取'; }
+  } catch (e) { if (g === generation && attempt === taskOpenGeneration) tasksErrorState.value = toErrorState(e, 'chat.platform.error.taskDetailUnavailable'); }
 }
 function closeTaskDetails() {
   taskFullscreen.value = false;
@@ -390,12 +407,12 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
     <aside class="employee-list">
       <div class="sidebar-top">
         <div class="sidebar-title-row">
-          <h2>协作会话 <span class="sidebar-count-pill">{{ sidebarAgents.length }}</span></h2>
-          <NButton v-if="agents.length" size="tiny" type="primary" secondary @click="newChatOpen = true">+ 发起对话</NButton>
+          <h2>{{ t('chat.platform.sidebar.title') }} <span class="sidebar-count-pill">{{ sidebarAgents.length }}</span></h2>
+          <NButton v-if="agents.length" size="tiny" type="primary" secondary @click="newChatOpen = true">{{ t('chat.platform.sidebar.newChat') }}</NButton>
         </div>
-        <NInput v-model:value="search" size="small" clearable placeholder="搜索已开启会话..." />
+        <NInput v-model:value="search" size="small" clearable :placeholder="t('chat.platform.sidebar.searchPlaceholder')" />
       </div>
-      <p v-if="listError" class="error">{{ listError }} <NButton size="tiny" @click="loadAgents">重试</NButton></p>
+      <p v-if="listError" class="error">{{ listError }} <NButton size="tiny" @click="loadAgents">{{ t('common.action.retry') }}</NButton></p>
       <NSkeleton v-if="loading" text :repeat="4" />
       <div class="sidebar-items">
         <WorkspaceMcpChats :workspace="activeWorkspaceId" :selected="selectedConversationId" @select="c => emit('selectConversation',c)" />
@@ -406,13 +423,13 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
               <strong>{{ agent.name }}</strong>
               <span class="mini-ai">AI</span>
             </span>
-            <small>{{ agent.role || '1:1 专属工作区私聊' }}</small>
-            <small v-if="selected === agent.id && runningTasksCount > 0" class="emp-running-tag">{{ runningTasksCount }} 个任务运行中</small>
+            <small>{{ agent.role || t('chat.platform.sidebar.defaultRole') }}</small>
+            <small v-if="selected === agent.id && runningTasksCount > 0" class="emp-running-tag">{{ t('chat.platform.sidebar.runningTasks', { count: runningTasksCount }) }}</small>
           </span>
         </button>
         <div v-if="!loading && !filtered.length" class="sidebar-empty">
-          <p class="muted">暂无匹配会话</p>
-          <NButton v-if="unstartedCount > 0" size="tiny" secondary @click="newChatOpen = true">从员工列表发起</NButton>
+          <p class="muted">{{ t('chat.platform.sidebar.empty') }}</p>
+          <NButton v-if="unstartedCount > 0" size="tiny" secondary @click="newChatOpen = true">{{ t('chat.platform.sidebar.startFromList') }}</NButton>
         </div>
       </div>
     </aside>
@@ -421,11 +438,11 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
       <div class="panels">
         <div class="chat-column" @dragenter="dragEnter" @dragover="dragFiles($event)&&$event.preventDefault()" @dragleave="dragDepth=Math.max(0,dragDepth-1)" @drop="dropFiles">
           <header v-if="!chatID" class="unified-fallback-header">
-            <NButton class="back" size="small" @click="mobileChat = false">返回员工列表</NButton>
+            <NButton class="back" size="small" @click="mobileChat = false">{{ t('chat.platform.header.backToList') }}</NButton>
             <D2EmployeeAvatar v-if="employee" :name="employee.name" :preset="employee.avatar" :identity-key="employee.id" :assistant="employee.is_assistant || assistantChat" :assistant-busy="assistantChat ? assistantBusy : undefined" size="sm" />
             <div class="fallback-heading">
-              <strong>{{ employee?.name || '选择 AI 员工' }}</strong>
-              <span class="muted">{{ employee?.role || '对话协作 · 任务持续跟进' }}</span>
+              <strong>{{ employee?.name || t('chat.platform.header.selectEmployee') }}</strong>
+              <span class="muted">{{ employee?.role || t('chat.platform.header.defaultSubtitle') }}</span>
             </div>
             <div class="fallback-actions">
               <button
@@ -433,23 +450,23 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
                 type="button"
                 class="drawer-toggle-btn"
                 :class="{ active: rightDrawerOpen }"
-                aria-label="任务与文件"
+                :aria-label="t('chat.platform.drawer.toggleLabel')"
                 :aria-expanded="rightDrawerOpen"
                 @click="toggleRightDrawer"
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
-                <span>任务与文件</span>
-                <span v-if="tasks.length" class="drawer-toggle-count">{{ tasks.length }}{{ taskCursor ? '+' : '' }} 项任务</span>
+                <span>{{ t('chat.platform.drawer.toggleLabel') }}</span>
+                <span v-if="tasks.length" class="drawer-toggle-count">{{ t('chat.platform.drawer.taskCount', { count: `${tasks.length}${taskCursor ? '+' : ''}` }) }}</span>
               </button>
             </div>
           </header>
-          <p v-if="conversation && conversation.lifecycle !== 'active'" class="muted archived-banner" role="status">此主对话已归档，不能继续发送；历史消息仍保留，不会自动新建替代对话。</p>
-          <NAlert v-if="modelRequired" class="assistant-model-required" type="warning" title="请先配置模型">
-            <p>当前没有可用模型，消息未发送。添加模型并设为工作区默认后，回来重新发送，或到首页重新点击体验卡。</p>
-            <NButton v-if="canConfigureModels" text type="primary" @click="emit('configureModels')">前往模型配置</NButton>
-            <span v-else>请联系工作区管理员配置模型。</span>
+          <p v-if="conversation && conversation.lifecycle !== 'active'" class="muted archived-banner" role="status">{{ t('chat.platform.archivedBanner') }}</p>
+          <NAlert v-if="modelRequired" class="assistant-model-required" type="warning" :title="t('chat.platform.modelRequired.title')">
+            <p>{{ t('chat.platform.modelRequired.body') }}</p>
+            <NButton v-if="canConfigureModels" text type="primary" @click="emit('configureModels')">{{ t('chat.platform.modelRequired.action') }}</NButton>
+            <span v-else>{{ t('chat.platform.modelRequired.contactAdmin') }}</span>
           </NAlert>
-          <p v-if="error" class="error" role="alert">{{ error }} <NButton v-if="!conversation" @click="open">重新加载</NButton></p>
+          <p v-if="error" class="error" role="alert">{{ error }} <NButton v-if="!conversation" @click="open">{{ t('chat.session.reload') }}</NButton></p>
           <NSkeleton v-if="opening" text :repeat="4" />
           <template v-else-if="conversation">
             <ManagerSessionPanel
@@ -458,8 +475,8 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
               :workspace="activeWorkspaceId"
               :session-id="chatID"
               :read-only="conversation.lifecycle !== 'active'"
-              :title="employee?.name || '主对话'"
-              :subtitle="employee?.role || '对话协作 · 任务持续跟进'"
+              :title="employee?.name || t('chat.platform.header.defaultChatTitle')"
+              :subtitle="employee?.role || t('chat.platform.header.defaultSubtitle')"
               :agent-avatar="employee?.avatar"
               :agent-id="employee?.id"
               :assistant-avatar="employee?.is_assistant || assistantChat"
@@ -481,22 +498,22 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
               @open-task="openTask"
             >
               <template #header-prefix>
-                <NButton class="back" size="small" @click="mobileChat = false">返回员工列表</NButton>
+                <NButton class="back" size="small" @click="mobileChat = false">{{ t('chat.platform.header.backToList') }}</NButton>
               </template>
               <template #header-actions>
-                <TraceEntryActions v-if="canTrace && conversation" :workspace="activeWorkspaceId" kind="conversation" :id="conversation.id" label="对话 ID" />
+                <TraceEntryActions v-if="canTrace && conversation" :workspace="activeWorkspaceId" kind="conversation" :id="conversation.id" :label="t('chat.platform.header.traceConversationLabel')" />
                 <button
                   v-if="conversation"
                   type="button"
                   class="drawer-toggle-btn"
                   :class="{ active: rightDrawerOpen }"
-                  aria-label="任务与文件"
+                  :aria-label="t('chat.platform.drawer.toggleLabel')"
                   :aria-expanded="rightDrawerOpen"
                   @click="toggleRightDrawer"
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
-                  <span>任务与文件</span>
-                  <span v-if="tasks.length" class="drawer-toggle-count">{{ tasks.length }}{{ taskCursor ? '+' : '' }} 项任务</span>
+                  <span>{{ t('chat.platform.drawer.toggleLabel') }}</span>
+                  <span v-if="tasks.length" class="drawer-toggle-count">{{ t('chat.platform.drawer.taskCount', { count: `${tasks.length}${taskCursor ? '+' : ''}` }) }}</span>
                 </button>
               </template>
               <template #attachments>
@@ -507,35 +524,35 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
               <div class="new-chat-body">
                 <div class="welcome-card">
                   <D2EmployeeAvatar v-if="employee" :name="employee.name" :preset="employee.avatar" :identity-key="employee.id" :assistant="employee.is_assistant || assistantChat" :assistant-busy="assistantChat ? assistantBusy : undefined" size="lg" />
-                  <h3>与「{{ employee?.name }}」开始协作</h3>
-                  <p class="muted">{{ employee?.role ? `${employee.role}。` : '' }}暂无历史消息，请向「{{ employee?.name }}」发送工作需求。</p>
+                  <h3>{{ t('chat.platform.welcome.title', { name: employee?.name ?? '' }) }}</h3>
+                  <p class="muted">{{ employee?.role ? t('chat.platform.welcome.descWithRole', { role: employee.role, name: employee?.name ?? '' }) : t('chat.platform.welcome.desc', { name: employee?.name ?? '' }) }}</p>
                   <div v-if="!modelRequired" class="quick-prompts">
-                    <button type="button" class="prompt-chip" @click="firstText = '帮我梳理当前工作的核心进度与待办事项'">梳理核心进度与待办 ↗</button>
-                    <button type="button" class="prompt-chip" @click="firstText = '请先查看项目目录文件并汇报关键发现'">查看项目目录并汇报 ↗</button>
+                    <button type="button" class="prompt-chip" @click="firstText = t('chat.platform.quickPrompt.progressText')">{{ t('chat.platform.quickPrompt.progressLabel') }}</button>
+                    <button type="button" class="prompt-chip" @click="firstText = t('chat.platform.quickPrompt.filesText')">{{ t('chat.platform.quickPrompt.filesLabel') }}</button>
                   </div>
                 </div>
               </div>
               <footer class="new-chat-footer">
                 <div class="composer-card">
-                  <NInput v-model:value="firstText" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" :disabled="sending || !employee?.enabled" placeholder="输入工作需求，任务执行期间仍可继续对话..." @keydown.enter.exact="onFirstEnter" />
+                  <NInput v-model:value="firstText" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" :disabled="sending || !employee?.enabled" :placeholder="t('chat.platform.firstPlaceholder')" @keydown.enter.exact="onFirstEnter" />
                   <div class="composer-actions">
                     <div v-if="filesAvailable" class="composer-attachments">
                       <ProjectDraftFiles :draft="draft" :disabled="locked" />
                     </div>
                     <div class="composer-right-controls">
-                      <span class="composer-hint">Enter 发送 · Shift + Enter 换行</span>
-                      <NButton size="small" type="primary" circle class="send-exec-btn" :title="error ? '重试发送' : '发送'" :aria-label="error ? '重试发送' : '发送'" :loading="sending" :disabled="draft.unreserved.value || (!firstText.trim() && !draft.paths.value.length && !draft.attachmentIds.value.length) || sending || !employee?.enabled" @click="firstSend"><template #icon><ConversationControlIcon kind="send" /></template></NButton>
+                      <span class="composer-hint">{{ t('chat.session.composerHint') }}</span>
+                      <NButton size="small" type="primary" circle class="send-exec-btn" :title="error ? t('chat.session.send.retry') : t('common.action.send')" :aria-label="error ? t('chat.session.send.retry') : t('common.action.send')" :loading="sending" :disabled="draft.unreserved.value || (!firstText.trim() && !draft.paths.value.length && !draft.attachmentIds.value.length) || sending || !employee?.enabled" @click="firstSend"><template #icon><ConversationControlIcon kind="send" /></template></NButton>
                     </div>
                   </div>
                 </div>
               </footer>
             </section>
           </template>
-          <div v-if="dragDepth>0" class="drop-hint" role="status"><span>↑</span><strong>松开以添加附件</strong><small>支持文件和图片</small></div>
+          <div v-if="dragDepth>0" class="drop-hint" role="status"><span>↑</span><strong>{{ t('chat.platform.drop.title') }}</strong><small>{{ t('chat.platform.drop.hint') }}</small></div>
         </div>
         <div v-if="conversation" v-show="rightDrawerOpen" class="collab-drawer" :class="{ 'has-task-detail': showTasks && !!taskID && !!detailTaskID }">
           <header v-if="!(taskFullscreen && showTasks && !!taskID && !!detailTaskID)" class="collab-drawer-header">
-            <div class="collab-drawer-tabs" role="tablist" aria-label="协作侧栏视图">
+            <div class="collab-drawer-tabs" role="tablist" :aria-label="t('chat.platform.drawer.tabsAria')">
               <button
                 v-if="filesAvailable"
                 type="button"
@@ -545,7 +562,7 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
                 :aria-selected="showFiles"
                 @click="switchRightTab('files')"
               >
-                项目文件
+                {{ t('chat.files.title') }}
               </button>
               <button
                 type="button"
@@ -555,7 +572,7 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
                 :aria-selected="showTasks"
                 @click="switchRightTab('tasks')"
               >
-                会话任务 ({{ tasks.length }})
+                {{ t('chat.platform.drawer.tasksTab', { count: tasks.length }) }}
               </button>
             </div>
             <div class="collab-drawer-actions">
@@ -564,8 +581,8 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
                 type="button"
                 class="drawer-icon-btn"
                 :disabled="tree?.busy"
-                aria-label="刷新目录"
-                title="刷新目录"
+                :aria-label="t('chat.files.refreshAria')"
+                :title="t('chat.files.refreshAria')"
                 @click="tree?.refresh()"
               >
                 ↻
@@ -573,8 +590,8 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
               <button
                 type="button"
                 class="drawer-icon-btn"
-                :aria-label="showFiles ? '收起项目文件' : '收起任务栏'"
-                :title="showFiles ? '收起项目文件' : '收起任务栏'"
+                :aria-label="showFiles ? t('chat.files.collapseAria') : t('chat.platform.drawer.collapseTasksAria')"
+                :title="showFiles ? t('chat.files.collapseAria') : t('chat.platform.drawer.collapseTasksAria')"
                 @click="closeRightDrawer()"
               >
                 ›
@@ -585,18 +602,18 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
           <aside v-if="showTasks" class="tasks" :class="{ 'has-detail': taskID, 'is-fullscreen': taskFullscreen && !!taskID && !!detailTaskID }">
             <div class="task-list-heading">
               <div class="task-heading-row">
-                <h3>{{ taskID ? '当前任务' : '本会话任务' }}</h3>
-                <NButton v-if="taskID" size="tiny" secondary @click="followNewCards = false; taskID = ''">切换任务</NButton>
+                <h3>{{ taskID ? t('chat.inspector.aria') : t('chat.platform.tasks.sessionTitle') }}</h3>
+                <NButton v-if="taskID" size="tiny" secondary @click="followNewCards = false; taskID = ''">{{ t('chat.platform.tasks.switchTask') }}</NButton>
               </div>
               <p v-if="tasksError" class="error">{{ tasksError }}</p>
             </div>
             <div v-show="!taskID" class="task-list">
               <button v-for="task in tasks" :key="task.task_id" :class="['task', { selected: !!taskID && detailTaskID === task.task_id }]" @click="openTask({kind:'task',id:task.task_id})">
-                <strong>{{ task.title || '任务' }}</strong>
-                <small>{{ task.card ? taskCardState(task).label : workItemProgress(task.execution) || (task.execution.required_actions?.length ? '待确认' : sessionStatus(task.execution.state)) }} · {{ sessionStatus(task.lifecycle) }}</small>
+                <strong>{{ task.title || t('chat.session.defaultTaskTitle') }}</strong>
+                <small>{{ task.card ? taskCardState(task).label : workItemProgress(task.execution) || (task.execution.required_actions?.length ? t('chat.platform.tasks.pendingConfirm') : sessionStatus(task.execution.state)) }} · {{ sessionStatus(task.lifecycle) }}</small>
               </button>
-              <p v-if="!tasks.length" class="muted">尚未触发任务</p>
-              <NButton v-if="taskCursor" size="small" @click="refreshTasks(true)">加载更多任务</NButton>
+              <p v-if="!tasks.length" class="muted">{{ t('chat.platform.tasks.empty') }}</p>
+              <NButton v-if="taskCursor" size="small" @click="refreshTasks(true)">{{ t('chat.platform.tasks.loadMore') }}</NButton>
             </div>
             <div v-if="taskID && detailTaskID" class="task-detail">
               <SessionTaskInspector ref="inspector" v-if="inspected && !inspectDetails" :key="inspected.task_id" :workspace="activeWorkspaceId" :task="inspected" :can-revise="!locked" @revise="reviseSelected" @changed="refreshTasks()" @details="$event ? openTask({kind:'task',id:$event}) : inspectDetails=true" />
@@ -607,20 +624,20 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
       </div>
     </main>
 
-    <NModal v-model:show="newChatOpen" preset="card" title="发起 1:1 私聊对话" style="width: min(440px, 94vw)">
+    <NModal v-model:show="newChatOpen" preset="card" :title="t('chat.platform.newChatModal.title')" style="width: min(440px, 94vw)">
       <div class="new-chat-modal-body">
-        <p class="muted" style="margin:0 0 10px">仅展示工作区可用 AI 员工；尚未开启会话的员工优先排在前方，点击即可加入左侧列表。</p>
-        <NInput v-model:value="modalSearch" size="small" clearable placeholder="搜索 AI 员工姓名或岗位..." style="margin-bottom:10px" />
+        <p class="muted" style="margin:0 0 10px">{{ t('chat.platform.newChatModal.desc') }}</p>
+        <NInput v-model:value="modalSearch" size="small" clearable :placeholder="t('chat.platform.newChatModal.searchPlaceholder')" style="margin-bottom:10px" />
         <div class="modal-agent-list">
           <button v-for="agent in modalAgents" :key="agent.id" type="button" class="modal-agent-item" @click="startAgentChat(agent.id)">
             <D2EmployeeAvatar :name="agent.name" :preset="agent.avatar" :identity-key="agent.id" :assistant="agent.is_assistant" size="sm" />
             <div class="modal-agent-info">
               <strong>{{ agent.name }}</strong>
-              <small>{{ agent.role || 'AI 员工' }}</small>
+              <small>{{ agent.role || t('chat.platform.newChatModal.defaultRole') }}</small>
             </div>
-            <span class="modal-agent-cue">{{ startedIds.includes(agent.id) ? '打开会话 →' : '开启私聊 →' }}</span>
+            <span class="modal-agent-cue">{{ startedIds.includes(agent.id) ? t('chat.platform.newChatModal.openChat') : t('chat.platform.newChatModal.startChat') }}</span>
           </button>
-          <p v-if="!modalAgents.length" class="muted" style="text-align:center;padding:16px 0">没有匹配的 AI 员工</p>
+          <p v-if="!modalAgents.length" class="muted" style="text-align:center;padding:16px 0">{{ t('chat.platform.newChatModal.empty') }}</p>
         </div>
       </div>
     </NModal>

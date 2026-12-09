@@ -8,6 +8,7 @@ import {
 import { getPendingActionIdempotencyKey } from '../../api';
 import { useWorkforcePorts } from '../../api/workforce-ports';
 import { computeBusinessKeyPreview, normalizeTriggerAllowedActions } from '../../utils/workforce';
+import { listSeparator, t } from '../../i18n';
 import type {
   ChannelGroupOption, DigitalEmployee, EmployeeTrigger, PlatformType, TriggerAllowedAction
 } from '../../types';
@@ -67,7 +68,7 @@ async function refreshCronPreview() {
   const timezone = trg.timezone || 'Asia/Shanghai';
   if (!cron) {
     cronPreviewTimes.value = [];
-    cronPreviewError.value = '请输入 5 段式 Cron 表达式（分 时 日 月 周）以计算执行时间';
+    cronPreviewError.value = t('workforce.triggers.cronEmptyError');
     cronPreviewLoading.value = false;
     return;
   }
@@ -81,7 +82,7 @@ async function refreshCronPreview() {
   } catch (err) {
     if (seq !== cronPreviewSeq) return;
     cronPreviewTimes.value = [];
-    cronPreviewError.value = err instanceof Error ? err.message : 'Cron 表达式或时区解析失败';
+    cronPreviewError.value = err instanceof Error ? err.message : t('workforce.triggers.cronParseError');
   } finally {
     if (seq === cronPreviewSeq) cronPreviewLoading.value = false;
   }
@@ -127,11 +128,11 @@ onUnmounted(() => {
   }
 });
 
-const platformLabelMap: Record<PlatformType, string> = {
-  feishu: '飞书',
-  wecom: '企业微信',
-  dingtalk: '钉钉'
-};
+const platformLabelMap = computed<Record<PlatformType, string>>(() => ({
+  feishu: t('common.channel.feishu'),
+  wecom: t('common.channel.wecom'),
+  dingtalk: t('common.channel.dingtalk')
+}));
 
 const connectedChannelOptions = computed(() =>
   props.employee.channels
@@ -139,7 +140,7 @@ const connectedChannelOptions = computed(() =>
     .map(c => {
       const connId = c.connectionId || `conn-${c.platform}`;
       return {
-        label: `${platformLabelMap[c.platform] || c.platform} · ${connId}`,
+        label: `${platformLabelMap.value[c.platform] || c.platform} · ${connId}`,
         value: `${c.platform}::${connId}`,
         channel: c
       };
@@ -166,7 +167,7 @@ const triggerGroupSelectOptions = computed(() => {
       if (seen.has(val)) continue;
       seen.add(val);
       options.push({
-        label: `${bg.name} (${bg.memberCount}人 · 已绑定)`,
+        label: t('workforce.triggers.boundGroupOption', { name: bg.name, count: bg.memberCount }),
         value: val,
         groupItem: { platform: selectedCh.platform, connectionId: connId, groupId: bg.id, name: bg.name }
       });
@@ -179,7 +180,7 @@ const triggerGroupSelectOptions = computed(() => {
       if (seen.has(val)) continue;
       seen.add(val);
       options.push({
-        label: `${g.name} (${g.memberCount}人)`,
+        label: t('workforce.triggers.candidateGroupOption', { name: g.name, count: g.memberCount ?? 0 }),
         value: val,
         groupItem: { platform: selectedCh.platform, connectionId: connId, groupId: g.groupId, name: g.name }
       });
@@ -193,7 +194,7 @@ const triggerGroupSelectOptions = computed(() => {
     if (seen.has(val)) continue;
     seen.add(val);
     options.push({
-      label: `${nt.groupName} (${platformLabelMap[nt.platform] || nt.platform} · ${connId})`,
+      label: `${nt.groupName} (${platformLabelMap.value[nt.platform] || nt.platform} · ${connId})`,
       value: val,
       groupItem: { platform: nt.platform, connectionId: connId, groupId: gid, name: nt.groupName }
     });
@@ -285,9 +286,9 @@ async function copyGeneratedSecret() {
   if (!generatedPlaintextSecret.value) return;
   try {
     await copyText(generatedPlaintextSecret.value);
-    message.success('已复制一次性完整 Webhook Secret！');
+    message.success(t('workforce.triggers.secretCopied'));
   } catch {
-    message.info('请手动选中并复制上方完整 Webhook Secret');
+    message.info(t('workforce.triggers.secretCopyManual'));
   }
 }
 
@@ -334,11 +335,11 @@ async function regenerateWebhookSecret() {
     }
     message.success(
       res.isDraft
-        ? '已生成草稿 Webhook HMAC 密钥，请立即复制保存完整密钥（仅展示一次），并点击「保存触发器」完成绑定！'
-        : '已重新生成 Webhook HMAC 密钥并同步最新配置版本，请立即复制保存完整密钥（仅展示一次）！'
+        ? t('workforce.triggers.secretDraftGenerated')
+        : t('workforce.triggers.secretRegenerated')
     );
   } catch (err) {
-    message.error(err instanceof Error ? err.message : '重新生成 Webhook 密钥失败');
+    message.error(err instanceof Error ? err.message : t('workforce.triggers.secretRegenerateFailed'));
   }
 }
 
@@ -352,7 +353,7 @@ const isSavingTriggers = ref(false);
 async function saveTriggerForm() {
   if (isSavingTriggers.value) return;
   if (!editingTrigger.value?.name?.trim()) {
-    message.warning('请输入自动化任务名称');
+    message.warning(t('workforce.triggers.nameRequired'));
     return;
   }
   editingTrigger.value.allowedActions = normalizeTriggerAllowedActions(
@@ -361,7 +362,7 @@ async function saveTriggerForm() {
   );
   if (editingTrigger.value.type === 'schedule') {
     if (!editingTrigger.value.cron?.trim()) {
-      message.error('定时触发器必须填写有效的 5 段式 Cron 表达式');
+      message.error(t('workforce.triggers.cronRequired'));
       return;
     }
     if (cronPreviewTimer) {
@@ -372,7 +373,7 @@ async function saveTriggerForm() {
       await refreshCronPreview();
     }
     if (cronPreviewError.value || !cronPreviewTimes.value.length) {
-      message.error(cronPreviewError.value || 'Cron 表达式格式错误，请修正后再保存');
+      message.error(cronPreviewError.value || t('workforce.triggers.cronInvalid'));
       return;
     }
   }
@@ -394,7 +395,7 @@ async function saveTriggerForm() {
       }
       generatedPlaintextSecret.value = null;
       showTriggerDrawer.value = false;
-      message.success(`自动化触发器「${clonedTrg.name}」已保存并正式生效！`);
+      message.success(t('workforce.triggers.savedSuccess', { name: clonedTrg.name }));
     }
   } finally {
     isSavingTriggers.value = false;
@@ -440,7 +441,7 @@ async function pollTriggerRunOperation(trg: EmployeeTrigger, operationId: string
       try {
         op = await tasksApi.getOperation(operationId);
       } catch (pollErr) {
-        const errText = pollErr instanceof Error ? pollErr.message : '状态查询网络异常';
+        const errText = pollErr instanceof Error ? pollErr.message : t('workforce.triggers.pollNetworkError');
         runningTriggerState.value = {
           triggerId: trg.id,
           executionId,
@@ -448,9 +449,9 @@ async function pollTriggerRunOperation(trg: EmployeeTrigger, operationId: string
           status: 'poll_error',
           pollError: true,
           pollTimedOut: false,
-          message: `任务已提交，状态暂时获取失败：${errText}。请点击「继续查询状态」，请勿重复提交。`
+          message: t('workforce.triggers.pollErrorMessage', { error: errText })
         };
-        message.warning('触发器运行已提交，状态暂时获取失败，请点击「继续查询状态」');
+        message.warning(t('workforce.triggers.pollErrorToast'));
         return;
       }
 
@@ -466,9 +467,13 @@ async function pollTriggerRunOperation(trg: EmployeeTrigger, operationId: string
           status: 'succeeded',
           pollError: false,
           pollTimedOut: false,
-          message: op.message || '触发器执行完成'
+          message: op.message || t('workforce.triggers.runCompleted')
         };
-        message.success(`触发器执行完成${opData?.task?.taskId ? `（任务 ${opData.task.taskId}）` : ''}！`);
+        message.success(
+          opData?.task?.taskId
+            ? t('workforce.triggers.runSucceededWithTask', { taskId: opData.task.taskId })
+            : t('workforce.triggers.runSucceededToast')
+        );
         return;
       }
       if (op.status === 'failed') {
@@ -479,9 +484,9 @@ async function pollTriggerRunOperation(trg: EmployeeTrigger, operationId: string
           status: 'failed',
           pollError: false,
           pollTimedOut: false,
-          message: op.errorMessage || op.message || '触发器运行失败'
+          message: op.errorMessage || op.message || t('workforce.triggers.runFailedStatus')
         };
-        message.error(op.errorMessage || op.message || '触发器执行失败');
+        message.error(op.errorMessage || op.message || t('workforce.triggers.runFailedToast'));
         return;
       }
       runningTriggerState.value = {
@@ -491,7 +496,7 @@ async function pollTriggerRunOperation(trg: EmployeeTrigger, operationId: string
         status: op.status,
         pollError: false,
         pollTimedOut: false,
-        message: op.message || '正在执行中...'
+        message: op.message || t('workforce.triggers.runningEllipsis')
       };
     }
 
@@ -502,9 +507,9 @@ async function pollTriggerRunOperation(trg: EmployeeTrigger, operationId: string
       status: runningTriggerState.value?.status === 'accepted' ? 'accepted' : 'processing',
       pollError: false,
       pollTimedOut: true,
-      message: '任务仍在执行中，可点击「继续查询状态」查看结果。'
+      message: t('workforce.triggers.pollTimeoutMessage')
     };
-    message.info('任务仍在执行中，可点击「继续查询状态」继续跟踪');
+    message.info(t('workforce.triggers.pollTimeoutToast'));
   } finally {
     isPollingTrigger.value = false;
   }
@@ -516,7 +521,7 @@ async function resumePollTriggerOperation(trg: EmployeeTrigger) {
   if (!st || st.triggerId !== trg.id || !st.operationId) return;
   st.pollError = false;
   st.pollTimedOut = false;
-  st.message = '正在继续查询状态...';
+  st.message = t('workforce.triggers.resumingPoll');
   await pollTriggerRunOperation(trg, st.operationId, st.executionId);
 }
 
@@ -541,11 +546,11 @@ async function simulateRunTrigger(trg: EmployeeTrigger, retryWithKey?: string) {
         executionId: '',
         operationId: '',
         status: 'retryable_error',
-        message: `${err instanceof Error ? err.message : '请求超时或网络异常'}（请点击重试，不会重复创建任务）`,
+        message: t('workforce.triggers.retryableMessage', { error: err instanceof Error ? err.message : t('workforce.triggers.timeoutOrNetwork') }),
         retryIdempotencyKey: preservedKey
       };
     }
-    message.error(err instanceof Error ? err.message : '触发器运行提交失败');
+    message.error(err instanceof Error ? err.message : t('workforce.triggers.submitFailed'));
     isRunningTrigger.value = false;
     return;
   } finally {
@@ -564,12 +569,12 @@ async function simulateRunTrigger(trg: EmployeeTrigger, retryWithKey?: string) {
     message: acceptedReceipt.message
   };
   if (acceptedReceipt.status === 'accepted' || acceptedReceipt.status === 'processing') {
-    message.info('已提交运行请求，正在查询执行结果...');
+    message.info(t('workforce.triggers.submittedPolling'));
     await pollTriggerRunOperation(trg, acceptedReceipt.operationId, executionId);
   } else if (acceptedReceipt.status === 'succeeded') {
-    message.success(`触发器运行完成（任务 ${acceptedReceipt.data.task.taskId}）！`);
+    message.success(t('workforce.triggers.runImmediateSucceeded', { taskId: acceptedReceipt.data.task.taskId }));
   } else {
-    message.error(acceptedReceipt.errorMessage || acceptedReceipt.message || '触发器执行失败');
+    message.error(acceptedReceipt.errorMessage || acceptedReceipt.message || t('workforce.triggers.runFailedToast'));
   }
 }
 </script>
@@ -577,8 +582,8 @@ async function simulateRunTrigger(trg: EmployeeTrigger, retryWithKey?: string) {
 <template>
   <div class="tab-panel-inner">
     <div class="panel-desc-bar">
-      <span><strong>自动触发器</strong> 允许通过定时 Cron 巡检、外部 Webhook 签名事件或 GitHub Issue 触发员工执行任务。</span>
-      <NButton type="primary" size="small" @click="openAddTrigger">+ 新增自动化任务</NButton>
+      <span><strong>{{ t('workforce.triggers.bannerTitle') }}</strong>{{ t('workforce.triggers.bannerDesc') }}</span>
+      <NButton type="primary" size="small" @click="openAddTrigger">{{ t('workforce.triggers.addAction') }}</NButton>
     </div>
 
     <div class="triggers-list">
@@ -591,13 +596,13 @@ async function simulateRunTrigger(trg: EmployeeTrigger, retryWithKey?: string) {
           <div class="trg-title-row">
             <h4 class="trg-name">{{ trg.name }}</h4>
             <NTag size="tiny" :type="trg.type === 'schedule' ? 'info' : trg.type === 'github_issue' ? 'success' : 'warning'" round>
-              {{ trg.type === 'schedule' ? '定时 Cron 调度' : trg.type === 'github_issue' ? 'GitHub Issue 联动' : 'Webhook HMAC 调用' }}
+              {{ trg.type === 'schedule' ? t('workforce.triggers.typeSchedule') : trg.type === 'github_issue' ? t('workforce.triggers.typeGithub') : t('workforce.triggers.typeWebhookTag') }}
             </NTag>
             <NTag v-for="act in (trg.allowedActions || ['create_task'])" :key="act" size="tiny" type="info">
-              {{ act === 'create_task' ? '创建任务' : act === 'supplement_task' ? '补充输入' : '取消任务' }}
+              {{ act === 'create_task' ? t('workforce.triggers.actionCreateTag') : act === 'supplement_task' ? t('workforce.triggers.actionSupplementTag') : t('workforce.triggers.actionCancelTag') }}
             </NTag>
             <NTag size="tiny" :type="trg.enabled ? 'success' : 'default'">
-              {{ trg.enabled ? '已启用' : '已停用' }}
+              {{ trg.enabled ? t('common.state.enabled') : t('common.state.disabled') }}
             </NTag>
           </div>
           <div class="trg-actions">
@@ -609,7 +614,7 @@ async function simulateRunTrigger(trg: EmployeeTrigger, retryWithKey?: string) {
               :loading="isPollingTrigger"
               @click="resumePollTriggerOperation(trg)"
             >
-              继续查询状态
+              {{ t('workforce.triggers.resumePollAction') }}
             </NButton>
             <NButton
               v-else-if="runningTriggerState?.triggerId === trg.id && runningTriggerState.retryIdempotencyKey"
@@ -619,7 +624,7 @@ async function simulateRunTrigger(trg: EmployeeTrigger, retryWithKey?: string) {
               :loading="isRunningTrigger"
               @click="simulateRunTrigger(trg, runningTriggerState.retryIdempotencyKey)"
             >
-              重试运行
+              {{ t('workforce.triggers.retryRunAction') }}
             </NButton>
             <NButton
               size="tiny"
@@ -628,13 +633,13 @@ async function simulateRunTrigger(trg: EmployeeTrigger, retryWithKey?: string) {
               :disabled="isTriggerOperationInFlight(trg.id)"
               @click="simulateRunTrigger(trg)"
             >
-              {{ isTriggerOperationInFlight(trg.id) ? '运行中...' : '立即试运行' }}
+              {{ isTriggerOperationInFlight(trg.id) ? t('workforce.triggers.runningShort') : t('workforce.triggers.runNowAction') }}
             </NButton>
             <NButton size="tiny" secondary @click="openTriggerHistory(trg)">
-              触发历史 ({{ trg.executionLogs.length }})
+              {{ t('workforce.triggers.historyButton', { count: trg.executionLogs.length }) }}
             </NButton>
             <NButton size="tiny" @click="openEditTrigger(trg)">
-              编辑配置
+              {{ t('workforce.triggers.editConfigAction') }}
             </NButton>
           </div>
         </div>
@@ -657,39 +662,39 @@ async function simulateRunTrigger(trg: EmployeeTrigger, retryWithKey?: string) {
               :loading="isPollingTrigger"
               @click="resumePollTriggerOperation(trg)"
             >
-              继续查询状态
+              {{ t('workforce.triggers.resumePollAction') }}
             </NButton>
           </div>
         </NAlert>
 
         <div class="trg-details">
           <div v-if="trg.type === 'schedule'" class="trg-field">
-            <span>Cron 计划: <code>{{ trg.cron }}</code> (时区: {{ trg.timezone }})</span>
+            <span>{{ t('workforce.triggers.cronFieldPrefix') }}<code>{{ trg.cron }}</code>{{ t('workforce.triggers.timezoneSuffix', { timezone: trg.timezone ?? '' }) }}</span>
           </div>
           <div v-else-if="trg.type === 'github_issue'" class="trg-field">
-            <span>关联仓库: <code>{{ trg.githubRepo }}</code></span>
-            <span>触发时机: <code>{{ trg.githubIssueSyncMode === 'on_opened' ? '仅 Issue 打开时触发' : 'Issue 打开与更新均触发' }}</code></span>
+            <span>{{ t('workforce.triggers.githubRepoPrefix') }}<code>{{ trg.githubRepo }}</code></span>
+            <span>{{ t('workforce.triggers.githubTimingPrefix') }}<code>{{ trg.githubIssueSyncMode === 'on_opened' ? t('workforce.triggers.githubModeOpenedShort') : t('workforce.triggers.githubModeUpdatedShort') }}</code></span>
           </div>
           <div v-else class="trg-field">
             <span>Endpoint: <code>{{ trg.webhookEndpoint }}</code></span>
             <span>Key ID: <code>{{ trg.keyId }}</code></span>
           </div>
 
-          <p class="trg-desc">执行内容：{{ trg.description }}</p>
+          <p class="trg-desc">{{ t('workforce.triggers.descLabel', { description: trg.description }) }}</p>
 
           <div class="trg-notify-targets">
-            <span class="tnt-lbl">结果回告真实工作群：</span>
+            <span class="tnt-lbl">{{ t('workforce.triggers.notifyTargetsLabel') }}</span>
             <span v-if="trg.notificationTargets.length">
-              {{ trg.notificationTargets.map(n => n.groupName).join('、') }}
+              {{ trg.notificationTargets.map(n => n.groupName).join(listSeparator()) }}
             </span>
-            <span v-else class="text-muted">未配置回告群</span>
+            <span v-else class="text-muted">{{ t('workforce.triggers.notifyTargetsEmpty') }}</span>
           </div>
         </div>
       </div>
 
       <div v-if="!employee.triggers.length" class="empty-channel-box">
-        <p>员工暂未配置自动化触发器。可配置早晚定时健康检查、CI/CD 构建失败 Webhook 或 GitHub Issue 联动。</p>
-        <NButton type="primary" size="small" @click="openAddTrigger">+ 创建第一个自动化触发器</NButton>
+        <p>{{ t('workforce.triggers.emptyDesc') }}</p>
+        <NButton type="primary" size="small" @click="openAddTrigger">{{ t('workforce.triggers.emptyAction') }}</NButton>
       </div>
     </div>
 
@@ -700,33 +705,33 @@ async function simulateRunTrigger(trg: EmployeeTrigger, retryWithKey?: string) {
       placement="right"
       @update:show="v => { if (!v) generatedPlaintextSecret = null; }"
     >
-      <NDrawerContent v-if="editingTrigger" :title="`配置自动化触发器 · ${editingTrigger.name || '新建'}`" closable>
+      <NDrawerContent v-if="editingTrigger" :title="t('workforce.triggers.drawerTitle', { name: editingTrigger.name || t('common.action.create') })" closable>
         <div class="drawer-inner-flow">
           <NForm label-placement="top">
-            <NFormItem label="任务标题">
-              <NInput v-model:value="editingTrigger.name" placeholder="例如：每日早 9 点 master 巡检" />
+            <NFormItem :label="t('workforce.triggers.taskTitleLabel')">
+              <NInput v-model:value="editingTrigger.name" :placeholder="t('workforce.triggers.taskTitlePlaceholder')" />
             </NFormItem>
-            <NFormItem label="触发机制">
+            <NFormItem :label="t('workforce.triggers.mechanismLabel')">
               <NRadioGroup v-model:value="editingTrigger.type">
                 <NSpace wrap>
-                  <NRadio value="schedule">定时 Cron 调度</NRadio>
-                  <NRadio value="github_issue">GitHub Issue 联动</NRadio>
-                  <NRadio value="webhook">Webhook HMAC 签名调用</NRadio>
+                  <NRadio value="schedule">{{ t('workforce.triggers.typeSchedule') }}</NRadio>
+                  <NRadio value="github_issue">{{ t('workforce.triggers.typeGithub') }}</NRadio>
+                  <NRadio value="webhook">{{ t('workforce.triggers.typeWebhookRadio') }}</NRadio>
                 </NSpace>
               </NRadioGroup>
             </NFormItem>
 
             <template v-if="editingTrigger.type === 'schedule'">
-              <NFormItem label="Cron 表达式">
+              <NFormItem :label="t('workforce.triggers.cronExprLabel')">
                 <NInput :value="editingTrigger.cron || ''" placeholder="0 9 * * 1-5" @update:value="v => editingTrigger!.cron = v" />
               </NFormItem>
-              <NFormItem label="时区">
+              <NFormItem :label="t('workforce.triggers.timezoneLabel')">
                 <NSelect
                   :value="editingTrigger.timezone || 'Asia/Shanghai'"
                   :options="[
-                    { label: 'Asia/Shanghai (中国标准时间 UTC+8)', value: 'Asia/Shanghai' },
-                    { label: 'UTC (世界协调时间)', value: 'UTC' },
-                    { label: 'America/New_York (美东时间)', value: 'America/New_York' }
+                    { label: t('workforce.triggers.tzShanghai'), value: 'Asia/Shanghai' },
+                    { label: t('workforce.triggers.tzUtc'), value: 'UTC' },
+                    { label: t('workforce.triggers.tzNewYork'), value: 'America/New_York' }
                   ]"
                   @update:value="v => editingTrigger!.timezone = v"
                 />
@@ -734,10 +739,10 @@ async function simulateRunTrigger(trg: EmployeeTrigger, retryWithKey?: string) {
 
               <div class="cron-preview-box" style="margin-bottom: 14px; background: var(--id-bg-subtle); border: 1px solid var(--id-border-subtle); border-radius: var(--id-radius-md); padding: 10px 12px;">
                 <label style="font-size: 12px; font-weight: 600; color: var(--id-text-primary); display: block; margin-bottom: 6px;">
-                  未来 5 次计划执行时刻预测 (基于 {{ editingTrigger.timezone || 'Asia/Shanghai' }} 计算)：
+                  {{ t('workforce.triggers.cronPreviewTitle', { timezone: editingTrigger.timezone || 'Asia/Shanghai' }) }}
                 </label>
                 <div v-if="cronPreviewLoading" style="font-size: 12px; color: var(--id-text-secondary);">
-                  正在计算 {{ editingTrigger.timezone || 'Asia/Shanghai' }} 时区下的触发时刻...
+                  {{ t('workforce.triggers.cronPreviewLoading', { timezone: editingTrigger.timezone || 'Asia/Shanghai' }) }}
                 </div>
                 <NAlert v-else-if="cronPreviewError" type="error" :bordered="false" style="padding: 6px 10px; font-size: 12px;">
                   {{ cronPreviewError }}
@@ -757,34 +762,34 @@ async function simulateRunTrigger(trg: EmployeeTrigger, retryWithKey?: string) {
 
               <div style="margin-bottom: 14px; background: var(--id-bg-subtle); border: 1px solid var(--id-border-subtle); border-radius: var(--id-radius-md); padding: 10px 12px;">
                 <label style="font-size: 12px; font-weight: 600; color: var(--id-text-primary); display: block; margin-bottom: 4px;">
-                  定时任务业务键 (Business Key - 用于任务归集、状态防重与回告聚合)：
+                  {{ t('workforce.triggers.businessKeyTitle') }}
                 </label>
                 <NRadioGroup
                   :value="editingTrigger.businessKeyMode || 'period'"
                   @update:value="v => editingTrigger!.businessKeyMode = v as 'empty' | 'fixed' | 'period'"
                 >
                   <NSpace wrap>
-                    <NRadio value="empty">不使用业务键 (每次执行独立)</NRadio>
-                    <NRadio value="fixed">固定业务键</NRadio>
-                    <NRadio value="period">周期业务键模板</NRadio>
+                    <NRadio value="empty">{{ t('workforce.triggers.businessKeyModeEmpty') }}</NRadio>
+                    <NRadio value="fixed">{{ t('workforce.triggers.businessKeyModeFixed') }}</NRadio>
+                    <NRadio value="period">{{ t('workforce.triggers.businessKeyModePeriod') }}</NRadio>
                   </NSpace>
                 </NRadioGroup>
 
                 <div v-if="editingTrigger.businessKeyMode === 'fixed'" style="margin-top: 8px;">
                   <NInput
                     :value="editingTrigger.businessKeyField || ''"
-                    placeholder="输入固定业务键，例如：nightly-master-audit"
+                    :placeholder="t('workforce.triggers.businessKeyFixedPlaceholder')"
                     @update:value="v => editingTrigger!.businessKeyField = v"
                   />
                 </div>
                 <div v-else-if="editingTrigger.businessKeyMode === 'period'" style="margin-top: 8px;">
                   <NInput
                     :value="editingTrigger.businessKeyPattern || 'audit-${YYYYMMDD}'"
-                    placeholder="周期表达式，如 audit-${YYYYMMDD} 或 check-${YYYY-MM-DD}"
+                    :placeholder="t('workforce.triggers.businessKeyPeriodPlaceholder')"
                     @update:value="v => editingTrigger!.businessKeyPattern = v"
                   />
                   <div style="margin-top: 6px; font-size: 12px; color: var(--id-text-secondary);">
-                    <span>当前实时计算预览：</span>
+                    <span>{{ t('workforce.triggers.businessKeyPreviewLabel') }}</span>
                     <NTag size="tiny" type="info">{{ computeBusinessKeyPreview(editingTrigger.businessKeyMode, editingTrigger.businessKeyField, editingTrigger.businessKeyPattern) }}</NTag>
                   </div>
                 </div>
@@ -792,40 +797,40 @@ async function simulateRunTrigger(trg: EmployeeTrigger, retryWithKey?: string) {
             </template>
 
             <template v-else-if="editingTrigger.type === 'github_issue'">
-              <NFormItem label="GitHub 仓库名">
-                <NInput :value="editingTrigger.githubRepo || ''" placeholder="例如：org/frontend-core" @update:value="v => editingTrigger!.githubRepo = v" />
+              <NFormItem :label="t('workforce.triggers.githubRepoLabel')">
+                <NInput :value="editingTrigger.githubRepo || ''" :placeholder="t('workforce.triggers.githubRepoPlaceholder')" @update:value="v => editingTrigger!.githubRepo = v" />
               </NFormItem>
-              <NFormItem label="触发时机模式">
+              <NFormItem :label="t('workforce.triggers.githubSyncModeLabel')">
                 <NRadioGroup :value="editingTrigger.githubIssueSyncMode || 'on_opened'" @update:value="v => editingTrigger!.githubIssueSyncMode = v as 'on_opened' | 'on_updated'">
                   <NSpace wrap>
-                    <NRadio value="on_opened">仅在 Issue 打开时触发</NRadio>
-                    <NRadio value="on_updated">在 Issue 打开或更新时触发</NRadio>
+                    <NRadio value="on_opened">{{ t('workforce.triggers.githubModeOpened') }}</NRadio>
+                    <NRadio value="on_updated">{{ t('workforce.triggers.githubModeUpdated') }}</NRadio>
                   </NSpace>
                 </NRadioGroup>
               </NFormItem>
             </template>
 
             <template v-else>
-              <NFormItem label="Webhook 调用端点 (系统生成，只读)">
-                <NInput :value="editingTrigger.webhookEndpoint || '保存后由系统自动分配调用端点'" readonly />
+              <NFormItem :label="t('workforce.triggers.webhookEndpointLabel')">
+                <NInput :value="editingTrigger.webhookEndpoint || t('workforce.triggers.webhookEndpointPending')" readonly />
               </NFormItem>
-              <NFormItem label="HMAC 签名密钥 Key ID (系统托管，只读)">
-                <NInput :value="editingTrigger.keyId || '生成密钥后自动分配'" readonly />
+              <NFormItem :label="t('workforce.triggers.keyIdLabel')">
+                <NInput :value="editingTrigger.keyId || t('workforce.triggers.keyIdPending')" readonly />
               </NFormItem>
-              <NFormItem label="Secret 签名密钥 (仅展示脱敏摘要，重生成后一次性显示明文)">
+              <NFormItem :label="t('workforce.triggers.secretLabel')">
                 <div style="display: flex; flex-direction: column; gap: 8px; width: 100%;">
                   <div style="display: flex; gap: 8px; flex-wrap: wrap; width: 100%;">
-                    <NInput :value="editingTrigger.secretMasked || '保存或点击生成后生成密钥'" disabled style="flex: 1; min-width: 180px;" />
+                    <NInput :value="editingTrigger.secretMasked || t('workforce.triggers.secretPending')" disabled style="flex: 1; min-width: 180px;" />
                     <NButton size="small" secondary @click="regenerateWebhookSecret">
-                      {{ editingTrigger.secretMasked ? '重新生成密钥' : '生成密钥' }}
+                      {{ editingTrigger.secretMasked ? t('workforce.triggers.regenerateSecretAction') : t('workforce.triggers.generateSecretAction') }}
                     </NButton>
                   </div>
                   <NAlert v-if="generatedPlaintextSecret" type="warning" :bordered="true" style="font-size: 12px;">
                     <div style="display: flex; flex-direction: column; gap: 6px;">
-                      <strong>一次性完整 HMAC 签名密钥（仅此次展示，关闭或离开后将无法再次查看）：</strong>
+                      <strong>{{ t('workforce.triggers.oneTimeSecretHeading') }}</strong>
                       <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
                         <code style="word-break: break-all; font-size: 12px; background: rgba(0,0,0,0.06); padding: 3px 6px; border-radius: 4px;">{{ generatedPlaintextSecret }}</code>
-                        <NButton size="tiny" type="primary" secondary @click="copyGeneratedSecret">复制明文密钥</NButton>
+                        <NButton size="tiny" type="primary" secondary @click="copyGeneratedSecret">{{ t('workforce.triggers.copyPlaintextSecret') }}</NButton>
                       </div>
                     </div>
                   </NAlert>
@@ -833,92 +838,92 @@ async function simulateRunTrigger(trg: EmployeeTrigger, retryWithKey?: string) {
               </NFormItem>
             </template>
 
-            <NFormItem label="允许的任务动作 (安全策略)">
+            <NFormItem :label="t('workforce.triggers.allowedActionsLabel')">
               <div v-if="editingTrigger.type === 'schedule'">
-                <NTag size="small" type="info">创建执行任务</NTag>
-                <p style="margin: 4px 0 0 0; font-size: 12px; color: var(--id-text-secondary);">定时调度按计划独立创建并执行任务。</p>
+                <NTag size="small" type="info">{{ t('workforce.triggers.actionCreateFull') }}</NTag>
+                <p style="margin: 4px 0 0 0; font-size: 12px; color: var(--id-text-secondary);">{{ t('workforce.triggers.scheduleActionHint') }}</p>
               </div>
               <div v-else-if="editingTrigger.type === 'github_issue'">
-                <NTag size="small" type="info">创建执行任务</NTag>
-                <p style="margin: 4px 0 0 0; font-size: 12px; color: var(--id-text-secondary);">GitHub Issue 事件到达时自动创建分析任务。</p>
+                <NTag size="small" type="info">{{ t('workforce.triggers.actionCreateFull') }}</NTag>
+                <p style="margin: 4px 0 0 0; font-size: 12px; color: var(--id-text-secondary);">{{ t('workforce.triggers.githubActionHint') }}</p>
               </div>
               <div v-else style="width: 100%;">
                 <NCheckboxGroup :value="editingTrigger.allowedActions || ['create_task']" @update:value="v => editingTrigger!.allowedActions = v as TriggerAllowedAction[]">
                   <NSpace wrap>
-                    <NCheckbox value="create_task">创建执行任务</NCheckbox>
-                    <NCheckbox value="supplement_task">补充任务输入</NCheckbox>
-                    <NCheckbox value="cancel_task">取消正在运行任务</NCheckbox>
+                    <NCheckbox value="create_task">{{ t('workforce.triggers.actionCreateFull') }}</NCheckbox>
+                    <NCheckbox value="supplement_task">{{ t('workforce.triggers.actionSupplementFull') }}</NCheckbox>
+                    <NCheckbox value="cancel_task">{{ t('workforce.triggers.actionCancelFull') }}</NCheckbox>
                   </NSpace>
                 </NCheckboxGroup>
 
                 <div style="margin-top: 10px; background: var(--id-bg-subtle); padding: 8px 12px; border-radius: var(--id-radius-md); border: 1px solid var(--id-border-subtle);">
-                  <label style="font-size: 12px; color: var(--id-text-secondary); display: block; margin-bottom: 4px;">业务键映射选项 (用于定位补充或取消的具体任务)</label>
+                  <label style="font-size: 12px; color: var(--id-text-secondary); display: block; margin-bottom: 4px;">{{ t('workforce.triggers.businessKeyMappingLabel') }}</label>
                   <NInput
                     :value="editingTrigger.businessKeyField || ''"
-                    placeholder="例如：payload.task_id 或 issue_number"
+                    :placeholder="t('workforce.triggers.businessKeyMappingPlaceholder')"
                     @update:value="v => editingTrigger!.businessKeyField = v"
                   />
                 </div>
               </div>
             </NFormItem>
 
-            <NFormItem label="任务指令内容">
+            <NFormItem :label="t('workforce.triggers.instructionLabel')">
               <NInput
                 v-model:value="editingTrigger.description"
                 type="textarea"
                 :rows="3"
-                placeholder="详细说明每次自动触发时，员工应执行的步骤与生成的产物..."
+                :placeholder="t('workforce.triggers.instructionPlaceholder')"
               />
             </NFormItem>
 
-            <NFormItem label="① 选择回告渠道与连接 (仅已接入渠道)">
+            <NFormItem :label="t('workforce.triggers.notifyChannelStepLabel')">
               <div style="display: flex; flex-direction: column; gap: 6px; width: 100%;">
                 <NSelect
                   :value="selectedNotifyChannelKey || null"
                   clearable
                   :disabled="!connectedChannelOptions.length"
                   :options="connectedChannelOptions"
-                  placeholder="请先选择员工已接入的渠道与连接"
+                  :placeholder="t('workforce.triggers.notifyChannelPlaceholder')"
                   @update:value="val => selectedNotifyChannelKey = val || ''"
                 />
                 <NAlert v-if="!connectedChannelOptions.length" type="warning" :bordered="false" style="font-size: 12px;">
-                  当前员工尚未接入任何渠道连接，请先在「渠道绑定」接入渠道后再配置回告群。
+                  {{ t('workforce.triggers.notifyNoChannelAlert') }}
                 </NAlert>
               </div>
             </NFormItem>
 
-            <NFormItem label="② 选择回告工作群（可选）">
+            <NFormItem :label="t('workforce.triggers.notifyGroupStepLabel')">
               <NSelect
                 :value="editingTrigger.notificationTargets.map(n => formatTargetGroupKey(n.platform, n.connectionId || employee.channels.find(c => c.platform === n.platform)?.connectionId, n.groupId || n.groupName))"
                 multiple
                 :disabled="!selectedNotifyChannelKey && !editingTrigger.notificationTargets.length"
                 :options="triggerGroupSelectOptions"
-                :placeholder="selectedNotifyChannelKey ? '从当前连接可访问的群中选择（可留空不选）' : '请先在上方选择回告渠道与连接'"
+                :placeholder="selectedNotifyChannelKey ? t('workforce.triggers.notifyGroupPlaceholder') : t('workforce.triggers.notifyGroupNeedChannelPlaceholder')"
                 @update:value="handleTriggerNotificationTargetsUpdate"
               />
             </NFormItem>
 
-            <NFormItem label="历史任务参考策略">
+            <NFormItem :label="t('workforce.triggers.historyPolicyLabel')">
               <NSelect
                 v-model:value="editingTrigger.historyPolicy"
                 :options="[
-                  { label: '独立执行 - 不参考聊天与其他任务历史', value: 'isolated' },
-                  { label: '参考员工历史 - 结合本员工最近任务结果', value: 'employee_shared' }
+                  { label: t('workforce.triggers.historyPolicyIsolated'), value: 'isolated' },
+                  { label: t('workforce.triggers.historyPolicyShared'), value: 'employee_shared' }
                 ]"
               />
             </NFormItem>
           </NForm>
 
           <div class="drawer-actions">
-            <NButton :disabled="isSavingTriggers" @click="showTriggerDrawer = false">取消</NButton>
-            <NButton type="primary" :loading="isSavingTriggers" :disabled="isScheduleCronInvalid" @click="saveTriggerForm">保存触发器</NButton>
+            <NButton :disabled="isSavingTriggers" @click="showTriggerDrawer = false">{{ t('common.action.cancel') }}</NButton>
+            <NButton type="primary" :loading="isSavingTriggers" :disabled="isScheduleCronInvalid" @click="saveTriggerForm">{{ t('workforce.triggers.saveTriggerAction') }}</NButton>
           </div>
         </div>
       </NDrawerContent>
     </NDrawer>
 
     <!-- 触发器历史记录弹窗 -->
-    <NModal v-model:show="showTriggerHistoryModal" preset="card" title="触发器历史执行记录" style="width: min(600px, 94vw);">
+    <NModal v-model:show="showTriggerHistoryModal" preset="card" :title="t('workforce.triggers.historyModalTitle')" style="width: min(600px, 94vw);">
       <div v-if="viewingTriggerHistory" class="history-modal-body">
         <div class="hm-header">
           <h4 class="hm-title">{{ viewingTriggerHistory.name }}</h4>
@@ -931,7 +936,7 @@ async function simulateRunTrigger(trg: EmployeeTrigger, retryWithKey?: string) {
               :loading="isPollingTrigger"
               @click="resumePollTriggerOperation(viewingTriggerHistory)"
             >
-              继续查询状态
+              {{ t('workforce.triggers.resumePollAction') }}
             </NButton>
             <NButton
               v-if="runningTriggerState?.triggerId === viewingTriggerHistory.id && runningTriggerState.retryIdempotencyKey"
@@ -941,7 +946,7 @@ async function simulateRunTrigger(trg: EmployeeTrigger, retryWithKey?: string) {
               :loading="isRunningTrigger"
               @click="simulateRunTrigger(viewingTriggerHistory, runningTriggerState.retryIdempotencyKey)"
             >
-              重试运行
+              {{ t('workforce.triggers.retryRunAction') }}
             </NButton>
             <NButton
               size="tiny"
@@ -951,7 +956,7 @@ async function simulateRunTrigger(trg: EmployeeTrigger, retryWithKey?: string) {
               :disabled="isTriggerOperationInFlight(viewingTriggerHistory.id)"
               @click="simulateRunTrigger(viewingTriggerHistory)"
             >
-              立即测试触发一次
+              {{ t('workforce.triggers.testTriggerOnce') }}
             </NButton>
           </div>
         </div>
@@ -973,7 +978,7 @@ async function simulateRunTrigger(trg: EmployeeTrigger, retryWithKey?: string) {
               :loading="isPollingTrigger"
               @click="resumePollTriggerOperation(viewingTriggerHistory)"
             >
-              继续查询状态
+              {{ t('workforce.triggers.resumePollAction') }}
             </NButton>
           </div>
         </NAlert>
@@ -990,17 +995,17 @@ async function simulateRunTrigger(trg: EmployeeTrigger, retryWithKey?: string) {
                 :type="log.status === 'running' ? 'info' : log.status === 'failed' ? 'error' : 'success'"
                 :bordered="false"
               >
-                {{ log.status === 'running' ? '运行中' : log.status === 'failed' ? '失败' : log.deliveryStatus }}
+                {{ log.status === 'running' ? t('common.state.running') : log.status === 'failed' ? t('common.state.failed') : log.deliveryStatus }}
               </NTag>
             </div>
             <div class="hml-summary">
               {{ log.summary }}
               <span v-if="log.executionId" style="font-size: 11px; color: var(--id-text-muted);"> ({{ log.executionId }})</span>
             </div>
-            <span class="hml-dur">耗时: {{ log.duration }}</span>
+            <span class="hml-dur">{{ t('workforce.triggers.durationLabel', { duration: log.duration }) }}</span>
           </div>
           <div v-if="!viewingTriggerHistory.executionLogs.length" class="empty-note">
-            暂无触发记录
+            {{ t('workforce.triggers.historyEmpty') }}
           </div>
         </div>
       </div>

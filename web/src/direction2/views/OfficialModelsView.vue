@@ -4,6 +4,7 @@ import { NAlert, NButton, NCheckbox, NDrawer, NDrawerContent, NEmpty, NForm, NFo
 import { platformRequest, post } from '../api/platform';
 import type { ModelPrices } from '../api/models';
 import type { ModelProtocol } from '../types';
+import { t } from '../i18n';
 
 interface OfficialModel {
   id: string; name: string; protocol: ModelProtocol; base_url: string; upstream_model_id: string;
@@ -42,7 +43,7 @@ async function load() {
     total.value = result.total;
   } catch (e) {
     if (!request.signal.aborted) {
-      error.value = e instanceof Error ? e.message : '读取模型失败';
+      error.value = e instanceof Error ? e.message : t('settings.models.loadFailed');
     }
   } finally { if (!request.signal.aborted) loading.value = false; }
 }
@@ -69,10 +70,10 @@ async function test() {
     if (request.signal.aborted || tested !== stamp.value) return;
     if (result.receipt && result.expires_at) {
       receipt.value = {token:result.receipt, stamp:tested, expires:result.expires_at};
-      probe.value = '连接正常，已收到流式计费用量。';
-    } else formError.value = result.connected ? '连接成功，但未取得可计费的流式用量。' : '连接测试失败，请检查地址、模型和凭据。';
+      probe.value = t('settings.models.probeSuccess');
+    } else formError.value = result.connected ? t('settings.models.probeNoUsage') : t('settings.models.probeFailed');
   } catch (e) {
-    if (!request.signal.aborted) formError.value = e instanceof Error ? e.message : '测试失败';
+    if (!request.signal.aborted) formError.value = e instanceof Error ? e.message : t('settings.models.testFailed');
   } finally { if (!request.signal.aborted) busy.value = false; }
 }
 async function save() {
@@ -90,10 +91,10 @@ async function save() {
     if (request.signal.aborted) return;
     editing.value = false;
     form.value = blank();
-    notice.value = '官方模型已保存';
+    notice.value = t('settings.models.savedNotice');
     await load();
   } catch (e) {
-    if (!request.signal.aborted) formError.value = e instanceof Error ? e.message : '保存失败';
+    if (!request.signal.aborted) formError.value = e instanceof Error ? e.message : t('settings.shared.saveFailed');
   } finally { if (!request.signal.aborted) busy.value = false; }
 }
 onMounted(() => void load());
@@ -104,22 +105,22 @@ onUnmounted(() => {listRequest?.abort(); editRequest?.abort();});
   <section class="official">
     <header class="panel-top-actions">
       <div class="panel-top-copy">
-        <h2>官方模型</h2>
-        <p class="sub-desc">管理平台统一托管的官方模型与 Token 计费单价，工作区成员可使用积分直接调用。</p>
+        <h2>{{ t('settings.models.title') }}</h2>
+        <p class="sub-desc">{{ t('settings.models.desc') }}</p>
       </div>
-      <NButton type="primary" size="small" @click="open()">添加官方模型</NButton>
+      <NButton type="primary" size="small" @click="open()">{{ t('settings.models.addButton') }}</NButton>
     </header>
 
-    <NAlert v-if="error" type="error">{{error}} <NButton text @click="load">重试</NButton></NAlert>
+    <NAlert v-if="error" type="error">{{error}} <NButton text @click="load">{{ t('common.action.retry') }}</NButton></NAlert>
     <NAlert v-if="notice" type="success">{{notice}}</NAlert>
 
     <div v-if="loading" class="settings-card official-state-card">
-      <p class="sub-desc">正在读取模型…</p>
+      <p class="sub-desc">{{ t('settings.models.loading') }}</p>
     </div>
     <div v-else-if="!items.length && !error" class="settings-card official-state-card">
-      <NEmpty description="尚未配置官方模型。">
+      <NEmpty :description="t('settings.models.empty')">
         <template #extra>
-          <NButton size="small" type="primary" @click="open()">添加官方模型</NButton>
+          <NButton size="small" type="primary" @click="open()">{{ t('settings.models.addButton') }}</NButton>
         </template>
       </NEmpty>
     </div>
@@ -127,11 +128,11 @@ onUnmounted(() => {listRequest?.abort(); editRequest?.abort();});
       <NTable :bordered="false" :single-line="false">
         <thead>
           <tr>
-            <th>名称</th>
-            <th>协议</th>
-            <th>输入 / 输出价格</th>
-            <th>状态</th>
-            <th class="col-actions">操作</th>
+            <th>{{ t('settings.models.colName') }}</th>
+            <th>{{ t('settings.models.colProtocol') }}</th>
+            <th>{{ t('settings.models.colPrice') }}</th>
+            <th>{{ t('settings.shared.colStatus') }}</th>
+            <th class="col-actions">{{ t('settings.shared.colActions') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -140,7 +141,7 @@ onUnmounted(() => {listRequest?.abort(); editRequest?.abort();});
               <div class="model-name-cell">
                 <div class="model-title-row">
                   <strong>{{m.name}}</strong>
-                  <span v-if="m.is_default" class="default-micro-badge">默认</span>
+                  <span v-if="m.is_default" class="default-micro-badge">{{ t('settings.models.defaultBadge') }}</span>
                 </div>
                 <code class="mono-text model-sub-code" :title="m.upstream_model_id">{{m.upstream_model_id}}</code>
               </div>
@@ -153,9 +154,12 @@ onUnmounted(() => {listRequest?.abort(); editRequest?.abort();});
             </td>
             <td>
               <div class="model-name-cell">
-                <span class="tabular-num price-main">{{m.prices.input}} / {{m.prices.output}} 积分 / 百万 Token</span>
+                <span class="tabular-num price-main">{{ t('settings.models.pricePerMillion', { input: m.prices.input, output: m.prices.output }) }}</span>
                 <span v-if="m.prices.cache_read || m.prices.cache_write" class="muted-text tabular-num price-sub">
-                  缓存读 {{m.prices.cache_read ?? '同输入'}} · 写 {{m.prices.cache_write ?? '同输入'}}
+                  {{ t('settings.models.cachePriceSummary', {
+                    read: m.prices.cache_read ?? t('settings.models.sameAsInput'),
+                    write: m.prices.cache_write ?? t('settings.models.sameAsInput'),
+                  }) }}
                 </span>
               </div>
             </td>
@@ -163,14 +167,14 @@ onUnmounted(() => {listRequest?.abort(); editRequest?.abort();});
               <div class="model-status-cell">
                 <span class="status-pill" :class="m.enabled ? 'status-pill--success' : 'status-pill--muted'">
                   <span class="status-dot" :class="m.enabled ? 'dot--success' : 'dot--muted'"></span>
-                  <span>{{m.enabled ? (m.is_default ? '默认 · 已启用' : '已启用') : '已停用'}}</span>
+                  <span>{{m.enabled ? (m.is_default ? t('settings.models.statusDefaultEnabled') : t('common.state.enabled')) : t('common.state.disabled')}}</span>
                 </span>
-                <span class="neutral-pill">{{ m.has_key ? '已配凭据' : '免认证' }}</span>
+                <span class="neutral-pill">{{ m.has_key ? t('settings.models.authConfigured') : t('settings.models.authNone') }}</span>
               </div>
             </td>
             <td class="col-actions">
               <div class="table-action-btns">
-                <NButton size="small" secondary @click="open(m)">编辑</NButton>
+                <NButton size="small" secondary @click="open(m)">{{ t('common.action.edit') }}</NButton>
               </div>
             </td>
           </tr>
@@ -183,59 +187,59 @@ onUnmounted(() => {listRequest?.abort(); editRequest?.abort();});
     </div>
 
     <NDrawer v-model:show="editing" :width="'min(580px, 96vw)'" :mask-closable="!busy" :close-on-esc="!busy">
-      <NDrawerContent :title="existing ? '编辑官方模型' : '添加官方模型'" :closable="!busy">
+      <NDrawerContent :title="existing ? t('settings.models.editTitle') : t('settings.models.addButton')" :closable="!busy">
         <div class="drawer-stack">
           <NAlert v-if="formError" type="error">{{formError}}</NAlert>
           <NAlert v-if="probe && receipt?.stamp === stamp" type="success">{{probe}}</NAlert>
           <NForm :disabled="busy" label-placement="top">
             <div class="drawer-section">
-              <h3 class="drawer-section-title">连接与协议</h3>
-              <NFormItem label="模型名称"><NInput v-model:value="form.name" placeholder="例如：DeepSeek-V3 官方托管" /></NFormItem>
+              <h3 class="drawer-section-title">{{ t('settings.models.sectionConnection') }}</h3>
+              <NFormItem :label="t('settings.models.fieldName')"><NInput v-model:value="form.name" :placeholder="t('settings.models.fieldNamePlaceholder')" /></NFormItem>
               <div class="prices">
-                <NFormItem label="接口协议"><NSelect v-model:value="form.protocol" :options="protocols"/></NFormItem>
-                <NFormItem label="上游模型 ID"><NInput v-model:value="form.upstream_model_id" placeholder="例如：deepseek-chat" /></NFormItem>
+                <NFormItem :label="t('settings.models.fieldProtocol')"><NSelect v-model:value="form.protocol" :options="protocols"/></NFormItem>
+                <NFormItem :label="t('settings.models.fieldUpstreamId')"><NInput v-model:value="form.upstream_model_id" :placeholder="t('settings.models.fieldUpstreamIdPlaceholder')" /></NFormItem>
               </div>
-              <NFormItem label="服务地址"><NInput v-model:value="form.base_url" placeholder="https://provider.example/v1"/></NFormItem>
+              <NFormItem :label="t('settings.models.fieldBaseUrl')"><NInput v-model:value="form.base_url" placeholder="https://provider.example/v1"/></NFormItem>
             </div>
 
             <div class="drawer-section">
-              <h3 class="drawer-section-title">认证凭据</h3>
-              <NFormItem label="供应商 API Key">
+              <h3 class="drawer-section-title">{{ t('settings.models.sectionAuth') }}</h3>
+              <NFormItem :label="t('settings.models.fieldApiKey')">
                 <NInput v-model:value="form.api_key" type="password" show-password-on="click" autocomplete="new-password"
-                  :disabled="form.omitKey" :placeholder="existing?.has_key ? '留空保留现有凭据' : '输入供应商凭据'"/>
+                  :disabled="form.omitKey" :placeholder="existing?.has_key ? t('settings.models.fieldApiKeyKeepPlaceholder') : t('settings.models.fieldApiKeyPlaceholder')"/>
               </NFormItem>
               <div class="setting-toggle-box">
-                <NCheckbox v-model:checked="form.omitKey">明确使用无需认证的服务</NCheckbox>
+                <NCheckbox v-model:checked="form.omitKey">{{ t('settings.models.fieldOmitKey') }}</NCheckbox>
               </div>
             </div>
 
             <div class="drawer-section">
-              <h3 class="drawer-section-title">计费单价（积分 / 百万 Token）</h3>
+              <h3 class="drawer-section-title">{{ t('settings.models.sectionPricing') }}</h3>
               <div class="prices">
-                <NFormItem label="输入价格"><NInput v-model:value="form.input" placeholder="积分 / 百万 Token"/></NFormItem>
-                <NFormItem label="输出价格"><NInput v-model:value="form.output" placeholder="积分 / 百万 Token"/></NFormItem>
-                <NFormItem label="缓存读取价格"><NInput v-model:value="form.cache_read" placeholder="沿用输入价格"/></NFormItem>
-                <NFormItem label="缓存写入价格"><NInput v-model:value="form.cache_write" placeholder="沿用输入价格"/></NFormItem>
+                <NFormItem :label="t('settings.models.fieldInputPrice')"><NInput v-model:value="form.input" :placeholder="t('settings.models.priceUnitPlaceholder')"/></NFormItem>
+                <NFormItem :label="t('settings.models.fieldOutputPrice')"><NInput v-model:value="form.output" :placeholder="t('settings.models.priceUnitPlaceholder')"/></NFormItem>
+                <NFormItem :label="t('settings.models.fieldCacheReadPrice')"><NInput v-model:value="form.cache_read" :placeholder="t('settings.models.cachePricePlaceholder')"/></NFormItem>
+                <NFormItem :label="t('settings.models.fieldCacheWritePrice')"><NInput v-model:value="form.cache_write" :placeholder="t('settings.models.cachePricePlaceholder')"/></NFormItem>
               </div>
             </div>
 
             <div class="drawer-section">
-              <h3 class="drawer-section-title">启用与默认策略</h3>
+              <h3 class="drawer-section-title">{{ t('settings.models.sectionPolicy') }}</h3>
               <div class="setting-toggle-box">
                 <div class="setting-toggle-row">
-                  <NCheckbox v-model:checked="form.enabled">启用</NCheckbox>
-                  <NCheckbox v-model:checked="form.is_default" :disabled="!form.enabled">设为默认</NCheckbox>
+                  <NCheckbox v-model:checked="form.enabled">{{ t('common.action.enable') }}</NCheckbox>
+                  <NCheckbox v-model:checked="form.is_default" :disabled="!form.enabled">{{ t('settings.models.fieldIsDefault') }}</NCheckbox>
                 </div>
-                <p class="setting-toggle-help">保存前需先点击「测试连接」并取得有效的流式用量回执。</p>
+                <p class="setting-toggle-help">{{ t('settings.models.testRequiredHint') }}</p>
               </div>
             </div>
           </NForm>
         </div>
         <template #footer>
           <div class="modal-footer-actions">
-            <NButton :disabled="busy" @click="editing = false">取消</NButton>
-            <NButton :disabled="busy" secondary @click="test">测试连接</NButton>
-            <NButton type="primary" :loading="busy" @click="save">保存</NButton>
+            <NButton :disabled="busy" @click="editing = false">{{ t('common.action.cancel') }}</NButton>
+            <NButton :disabled="busy" secondary @click="test">{{ t('settings.models.testButton') }}</NButton>
+            <NButton type="primary" :loading="busy" @click="save">{{ t('common.action.save') }}</NButton>
           </div>
         </template>
       </NDrawerContent>

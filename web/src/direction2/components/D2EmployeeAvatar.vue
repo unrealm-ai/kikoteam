@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { resolveD2AvatarPreset } from '../types';
+import { t } from '../i18n';
 
 const props = withDefaults(
   defineProps<{
@@ -34,7 +35,10 @@ const src = computed(() => {
   const face = props.assistantBusy === undefined ? 'nav' : props.assistantBusy ? 'work' : 'idle';
   return `/brand/kiko-assistant-${face}.svg`;
 });
-const initial = computed(() => Array.from((props.name || '员').trim())[0] || '员');
+const initial = computed(() => {
+  const fallback = t('channels.avatar.fallbackInitial');
+  return Array.from((props.name || fallback).trim())[0] || fallback;
+});
 </script>
 
 <template>

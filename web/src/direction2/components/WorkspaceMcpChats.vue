@@ -1,33 +1,37 @@
 <script setup lang="ts">
-import { onUnmounted, ref } from 'vue';
+import { computed, onUnmounted, ref } from 'vue';
 import { managerApi, type Conversation } from '../api/manager';
+import { useI18n, type MessageKey } from '../i18n';
+const { formatDateTime, t } = useI18n();
 const props = defineProps<{workspace: string; selected?: string | undefined}>();
 const emit = defineEmits<{select: [conversation: Conversation]}>();
-const chats = ref<Conversation[]>([]), cursor = ref(''), busy = ref(false), error = ref('');
+const chats = ref<Conversation[]>([]), cursor = ref(''), busy = ref(false);
+const errorState = ref<{ key: MessageKey } | { raw: string } | null>(null);
+const error = computed(() => !errorState.value ? '' : 'key' in errorState.value ? t(errorState.value.key) : errorState.value.raw);
 const lifetime = new AbortController();
 onUnmounted(() => lifetime.abort());
 async function load(more: boolean) {
   if (busy.value) return;
-  busy.value = true; error.value = '';
+  busy.value = true; errorState.value = null;
   try {
     const page = await managerApi.conversations(props.workspace, more ? cursor.value : '', lifetime.signal, 'workspace_mcp');
     if (lifetime.signal.aborted) return;
     chats.value = more ? [...chats.value, ...page.items] : page.items;
     cursor.value = page.next_cursor || '';
-  } catch (e) { if (!lifetime.signal.aborted) error.value = e instanceof Error ? e.message : '加载失败'; }
+  } catch (e) { if (!lifetime.signal.aborted) errorState.value = e instanceof Error ? { raw: e.message } : { key: 'chat.mcp.chats.loadFailed' }; }
   finally { busy.value = false; }
 }
 </script>
 <template>
   <details @toggle="($event.target as HTMLDetailsElement).open && load(false)">
-    <summary>工作区 MCP 对话</summary>
-    <p v-if="busy" role="status">正在加载…</p>
-    <p v-if="error" role="alert">{{ error }} <button @click="load(!!chats.length)">重试</button></p>
-    <p v-if="!busy && !error && !chats.length">暂无工作区 MCP 对话</p>
+    <summary>{{ t('chat.mcp.chats.summary') }}</summary>
+    <p v-if="busy" role="status">{{ t('chat.mcp.chats.loading') }}</p>
+    <p v-if="error" role="alert">{{ error }} <button @click="load(!!chats.length)">{{ t('common.action.retry') }}</button></p>
+    <p v-if="!busy && !error && !chats.length">{{ t('chat.mcp.chats.empty') }}</p>
     <button v-for="chat in chats" :key="chat.id" class="thread" :aria-current="chat.id === selected ? 'page' : undefined" @click="emit('select',chat)">
-      <strong>{{chat.title || 'MCP 对话'}}</strong><small v-if="chat.created_at">{{new Date(chat.created_at).toLocaleString()}}</small>
+      <strong>{{chat.title || t('chat.mcp.chats.defaultTitle')}}</strong><small v-if="chat.created_at">{{formatDateTime(chat.created_at)}}</small>
     </button>
-    <button v-if="cursor" :disabled="busy" @click="load(true)">加载更多</button>
+    <button v-if="cursor" :disabled="busy" @click="load(true)">{{ t('chat.mcp.chats.loadMore') }}</button>
   </details>
 </template>
 <style scoped>

@@ -2,6 +2,9 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { NAlert, NButton, NModal } from 'naive-ui';
 import { referralsApi, referralSettingsChanged } from '../api/referrals';
+import { useI18n } from '../i18n';
+
+const { t } = useI18n();
 
 defineProps<{ muted?: boolean }>();
 
@@ -40,7 +43,7 @@ async function showInvite() {
     code.value = result.code || '';
     if (!result.enabled) open.value = false;
   } catch (e) {
-    if (active) error.value = e instanceof Error ? e.message : '无法创建邀请链接，请重试';
+    if (active) error.value = e instanceof Error ? e.message : t('shell.referral.createFailed');
   } finally {
     loading.value = false;
   }
@@ -49,11 +52,11 @@ async function copyInvite() {
   if (!url.value) return;
   try {
     await navigator.clipboard.writeText(url.value);
-    notice.value = '邀请链接已复制';
+    notice.value = t('shell.referral.copied');
   } catch {
     linkInput.value?.focus();
     linkInput.value?.select();
-    notice.value = '请手动复制选中的链接';
+    notice.value = t('shell.referral.manualCopy');
   }
 }
 onMounted(() => {
@@ -75,27 +78,27 @@ onUnmounted(() => {
     type="button"
     class="referral-trigger"
     :class="{ 'is-muted': muted }"
-    aria-label="邀请得积分"
+    :aria-label="t('shell.referral.title')"
     aria-haspopup="dialog"
     :aria-expanded="open"
-    title="邀请得积分"
+    :title="t('shell.referral.title')"
     @click="showInvite"
   >
     <span class="referral-trigger-icon" aria-hidden="true">🎁</span>
-    <span class="referral-trigger-label">邀请得积分</span>
+    <span class="referral-trigger-label">{{ t('shell.referral.title') }}</span>
     <span class="referral-trigger-reward" aria-hidden="true">+100</span>
   </button>
-  <NModal v-model:show="open" preset="card" title="邀请得积分" class="referral-invite-dialog"
+  <NModal v-model:show="open" preset="card" :title="t('shell.referral.title')" class="referral-invite-dialog"
     style="width: 380px; max-width: calc(100vw - 32px)"
     :header-style="{ padding: '14px 16px 0' }" :content-style="{ padding: '8px 16px 14px' }">
     <div class="referral-details">
-      <p>每成功邀请 1 位新用户注册并验证邮箱，你可获得 <strong>100 积分</strong>。</p>
-      <p>链接长期有效，朋友会进入自己的工作区。</p>
-      <NAlert v-if="error" type="error">{{ error }} <NButton text @click="showInvite">重试</NButton></NAlert>
+      <p>{{ t('shell.referral.rewardPrefix') }}<strong>{{ t('shell.referral.rewardAmount') }}</strong>{{ t('shell.referral.rewardSuffix') }}</p>
+      <p>{{ t('shell.referral.desc') }}</p>
+      <NAlert v-if="error" type="error">{{ error }} <NButton text @click="showInvite">{{ t('common.action.retry') }}</NButton></NAlert>
       <div v-else class="referral-copy">
         <textarea ref="linkInput" :value="url" rows="2" readonly spellcheck="false"
-          aria-label="你的邀请链接" placeholder="正在生成邀请链接…" />
-        <NButton size="small" type="primary" :loading="loading" :disabled="!url" @click="copyInvite">复制链接</NButton>
+          :aria-label="t('shell.referral.linkAria')" :placeholder="t('shell.referral.generating')" />
+        <NButton size="small" type="primary" :loading="loading" :disabled="!url" @click="copyInvite">{{ t('shell.referral.copyLink') }}</NButton>
       </div>
       <p v-if="notice" role="status">{{ notice }}</p>
     </div>

@@ -4,6 +4,7 @@ import { NAlert, NButton } from 'naive-ui';
 import { D2ApiError } from '../api/client';
 import { feishuSetupApi, feishuRegistrationFailure, feishuVerificationURL, type FeishuSetupStatus, type FeishuDiagnostics } from '../api/feishu-setup';
 import FeishuRegistrationQr from '../components/FeishuRegistrationQr.vue';
+import { t } from '../i18n';
 
 const props = defineProps<{ workspace: string; employeeId: string; disabled: boolean; configured: boolean; autoCreate?: boolean; identity: string }>();
 const emit = defineEmits<{ revoked: []; changed: [state: string]; busy: [value: boolean] }>();
@@ -12,22 +13,28 @@ let generation = 0, controller = new AbortController(), createKey = '', nextStat
 let replaceKey: { id: string; key: string } | undefined;
 const registration = computed(() => data.value?.registration);
 const terminal = new Set(['connected', 'cancelled', 'expired', 'denied', 'failed']);
-const labels: Record<string, string> = {
-  starting: '正在准备授权',
-  awaiting_confirmation: '等待飞书管理员确认',
-  polling: '正在查询授权结果',
-  credentials_saved: '应用凭据已保存',
-  checking: '正在检查配置',
-  needs_attention: '需要处理配置问题',
-  connected: '配置校验与保存完成',
-  cancelled: '已取消',
-  expired: '授权已过期',
-  denied: '授权被拒绝',
-  failed: '接入失败',
-  interrupted: '接入已中断',
-  unknown: '接入结果未知'
-};
-const resultLabels: Record<string, string> = { pass: '通过', failed: '失败', unknown: '尚未确认', granted: '已获批', missing: '缺少权限' };
+const labels = computed<Record<string, string>>(() => ({
+  starting: t('channels.shared.preparingAuth'),
+  awaiting_confirmation: t('channels.feishuReg.state.awaitingConfirmation'),
+  polling: t('channels.feishuReg.state.polling'),
+  credentials_saved: t('channels.shared.credentialsSaved'),
+  checking: t('channels.feishuReg.state.checking'),
+  needs_attention: t('channels.feishuReg.state.needsAttention'),
+  connected: t('channels.feishuReg.state.connected'),
+  cancelled: t('common.state.cancelled'),
+  expired: t('channels.shared.authExpired'),
+  denied: t('channels.feishuReg.state.denied'),
+  failed: t('channels.shared.registrationFailed'),
+  interrupted: t('channels.feishuReg.state.interrupted'),
+  unknown: t('channels.feishuReg.state.unknown'),
+}));
+const resultLabels = computed<Record<string, string>>(() => ({
+  pass: t('channels.feishuReg.result.pass'),
+  failed: t('common.state.failed'),
+  unknown: t('channels.feishuReg.result.unknown'),
+  granted: t('channels.feishuReg.result.granted'),
+  missing: t('channels.feishuReg.result.missing'),
+}));
 const expired = computed(() => !!registration.value && Date.parse(registration.value.expires_at) <= now.value);
 const verificationURL = computed(() => !expired.value && registration.value?.state === 'awaiting_confirmation' ? feishuVerificationURL(registration.value.verification_url) : null);
 const checks = computed(() => diagnostics.value || registration.value?.diagnostics);
@@ -64,8 +71,8 @@ async function run(action: 'get' | 'create' | 'replace' | 'retry' | 'diagnose') 
   } catch (e) {
     if (g !== generation) return;
     polling.value = false;
-    error.value = e instanceof Error ? e.message : '接入请求失败';
-    if (action !== 'get' && action !== 'diagnose') error.value += '；请求结果尚未确认，请先读取接入状态，不会自动重试。';
+    error.value = e instanceof Error ? e.message : t('channels.feishuReg.requestFailed');
+    if (action !== 'get' && action !== 'diagnose') error.value += t('channels.feishuReg.uncertainSuffix');
     if (e instanceof D2ApiError && [401, 403].includes(e.status)) { denied.value = true; data.value = null; diagnostics.value = null; emit('revoked'); }
   } finally { if (g === generation) { loading.value = false; emit('busy', false); } }
 }
@@ -85,25 +92,25 @@ onUnmounted(() => { reset(); clearInterval(timer); });
 </script>
 
 <template>
-  <section class="feishu-registration ch-section" aria-label="飞书扫码接入与权限检查">
+  <section class="feishu-registration ch-section" :aria-label="t('channels.feishuReg.ariaLabel')">
     <div class="cs-header-flex">
       <div>
-        <h3 class="cs-title">扫码接入与权限检查</h3>
-        <p class="cs-sub">使用飞书官方授权页面创建应用并保存凭据。管理员需在飞书确认；取消本地流程不会删除已创建的飞书应用。权限不足时不会自动扩大到全员。</p>
+        <h3 class="cs-title">{{ t('channels.feishuReg.title') }}</h3>
+        <p class="cs-sub">{{ t('channels.feishuReg.subtitle') }}</p>
       </div>
     </div>
 
     <div class="setup-actions">
-      <NButton size="small" secondary :disabled="disabled || loading || denied" @click="run('get')">读取扫码接入状态</NButton>
-      <NButton v-if="!configured" size="small" type="primary" :disabled="disabled || loading || denied || active" @click="run('create')">扫码创建飞书应用</NButton>
-      <NButton v-if="configured" size="small" secondary :disabled="disabled || loading || denied" @click="run('diagnose')">检查已保存应用权限</NButton>
+      <NButton size="small" secondary :disabled="disabled || loading || denied" @click="run('get')">{{ t('channels.feishuReg.readStatus') }}</NButton>
+      <NButton v-if="!configured" size="small" type="primary" :disabled="disabled || loading || denied || active" @click="run('create')">{{ t('channels.feishuReg.createApp') }}</NButton>
+      <NButton v-if="configured" size="small" secondary :disabled="disabled || loading || denied" @click="run('diagnose')">{{ t('channels.feishuReg.diagnose') }}</NButton>
     </div>
 
-    <p v-if="disabled" class="field-note text-warning">请先保存或放弃当前配置草稿，再操作接入与诊断。</p>
-    <p v-if="loading" role="status" class="field-note">正在处理接入请求…</p>
+    <p v-if="disabled" class="field-note text-warning">{{ t('channels.feishuReg.saveOrDiscardFirst') }}</p>
+    <p v-if="loading" role="status" class="field-note">{{ t('channels.feishuReg.loading') }}</p>
     <NAlert v-if="error" type="error">{{ error }}</NAlert>
-    <NAlert v-if="denied" type="warning">接入管理权限已失效。</NAlert>
-    <p v-if="data && !registration" class="field-note">暂无当前管理员的扫码接入记录。</p>
+    <NAlert v-if="denied" type="warning">{{ t('channels.feishuReg.denied') }}</NAlert>
+    <p v-if="data && !registration" class="field-note">{{ t('channels.feishuReg.noRecord') }}</p>
 
     <template v-if="registration">
       <div class="reg-state-bar">
@@ -111,32 +118,32 @@ onUnmounted(() => { reset(); clearInterval(timer); });
           <span class="wf-status-dot" />
           <strong>{{ labels[registration.state] || registration.state }}</strong>
         </span>
-        <span v-if="registration.app_id" class="app-id-pill">应用 {{ registration.app_id }}</span>
+        <span v-if="registration.app_id" class="app-id-pill">{{ t('channels.shared.appIdPill', { id: registration.app_id }) }}</span>
       </div>
 
       <NAlert v-if="failure" type="warning" :title="failure.reason">
         <p>{{ failure.detail }}</p>
-        <p>{{ failure.automaticRetry ? '后台将自动重试。' : '自动检查已停止。' }}</p>
-        <p v-if="!configured && failure.canReauthorize">重新授权会结束这次接入。再次扫码后，飞书将创建新的应用。</p>
+        <p>{{ failure.automaticRetry ? t('channels.feishuReg.autoRetry') : t('channels.feishuReg.autoCheckStopped') }}</p>
+        <p v-if="!configured && failure.canReauthorize">{{ t('channels.feishuReg.reauthorizeNote') }}</p>
       </NAlert>
-      <NAlert v-else-if="registration.credential_saved" type="info">应用凭据已保存，请核对应用的使用范围。</NAlert>
+      <NAlert v-else-if="registration.credential_saved" type="info">{{ t('channels.feishuReg.savedCheckScope') }}</NAlert>
 
       <div v-if="verificationURL" class="setup-qr">
         <FeishuRegistrationQr :value="verificationURL" :compact-size="180" />
-        <a :href="verificationURL" target="_blank" rel="noopener noreferrer" class="qr-auth-link">打开飞书官方授权页面</a>
-        <small class="field-note">有效期至 {{ registration.expires_at }}</small>
+        <a :href="verificationURL" target="_blank" rel="noopener noreferrer" class="qr-auth-link">{{ t('channels.feishuReg.openAuthPage') }}</a>
+        <small class="field-note">{{ t('channels.shared.expiresAt', { time: registration.expires_at }) }}</small>
       </div>
       <NAlert v-else-if="registration.state === 'awaiting_confirmation'" type="warning">
-        {{ expired ? '授权链接已过期，请读取最新状态后重新创建。' : '授权链接不可用，已阻止展示。请重新读取接入状态。' }}
+        {{ expired ? t('channels.feishuReg.linkExpired') : t('channels.feishuReg.linkUnavailable') }}
       </NAlert>
       <NAlert v-if="['interrupted', 'unknown'].includes(registration.state)" type="warning">
-        此流程可能已在飞书创建应用。请先到飞书控制台核实；如已创建，可使用已有应用的凭据绑定。
+        {{ t('channels.feishuReg.interruptedNote') }}
       </NAlert>
-      <p v-if="registration.state === 'connected'" class="field-note">配置已验证并保存；Event Hub 是否连接仍以飞书配置中的 Hub 应用状态为准。</p>
-      <p v-if="registration.error_code" class="field-note" style="color: var(--id-status-danger);">接入错误：{{ registration.error_code }}</p>
+      <p v-if="registration.state === 'connected'" class="field-note">{{ t('channels.feishuReg.connectedNote') }}</p>
+      <p v-if="registration.error_code" class="field-note" style="color: var(--id-status-danger);">{{ t('channels.shared.registrationError', { code: registration.error_code }) }}</p>
 
       <div class="setup-actions">
-        <NButton v-if="!configured && expired && !registration.credential_saved && ['interrupted', 'unknown'].includes(registration.state)" size="small" type="primary" :disabled="disabled || loading || denied" @click="run('create')">核对后重新扫码</NButton>
+        <NButton v-if="!configured && expired && !registration.credential_saved && ['interrupted', 'unknown'].includes(registration.state)" size="small" type="primary" :disabled="disabled || loading || denied" @click="run('create')">{{ t('channels.feishuReg.rescanAfterCheck') }}</NButton>
         <NButton
           v-if="registration.state === 'credentials_saved' || registration.state === 'needs_attention' || registration.state === 'interrupted'"
           size="small"
@@ -145,33 +152,33 @@ onUnmounted(() => { reset(); clearInterval(timer); });
           :disabled="disabled || loading || denied"
           @click="run('retry')"
         >
-          {{ registration.state === 'credentials_saved' ? '检查并连接' : '重新检查并继续接入' }}
+          {{ registration.state === 'credentials_saved' ? t('channels.feishuReg.checkAndConnect') : t('channels.feishuReg.recheckAndContinue') }}
         </NButton>
-        <NButton v-if="!configured && failure?.canReauthorize && expired" size="small" type="primary" :disabled="disabled || loading || denied" @click="run('replace')">重新授权</NButton>
+        <NButton v-if="!configured && failure?.canReauthorize && expired" size="small" type="primary" :disabled="disabled || loading || denied" @click="run('replace')">{{ t('channels.feishuReg.reauthorize') }}</NButton>
       </div>
     </template>
 
     <section v-if="checks" class="setup-checks">
       <div class="setup-checks-head">
-        <strong>{{ checks.ready ? '基础接入检查通过' : '基础接入检查未通过' }}</strong>
-        <span class="field-note">检查时间 {{ checks.checked_at }}。检查结果不等于真实收发验收，也不保证所有业务资源可访问。</span>
+        <strong>{{ checks.ready ? t('channels.feishuReg.checksPassed') : t('channels.feishuReg.checksFailed') }}</strong>
+        <span class="field-note">{{ t('channels.feishuReg.checkedAtNote', { time: checks.checked_at }) }}</span>
       </div>
       <ul class="checks-grid">
-        <li><span>应用凭据：</span><strong>{{ resultLabels[checks.credential_status] || checks.credential_status }}</strong></li>
-        <li><span>机器人：</span><strong>{{ resultLabels[checks.bot_status] || checks.bot_status }}</strong></li>
-        <li><span>通讯录访问：</span><strong>{{ resultLabels[checks.directory_status] || checks.directory_status }}</strong></li>
-        <li><span>权限范围：</span><strong>{{ resultLabels[checks.scope_status] || checks.scope_status }}</strong></li>
+        <li><span>{{ t('channels.feishuReg.check.credential') }}</span><strong>{{ resultLabels[checks.credential_status] || checks.credential_status }}</strong></li>
+        <li><span>{{ t('channels.feishuReg.check.bot') }}</span><strong>{{ resultLabels[checks.bot_status] || checks.bot_status }}</strong></li>
+        <li><span>{{ t('channels.feishuReg.check.directory') }}</span><strong>{{ resultLabels[checks.directory_status] || checks.directory_status }}</strong></li>
+        <li><span>{{ t('channels.feishuReg.check.scope') }}</span><strong>{{ resultLabels[checks.scope_status] || checks.scope_status }}</strong></li>
       </ul>
-      <p v-if="checks.error_code && !failure" class="field-note" style="color: var(--id-status-danger);">诊断错误：{{ checks.error_detail || checks.error_code }}</p>
+      <p v-if="checks.error_code && !failure" class="field-note" style="color: var(--id-status-danger);">{{ t('channels.feishuReg.diagError', { detail: checks.error_detail || checks.error_code }) }}</p>
     </section>
 
     <details v-if="permissions.length" class="perm-details">
-      <summary>所需飞书权限与检查结果 ({{ permissions.length }})</summary>
-      <p class="field-note" style="margin: 8px 0;">以下状态来自服务端诊断；未知不表示已授权，权限变更仍需飞书管理员操作。</p>
+      <summary>{{ t('channels.feishuReg.permissionsSummary', { count: permissions.length }) }}</summary>
+      <p class="field-note" style="margin: 8px 0;">{{ t('channels.feishuReg.permissionsNote') }}</p>
       <ul class="perm-list">
         <li v-for="permission in permissions" :key="permission.scope">
           <code>{{ permission.scope }}</code>
-          <span>{{ permission.required ? '基础必需' : '按业务需要' }} · {{ resultLabels[permission.status] || permission.status }}</span>
+          <span>{{ permission.required ? t('channels.feishuReg.permRequired') : t('channels.feishuReg.permOptional') }} · {{ resultLabels[permission.status] || permission.status }}</span>
         </li>
       </ul>
     </details>

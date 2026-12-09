@@ -9,13 +9,14 @@ import D2ChannelLogo from '../components/D2ChannelLogo.vue';
 import { D2ApiError } from '../api/client';
 import { type FeishuBinding, type FeishuConfiguration } from '../api/feishu';
 import { channelsApi, channelLabels, type ChannelProvider } from '../api/channels';
+import { t } from '../i18n';
 
 const props = defineProps<{ workspace: string; employeeId: string; canManage: boolean; employeeName?: string; provider?: ChannelProvider }>();
 const provider = computed(() => props.provider || 'feishu');
 const channelName = computed(() => channelLabels[provider.value]);
 const appLabel = computed(() => provider.value === 'dingtalk' ? 'Client ID' : provider.value === 'wecom' ? 'Bot ID' : 'App ID');
 const secretLabel = computed(() => provider.value === 'dingtalk' ? 'Client Secret' : provider.value === 'wecom' ? 'Bot Secret' : 'App Secret');
-const appPlaceholder = computed(() => provider.value === 'feishu' ? '飞书自建应用 App ID' : `${channelName.value} ${appLabel.value}`);
+const appPlaceholder = computed(() => provider.value === 'feishu' ? t('channels.panel.feishuAppPlaceholder') : `${channelName.value} ${appLabel.value}`);
 const connected = computed(() => !!saved.value && saved.value.enabled && saved.value.applied?.status === 'connected' && saved.value.applied.connection_generation === saved.value.connection_generation);
 const emit = defineEmits<{ close: [] }>();
 const dialog = useDialog();
@@ -41,24 +42,24 @@ async function load() {
   error.value = ''; statusError.value = ''; notice.value = ''; loaded.value = false; denied.value = false; loading.value = true; adopt(null); loaded.value = false;
   if (!props.canManage) { denied.value = true; loading.value = false; return; }
   try { const result = await channelsApi.get(props.workspace, props.employeeId, provider.value, controller.signal); if (g === generation) adopt(result); }
-  catch (e) { if (g !== generation) return; if (e instanceof D2ApiError && e.status === 404 && e.code === 'channel_not_configured') adopt(null); else { denied.value = e instanceof D2ApiError && [401, 403].includes(e.status); error.value = e instanceof Error ? e.message : '读取失败'; } }
+  catch (e) { if (g !== generation) return; if (e instanceof D2ApiError && e.status === 404 && e.code === 'channel_not_configured') adopt(null); else { denied.value = e instanceof D2ApiError && [401, 403].includes(e.status); error.value = e instanceof Error ? e.message : t('channels.shared.readFailed'); } }
   finally { if (g === generation) loading.value = false; }
 }
 async function refreshStatus() {
   if (!loaded.value || busy.value || loading.value || denied.value || !saved.value) return;
   const g = generation;
   try { const result = await channelsApi.get(props.workspace, props.employeeId, provider.value, controller.signal); if (g === generation) { saved.value = result; statusError.value = ''; } }
-  catch (e) { if (g === generation) { statusError.value = e instanceof Error ? e.message : '状态读取失败'; if (e instanceof D2ApiError && [401, 403].includes(e.status)) { denied.value = true; secret.value = ''; saved.value = null; } } }
+  catch (e) { if (g === generation) { statusError.value = e instanceof Error ? e.message : t('channels.panel.statusReadFailed'); if (e instanceof D2ApiError && [401, 403].includes(e.status)) { denied.value = true; secret.value = ''; saved.value = null; } } }
 }
 async function save(): Promise<boolean> {
   if (!writable.value || !form.value.app_id.trim() || (needsSecret.value && !secret.value)) return false;
   const g = generation; busy.value = true; error.value = ''; notice.value = '';
   const payload = { version: form.value.version, app_id: form.value.app_id.trim(), enabled: form.value.enabled, ...(secret.value ? { app_secret: secret.value } : {}) };
-  try { const result = await channelsApi.save(props.workspace, props.employeeId, provider.value, payload, controller.signal); if (g !== generation) return false; adopt(result); notice.value = '配置已保存；凭据尚不代表已验证，等待 Hub 应用状态。'; return true; }
-  catch (e) { if (g === generation) { error.value = e instanceof Error ? e.message : '保存失败'; if (e instanceof D2ApiError && [401, 403].includes(e.status)) { denied.value = true; secret.value = ''; saved.value = null; } } return false; }
+  try { const result = await channelsApi.save(props.workspace, props.employeeId, provider.value, payload, controller.signal); if (g !== generation) return false; adopt(result); notice.value = t('channels.panel.savedNotice'); return true; }
+  catch (e) { if (g === generation) { error.value = e instanceof Error ? e.message : t('channels.shared.saveFailed'); if (e instanceof D2ApiError && [401, 403].includes(e.status)) { denied.value = true; secret.value = ''; saved.value = null; } } return false; }
   finally { if (g === generation) busy.value = false; }
 }
-function confirmDiscard(action: () => void) { if (busy.value) return; if (!dirty.value) { action(); return; } dialog.warning({ title: `有未保存的${channelName.value}配置`, content: '继续将放弃本次修改，包括尚未保存的密钥。', positiveText: '放弃修改', negativeText: '继续编辑', onPositiveClick: action }); }
+function confirmDiscard(action: () => void) { if (busy.value) return; if (!dirty.value) { action(); return; } dialog.warning({ title: t('channels.panel.unsavedTitle', { channel: channelName.value }), content: t('channels.panel.unsavedContent'), positiveText: t('common.confirm.discard'), negativeText: t('common.confirm.stay'), onPositiveClick: action }); }
 function close() { confirmDiscard(() => emit('close')); }
 function changeMode() { confirmDiscard(() => { secret.value = ''; form.value = saved.value ? { version: saved.value.config_revision, app_id: saved.value.app_id, enabled: saved.value.enabled } : fresh(); baseline.value = JSON.stringify(form.value); onboardingMode.value = onboardingMode.value === 'qrcode' ? 'existing_app' : 'qrcode'; }); }
 async function acceptWecomCredentials(value: WeComRegistrationCredentials) {
@@ -68,7 +69,7 @@ async function acceptWecomCredentials(value: WeComRegistrationCredentials) {
   await save();
 }
 async function registrationChanged(state: string) {
-  notice.value = '应用凭据已保存；实际连接状态以渠道配置为准。';
+  notice.value = t('channels.panel.regSavedNotice');
   // Feishu can save credentials before diagnostics finish. Preserve that attempt
   // and its check-and-connect action until completion, rather than unmounting it.
   if (!['connected', 'consumed'].includes(state) || dirty.value || busy.value || denied.value || !props.canManage) return;
@@ -76,10 +77,10 @@ async function registrationChanged(state: string) {
   const refresh = load();
   const current = generation;
   await refresh;
-  if (current === generation && !error.value) notice.value = saved.value ? '应用凭据已保存，配置已刷新；实际连接状态以渠道配置为准。' : '应用凭据已保存，但尚未读取到渠道配置，请重新读取配置核对。';
+  if (current === generation && !error.value) notice.value = saved.value ? t('channels.panel.regSavedRefreshed') : t('channels.panel.regSavedNotRead');
 }
 function reload() { confirmDiscard(() => { void load(); }); }
-const draft = { hasUnsaved: () => dirty.value || busy.value, getLabel: () => `${channelName.value}渠道配置`, save, discard: () => { secret.value = ''; emit('close'); } };
+const draft = { hasUnsaved: () => dirty.value || busy.value, getLabel: () => t('channels.panel.draftLabel', { channel: channelName.value }), save, discard: () => { secret.value = ''; emit('close'); } };
 const guard = inject<{ register: (handler: typeof draft) => void; unregister: (handler: typeof draft) => void }>('d2DraftGuard');
 guard?.register(draft);
 watch(() => [props.workspace, props.employeeId, props.canManage, provider.value], () => { busy.value = false; connectionBusy.value = false; autoCreateRegistration.value = true; onboardingMode.value = 'qrcode'; void load(); }, { immediate: true });
@@ -93,18 +94,18 @@ defineExpose({ close });
       <div class="channel-title-row">
         <D2ChannelLogo :platform="provider" :size="24" />
         <div>
-          <h2>{{ channelName }}渠道连接</h2>
-          <p class="field-note">仅管理应用连接；业务规则由员工统一配置。</p>
+          <h2>{{ t('channels.panel.title', { channel: channelName }) }}</h2>
+          <p class="field-note">{{ t('channels.panel.subtitle') }}</p>
         </div>
       </div>
-      <NButton size="small" secondary :disabled="busy" @click="close">返回员工列表</NButton>
+      <NButton size="small" secondary :disabled="busy" @click="close">{{ t('channels.shared.backToEmployees') }}</NButton>
     </header>
 
     <NSkeleton v-if="loading" text :repeat="3" />
-    <NAlert v-if="denied || !canManage" type="warning">{{ channelName }}连接仅工作区管理员可管理。</NAlert>
+    <NAlert v-if="denied || !canManage" type="warning">{{ t('channels.panel.adminOnly', { channel: channelName }) }}</NAlert>
     <NAlert v-if="error" type="error">
       {{ error }}
-      <NButton size="small" style="margin-left: 8px;" :disabled="busy" @click="reload">重新读取配置</NButton>
+      <NButton size="small" style="margin-left: 8px;" :disabled="busy" @click="reload">{{ t('channels.panel.reloadConfig') }}</NButton>
     </NAlert>
     <NAlert v-if="notice" type="success">{{ notice }}</NAlert>
 
@@ -112,35 +113,35 @@ defineExpose({ close });
       <section v-if="saved" class="status-card ch-section">
         <div class="cs-header-flex">
           <div class="status-badges">
-            <strong class="status-rev-tag tabular-num">已保存 v{{ saved.config_revision }}</strong>
+            <strong class="status-rev-tag tabular-num">{{ t('channels.panel.savedRevision', { version: saved.config_revision }) }}</strong>
             <span class="wf-status-pill" :class="connected ? 'is-success' : saved.enabled ? 'is-warning' : ''">
               <span class="wf-status-dot" />
-              <strong>{{ connected ? '已连接' : saved.enabled ? '等待连接' : '未启用' }}</strong>
+              <strong>{{ connected ? t('common.state.connected') : saved.enabled ? t('channels.panel.waitingConnection') : t('channels.panel.notEnabled') }}</strong>
             </span>
             <span class="wf-status-pill" :class="applied ? 'is-info' : ''">
-              {{ applied ? 'Hub 已应用当前版本' : 'Hub 尚未确认应用当前版本' }}
+              {{ applied ? t('channels.panel.hubApplied') : t('channels.panel.hubPending') }}
             </span>
           </div>
-          <NButton size="small" secondary :disabled="busy" @click="refreshStatus">刷新应用状态</NButton>
+          <NButton size="small" secondary :disabled="busy" @click="refreshStatus">{{ t('channels.panel.refreshStatus') }}</NButton>
         </div>
         <p v-if="provider !== 'feishu' && connected && !saved.identity_confirmed" class="field-note">
-          首次可信消息到达时自动确认身份并处理该消息，无需单独验证。
+          {{ t('channels.panel.autoConfirmNote') }}
         </p>
         <div class="status-meta-row tabular-num">
-          <span>连接版本 {{ saved.connection_generation }} · 规则 v{{ saved.rules_version }}</span>
-          <span v-if="saved.applied">Hub 状态：{{ saved.applied.status || '未知' }} · 已应用配置 v{{ saved.applied.config_revision }}</span>
+          <span>{{ t('channels.panel.connectionMeta', { generation: saved.connection_generation, rulesVersion: saved.rules_version }) }}</span>
+          <span v-if="saved.applied">{{ t('channels.panel.hubMeta', { status: saved.applied.status || t('common.state.unknown'), revision: saved.applied.config_revision }) }}</span>
         </div>
-        <span v-if="saved.applied?.error_code" class="status-err-text">错误：{{ saved.applied.error_code }}</span>
+        <span v-if="saved.applied?.error_code" class="status-err-text">{{ t('channels.panel.errorCode', { code: saved.applied.error_code }) }}</span>
         <p v-if="statusError" role="alert" class="status-err-text">{{ statusError }}</p>
         <NAlert v-if="saved.config_revision !== form.version" type="warning">
-          配置已被更新。当前草稿仍基于 v{{ form.version }}，请重新读取后核对，不会自动覆盖。
+          {{ t('channels.panel.staleDraft', { version: form.version }) }}
         </NAlert>
       </section>
 
       <div v-if="!saved" class="unconnected-channel-card">
         <div class="ucc-header-row">
-          <div><h3>接入{{ channelName }}</h3><p class="field-note">扫码创建机器人应用并接入这位 AI 员工。</p></div>
-          <NButton size="small" secondary :disabled="busy || connectionBusy" @click="changeMode">{{ onboardingMode === 'qrcode' ? '已有机器人应用' : '返回扫码接入' }}</NButton>
+          <div><h3>{{ t('channels.panel.connectTitle', { channel: channelName }) }}</h3><p class="field-note">{{ t('channels.panel.connectSubtitle') }}</p></div>
+          <NButton size="small" secondary :disabled="busy || connectionBusy" @click="changeMode">{{ onboardingMode === 'qrcode' ? t('channels.panel.useExistingApp') : t('channels.panel.backToQr') }}</NButton>
         </div>
       </div>
       <PlatformFeishuRegistration
@@ -180,19 +181,19 @@ defineExpose({ close });
 
       <NForm v-if="saved || onboardingMode === 'existing_app'" :disabled="!writable" label-placement="top" @submit.prevent="save">
         <fieldset class="ch-section">
-          <legend class="fs-legend">应用连接</legend>
+          <legend class="fs-legend">{{ t('channels.panel.formLegend') }}</legend>
           <NFormItem :label="appLabel"><NInput v-model:value="form.app_id" autocomplete="off" :placeholder="appPlaceholder" /></NFormItem>
-          <NFormItem :label="saved?.has_secret ? secretLabel + '（留空保留已保存密钥）' : secretLabel">
-            <NInput v-model:value="secret" type="password" show-password-on="click" autocomplete="new-password" placeholder="密钥仅写入，不回显" />
+          <NFormItem :label="saved?.has_secret ? t('channels.panel.secretKeepHint', { label: secretLabel }) : secretLabel">
+            <NInput v-model:value="secret" type="password" show-password-on="click" autocomplete="new-password" :placeholder="t('channels.panel.secretPlaceholder')" />
           </NFormItem>
-          <p v-if="saved && needsSecret" class="text-warning field-note">更换 {{ appLabel }} 必须填写新密钥。提供新密钥会更新连接代际，并重新确认应用身份。</p>
-          <NFormItem :label="'启用此员工的' + channelName + '渠道'"><NSwitch v-model:value="form.enabled" /></NFormItem>
-          <p class="field-note">保存、Hub 应用、凭据有效和连接在线是不同事实。未收到连接状态时不表示机器人已连接。</p>
+          <p v-if="saved && needsSecret" class="text-warning field-note">{{ t('channels.panel.secretRequiredNote', { label: appLabel }) }}</p>
+          <NFormItem :label="t('channels.panel.enableChannel', { channel: channelName })"><NSwitch v-model:value="form.enabled" /></NFormItem>
+          <p class="field-note">{{ t('channels.panel.factsNote') }}</p>
         </fieldset>
-        <p class="field-note" style="margin: 8px 0 14px 0;">使用范围、群成员使用、触发规则与历史上下文在员工的“统一使用配置”中管理。更换应用后旧身份规则不会授予新应用权限。</p>
+        <p class="field-note" style="margin: 8px 0 14px 0;">{{ t('channels.panel.unifiedUsageNote') }}</p>
         <footer class="channel-footer">
-          <NButton :disabled="busy" @click="reload">重新读取配置</NButton>
-          <NButton type="primary" :loading="busy" :disabled="!writable || !form.app_id.trim() || (needsSecret && !secret)" @click="save">保存{{ channelName }}配置</NButton>
+          <NButton :disabled="busy" @click="reload">{{ t('channels.panel.reloadConfig') }}</NButton>
+          <NButton type="primary" :loading="busy" :disabled="!writable || !form.app_id.trim() || (needsSecret && !secret)" @click="save">{{ t('channels.panel.saveConfig', { channel: channelName }) }}</NButton>
         </footer>
       </NForm>
     </template>

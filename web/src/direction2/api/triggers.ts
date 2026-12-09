@@ -1,3 +1,4 @@
+import { t as tr } from '../i18n';
 import {platformRequest,post} from './platform';
 import type {Page} from './manager';
 export type EventSource = 'github' | 'gitlab' | 'gitlab_token' | 'custom';
@@ -11,7 +12,7 @@ export interface TriggerCredential {key_id:string;status:string;created_at:strin
 export interface TriggerEvent {id:string;event_id:string;event_name?:string;execution_status?:string;action:string;binding_version:string;status:string;received_at:string;scheduled_for?:string;reason?:string;receipt:{event_id:string;status:string;task_id?:string;session_id?:string;task_space_id?:string;input_id?:string;duplicate:boolean}|null}
 const base=(w:string,a:string)=>`/workspaces/${encodeURIComponent(w)}/agents/${encodeURIComponent(a)}/triggers`;
 const path=(w:string,a:string,id:string)=>`${base(w,a)}/${encodeURIComponent(id)}`;
-export const triggerLabel=(t:Trigger)=>`${t.name?t.name+' · ':''}${t.kind==='schedule'?'定时':'Webhook'} · ${t.config.description?.slice(0,45)||t.id}${t.enabled?'':'（已停用）'}`;
+export const triggerLabel=(t:Trigger)=>`${t.name?t.name+' · ':''}${t.kind==='schedule'?tr('api.triggers.kindSchedule'):tr('api.triggers.kindWebhook')} · ${t.config.description?.slice(0,45)||t.id}${t.enabled?'':tr('api.triggers.disabledSuffix')}`;
 export const triggersApi={
  candidates:(w:string,a:string,cursor:string,signal:AbortSignal)=>platformRequest<{items:TriggerGroupCandidate[];next_cursor:string|null;truncated:boolean}>(`/workspaces/${encodeURIComponent(w)}/agents/${encodeURIComponent(a)}/trigger-group-candidates?${new URLSearchParams({limit:'100',...(cursor?{cursor}:{})})}`,{signal}),
  resolveCandidate:(w:string,a:string,provider:string,id:string,signal:AbortSignal)=>platformRequest<{conversation_id:string}>(`/workspaces/${encodeURIComponent(w)}/agents/${encodeURIComponent(a)}/trigger-group-candidates/resolve`,{...post({provider,candidate_id:id}),signal}),

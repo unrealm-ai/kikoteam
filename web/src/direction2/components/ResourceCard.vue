@@ -2,12 +2,14 @@
 import { computed } from 'vue';
 import { NButton } from 'naive-ui';
 import type { Item } from '../api/resource-catalog';
-import { categories, pluginConnectionLabel, resourceSummary, type SummaryLanguage } from '../api/resource-display';
+import { categories, pluginConnectionLabel, resourceHighlights, resourceSummary, type SummaryLanguage } from '../api/resource-display';
+import { t } from '../i18n';
 
 const props = defineProps<{ item: Item; language: SummaryLanguage; global?: boolean }>();
 defineEmits<{ detail: [] }>();
 const plugin = computed(() => 'auth_type' in props.item ? props.item : undefined);
-const label = computed(() => categories[props.item.card?.category ?? ''] || (plugin.value ? '插件' : '技能'));
+const label = computed(() => categories[props.item.card?.category ?? ''] || (plugin.value ? t('resources.kind.plugin') : t('resources.kind.skill')));
+const highlights = computed(() => resourceHighlights(props.item, props.language));
 const mark = computed(() => props.item.name.match(/^[a-z]+/i)?.[0].slice(0, 2).toUpperCase() || props.item.name.charAt(0));
 </script>
 
@@ -15,16 +17,16 @@ const mark = computed(() => props.item.name.match(/^[a-z]+/i)?.[0].slice(0, 2).t
   <article class="catalog-card" :data-category="item.card?.category">
     <header><span class="catalog-mark" aria-hidden="true">{{ mark }}</span><div><small>{{ label }}</small><h3>{{ item.name }}</h3></div></header>
     <div class="catalog-body">
-      <p class="catalog-summary" :lang="item.card ? language : undefined">{{ resourceSummary(item, language) || '暂无简介' }}</p>
+      <p class="catalog-summary" :lang="item.card ? language : undefined">{{ resourceSummary(item, language) || t('resources.card.noSummary') }}</p>
       <div class="catalog-facts">
-        <span v-if="!item.enabled" class="catalog-disabled">已停用</span>
-        <span v-if="item.listed === false && item.scope === 'official'">未上架</span>
+        <span v-if="!item.enabled" class="catalog-disabled">{{ t('common.state.disabled') }}</span>
+        <span v-if="item.listed === false && item.scope === 'official'">{{ t('resources.card.unlisted') }}</span>
         <span v-if="plugin" class="catalog-connection" :class="{ ready: plugin.auth_type === 'none' || plugin.shared_connection_state === 'connected' }">{{ pluginConnectionLabel(plugin) }}</span>
-        <span v-else-if="item.card?.highlights" class="catalog-output">交付物 · {{ item.card.highlights }}</span>
+        <span v-else-if="highlights" class="catalog-output">{{ t('resources.card.deliverable', { highlights }) }}</span>
       </div>
     </div>
-    <footer><span>{{ item.scope === 'official' ? '官方' : '空间自建' }}<template v-if="!global && item.assigned_agent_count != null"> · {{ item.assigned_agent_count ? '已分配 ' + item.assigned_agent_count + ' 位员工' : '尚未分配' }}</template></span>
-      <NButton secondary size="small" @click="$emit('detail')">查看详情</NButton>
+    <footer><span>{{ item.scope === 'official' ? t('common.state.official') : t('resources.scope.workspace') }}<template v-if="!global && item.assigned_agent_count != null"> · {{ item.assigned_agent_count ? t('resources.card.assignedCount', { count: item.assigned_agent_count }) : t('resources.card.unassigned') }}</template></span>
+      <NButton secondary size="small" @click="$emit('detail')">{{ t('common.action.viewDetails') }}</NButton>
     </footer>
   </article>
 </template>

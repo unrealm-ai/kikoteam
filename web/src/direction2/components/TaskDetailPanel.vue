@@ -22,6 +22,7 @@ import TaskProgressSummary from './TaskProgressSummary.vue';
 import { usePublicTaskDetail } from '../composables/usePublicTaskDetail';
 import { sessionStatus, taskOriginLabel, taskPhaseLabel, triggerCardSpace, workItemProgress } from '../utils/session-presentation';
 import { classifyArtifact, fileExtension, formatArtifactSize, parseCsvRows } from '../utils/artifact-preview';
+import { formatDateTime, t } from '../i18n';
 
 const props = withDefaults(defineProps<{
   canTrace?: boolean;
@@ -140,10 +141,10 @@ async function refreshHistoricalReport() {
 }
 
 const duration = computed(() => {
-  const t = detail.value?.latest_turn;
-  if (!t?.finished_at) return '';
-  const seconds = (Date.parse(t.finished_at) - Date.parse(t.started_at)) / 1000;
-  return seconds >= 0 ? `${seconds.toFixed(1)} 秒` : '';
+  const latest = detail.value?.latest_turn;
+  if (!latest?.finished_at) return '';
+  const seconds = (Date.parse(latest.finished_at) - Date.parse(latest.started_at)) / 1000;
+  return seconds >= 0 ? t('tasks.detail.durationSeconds', { seconds: seconds.toFixed(1) }) : '';
 });
 
 const recordsEditable = computed(() => !props.taskCenter || props.taskRecordActions);
@@ -155,10 +156,10 @@ const planned = computed(() => detail.value?.planning_state === 'planned' || det
 const executionLabel = computed(() => detail.value?.execution.block_reason === 'engine_recovery_pending'
   ? taskPhaseLabel(detail.value.execution.block_reason)
   : detail.value?.planning_state === 'planned'
-    ? '待办：尚未启动'
+    ? t('tasks.detail.execution.planned')
     : detail.value?.planning_state === 'canceled'
-      ? '待办已取消（未执行）'
-      : workItemProgress(detail.value?.execution) || (detail.value?.execution.required_actions?.length ? '待确认' : detail.value?.execution.state === 'idle' ? '当前无执行轮次' : sessionStatus(detail.value?.execution.state)));
+      ? t('tasks.detail.execution.plannedCanceled')
+      : workItemProgress(detail.value?.execution) || (detail.value?.execution.required_actions?.length ? t('tasks.detail.execution.awaitingConfirmation') : detail.value?.execution.state === 'idle' ? t('tasks.shared.noActiveTurn') : sessionStatus(detail.value?.execution.state)));
 const primaryPhase = computed(() => progress.value?.phase || guestTask.value?.status || detail.value?.execution.state || '');
 const primaryStatusLabel = computed(() => progress.value?.phase
   ? taskPhaseLabel(progress.value.phase)
@@ -166,15 +167,15 @@ const primaryStatusLabel = computed(() => progress.value?.phase
     ? taskPhaseLabel(guestTask.value.status)
     : executionLabel.value);
 
-const reportStatus: Record<string, string> = {
-  pending: '等待回报补偿',
-  admitted: '已提交到主会话',
-  suppressed: '未回报到主会话',
-  not_enabled: '历史输入未启用回报',
-  not_applicable: '无来源主会话',
-};
+const reportStatus = computed<Record<string, string>>(() => ({
+  pending: t('tasks.detail.reportStatus.pending'),
+  admitted: t('tasks.detail.reportStatus.admitted'),
+  suppressed: t('tasks.detail.reportStatus.suppressed'),
+  not_enabled: t('tasks.detail.reportStatus.notEnabled'),
+  not_applicable: t('tasks.detail.reportStatus.notApplicable'),
+}));
 
-function fail(e: unknown) { return e instanceof Error ? e.message : '加载失败，请重试'; }
+function fail(e: unknown) { return e instanceof Error ? e.message : t('tasks.detail.error.loadFailed'); }
 
 async function loadedPages<T>(read: (cursor: string) => Promise<Page<T>>, count: number) {
   const items: T[] = [], seen = new Set<string>();
@@ -183,7 +184,7 @@ async function loadedPages<T>(read: (cursor: string) => Promise<Page<T>>, count:
     const page = await read(cursor);
     items.push(...page.items);
     if (!page.next_cursor || items.length >= Math.max(count, 1)) return { items, next_cursor: page.next_cursor };
-    if (seen.has(page.next_cursor) || page.next_cursor === cursor) throw new Error('分页游标重复');
+    if (seen.has(page.next_cursor) || page.next_cursor === cursor) throw new Error(t('tasks.detail.error.duplicateCursor'));
     seen.add(page.next_cursor);
     cursor = page.next_cursor;
   }
@@ -272,13 +273,13 @@ async function more(kind: 'inputs' | 'reports') {
     if (kind === 'inputs') {
       const p = await taskApi.inputs(props.workspaceId, d.session_id, cursor, controller.signal);
       if (g !== generation) return;
-      if (p.next_cursor === cursor) throw new Error('输入分页游标重复');
+      if (p.next_cursor === cursor) throw new Error(t('tasks.detail.error.duplicateInputCursor'));
       inputs.value = [...new Map([...inputs.value, ...p.items].map(v => [v.id, v])).values()];
       inputCursor.value = p.next_cursor;
     } else {
       const p = await taskApi.reports(props.workspaceId, props.taskId, cursor, controller.signal);
       if (g !== generation) return;
-      if (p.next_cursor === cursor) throw new Error('回报分页游标重复');
+      if (p.next_cursor === cursor) throw new Error(t('tasks.detail.error.duplicateReportCursor'));
       reports.value = [...new Map([...reports.value, ...p.items].map(v => [v.source_input_id, v])).values()];
       reportCursor.value = p.next_cursor;
     }
@@ -313,7 +314,7 @@ async function action(kind: 'rename' | 'archive' | 'withdraw', input = '') {
     else await taskApi.withdraw(props.workspaceId, d.session_id, input);
     if (g !== generation) return;
     renameOpen.value = false;
-    notice.value = kind === 'archive' ? '任务已归档，历史仍可查看' : kind === 'withdraw' ? '输入已撤回' : '标题已更新';
+    notice.value = kind === 'archive' ? t('tasks.detail.notice.archived') : kind === 'withdraw' ? t('tasks.detail.notice.withdrawn') : t('tasks.detail.notice.renamed');
     await commandAccepted();
   } catch (e) {
     if (g === generation) {
@@ -343,9 +344,9 @@ function changed() {
 async function copyID() {
   try {
     await copyText(props.taskId);
-    notice.value = '任务 ID 已复制';
+    notice.value = t('tasks.detail.notice.idCopied');
   } catch {
-    actionError.value = '复制失败';
+    actionError.value = t('tasks.shared.copyFailed');
   }
 }
 
@@ -385,9 +386,9 @@ async function copyArtifactContent() {
   if (!previewText.value) return;
   try {
     await copyText(previewText.value);
-    notice.value = '产物内容已复制';
+    notice.value = t('tasks.detail.notice.artifactCopied');
   } catch {
-    actionError.value = '复制失败';
+    actionError.value = t('tasks.shared.copyFailed');
   }
 }
 
@@ -415,7 +416,7 @@ async function selectArtifactForPreview(file: TaskArtifact, reveal = true) {
   const meta = classifyArtifact(file);
   if (!meta.previewable) return;
   if (file.size > PREVIEW_TEXT_LIMIT) {
-    previewError.value = '文件超过 2 MB，请下载后查看完整内容。';
+    previewError.value = t('tasks.detail.preview.tooLarge');
     return;
   }
 
@@ -436,7 +437,7 @@ async function selectArtifactForPreview(file: TaskArtifact, reveal = true) {
     }
   } catch (e) {
     if (seq === previewSeq) {
-      previewError.value = e instanceof Error ? e.message : '无法加载产物预览';
+      previewError.value = e instanceof Error ? e.message : t('tasks.detail.preview.loadFailed');
     }
   } finally {
     if (seq === previewSeq) previewLoading.value = false;
@@ -451,7 +452,7 @@ async function downloadArtifact(file: TaskArtifact) {
     if (guest) await guest.download(file);
     else await taskApi.downloadArtifact(props.workspaceId, props.taskId, file, controller.signal);
   } catch (e) {
-    actionError.value = e instanceof Error ? e.message : '产物下载失败';
+    actionError.value = e instanceof Error ? e.message : t('tasks.detail.error.downloadFailed');
   } finally {
     downloadBusyId.value = '';
   }
@@ -499,27 +500,30 @@ function selectTab(next: 'process' | 'artifacts' | 'status' | 'inputs' | 'report
 type TabId = 'process' | 'artifacts' | 'status' | 'inputs' | 'reports' | 'work';
 
 const navTabs = computed(() => {
+  const artifactsLabel = artifacts.value.length
+    ? t('tasks.detail.tab.artifactsCount', { count: artifacts.value.length })
+    : t('tasks.detail.tab.artifacts');
   if (guest) {
     return [
-      { id: 'artifacts' as const, label: artifacts.value.length ? `产物详情 (${artifacts.value.length})` : '产物详情' },
-      { id: 'status' as const, label: '任务状态' },
+      { id: 'artifacts' as const, label: artifactsLabel },
+      { id: 'status' as const, label: t('tasks.shared.taskStatus') },
     ];
   }
   const base: Array<{ id: TabId; label: string }> = showDualSurface.value
     ? [
-        { id: 'artifacts', label: artifacts.value.length ? `产物详情 (${artifacts.value.length})` : '产物详情' },
-        { id: 'status', label: '任务状态' },
-        { id: 'inputs', label: '输入记录' },
-        { id: 'reports', label: '主会话回报' },
+        { id: 'artifacts', label: artifactsLabel },
+        { id: 'status', label: t('tasks.shared.taskStatus') },
+        { id: 'inputs', label: t('tasks.detail.tab.inputs') },
+        { id: 'reports', label: t('tasks.detail.tab.reports') },
       ]
     : [
-        { id: 'process', label: '执行过程' },
-        { id: 'artifacts', label: artifacts.value.length ? `产物详情 (${artifacts.value.length})` : '产物详情' },
-        { id: 'status', label: '任务状态' },
-        { id: 'inputs', label: '输入记录' },
-        { id: 'reports', label: '主会话回报' },
+        { id: 'process', label: t('tasks.detail.tab.process') },
+        { id: 'artifacts', label: artifactsLabel },
+        { id: 'status', label: t('tasks.shared.taskStatus') },
+        { id: 'inputs', label: t('tasks.detail.tab.inputs') },
+        { id: 'reports', label: t('tasks.detail.tab.reports') },
       ];
-  if (detail.value?.work_item_id && !detail.value.card) base.push({ id: 'work', label: '事项时间线' });
+  if (detail.value?.work_item_id && !detail.value.card) base.push({ id: 'work', label: t('tasks.shared.workItemTimeline') });
   return base;
 });
 
@@ -550,13 +554,13 @@ onUnmounted(() => {
   <section
     class="task-detail-panel"
     :class="[presentation, { 'task-drawer-body': taskCenter, 'dual-surface': showDualSurface, 'is-fullscreen': isFullscreen }]"
-    aria-label="任务详情"
+    :aria-label="t('tasks.detail.aria.panel')"
   >
     <!-- Compact Agent Session Header -->
     <header class="session-topbar">
       <div class="topbar-left">
         <NButton v-if="!guest && isFullscreen" size="small" secondary @click="setFullscreen(false)">
-          ← {{ taskCenter ? '返回任务卡列表' : '返回对话' }}
+          ← {{ taskCenter ? t('tasks.detail.action.backToList') : t('tasks.detail.action.backToChat') }}
         </NButton>
         <D2EmployeeAvatar
           v-if="detail"
@@ -567,12 +571,12 @@ onUnmounted(() => {
         />
         <div class="task-summary">
           <div class="title-row">
-            <h2>{{ (detail?.title ?? guestTask?.title) || '未命名任务' }}</h2>
+            <h2>{{ (detail?.title ?? guestTask?.title) || t('tasks.shared.untitledTask') }}</h2>
             <span class="status-badge" :class="primaryPhase">
               {{ primaryStatusLabel }}
             </span>
-            <span v-if="guestTask?.permission === 'read'" class="meta-chip">只读</span>
-            <span v-if="guestTask" class="meta-chip connection-chip">{{ guest?.connection.value || '正在连接' }}</span>
+            <span v-if="guestTask?.permission === 'read'" class="meta-chip">{{ t('common.state.readOnly') }}</span>
+            <span v-if="guestTask" class="meta-chip connection-chip">{{ guest?.connection.value || t('tasks.detail.connection.connecting') }}</span>
           </div>
           <div class="sub-row">
             <template v-if="detail">
@@ -581,11 +585,11 @@ onUnmounted(() => {
               <span>{{ taskOriginLabel(detail) }}</span>
               <span>·</span>
               <span>{{ sessionStatus(detail.lifecycle) }}</span>
-              <template v-if="detail.latest_turn"><span>·</span><span>最近：{{ sessionStatus(detail.latest_turn.status) }}</span></template>
-              <template v-if="duration"><span>·</span><span>用时 {{ duration }}</span></template>
+              <template v-if="detail.latest_turn"><span>·</span><span>{{ t('tasks.shared.latestStatus', { status: sessionStatus(detail.latest_turn.status) }) }}</span></template>
+              <template v-if="duration"><span>·</span><span>{{ t('tasks.detail.elapsed', { duration }) }}</span></template>
             </template>
             <template v-else>
-              <span class="eyebrow">授权任务工作台</span>
+              <span class="eyebrow">{{ t('tasks.detail.guestEyebrow') }}</span>
             </template>
           </div>
         </div>
@@ -594,7 +598,7 @@ onUnmounted(() => {
       <div class="topbar-actions">
         <NButton v-if="narrow && showDualSurface && (guestTask || (detail && !detail.card_facts_only))" size="tiny" secondary
           @click="mobileSurface ? closeMobileSurface() : openMobileSurface()">
-          {{ mobileSurface ? '返回执行过程' : '查看产物与状态' }}
+          {{ mobileSurface ? t('tasks.detail.action.backToProcess') : t('tasks.detail.action.viewArtifactsAndStatus') }}
         </NButton>
         <template v-if="detail && !detail.card_facts_only">
           <NButton
@@ -603,28 +607,28 @@ onUnmounted(() => {
             secondary
             @click="emit('openSourceConversation', detail.agent.id, detail.conversation_id)"
           >
-            返回来源对话
+            {{ t('tasks.detail.action.backToSourceChat') }}
           </NButton>
-          <NButton v-if="recordsEditable" size="tiny" secondary :disabled="!canRename || busy" @click="toggleRename">修改标题</NButton>
-          <NButton size="tiny" secondary :disabled="!canArchive || busy" @click="action('archive')">归档任务</NButton>
+          <NButton v-if="recordsEditable" size="tiny" secondary :disabled="!canRename || busy" @click="toggleRename">{{ t('tasks.detail.action.rename') }}</NButton>
+          <NButton size="tiny" secondary :disabled="!canArchive || busy" @click="action('archive')">{{ t('tasks.detail.action.archive') }}</NButton>
         </template>
-        <NButton v-if="!guest && canTrace && detail && !detail.card_facts_only" tag="a" size="tiny" secondary :href="traceLocation(workspaceId, 'task', taskId)">查看 Trace</NButton>
+        <NButton v-if="!guest && canTrace && detail && !detail.card_facts_only" tag="a" size="tiny" secondary :href="traceLocation(workspaceId, 'task', taskId)">{{ t('tasks.trace.viewTrace') }}</NButton>
         <NButton v-if="!guest && presentation !== 'page'" size="tiny" secondary @click="toggleFullscreen">
-          {{ isFullscreen ? '⤡ 退出全屏' : `⤢ 放大全屏${artifacts.length ? ` · 产物 ${artifacts.length}` : ''}` }}
+          {{ isFullscreen ? t('tasks.detail.action.exitFullscreen') : artifacts.length ? t('tasks.detail.action.enterFullscreenWithCount', { count: artifacts.length }) : t('tasks.detail.action.enterFullscreen') }}
         </NButton>
-        <NButton v-if="!guest" size="small" @click="emit('close')">关闭任务详情</NButton>
+        <NButton v-if="!guest" size="small" @click="emit('close')">{{ t('tasks.detail.action.close') }}</NButton>
       </div>
     </header>
 
     <!-- Inline Rename Bar & Lightweight Runtime Banners -->
     <div v-if="renameOpen && recordsEditable && detail" class="rename rename-strip">
-      <NInput v-model:value="title" size="small" maxlength="200" placeholder="任务标题" />
-      <NButton size="small" type="primary" :disabled="!canRename || !title.trim() || busy" @click="action('rename')">保存标题</NButton>
-      <NButton size="small" @click="renameOpen = false">取消</NButton>
+      <NInput v-model:value="title" size="small" maxlength="200" :placeholder="t('tasks.detail.rename.placeholder')" />
+      <NButton size="small" type="primary" :disabled="!canRename || !title.trim() || busy" @click="action('rename')">{{ t('tasks.detail.rename.save') }}</NButton>
+      <NButton size="small" @click="renameOpen = false">{{ t('common.action.cancel') }}</NButton>
     </div>
 
     <div v-if="visibleError" class="banner error" role="alert">
-      {{ visibleError }} <NButton size="tiny" @click="reload">重新加载</NButton>
+      {{ visibleError }} <NButton size="tiny" @click="reload">{{ t('tasks.shared.reload') }}</NButton>
     </div>
     <NSkeleton v-if="visibleLoading" text :repeat="4" style="padding: 16px;" />
     <TaskRelatedCards v-if="detail && visibleTaskSpace" :key="workspaceId + ':' + detail.task_id + ':' + visibleTaskSpace"
@@ -636,27 +640,27 @@ onUnmounted(() => {
     </template>
     <template v-else-if="detail || guestTask">
       <div v-if="detail && (detail.execution.queued_input_count || detail.execution.background_process_count === null || detail.execution.background_process_count || detail.latest_turn?.has_unknown_tool_results || planned)" class="runtime-strips">
-        <span v-if="detail.execution.queued_input_count" class="strip-pill">{{ detail.execution.queued_input_count }} 条输入排队中</span>
+        <span v-if="detail.execution.queued_input_count" class="strip-pill">{{ t('tasks.detail.strip.queuedInputs', { count: detail.execution.queued_input_count }) }}</span>
         <span v-if="detail.execution.background_process_count === null || detail.execution.background_process_count" class="strip-pill">
-          {{ detail.execution.background_process_count === null ? '后台活动待核对' : `${detail.execution.background_process_count} 个后台进程仍在运行` }}
+          {{ detail.execution.background_process_count === null ? t('tasks.shared.backgroundCheckPending') : t('tasks.detail.strip.backgroundProcesses', { count: detail.execution.background_process_count }) }}
         </span>
-        <span v-if="detail.latest_turn?.has_unknown_tool_results" class="strip-pill warn">存在结果未知的工具调用，请查看执行过程</span>
+        <span v-if="detail.latest_turn?.has_unknown_tool_results" class="strip-pill warn">{{ t('tasks.detail.strip.unknownTools') }}</span>
         <span v-if="planned" class="strip-pill warn" role="status">
-          {{ detail.planning_state === 'planned' ? '仅保存了待办，没有执行输入或模型运行。请返回来源主对话查询、补充、启动或取消待办。' : '此待办在启动前已取消，没有执行结果，也不能继续或恢复。' }}
+          {{ detail.planning_state === 'planned' ? t('tasks.detail.strip.planned') : t('tasks.detail.strip.plannedCanceled') }}
         </span>
       </div>
       <p v-if="actionError" class="banner error" role="alert">{{ actionError }}</p>
       <p v-if="notice" class="banner muted" role="status">{{ notice }}</p>
 
       <!-- Drawer Single-Column Mode: Only show nav strip when not dual-surface -->
-      <nav v-if="!showDualSurface" class="drawer-nav" aria-label="任务详情视图">
+      <nav v-if="!showDualSurface" class="drawer-nav" :aria-label="t('tasks.detail.aria.nav')">
         <button
-          v-for="t in navTabs"
-          :key="t.id"
-          :aria-current="isTabActive(t.id) ? 'page' : undefined"
-          @click="selectTab(t.id)"
+          v-for="navTab in navTabs"
+          :key="navTab.id"
+          :aria-current="isTabActive(navTab.id) ? 'page' : undefined"
+          @click="selectTab(navTab.id)"
         >
-          {{ t.label }}
+          {{ navTab.label }}
         </button>
       </nav>
 
@@ -668,10 +672,10 @@ onUnmounted(() => {
           <TaskCardComments v-if="detail?.card" :key="detail.task_id" :workspace="workspaceId" :task-id="detail.task_id" :version="detail.card.version" :edition="detail.card.edition" :waiting="!!detail.card.waiting_confirmation" @submitted="commandAccepted" />
           <PublishedTaskImages v-if="!detail?.card && detail?.images?.length" :workspace="workspaceId" :task="detail.task_id" :images="detail.images" />
           <PublishedTaskVideos v-if="!detail?.card && detail?.videos?.length" :workspace="workspaceId" :task="detail.task_id" :videos="detail.videos" />
-          <p v-for="v in detail?.video_generations" :key="v.generation_id">视频生成 · {{ v.seconds }} 秒 · {{ videoStates[v.status] || v.status }}</p>
+          <p v-for="v in detail?.video_generations" :key="v.generation_id">{{ t('tasks.detail.videoGeneration', { seconds: v.seconds, status: videoStates[v.status] || v.status }) }}</p>
           <TaskSupplementReceipts v-if="detail" :report="latestReport" />
           <p v-if="detail && taskCenter && detail.actions.supplement?.reason === 'system_managed_input'" class="banner muted">
-            此任务的输入由系统派发。
+            {{ t('tasks.detail.systemManagedInput') }}
           </p>
           <ManagerSessionPanel
             v-if="!planned"
@@ -679,7 +683,7 @@ onUnmounted(() => {
             :workspace="workspaceId"
             :session-id="detail?.session_id || ''"
             :initial-progress="detail?.reported_progress"
-            :title="detail?.agent.name || '执行 Agent'"
+            :title="detail?.agent.name || t('tasks.detail.defaultAgentTitle')"
             :read-only="!guest && (!!detail?.card || !canSupplement)"
             :task-center="taskCenter"
             :public-detail="guest"
@@ -703,23 +707,23 @@ onUnmounted(() => {
         </div>
 
         <!-- Secondary / Right Surface Pane (Always visible in Dual-Surface; tab-switched in Drawer) -->
-        <aside v-show="showDualSurface ? !narrow || mobileSurface : tab !== 'process'" class="surface-pane" aria-label="右侧产物与状态画布">
-          <nav v-if="showDualSurface" class="surface-nav" aria-label="任务详情视图">
+        <aside v-show="showDualSurface ? !narrow || mobileSurface : tab !== 'process'" class="surface-pane" :aria-label="t('tasks.detail.aria.surfacePane')">
+          <nav v-if="showDualSurface" class="surface-nav" :aria-label="t('tasks.detail.aria.nav')">
             <button
-              v-for="t in navTabs"
-              :key="t.id"
-              :aria-current="isTabActive(t.id) ? 'page' : undefined"
-              @click="selectTab(t.id)"
+              v-for="navTab in navTabs"
+              :key="navTab.id"
+              :aria-current="isTabActive(navTab.id) ? 'page' : undefined"
+              @click="selectTab(navTab.id)"
             >
-              {{ t.label }}
+              {{ navTab.label }}
             </button>
           </nav>
 
           <!-- Surface Pane 1: Artifacts & Inline Preview -->
           <div v-if="isTabActive('artifacts')" class="surface-content artifacts-surface">
             <div v-if="!artifacts.length" class="surface-empty">
-              <strong>暂无任务产物</strong>
-              <p class="muted">任务执行产出报告、表格、代码或图片后，将自动展示在此处并支持在线预览。</p>
+              <strong>{{ t('tasks.detail.artifacts.emptyTitle') }}</strong>
+              <p class="muted">{{ t('tasks.detail.artifacts.emptyBody') }}</p>
             </div>
             <template v-else>
               <div class="artifact-selector-list">
@@ -735,11 +739,11 @@ onUnmounted(() => {
                       <small>{{ classifyArtifact(file).label }}<template v-if="file.size != null"> · {{ formatArtifactSize(file.size) }}</template></small>
                     </span>
                   </button>
-                  <NButton size="tiny" secondary :loading="downloadBusyId === file.id" @click="downloadArtifact(file)">下载</NButton>
+                  <NButton size="tiny" secondary :loading="downloadBusyId === file.id" @click="downloadArtifact(file)">{{ t('common.action.download') }}</NButton>
                 </div>
               </div>
 
-              <section v-if="selectedArtifact" class="artifact-preview-surface" aria-label="产物预览画布">
+              <section v-if="selectedArtifact" class="artifact-preview-surface" :aria-label="t('tasks.detail.artifacts.previewAria')">
                 <header class="preview-header">
                   <div class="preview-title">
                     <strong>{{ selectedArtifact.name }}</strong>
@@ -750,13 +754,13 @@ onUnmounted(() => {
                       v-if="!previewLoading && !previewError && previewText && (classifyArtifact(selectedArtifact).kind === 'markdown' || classifyArtifact(selectedArtifact).kind === 'csv')"
                       class="preview-mode-switch"
                       role="group"
-                      aria-label="产物视图切换"
+                      :aria-label="t('tasks.detail.artifacts.viewModeAria')"
                     >
-                      <button type="button" :class="{ active: artifactViewMode === 'preview' }" @click="artifactViewMode = 'preview'">预览</button>
-                      <button type="button" :class="{ active: artifactViewMode === 'source' }" @click="artifactViewMode = 'source'">源码</button>
+                      <button type="button" :class="{ active: artifactViewMode === 'preview' }" @click="artifactViewMode = 'preview'">{{ t('common.action.preview') }}</button>
+                      <button type="button" :class="{ active: artifactViewMode === 'source' }" @click="artifactViewMode = 'source'">{{ t('tasks.detail.artifacts.source') }}</button>
                     </div>
-                    <NButton v-if="!previewLoading && !previewError && previewText" size="tiny" secondary @click="copyArtifactContent">复制内容</NButton>
-                    <NButton size="tiny" type="primary" secondary :loading="downloadBusyId === selectedArtifact.id" @click="downloadArtifact(selectedArtifact)">下载原文件</NButton>
+                    <NButton v-if="!previewLoading && !previewError && previewText" size="tiny" secondary @click="copyArtifactContent">{{ t('tasks.detail.artifacts.copyContent') }}</NButton>
+                    <NButton size="tiny" type="primary" secondary :loading="downloadBusyId === selectedArtifact.id" @click="downloadArtifact(selectedArtifact)">{{ t('tasks.detail.artifacts.downloadOriginal') }}</NButton>
                   </div>
                 </header>
                 <div class="preview-body">
@@ -775,7 +779,7 @@ onUnmounted(() => {
                         </tr>
                       </tbody>
                     </table>
-                    <p v-else class="muted">表格文件为空</p>
+                    <p v-else class="muted">{{ t('tasks.detail.artifacts.emptyCsv') }}</p>
                   </div>
                   <pre v-else-if="classifyArtifact(selectedArtifact).kind === 'code'" class="surface-code-block">{{ previewText }}</pre>
                   <div v-else-if="classifyArtifact(selectedArtifact).kind === 'image' && previewImageUrl" class="image-preview-wrap">
@@ -783,8 +787,8 @@ onUnmounted(() => {
                   </div>
                   <div v-else class="binary-preview-card">
                     <strong>{{ selectedArtifact.name }}</strong>
-                    <p class="muted">该文件格式暂不支持浏览器内联渲染，请直接下载查看。</p>
-                    <NButton size="small" type="primary" :loading="downloadBusyId === selectedArtifact.id" @click="downloadArtifact(selectedArtifact)">下载 {{ selectedArtifact.name }}</NButton>
+                    <p class="muted">{{ t('tasks.detail.artifacts.binaryHint') }}</p>
+                    <NButton size="small" type="primary" :loading="downloadBusyId === selectedArtifact.id" @click="downloadArtifact(selectedArtifact)">{{ t('tasks.detail.artifacts.downloadNamed', { name: selectedArtifact.name }) }}</NButton>
                   </div>
                 </div>
               </section>
@@ -794,71 +798,71 @@ onUnmounted(() => {
           <!-- Surface Pane 2: Task Status Summary (Keep mounted cleanly in DOM so summary facts remain accessible) -->
           <div v-show="isTabActive('status')" class="surface-content status-surface">
             <div class="surface-card">
-              <h3>任务状态摘要</h3>
+              <h3>{{ t('tasks.shared.taskStatusSummary') }}</h3>
               <TaskProgressSummary v-if="progress" :progress="progress" />
-              <p v-else class="muted">当前阶段：{{ primaryStatusLabel }}</p>
+              <p v-else class="muted">{{ t('tasks.detail.status.currentPhase', { phase: primaryStatusLabel }) }}</p>
             </div>
             <div v-if="!guest && detail?.card?.handoffs?.length" class="surface-card">
-              <h3>交接记录</h3>
+              <h3>{{ t('tasks.detail.handoffs.title') }}</h3>
               <article v-for="handoff in detail.card.handoffs" :key="handoff.id">
                 <strong>{{ handoff.from }} → {{ handoff.to }}</strong>
-                <small class="muted"> · {{ handoff.state === 'committed' ? '已接手' : handoff.state === 'blocked' ? '待核对' : handoff.state === 'cancelled' ? '已取消' : '交接中' }}</small>
+                <small class="muted"> · {{ handoff.state === 'committed' ? t('tasks.detail.handoffs.committed') : handoff.state === 'blocked' ? t('tasks.detail.handoffs.blocked') : handoff.state === 'cancelled' ? t('common.state.cancelled') : t('tasks.detail.handoffs.inProgress') }}</small>
                 <p>{{ handoff.facts }}</p>
               </article>
             </div>
             <div v-if="detail" class="surface-card">
-              <h3>任务元信息</h3>
-              <p class="muted">任务 ID：{{ detail.task_id }}<br />创建时间：{{ new Date(detail.created_at).toLocaleString('zh-CN') }}</p>
-              <NButton size="tiny" secondary @click="copyID">复制任务 ID</NButton>
+              <h3>{{ t('tasks.detail.meta.title') }}</h3>
+              <p class="muted">{{ t('tasks.detail.meta.taskId', { id: detail.task_id }) }}<br />{{ t('tasks.detail.meta.createdAt', { time: formatDateTime(detail.created_at) }) }}</p>
+              <NButton size="tiny" secondary @click="copyID">{{ t('tasks.detail.meta.copyId') }}</NButton>
               <details v-if="detail.card?.requirements || detail.initial_input?.text" style="margin-top:10px">
-                <summary>初始任务要求</summary>
+                <summary>{{ t('tasks.detail.meta.initialRequirements') }}</summary>
                 <SessionMarkdown :text="detail.card?.requirements || detail.initial_input?.text || ''" />
               </details>
               <details v-if="taskCenter && detail.latest_result?.text" style="margin-top:10px">
-                <summary>最近一轮结果{{ detail.latest_result.truncated ? '（摘要）' : '' }}</summary>
+                <summary>{{ detail.latest_result.truncated ? t('tasks.detail.meta.latestResultSummary') : t('tasks.detail.meta.latestResult') }}</summary>
                 <SessionMarkdown :text="detail.latest_result.text" />
               </details>
             </div>
             <p v-if="guest" class="muted guest-boundary-note">
-              此免登链接仅授权查看当前任务及获准产物，不开放工作区任务列表或关联任务跳转。
+              {{ t('tasks.detail.guestBoundaryNote') }}
             </p>
           </div>
 
           <!-- Surface Pane 3: Inputs (Web Only) -->
           <div v-if="!guest && isTabActive('inputs')" class="surface-content records">
-            <p v-if="!inputs.length" class="muted">尚无输入记录</p>
+            <p v-if="!inputs.length" class="muted">{{ t('tasks.detail.inputs.empty') }}</p>
             <article v-for="i in inputs" :key="i.id">
-              <strong>输入 {{ i.seq }} · {{ sessionStatus(i.status) }}</strong>
-              <small>{{ i.confirmation_request_id ? '确认答复' : i.delivery_mode === 'steer' ? '引导当前执行' : '下一轮处理' }}</small>
+              <strong>{{ t('tasks.detail.inputs.heading', { seq: i.seq, status: sessionStatus(i.status) }) }}</strong>
+              <small>{{ i.confirmation_request_id ? t('tasks.detail.inputs.mode.confirmation') : i.delivery_mode === 'steer' ? t('tasks.detail.inputs.mode.steer') : t('tasks.detail.inputs.mode.nextTurn') }}</small>
               <SessionMarkdown :text="i.text" />
               <p v-if="i.rejection_reason || i.cancel_reason" class="muted">{{ i.rejection_reason || i.cancel_reason }}</p>
-              <NButton v-if="canWithdraw(i)" size="tiny" :disabled="busy" @click="action('withdraw', i.id)">撤回此输入</NButton>
+              <NButton v-if="canWithdraw(i)" size="tiny" :disabled="busy" @click="action('withdraw', i.id)">{{ t('tasks.detail.inputs.withdraw') }}</NButton>
             </article>
-            <NButton v-if="inputCursor" size="small" :disabled="busy" @click="more('inputs')">加载更多输入</NButton>
+            <NButton v-if="inputCursor" size="small" :disabled="busy" @click="more('inputs')">{{ t('tasks.detail.inputs.loadMore') }}</NButton>
           </div>
 
           <!-- Surface Pane 4: Reports (Web Only) -->
           <div v-if="!guest && isTabActive('reports') && detail" class="surface-content records">
-            <p v-if="!detail.source.chat_session_id" class="muted">此任务没有来源对话，不会向主会话回报。</p>
-            <p v-else class="muted">回报受理、主会话处理和回复分别确认。</p>
-            <p v-if="!visibleReports.length" class="muted">尚无已结束轮次的回报</p>
+            <p v-if="!detail.source.chat_session_id" class="muted">{{ t('tasks.detail.reports.noSourceChat') }}</p>
+            <p v-else class="muted">{{ t('tasks.detail.reports.hint') }}</p>
+            <p v-if="!visibleReports.length" class="muted">{{ t('tasks.detail.reports.empty') }}</p>
             <article v-for="r in visibleReports" :key="r.source_input_id">
-              <strong>{{ r.source_turn_id ? '轮次回报' : '未执行输入回报' }} · {{ sessionStatus(r.outcome) }}</strong>
+              <strong>{{ r.source_turn_id ? t('tasks.detail.reports.kind.turn') : t('tasks.detail.reports.kind.unexecuted') }} · {{ sessionStatus(r.outcome) }}</strong>
               <p>{{ reportStatus[r.status] || r.status }}</p>
               <p v-if="r.reason" class="warning">{{ r.reason }}</p>
               <p v-if="r.target" class="muted">
-                主会话输入：{{ sessionStatus(r.target.input_status) }}<br />
-                上下文：{{ r.target.context_state === 'committed' ? '已确认接收' : r.target.context_state || '尚无接收证据' }}<br />
-                主会话轮次：{{ sessionStatus(r.target.turn_status || undefined) }}
+                {{ t('tasks.detail.reports.targetInput', { status: sessionStatus(r.target.input_status) }) }}<br />
+                {{ t('tasks.detail.reports.targetContext', { state: r.target.context_state === 'committed' ? t('tasks.detail.reports.contextCommitted') : r.target.context_state || t('tasks.detail.reports.contextUnknown') }) }}<br />
+                {{ t('tasks.detail.reports.targetTurn', { status: sessionStatus(r.target.turn_status || undefined) }) }}
               </p>
               <TaskSupplementReceipts :report="r" />
             </article>
-            <NButton v-if="reportCursor" size="small" :disabled="busy" @click="more('reports')">加载更多回报</NButton>
+            <NButton v-if="reportCursor" size="small" :disabled="busy" @click="more('reports')">{{ t('tasks.detail.reports.loadMore') }}</NButton>
           </div>
 
           <!-- Surface Pane 5: Work Item Timeline (Web Only) -->
           <div v-if="!guest && isTabActive('work') && detail?.work_item_id" class="surface-content records">
-            <NButton v-if="taskCenter" size="tiny" secondary style="margin-bottom: 10px;" @click="emit('openWork', detail.work_item_id)">前往事项看板</NButton>
+            <NButton v-if="taskCenter" size="tiny" secondary style="margin-bottom: 10px;" @click="emit('openWork', detail.work_item_id)">{{ t('tasks.detail.work.openBoard') }}</NButton>
             <WorkItemTimeline :workspace="workspaceId" :item-id="detail.work_item_id" />
           </div>
         </aside>

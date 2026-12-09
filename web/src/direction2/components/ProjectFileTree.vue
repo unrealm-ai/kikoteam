@@ -7,19 +7,24 @@ import {
   type ProjectEntry
 } from '../api/project-files';
 import { useProjectDraft } from '../composables/useProjectDraft';
+import { useI18n, type MessageKey } from '../i18n';
 import ProjectDraftFiles from './ProjectDraftFiles.vue';
 import SessionMarkdown from './SessionMarkdown.vue';
+const { t } = useI18n();
 const props = defineProps<{ workspace: string; conversation: string; readOnly: boolean; embedded?: boolean }>();
 const emit = defineEmits<{ close: []; reference: [file: ProjectEntry] }>();
 const children = ref<Record<string, ProjectEntry[]>>({}),
   expanded = ref(new Set([''])),
   selected = ref<ProjectEntry>(),
   current = ref('');
-const error = ref(''),
+type ErrorState = { key: MessageKey } | { raw: string } | null;
+const errorState = ref<ErrorState>(null),
+  error = computed(() => !errorState.value ? '' : 'key' in errorState.value ? t(errorState.value.key) : errorState.value.raw),
   busy = ref(false);
 const previewText = ref(''),
   previewLoading = ref(false),
-  previewError = ref('');
+  previewErrorState = ref<ErrorState>(null),
+  previewError = computed(() => !previewErrorState.value ? '' : 'key' in previewErrorState.value ? t(previewErrorState.value.key) : previewErrorState.value.raw);
 const uploads = useProjectDraft(() => props, file => {
   uploads.remove(file.key);
   expanded.value.add(file.directory ?? '');
@@ -58,13 +63,13 @@ async function loadPreview(entry?: ProjectEntry) {
   previewController = undefined;
   const ver = ++previewVersion;
   previewText.value = '';
-  previewError.value = '';
+  previewErrorState.value = null;
   previewLoading.value = false;
   if (!entry || entry.kind !== 'file') return;
   const ext = fileExt(entry.name);
   if (!PREVIEWABLE_EXTS.has(ext)) return;
   if ((entry.size_bytes ?? 0) > MAX_PREVIEW_BYTES) {
-    previewError.value = '文件超过 256 KB，请下载后查看完整内容';
+    previewErrorState.value = { key: 'chat.files.previewTooLarge' };
     return;
   }
   const ctrl = new AbortController();
@@ -82,7 +87,7 @@ async function loadPreview(entry?: ProjectEntry) {
     previewText.value = content;
   } catch (e) {
     if (ver !== previewVersion || ctrl.signal.aborted || lifetime.signal.aborted) return;
-    previewError.value = e instanceof Error ? e.message : '暂无法预览此文件';
+    previewErrorState.value = e instanceof Error ? { raw: e.message } : { key: 'chat.files.previewFailed' };
   } finally {
     if (ver === previewVersion) previewLoading.value = false;
   }
@@ -109,7 +114,7 @@ const rows = computed(() => {
 async function refresh() {
   const version = ++loadVersion;
   busy.value = true;
-  error.value = '';
+  errorState.value = null;
   const next: Record<string, ProjectEntry[]> = Object.create(null);
   try {
     for (const p of [...expanded.value].sort()) {
@@ -128,7 +133,7 @@ async function refresh() {
     }
   } catch (e) {
     if (version === loadVersion && !lifetime.signal.aborted) {
-      error.value = e instanceof Error ? e.message : '目录读取失败';
+      errorState.value = e instanceof Error ? { raw: e.message } : { key: 'chat.files.error.listFailed' };
       children.value = {};
       selected.value = undefined;
     }
@@ -161,7 +166,7 @@ async function download() {
   try {
     await downloadProjectFile(props.workspace, props.conversation, selected.value.path, lifetime.signal);
   } catch (e) {
-    if (!lifetime.signal.aborted) error.value = e instanceof Error ? e.message : '下载失败';
+    if (!lifetime.signal.aborted) errorState.value = e instanceof Error ? { raw: e.message } : { key: 'chat.files.error.downloadFailed' };
   }
 }
 onMounted(refresh);
@@ -172,14 +177,14 @@ onUnmounted(() => {
 defineExpose({ refresh, busy });
 </script>
 <template>
-  <aside class="file-tree" :class="{ embedded, 'has-selected': selected?.kind === 'file' }" aria-label="项目文件">
+  <aside class="file-tree" :class="{ embedded, 'has-selected': selected?.kind === 'file' }" :aria-label="t('chat.files.title')">
     <header v-if="!embedded">
-      <strong>项目文件</strong>
-      <button :disabled="busy" @click="refresh" aria-label="刷新目录">↻</button>
-      <button @click="emit('close')" aria-label="收起项目文件">›</button>
+      <strong>{{ t('chat.files.title') }}</strong>
+      <button :disabled="busy" @click="refresh" :aria-label="t('chat.files.refreshAria')">↻</button>
+      <button @click="emit('close')" :aria-label="t('chat.files.collapseAria')">›</button>
     </header>
     <div class="tree-upload-row">
-      <span class="tree-dir-hint">目录：project{{ current ? '/' + current : '' }}</span>
+      <span class="tree-dir-hint">{{ t('chat.files.directoryHint', { path: 'project' + (current ? '/' + current : '') }) }}</span>
       <ProjectDraftFiles :draft="uploads" :disabled="readOnly" :directory="current" />
     </div>
     <p v-if="error" role="alert">{{ error }}</p>
@@ -200,21 +205,21 @@ defineExpose({ refresh, busy });
         <span class="entry-name">{{ entry.name }}</span>
         <small v-if="entry.kind === 'file' && entry.size_bytes != null" class="entry-size">{{ formatFileSize(entry.size_bytes) }}</small>
       </button>
-      <small v-if="busy" class="tree-empty">读取中…</small>
-      <small v-else-if="!error && expanded.has('') && !rows.length" class="tree-empty">目录为空</small>
+      <small v-if="busy" class="tree-empty">{{ t('chat.files.reading') }}</small>
+      <small v-else-if="!error && expanded.has('') && !rows.length" class="tree-empty">{{ t('chat.files.empty') }}</small>
     </nav>
-    <section v-if="selected?.kind === 'file'" class="live-preview" aria-label="文件预览">
+    <section v-if="selected?.kind === 'file'" class="live-preview" :aria-label="t('chat.files.previewTitle')">
       <div class="preview-bar">
         <span class="preview-bar-title">
-          <span>文件预览</span>
+          <span>{{ t('chat.files.previewTitle') }}</span>
           <span class="preview-pill">{{ selectedIsMarkdown ? 'Markdown' : (selectedExt ? selectedExt.toUpperCase() : 'FILE') }}</span>
         </span>
         <span class="preview-name" :title="selected.name">{{ selected.name }}</span>
       </div>
       <div class="preview-content">
-        <small v-if="previewLoading" class="preview-state">读取预览内容…</small>
+        <small v-if="previewLoading" class="preview-state">{{ t('chat.files.previewLoading') }}</small>
         <small v-else-if="previewError" class="preview-state">{{ previewError }}</small>
-        <small v-else-if="!selectedPreviewable" class="preview-state">此文件类型暂不支持文本预览，可点击下方下载查看。</small>
+        <small v-else-if="!selectedPreviewable" class="preview-state">{{ t('chat.files.previewUnsupported') }}</small>
         <SessionMarkdown v-else-if="selectedIsMarkdown" :text="previewText" />
         <pre v-else class="preview-plain">{{ previewText }}</pre>
       </div>
@@ -225,9 +230,9 @@ defineExpose({ refresh, busy });
         :disabled="!selected || readOnly"
         @click="selected && emit('reference', selected)"
       >
-        ↗ 引用到对话
+        {{ t('chat.files.referenceButton') }}
       </button>
-      <button v-if="selected" class="dl-btn" @click="download">↓ 下载文件</button>
+      <button v-if="selected" class="dl-btn" @click="download">{{ t('chat.files.downloadButton') }}</button>
     </footer>
   </aside>
 </template>

@@ -1,6 +1,32 @@
+import { listSeparator, t } from '../i18n';
+
 export type CronMode = 'hourly' | 'daily' | 'weekly' | 'monthly';
 export type BasicCron = { mode: CronMode; minute: number; hour: number; days: number[] };
-const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+const WEEKDAY_KEYS = [
+  'triggers.cron.weekday.0',
+  'triggers.cron.weekday.1',
+  'triggers.cron.weekday.2',
+  'triggers.cron.weekday.3',
+  'triggers.cron.weekday.4',
+  'triggers.cron.weekday.5',
+  'triggers.cron.weekday.6',
+] as const;
+const WEEKLY_LEAD_KEYS = [
+  'triggers.cron.weeklyLead.0',
+  'triggers.cron.weeklyLead.1',
+  'triggers.cron.weeklyLead.2',
+  'triggers.cron.weeklyLead.3',
+  'triggers.cron.weeklyLead.4',
+  'triggers.cron.weeklyLead.5',
+  'triggers.cron.weeklyLead.6',
+] as const;
+const ADVANCED_FIELD_KEYS = [
+  'triggers.cron.field.minute',
+  'triggers.cron.field.hour',
+  'triggers.cron.field.day',
+  'triggers.cron.field.month',
+  'triggers.cron.field.weekday',
+] as const;
 const pad = (value: number) => String(value).padStart(2, '0');
 function numberField(value: string, min: number, max: number) {
   if (!/^\d{1,2}$/.test(value)) return undefined;
@@ -38,17 +64,30 @@ export function cronClock(v: BasicCron) {
   return `${pad(v.hour)}:${pad(v.minute)}`;
 }
 export function describeCron(raw = ''): string {
-  if (!raw.trim()) return '尚未设置执行时间';
+  if (!raw.trim()) return t('triggers.cron.descEmpty');
   const v = readBasicCron(raw);
-  if (v?.mode === 'hourly') return `每小时第 ${pad(v.minute)} 分执行`;
-  if (v?.mode === 'daily') return `每天 ${cronClock(v)} 执行`;
-  if (v?.mode === 'weekly') return `每周${v.days.map(day => weekdays[day]).join('、')} ${cronClock(v)} 执行`.replace('每周周', '每周');
-  if (v?.mode === 'monthly') return `每月 ${v.days.join('、')} 日 ${cronClock(v)} 执行`;
+  if (v?.mode === 'hourly') return t('triggers.cron.descHourly', { minute: pad(v.minute) });
+  if (v?.mode === 'daily') return t('triggers.cron.descDaily', { time: cronClock(v) });
+  if (v?.mode === 'weekly') {
+    const days = v.days
+      .map((day, idx) => {
+        const key = idx === 0 ? WEEKLY_LEAD_KEYS[day] : WEEKDAY_KEYS[day];
+        return key ? t(key) : '';
+      })
+      .join(listSeparator());
+    return t('triggers.cron.descWeekly', { days, time: cronClock(v) });
+  }
+  if (v?.mode === 'monthly') {
+    return t('triggers.cron.descMonthly', { days: v.days.join(listSeparator()), time: cronClock(v) });
+  }
   const fields = raw.trim().split(/\s+/);
-  if (fields.length !== 5) return '请输入五段 Cron：分、时、日、月、周';
+  if (fields.length !== 5) return t('triggers.cron.descInvalidFields');
   const [minute, hour, day, month, weekday] = fields;
   if (hour === '*' && day === '*' && month === '*' && weekday === '*' && minute && /^\*\/(?:[2-9]|[1-5]\d)$/.test(minute)) {
-    return `每小时内，每隔 ${minute.slice(2)} 分钟匹配一次`;
+    return t('triggers.cron.descEveryMinutes', { interval: minute.slice(2) });
   }
-  return `高级规则：${['分钟','小时','日期','月份','星期'].map((label, i) => `${label} ${fields[i] === '*' ? '不限' : fields[i]}`).join(' · ')}`;
+  const summary = ADVANCED_FIELD_KEYS
+    .map((key, i) => `${t(key)} ${fields[i] === '*' ? t('triggers.cron.fieldAny') : (fields[i] ?? '')}`)
+    .join(' · ');
+  return t('triggers.cron.descAdvanced', { fields: summary });
 }

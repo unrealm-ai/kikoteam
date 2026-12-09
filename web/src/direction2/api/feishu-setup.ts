@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { platformRequest } from './platform';
 export interface FeishuPermission { scope: string; required: boolean; status: 'unknown' | 'granted' | 'missing' | 'not_detected' }
 export interface FeishuDiagnostics {
@@ -31,7 +32,7 @@ export function feishuRegistrationFailure(r?: FeishuRegistration | null) {
   const directory = code === 'feishu_directory_check_unavailable' || r.diagnostics?.directory_status === 'failed';
   const diagnosticDetail = r.diagnostics?.error_code === code ? r.diagnostics.error_detail : '';
   return {
-    reason: credential ? '获取飞书应用的租户令牌失败' : directory ? '读取飞书通讯录授权范围失败' : '飞书接入检查未通过',
+    reason: credential ? t('api.feishu.tenantTokenFailed') : directory ? t('api.feishu.directoryScopeFailed') : t('api.feishu.setupCheckFailed'),
     detail: diagnosticDetail || code,
     automaticRetry: !r.auto_retry_blocked && r.auto_check?.eligible === true,
     canReauthorize: r.credential_saved && !r.connection_id

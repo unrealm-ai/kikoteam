@@ -6,6 +6,7 @@ import D2ChannelLogo from '../components/D2ChannelLogo.vue';
 import { sharingApi, type SharingDraft, type SharingPolicy, type SharingEdge } from '../api/sharing';
 import { selectorsApi, selectorKey, type SelectionRef, type SelectionCandidate } from '../api/selectors';
 import { D2ApiError } from '../api/client';
+import { t } from '../i18n';
 
 const props = defineProps<{ workspace: string; employeeId: string; canManage: boolean }>();
 const emit = defineEmits<{ close: [] }>(), dialog = useDialog();
@@ -16,19 +17,32 @@ const error = ref(''), notice = ref(''), loading = ref(false), busy = ref(false)
 let generation = 0, nameGeneration = 0, previewGeneration = 0, controller = new AbortController();
 const writable = computed(() => props.canManage && !denied.value && !busy.value && !loading.value && !uncertain.value);
 const dirty = computed(() => !!draft.value && JSON.stringify(draft.value) !== baseline.value);
-const historyLabels: Record<string, string> = {
-  local_history: 'Web 本地历史',
-  provider_history: '飞书历史接口（外部权限未验证）',
-  recent_window: '企微近 7 天历史（外部权限未验证）',
-  unsupported: '当前渠道不支持历史读取'
-};
+const historyLabels = computed<Record<string, string>>(() => ({
+  local_history: t('channels.sharing.history.local'),
+  provider_history: t('channels.sharing.history.provider'),
+  recent_window: t('channels.sharing.history.recentWindow'),
+  unsupported: t('channels.sharing.history.unsupported'),
+}));
 const valid = computed(() => !!draft.value && !!draft.value.name.trim() && draft.value.sources.length >= (draft.value.mode === 'mutual' ? 2 : 1) && (draft.value.mode === 'mutual' ? draft.value.targets.length === 0 : draft.value.targets.length > 0));
-const labels = { web: 'Web', feishu: '飞书', dingtalk: '钉钉', wecom: '企微' };
+const labels = computed<Record<'web' | 'feishu' | 'dingtalk' | 'wecom', string>>(() => ({
+  web: t('common.channel.web'),
+  feishu: t('common.channel.feishu'),
+  dingtalk: t('common.channel.dingtalk'),
+  wecom: t('channels.shared.wecomShort'),
+}));
+const modeOptions = computed(() => [
+  { label: t('channels.sharing.modeDirectedOption'), value: 'directed' },
+  { label: t('channels.sharing.modeMutualOption'), value: 'mutual' },
+]);
+const sideOptions = computed(() => [
+  { label: t('channels.sharing.sideSources'), value: 'sources' },
+  { label: t('channels.sharing.sideTargets'), value: 'targets' },
+]);
 const selectedKey = (r: SelectionRef) => selectorKey(r);
 function name(r: SelectionRef) { const row = names.value.find(v => selectedKey(v.ref) === selectedKey(r)); return row?.name || row?.display_name || r.external_id; }
-function status(r: SelectionRef) { const row = names.value.find(v => selectedKey(v.ref) === selectedKey(r)); return row ? (row.selectable ? '候选可用，读取时另行核验' : row.disabled_reason || '当前不可用') : '未解析，原选择保留'; }
+function status(r: SelectionRef) { const row = names.value.find(v => selectedKey(v.ref) === selectedKey(r)); return row ? (row.selectable ? t('channels.sharing.subjectSelectable') : row.disabled_reason || t('channels.sharing.subjectUnavailable')) : t('channels.sharing.subjectUnresolved'); }
 function failure(e: unknown) {
-  error.value = e instanceof Error ? e.message : '请求失败';
+  error.value = e instanceof Error ? e.message : t('channels.shared.requestFailed');
   if (e instanceof D2ApiError && [401, 403].includes(e.status)) { denied.value = true; rows.value = []; draft.value = undefined; edges.value = undefined; }
 }
 async function list() {
@@ -44,10 +58,10 @@ function confirm(action: () => void) {
   const g = generation; if (busy.value) return;
   if (!dirty.value) { action(); return; }
   dialog.warning({
-    title: '群共享策略尚未保存',
-    content: '继续将放弃当前策略草稿。',
-    positiveText: '放弃修改',
-    negativeText: '继续编辑',
+    title: t('channels.sharing.unsavedTitle'),
+    content: t('channels.sharing.unsavedContent'),
+    positiveText: t('common.confirm.discard'),
+    negativeText: t('common.confirm.stay'),
     onPositiveClick: () => { if (g === generation && !busy.value) action(); }
   });
 }
@@ -61,7 +75,7 @@ function edit(policy?: SharingPolicy) {
 function changeMode(mode: 'directed' | 'mutual') {
   if (!writable.value || !draft.value) return;
   if (mode === 'mutual' && draft.value.targets.length) {
-    error.value = '请先移除全部目标。项目组仅将来源群两两互通，不会自动把指定人或目标群扩大为双向共享。';
+    error.value = t('channels.sharing.removeTargetsFirst');
     return;
   }
   draft.value.mode = mode; side.value = 'sources';
@@ -88,14 +102,14 @@ async function save() {
   try {
     const r = await sharingApi.save(props.workspace, props.employeeId, JSON.parse(JSON.stringify(draft.value)), editing.value?.id, editing.value?.version, controller.signal);
     if (g !== generation) return false;
-    editing.value = r; baseline.value = JSON.stringify(draft.value); notice.value = '策略已保存；实际读取仍核验当前身份、方向与渠道能力。';
+    editing.value = r; baseline.value = JSON.stringify(draft.value); notice.value = t('channels.sharing.savedNotice');
     await list(); return true;
   } catch (e) {
     if (g === generation) {
       failure(e);
       if (!(e instanceof D2ApiError) || e.status >= 500) {
         uncertain.value = true;
-        error.value += '；保存结果未知，请重新读取策略列表核对，不要重复创建。';
+        error.value += t('channels.sharing.saveUncertainSuffix');
       }
     }
     return false;
@@ -104,10 +118,10 @@ async function save() {
 function remove(policy: SharingPolicy) {
   const opened = generation; if (!writable.value) return;
   dialog.warning({
-    title: '删除群共享策略',
-    content: `删除“${policy.name}”将撤销本策略授权，不影响其他独立策略。`,
-    positiveText: '删除策略',
-    negativeText: '取消',
+    title: t('channels.sharing.deleteTitle'),
+    content: t('channels.sharing.deleteContent', { name: policy.name }),
+    positiveText: t('channels.sharing.deletePolicy'),
+    negativeText: t('common.action.cancel'),
     onPositiveClick: async () => {
       if (opened !== generation || !writable.value) return;
       const g = generation; busy.value = true; error.value = '';
@@ -115,7 +129,7 @@ function remove(policy: SharingPolicy) {
         await sharingApi.remove(props.workspace, props.employeeId, policy.id, policy.version, controller.signal);
         if (g !== generation) return;
         if (editing.value?.id === policy.id) { draft.value = undefined; editing.value = undefined; }
-        notice.value = '策略已删除。'; await list();
+        notice.value = t('channels.sharing.deletedNotice'); await list();
       } catch (e) { if (g === generation) failure(e); }
       finally { if (g === generation) busy.value = false; }
     }
@@ -133,7 +147,7 @@ watch(() => JSON.stringify(draft.value), async () => {
       const r = await selectorsApi.resolve(props.workspace, props.employeeId, kind, refs, 'sharing', controller.signal);
       if (n === nameGeneration) names.value.push(...r.items);
     } catch (e) {
-      if (n === nameGeneration) nameError.value = '名称暂不可解析，原有选择未删除；' + (e instanceof Error ? e.message : '读取失败');
+      if (n === nameGeneration) nameError.value = t('channels.sharing.resolveError', { detail: e instanceof Error ? e.message : t('channels.shared.readFailed') });
     }
   }));
 });
@@ -145,7 +159,7 @@ watch(() => [props.workspace, props.employeeId, props.canManage], () => {
   if (props.canManage) void list();
 }, { immediate: true });
 const guard = inject<{ register: (v: unknown) => void; unregister: (v: unknown) => void }>('d2DraftGuard');
-const draftGuard = { hasUnsaved: () => dirty.value || busy.value, getLabel: () => '群共享策略', save, discard: () => emit('close') };
+const draftGuard = { hasUnsaved: () => dirty.value || busy.value, getLabel: () => t('channels.sharing.title'), save, discard: () => emit('close') };
 guard?.register(draftGuard);
 onUnmounted(() => { ++generation; ++nameGeneration; controller.abort(); guard?.unregister(draftGuard); });
 const sides = ['sources', 'targets'] as const;
@@ -155,72 +169,72 @@ const sides = ['sources', 'targets'] as const;
   <section class="sharing">
     <header class="sharing-header">
       <div>
-        <h2>群共享策略</h2>
-        <p class="field-note">策略独立、不传递，不合并对话或自动转发消息。选择群仅表示员工关联群可被识别，不等于可以读取其历史。</p>
+        <h2>{{ t('channels.sharing.title') }}</h2>
+        <p class="field-note">{{ t('channels.sharing.subtitle') }}</p>
       </div>
-      <NButton size="small" secondary :disabled="busy" @click="confirm(() => emit('close'))">返回员工列表</NButton>
+      <NButton size="small" secondary :disabled="busy" @click="confirm(() => emit('close'))">{{ t('channels.shared.backToEmployees') }}</NButton>
     </header>
 
     <NAlert v-if="error" type="error">{{ error }}</NAlert>
     <NAlert v-if="notice" type="success">{{ notice }}</NAlert>
-    <NAlert v-if="denied" type="warning">当前权限不足，策略内容已隐藏。</NAlert>
+    <NAlert v-if="denied" type="warning">{{ t('channels.sharing.denied') }}</NAlert>
 
     <template v-else>
       <div v-if="uncertain">
-        <NButton size="small" type="warning" :disabled="busy || loading" @click="confirm(() => { draft = undefined; editing = undefined; uncertain = false; void list(); })">重新读取并核对策略</NButton>
+        <NButton size="small" type="warning" :disabled="busy || loading" @click="confirm(() => { draft = undefined; editing = undefined; uncertain = false; void list(); })">{{ t('channels.sharing.reloadAndVerify') }}</NButton>
       </div>
 
       <div class="panel-desc-bar">
-        <NInput v-model:value="query" size="small" placeholder="搜索策略名称" :disabled="busy" style="flex: 1; min-width: 180px;" />
+        <NInput v-model:value="query" size="small" :placeholder="t('channels.sharing.searchPlaceholder')" :disabled="busy" style="flex: 1; min-width: 180px;" />
         <div class="btn-group">
-          <NButton size="small" secondary :disabled="busy || loading" @click="confirm(() => { appliedQuery = query; page = 1; void list(); })">搜索策略</NButton>
-          <NButton size="small" type="primary" :disabled="!writable" @click="edit()">新增策略</NButton>
+          <NButton size="small" secondary :disabled="busy || loading" @click="confirm(() => { appliedQuery = query; page = 1; void list(); })">{{ t('channels.sharing.searchAction') }}</NButton>
+          <NButton size="small" type="primary" :disabled="!writable" @click="edit()">{{ t('channels.sharing.addPolicy') }}</NButton>
         </div>
       </div>
 
       <NSkeleton v-if="loading" text :repeat="3" />
       <div v-else-if="!rows.length && !error" class="empty-channel-box">
-        <p>暂无策略</p>
+        <p>{{ t('channels.sharing.empty') }}</p>
       </div>
       <div v-else class="sharing-list">
         <article v-for="policy in rows" :key="policy.id" class="ch-section sharing-policy-card">
           <div class="cs-header-flex">
             <div class="policy-title-group">
               <strong>{{ policy.name }}</strong>
-              <span class="policy-mode-pill">{{ policy.mode === 'mutual' ? '项目组' : '信息同步' }}</span>
+              <span class="policy-mode-pill">{{ policy.mode === 'mutual' ? t('channels.sharing.modeMutual') : t('channels.sharing.modeDirected') }}</span>
               <span class="wf-status-pill" :class="policy.enabled ? 'is-success' : ''">
                 <span class="wf-status-dot" />
-                {{ policy.enabled ? '已启用' : '已停用' }}
+                {{ policy.enabled ? t('common.state.enabled') : t('common.state.disabled') }}
               </span>
               <span class="policy-ver-pill tabular-num">v{{ policy.version }}</span>
             </div>
             <div class="btn-group">
-              <NButton size="tiny" secondary :disabled="!writable" @click="edit(policy)">编辑策略</NButton>
-              <NButton size="tiny" quaternary type="error" :disabled="!writable" @click="remove(policy)">删除策略</NButton>
+              <NButton size="tiny" secondary :disabled="!writable" @click="edit(policy)">{{ t('channels.sharing.editPolicy') }}</NButton>
+              <NButton size="tiny" quaternary type="error" :disabled="!writable" @click="remove(policy)">{{ t('channels.sharing.deletePolicy') }}</NButton>
             </div>
           </div>
         </article>
       </div>
 
       <div class="sharing-pagination">
-        <NButton size="small" secondary :disabled="busy || loading || page <= 1" @click="confirm(() => { page--; void list(); })">上一页策略</NButton>
-        <NButton size="small" secondary :disabled="busy || loading || page * 20 >= total" @click="confirm(() => { page++; void list(); })">下一页策略</NButton>
+        <NButton size="small" secondary :disabled="busy || loading || page <= 1" @click="confirm(() => { page--; void list(); })">{{ t('channels.sharing.prevPage') }}</NButton>
+        <NButton size="small" secondary :disabled="busy || loading || page * 20 >= total" @click="confirm(() => { page++; void list(); })">{{ t('channels.sharing.nextPage') }}</NButton>
       </div>
 
       <fieldset v-if="draft" class="ch-section sharing-editor">
-        <legend class="fs-legend">{{ editing ? '编辑策略' : '新策略' }}</legend>
-        <NInput v-model:value="draft.name" placeholder="策略名称" :maxlength="100" :disabled="!writable" />
+        <legend class="fs-legend">{{ editing ? t('channels.sharing.editPolicy') : t('channels.sharing.newPolicy') }}</legend>
+        <NInput v-model:value="draft.name" :placeholder="t('channels.sharing.namePlaceholder')" :maxlength="100" :disabled="!writable" />
         <NSelect
           :virtual-scroll="false"
           :value="draft.mode"
           :disabled="!writable"
-          :options="[{ label: '信息同步 · 来源到目标单向', value: 'directed' }, { label: '项目组 · 所选群两两双向', value: 'mutual' }]"
+          :options="modeOptions"
           @update:value="changeMode"
         />
         <div class="p-row">
           <div class="p-info">
-            <strong>启用策略</strong>
-            <p>{{ draft.mode === 'directed' ? '目标群或指定人可以读取所选来源群，不授予反向访问。' : '来源中至少选择两个群，群间两两互通；暂不支持指定人目标。' }}</p>
+            <strong>{{ t('channels.sharing.enablePolicy') }}</strong>
+            <p>{{ draft.mode === 'directed' ? t('channels.sharing.modeDirectedDesc') : t('channels.sharing.modeMutualDesc') }}</p>
           </div>
           <NSwitch v-model:value="draft.enabled" :disabled="!writable" />
         </div>
@@ -230,7 +244,7 @@ const sides = ['sources', 'targets'] as const;
           v-if="draft.mode === 'directed'"
           v-model:value="side"
           :disabled="!writable"
-          :options="[{ label: '添加来源群', value: 'sources' }, { label: '添加目标群或指定人', value: 'targets' }]"
+          :options="sideOptions"
         />
         <PlatformIdentityPicker
           :key="`group:${side}:${draft.mode}`"
@@ -257,7 +271,7 @@ const sides = ['sources', 'targets'] as const;
 
         <template v-for="slot in sides" :key="slot">
           <section v-if="slot === 'sources' || draft.mode === 'directed'" class="flow-section">
-            <h3 class="fs-title">{{ slot === 'sources' ? '来源群' : '目标群 / 指定人' }}</h3>
+            <h3 class="fs-title">{{ slot === 'sources' ? t('channels.sharing.sourcesTitle') : t('channels.sharing.targetsTitle') }}</h3>
             <article v-for="(r, i) in draft[slot]" :key="selectedKey(r)" class="subj-card">
               <div class="subj-main">
                 <div class="subj-title">
@@ -266,20 +280,20 @@ const sides = ['sources', 'targets'] as const;
                 </div>
                 <small>{{ r.external_id }} · {{ status(r) }}</small>
               </div>
-              <NButton size="tiny" quaternary type="error" :disabled="!writable" @click="draft[slot].splice(i, 1)">移除选择</NButton>
+              <NButton size="tiny" quaternary type="error" :disabled="!writable" @click="draft[slot].splice(i, 1)">{{ t('channels.sharing.removeSelection') }}</NButton>
             </article>
           </section>
         </template>
 
         <div class="btn-group">
-          <NButton size="small" secondary :disabled="!writable" @click="preview">预览方向与读取能力</NButton>
-          <NButton size="small" type="primary" :disabled="!writable || !dirty || !valid" @click="save">保存策略</NButton>
-          <NButton size="small" :disabled="busy" @click="confirm(() => { draft = undefined; editing = undefined; })">关闭编辑</NButton>
+          <NButton size="small" secondary :disabled="!writable" @click="preview">{{ t('channels.sharing.previewAction') }}</NButton>
+          <NButton size="small" type="primary" :disabled="!writable || !dirty || !valid" @click="save">{{ t('channels.sharing.savePolicy') }}</NButton>
+          <NButton size="small" :disabled="busy" @click="confirm(() => { draft = undefined; editing = undefined; })">{{ t('channels.sharing.closeEditor') }}</NButton>
         </div>
 
         <section v-if="edges" class="flow-section preview-edges-box">
-          <h3 class="fs-title">本策略直接授权方向</h3>
-          <p class="field-note">预览不读取消息，不保存策略；执行时仍会重新校验。</p>
+          <h3 class="fs-title">{{ t('channels.sharing.previewTitle') }}</h3>
+          <p class="field-note">{{ t('channels.sharing.previewNote') }}</p>
           <article v-for="(edge, i) in edges" :key="i" class="subj-card">
             <div class="subj-main">
               <span class="edge-route">{{ labels[edge.source.provider] }} · {{ name(edge.source) }} → {{ labels[edge.target.provider] }} · {{ name(edge.target) }}</span>

@@ -21,10 +21,11 @@ import type { UsageSelector } from '../api/agent-usage';
 import PlatformPluginAccount from './PlatformPluginAccount.vue';
 import PlatformXiaohongshuAccount from './PlatformXiaohongshuAccount.vue';
 import PlatformWechatAccounts from './PlatformWechatAccounts.vue';
+import { t } from '../i18n';
 
 const props = withDefaults(defineProps<{ employeeId?: string; employeeCanManage?: boolean | undefined }>(), { employeeId: '', employeeCanManage: undefined });
 const message = useMessage();
-const { items, loading, error, page, total, canManage: workspaceCanManage, load } = useResourcePanel('能力包', (w, p, s) => packagesApi.list(w, props.employeeId, p, s));
+const { items, loading, error, page, total, canManage: workspaceCanManage, load } = useResourcePanel(() => t('resources.packages.panelLabel'), (w, p, s) => packagesApi.list(w, props.employeeId, p, s));
 const canManage = computed(() => props.employeeId && props.employeeCanManage !== undefined ? props.employeeCanManage : workspaceCanManage.value);
 const show = ref(false), saving = ref(false), busyAccounts = ref<Record<string, boolean>>({}), resourcesLoading = ref(false), formError = ref(''), resourcesError = ref('');
 const existing = ref<CapabilityPackage>();
@@ -50,9 +51,9 @@ function scopeList(side: 'allow' | 'deny'): UsageSelector[] {
 }
 const triggers = ref<Trigger[]>([]);
 const triggerOptions = computed(() => {
-  const opts = triggers.value.map(t => ({ label: triggerLabel(t), value: t.id }));
+  const opts = triggers.value.map(item => ({ label: triggerLabel(item), value: item.id }));
   for (const id of [...form.value.trigger_scope.allow_trigger_ids, ...form.value.trigger_scope.deny_trigger_ids]) {
-    if (!opts.some(o => o.value === id)) opts.push({ label: `不可见或已失效：${id}`, value: id });
+    if (!opts.some(o => o.value === id)) opts.push({ label: t('resources.packages.unavailableId', { id }), value: id });
   }
   return opts;
 });
@@ -80,8 +81,8 @@ async function addToLegacyWechat() {
     if (current !== epoch) return;
     if (e instanceof D2ApiError && ['wechat_legacy_not_private','wechat_legacy_unavailable'].includes(e.code)) {
       wechatRebind.value = true;
-      wechatError.value = '旧连接保持不变。为此员工添加独享账号并保存能力包后才会切换。';
-    } else wechatError.value = e instanceof Error ? e.message : '暂时无法读取旧公众号账号';
+      wechatError.value = t('resources.packages.wechat.legacyKept');
+    } else wechatError.value = e instanceof Error ? e.message : t('resources.packages.wechat.legacyReadFailed');
   } finally { if (current === epoch) wechatImporting.value = false; }
 }
 function removeWechat() {
@@ -115,7 +116,7 @@ async function loadResources() {
   resourcesLoading.value = true; resourcesError.value = '';
   skills.value = []; plugins.value = []; members.value = []; triggers.value = [];
   try {
-    const [s, p, m, t, tr, packs, xhs] = await Promise.all([
+    const [s, p, m, tmpl, tr, packs, xhs] = await Promise.all([
       allPages(n => skillsApi.list(w, n, signal)),
       allPages(n => pluginsApi.list(w, n, signal)),
       props.employeeId ? Promise.resolve([]) : allPages(n => platformRequest<Page<{ id: string; name: string; email: string; status: string }>>(`${workspacePath(w)}/members?page=${n}&page_size=20`, { signal })),
@@ -152,8 +153,8 @@ async function loadResources() {
     ]);
     if(current!==epoch || signal.aborted)return;
     skillPins.value=skillBindings; pluginPins.value=pluginBindings; skillNumbers.value=numbers; pluginVersions.value=versions;
-    xhsAccounts.value = xhs; skills.value = s; plugins.value = p; members.value = m; templates.value = t; triggers.value = tr.items;
-  } catch (e) { if (current === epoch) resourcesError.value = e instanceof Error ? e.message : '资源读取失败'; }
+    xhsAccounts.value = xhs; skills.value = s; plugins.value = p; members.value = m; templates.value = tmpl; triggers.value = tr.items;
+  } catch (e) { if (current === epoch) resourcesError.value = e instanceof Error ? e.message : t('resources.packages.error.loadResourcesFailed'); }
   finally { if (current === epoch) resourcesLoading.value = false; }
 }
 function onlyGroupSelectors(scope: CapabilityPackage['conversation_scope']) {
@@ -190,9 +191,9 @@ async function upgrade(kind:'skill'|'plugin',id:string,from:string,to:string) {
     const updated=await packagesApi.get(w,a,pack.id);
     if(current!==epoch)return;
     open(updated);
-    message.success('员工版本已升级，下次执行时生效');
+    message.success(t('resources.packages.toast.upgraded'));
     await load();
-  }catch(e){if(current===epoch)formError.value=e instanceof Error?e.message:'升级失败';}
+  }catch(e){if(current===epoch)formError.value=e instanceof Error?e.message:t('resources.packages.error.upgradeFailed');}
   finally{saving.value=false;}
 }
 const addSkillID = ref<string | null>(null), addPluginID = ref<string | null>(null);
@@ -224,28 +225,28 @@ async function save() {
     const plugins = switchesWechat ? otherPlugins.value : form.value.plugins;
     await packagesApi.save(w, props.employeeId, { ...form.value, plugins, name: form.value.name.trim(), ...(xhsChanged() ? {xiaohongshu_accounts: xhsSelection.value} : {}), ...(wechatChanged() ? {wechat_binding_ids: wechatSelection.value} : {}) }, existing.value);
     if (current !== epoch || w !== activeWorkspaceId.value) return false;
-    discard(); message.success('能力包配置已保存；实际使用仍受运行时权限校验'); await load(); return true;
-  } catch (e) { if (current === epoch) formError.value = e instanceof Error ? e.message : '保存失败'; return false; }
+    discard(); message.success(t('resources.packages.toast.saved')); await load(); return true;
+  } catch (e) { if (current === epoch) formError.value = e instanceof Error ? e.message : t('resources.common.saveFailed'); return false; }
   finally { saving.value = false; }
 }
-const close = useDraftClose('能力包配置', show, dirty, busy, discard, save, () => canSave.value);
+const close = useDraftClose(() => t('resources.packages.draftLabel'), show, dirty, busy, discard, save, () => canSave.value);
 function copyTemplate() {
-  const t = templates.value.find(t => t.id === templateID.value);
-  if (!t || busy.value) return;
+  const tmpl = templates.value.find(item => item.id === templateID.value);
+  if (!tmpl || busy.value) return;
   form.value = {
-    name: t.name,
-    description: t.description,
-    enabled: t.enabled,
-    scope: JSON.parse(JSON.stringify(t.scope)),
-    ...(t.work_scope ? {work_scope: JSON.parse(JSON.stringify(t.work_scope))} : {}),
-    conversation_scope: t.conversation_scope ? JSON.parse(JSON.stringify(onlyGroupSelectors(t.conversation_scope))) : null,
-    trigger_scope: JSON.parse(JSON.stringify(t.trigger_scope || defaultTriggerScope())),
-    skills: t.skills.map(b => ({ skill_id: b.skill_id, version_id: skillPins.value[b.skill_id] || skillDefinition(b.skill_id)?.current_version_id || b.version_id })),
-    plugins: t.plugins.map(b => ({ plugin_id: b.plugin_id, version_id: pluginPins.value[b.plugin_id] || pluginDefinition(b.plugin_id)?.version_id || b.version_id }))
+    name: tmpl.name,
+    description: tmpl.description,
+    enabled: tmpl.enabled,
+    scope: JSON.parse(JSON.stringify(tmpl.scope)),
+    ...(tmpl.work_scope ? {work_scope: JSON.parse(JSON.stringify(tmpl.work_scope))} : {}),
+    conversation_scope: tmpl.conversation_scope ? JSON.parse(JSON.stringify(onlyGroupSelectors(tmpl.conversation_scope))) : null,
+    trigger_scope: JSON.parse(JSON.stringify(tmpl.trigger_scope || defaultTriggerScope())),
+    skills: tmpl.skills.map(b => ({ skill_id: b.skill_id, version_id: skillPins.value[b.skill_id] || skillDefinition(b.skill_id)?.current_version_id || b.version_id })),
+    plugins: tmpl.plugins.map(b => ({ plugin_id: b.plugin_id, version_id: pluginPins.value[b.plugin_id] || pluginDefinition(b.plugin_id)?.version_id || b.version_id }))
   };
   accounts.value = {};
   void loadResources();
-  message.info('模板资源已填入草稿。');
+  message.info(t('resources.packages.toast.templateCopied'));
 }
 defineExpose({ hasOpenEditor: () => show.value });
 
@@ -259,15 +260,15 @@ onUnmounted(discard);
     <div class="resource-toolbar">
       <div class="resource-toolbar-copy">
         <p class="resource-hint">
-          <template v-if="employeeId"><strong>能力包</strong> 包含技能、插件，以及会话、触发器与事项交接的使用范围。首次添加时使用最新版。手动升级后，该员工的所有能力包会一起更新，正在执行的一轮会继续用原版本。</template>
-          <template v-else>工作区模板复制到员工后独立，不随模板修改自动变化。</template>
+          <template v-if="employeeId"><strong>{{ t('resources.packages.hintLead') }}</strong>{{ t('resources.packages.hintEmployeeBody') }}</template>
+          <template v-else>{{ t('resources.packages.hintTemplate') }}</template>
         </p>
-        <p v-if="employeeId" class="resource-hint-sm">运行时仍会核对来源范围、资源版本和账号状态。</p>
+        <p v-if="employeeId" class="resource-hint-sm">{{ t('resources.packages.hintRuntimeEmployee') }}</p>
       </div>
-      <NButton v-if="canManage" type="primary" size="small" @click="open()">{{ employeeId ? '新建能力包' : '新建能力包模板' }}</NButton>
+      <NButton v-if="canManage" type="primary" size="small" @click="open()">{{ employeeId ? t('resources.packages.action.create') : t('resources.packages.action.createTemplate') }}</NButton>
     </div>
 
-    <NAlert v-if="!employeeId" type="info">能力包启用与配置保存不代表每个任务都可使用；运行时仍核对来源范围、资源版本及账号状态。</NAlert>
+    <NAlert v-if="!employeeId" type="info">{{ t('resources.packages.alertTemplateRuntime') }}</NAlert>
 
     <div v-if="loading" class="resource-loading">
       <div v-for="n in 3" :key="'pkg-sk-' + n" class="resource-skeleton-card">
@@ -278,10 +279,10 @@ onUnmounted(discard);
     </div>
     <NAlert v-else-if="error" type="error">
       {{ error }}
-      <NButton size="small" style="margin-left: 8px;" @click="load">重试</NButton>
+      <NButton size="small" style="margin-left: 8px;" @click="load">{{ t('common.action.retry') }}</NButton>
     </NAlert>
     <template v-else>
-      <p v-if="!items.length" class="resource-empty">尚未配置能力包。</p>
+      <p v-if="!items.length" class="resource-empty">{{ t('resources.packages.empty') }}</p>
       <div v-else class="resource-grid">
         <article
           v-for="item in items"
@@ -293,17 +294,17 @@ onUnmounted(discard);
             <header class="package-card-header">
               <div class="package-card-title">
                 <h4 class="resource-card-title">{{ item.name }}</h4>
-                <NTag size="tiny" :type="item.enabled ? 'success' : 'default'">{{ item.enabled ? '已启用' : '已停用' }}</NTag>
+                <NTag size="tiny" :type="item.enabled ? 'success' : 'default'">{{ item.enabled ? t('common.state.enabled') : t('common.state.disabled') }}</NTag>
               </div>
-              <NButton size="tiny" secondary @click="open(item)">{{ canManage ? '配置能力包' : '查看能力包' }}</NButton>
+              <NButton size="tiny" secondary @click="open(item)">{{ canManage ? t('resources.packages.action.configure') : t('resources.packages.action.view') }}</NButton>
             </header>
-            <p class="resource-desc">{{ item.description || '暂无能力包描述' }}</p>
+            <p class="resource-desc">{{ item.description || t('resources.packages.noDescription') }}</p>
             <div class="package-card-chips">
-              <span>技能 {{ item.skills.length }} 个</span>
-              <span>插件 {{ item.plugins.length + (item.xiaohongshu_binding_ids?.length ? 1 : 0) + (item.wechat_binding_ids?.length ? 1 : 0) }} 个</span>
-              <span>配置 v{{ item.version }}</span>
-              <span v-if="item.conversation_scope">场景：{{ [item.conversation_scope.private.enabled && '私聊', item.conversation_scope.group.enabled && '群聊', item.trigger_scope?.enabled !== false && '触发器'].filter(Boolean).join(' / ') || '未开启' }}</span>
-              <span v-else>旧版范围</span>
+              <span>{{ t('resources.packages.chip.skills', { count: item.skills.length }) }}</span>
+              <span>{{ t('resources.packages.chip.plugins', { count: item.plugins.length + (item.xiaohongshu_binding_ids?.length ? 1 : 0) + (item.wechat_binding_ids?.length ? 1 : 0) }) }}</span>
+              <span>{{ t('resources.packages.chip.configVersion', { version: item.version }) }}</span>
+              <span v-if="item.conversation_scope">{{ t('resources.packages.chip.scenes', { scenes: [item.conversation_scope.private.enabled && t('resources.scenes.private'), item.conversation_scope.group.enabled && t('resources.scenes.group'), item.trigger_scope?.enabled !== false && t('resources.scenes.trigger')].filter(Boolean).join(' / ') || t('resources.packages.chip.scenesOff') }) }}</span>
+              <span v-else>{{ t('resources.packages.chip.legacyScope') }}</span>
             </div>
           </template>
           <template v-else>
@@ -311,25 +312,25 @@ onUnmounted(discard);
               <div class="resource-title-group">
                 <div class="resource-title-row">
                   <h4 class="resource-card-title" :title="item.name">{{ item.name }}</h4>
-                  <span class="mono-pill tabular-num">v{{ item.version }}</span>
+                  <span class="mono-pill tabular-num">{{ t('common.unit.version', { version: item.version }) }}</span>
                 </div>
                 <div class="resource-badges-row">
-                  <span class="neutral-pill tabular-num">{{ item.skills.length }} 个 Skill</span>
-                  <span class="neutral-pill tabular-num">{{ item.plugins.length }} 个插件</span>
+                  <span class="neutral-pill tabular-num">{{ t('resources.packages.badge.skills', { count: item.skills.length }) }}</span>
+                  <span class="neutral-pill tabular-num">{{ t('resources.toolbar.countPlugins', { count: item.plugins.length }) }}</span>
                 </div>
               </div>
               <span class="status-pill" :class="item.enabled ? 'status-pill--success' : 'status-pill--muted'">
                 <span class="status-dot" :class="item.enabled ? 'dot--success' : 'dot--muted'"></span>
-                <span>{{ item.enabled ? '已启用' : '已停用' }}</span>
+                <span>{{ item.enabled ? t('common.state.enabled') : t('common.state.disabled') }}</span>
               </span>
             </header>
 
-            <p class="resource-desc">{{ item.description || '暂无能力包描述' }}</p>
+            <p class="resource-desc">{{ item.description || t('resources.packages.noDescription') }}</p>
 
             <footer class="resource-card-footer">
-              <span class="resource-hint-sm tabular-num">配置 v{{ item.version }}</span>
+              <span class="resource-hint-sm tabular-num">{{ t('resources.packages.chip.configVersion', { version: item.version }) }}</span>
               <div class="resource-actions">
-                <NButton size="tiny" secondary @click="open(item)">{{ canManage ? '配置能力包' : '查看能力包' }}</NButton>
+                <NButton size="tiny" secondary @click="open(item)">{{ canManage ? t('resources.packages.action.configure') : t('resources.packages.action.view') }}</NButton>
               </div>
             </footer>
           </template>
@@ -344,47 +345,47 @@ onUnmounted(discard);
       <NDrawerContent :class="{ 'employee-package-drawer': employeeId }">
         <template #header>
           <div class="resource-heading">
-            <strong>{{ existing ? '配置能力包' : employeeId ? '新建能力包' : '新建能力包模板' }}<template v-if="employeeId && existing"> · {{ existing.name }}</template></strong>
-            <NButton size="small" quaternary :disabled="busy" @click="close">关闭</NButton>
+            <strong>{{ existing ? t('resources.packages.action.configure') : employeeId ? t('resources.packages.action.create') : t('resources.packages.action.createTemplate') }}<template v-if="employeeId && existing"> · {{ existing.name }}</template></strong>
+            <NButton size="small" quaternary :disabled="busy" @click="close">{{ t('common.action.close') }}</NButton>
           </div>
         </template>
 
-        <p v-if="resourcesLoading" class="resource-hint-sm" style="margin-bottom: 12px;">正在读取资源与成员…</p>
+        <p v-if="resourcesLoading" class="resource-hint-sm" style="margin-bottom: 12px;">{{ t('resources.packages.loadingResources') }}</p>
         <NAlert v-if="resourcesError" type="error" class="resource-alert">
           {{ resourcesError }}
-          <NButton size="small" style="margin-left: 8px;" @click="loadResources">重试</NButton>
+          <NButton size="small" style="margin-left: 8px;" @click="loadResources">{{ t('common.action.retry') }}</NButton>
         </NAlert>
-        <NAlert v-if="!resourcesLoading && invalidBindings" type="error" class="resource-alert">部分已绑定资源不可见或不存在，请核对授权和资源状态；不会自动移除。</NAlert>
+        <NAlert v-if="!resourcesLoading && invalidBindings" type="error" class="resource-alert">{{ t('resources.packages.invalidBindingsAlert') }}</NAlert>
 
         <div v-if="employeeId && !existing && templates.length && canManage" class="resource-fieldset package-template">
           <div class="resource-fieldset-head">
-            <strong>从工作区能力包模板快速填入</strong>
+            <strong>{{ t('resources.packages.template.title') }}</strong>
           </div>
           <div class="resource-inline-row">
-            <NSelect v-model:value="templateID" :disabled="busy" :options="templates.map(t => ({ label: t.name, value: t.id }))" placeholder="选择工作区能力包模板" style="flex: 1; min-width: 200px;" />
-            <NButton size="small" secondary :disabled="!templateID || busy" @click="copyTemplate">从模板填写</NButton>
+            <NSelect v-model:value="templateID" :disabled="busy" :options="templates.map(tmpl => ({ label: tmpl.name, value: tmpl.id }))" :placeholder="t('resources.packages.template.placeholder')" style="flex: 1; min-width: 200px;" />
+            <NButton size="small" secondary :disabled="!templateID || busy" @click="copyTemplate">{{ t('resources.packages.template.apply') }}</NButton>
           </div>
-          <p class="resource-hint-sm">使用模板的资源和使用范围创建员工能力包。</p>
+          <p class="resource-hint-sm">{{ t('resources.packages.template.hint') }}</p>
         </div>
 
         <NForm label-placement="top" :disabled="!canManage || busy || resourcesLoading">
           <PackageEditorSections :employee="!!employeeId">
             <template #basics>
-              <NFormItem label="能力包名称"><NInput v-model:value="form.name" :disabled="!!existing?.assistant_tool_set" :maxlength="100" /></NFormItem>
-              <NFormItem label="说明"><NInput v-model:value="form.description" :disabled="!!existing?.assistant_tool_set" :maxlength="2000" /></NFormItem>
+              <NFormItem :label="t('resources.packages.form.name')"><NInput v-model:value="form.name" :disabled="!!existing?.assistant_tool_set" :maxlength="100" /></NFormItem>
+              <NFormItem :label="t('resources.common.description')"><NInput v-model:value="form.description" :disabled="!!existing?.assistant_tool_set" :maxlength="2000" /></NFormItem>
               <div class="package-enabled">
-                <NCheckbox v-model:checked="form.enabled">启用能力包</NCheckbox>
+                <NCheckbox v-model:checked="form.enabled">{{ t('resources.packages.form.enabled') }}</NCheckbox>
               </div>
             </template>
 
             <template #scope>
-              <PackageSceneRules :workspace="activeWorkspaceId" :employee-id="employeeId" :conversation="form.conversation_scope" :trigger="form.trigger_scope" :disabled="busy || !canManage || selectorDenied || resourcesLoading" :trigger-options="triggerOptions" :members="members" @update:conversation="v=>form.conversation_scope=v" @update:trigger="v=>form.trigger_scope=v" @revoked="selectorDenied=true; formError='选择权限已失效，请重新打开配置。'" />
+              <PackageSceneRules :workspace="activeWorkspaceId" :employee-id="employeeId" :conversation="form.conversation_scope" :trigger="form.trigger_scope" :disabled="busy || !canManage || selectorDenied || resourcesLoading" :trigger-options="triggerOptions" :members="members" @update:conversation="v=>form.conversation_scope=v" @update:trigger="v=>form.trigger_scope=v" @revoked="selectorDenied=true; formError=t('resources.packages.error.selectorRevoked')" />
               <WorkScopeFields :workspace="activeWorkspaceId" :employee="employeeId" :scope="form.work_scope" :disabled="busy || !canManage" @update="scope=>form.work_scope=scope"/>
               <fieldset v-if="!form.conversation_scope" class="resource-fieldset">
-                <legend>旧版统一使用范围（只读保留）</legend>
-                <p class="resource-hint-sm">模式：{{form.scope.mode==='inherit_with_blacklist'?'继承员工范围 + 黑名单':'白名单 + 黑名单'}}。四渠道身份独立，旧规则不会因编辑名称或资源而丢失。</p>
+                <legend>{{ t('resources.packages.legacy.legend') }}</legend>
+                <p class="resource-hint-sm">{{ t('resources.packages.legacy.hint', { mode: form.scope.mode === 'inherit_with_blacklist' ? t('resources.packages.legacy.modeInherit') : t('resources.packages.legacy.modeWhitelist') }) }}</p>
                 <template v-for="side in (['allow','deny'] as const)" :key="side">
-                  <h4 class="resource-subhead">{{side==='allow'?'原允许名单':'原拒绝名单'}}</h4>
+                  <h4 class="resource-subhead">{{ side==='allow' ? t('resources.packages.legacy.allowHeading') : t('resources.packages.legacy.denyHeading') }}</h4>
                   <PlatformSelectedSubjects v-if="employeeId" :workspace="activeWorkspaceId" :employee-id="employeeId" :items="scopeList(side)" purpose="capability" disabled />
                   <pre v-else>{{scopeList(side)}}</pre>
                 </template>
@@ -393,40 +394,40 @@ onUnmounted(discard);
 
             <template #resources>
               <NAlert v-if="existing?.assistant_tool_set" type="info">
-                <strong v-if="existing.assistant_tool_set === 'demo'">仅供体验，使用模拟数据，不会读写真实业务数据。</strong>
-                <template v-else>内置工具随平台代码升级，只能修改启停和使用范围。</template>
+                <strong v-if="existing.assistant_tool_set === 'demo'">{{ t('resources.packages.builtin.demoNotice') }}</strong>
+                <template v-else>{{ t('resources.packages.builtin.platformNotice') }}</template>
                 <ul v-if="existing.assistant_tools?.length">
-                  <li v-for="tool in existing.assistant_tools" :key="tool.name"><code>{{tool.name}}</code>：{{tool.description}}</li>
+                  <li v-for="tool in existing.assistant_tools" :key="tool.name"><code>{{tool.name}}</code>{{ t('resources.common.colon') }}{{tool.description}}</li>
                 </ul>
               </NAlert>
               <template v-else>
               <fieldset class="resource-fieldset package-resource-set">
-                <legend>Skill 技能</legend>
+                <legend>{{ t('resources.packages.section.skills') }}</legend>
                 <div v-for="(b, index) in form.skills" :key="b.skill_id" class="resource-fieldset">
                   <div class="resource-fieldset-head">
                     <strong>{{ skills.find(s => s.id === b.skill_id)?.name || b.skill_id }}</strong>
-                    <NButton v-if="canManage" size="tiny" type="error" quaternary :disabled="busy" @click="form.skills.splice(index, 1)">移除 Skill</NButton>
+                    <NButton v-if="canManage" size="tiny" type="error" quaternary :disabled="busy" @click="form.skills.splice(index, 1)">{{ t('resources.packages.action.removeSkill') }}</NButton>
                   </div>
-                  <p class="resource-hint-sm">{{ skillNumbers[b.version_id] ? '当前使用版本 ' + skillNumbers[b.version_id] : '资源不可用' }} {{ skillDefinition(b.skill_id)?.listed === false ? ' · 已下架' : '' }}</p>
-                  <NButton v-if="employeeId && existing && canManage && skillDefinition(b.skill_id)?.enabled && b.version_id !== skillDefinition(b.skill_id)?.current_version_id" size="tiny" secondary :disabled="!upgradeReady || !existing.skills.some(pin=>pin.skill_id===b.skill_id)" @click="upgrade('skill',b.skill_id,b.version_id,skillDefinition(b.skill_id)!.current_version_id)">升级至版本 {{ skillDefinition(b.skill_id)!.current_version.sequence }}</NButton>
+                  <p class="resource-hint-sm">{{ skillNumbers[b.version_id] ? t('resources.packages.currentVersion', { version: skillNumbers[b.version_id]! }) : t('resources.packages.resourceUnavailable') }} {{ skillDefinition(b.skill_id)?.listed === false ? t('resources.packages.unlistedSuffix') : '' }}</p>
+                  <NButton v-if="employeeId && existing && canManage && skillDefinition(b.skill_id)?.enabled && b.version_id !== skillDefinition(b.skill_id)?.current_version_id" size="tiny" secondary :disabled="!upgradeReady || !existing.skills.some(pin=>pin.skill_id===b.skill_id)" @click="upgrade('skill',b.skill_id,b.version_id,skillDefinition(b.skill_id)!.current_version_id)">{{ t('resources.packages.action.upgradeTo', { version: skillDefinition(b.skill_id)!.current_version.sequence }) }}</NButton>
                 </div>
-                <NSelect v-if="canManage" v-model:value="addSkillID" :options="skills.filter(s => s.enabled && s.listed !== false && !form.skills.some(b => b.skill_id === s.id)).map(s => ({ label: (s.scope === 'official' ? '官方 · ' : '空间 · ') + s.name, value: s.id }))" placeholder="添加 Skill" @update:value="addSkill" />
+                <NSelect v-if="canManage" v-model:value="addSkillID" :options="skills.filter(s => s.enabled && s.listed !== false && !form.skills.some(b => b.skill_id === s.id)).map(s => ({ label: s.scope === 'official' ? t('resources.packages.optionOfficial', { name: s.name }) : t('resources.packages.optionWorkspace', { name: s.name }), value: s.id }))" :placeholder="t('resources.packages.action.addSkillPlaceholder')" @update:value="addSkill" />
               </fieldset>
 
               <fieldset class="resource-fieldset package-resource-set">
-                <legend>插件</legend>
+                <legend>{{ t('resources.tabs.plugins') }}</legend>
                 <div v-for="b in otherPlugins" :key="b.plugin_id" class="resource-fieldset">
                   <div class="resource-fieldset-head">
                     <strong>{{ plugins.find(p => p.id === b.plugin_id)?.name || b.plugin_id }}</strong>
-                    <NButton v-if="canManage" size="tiny" type="error" quaternary :disabled="busy" @click="form.plugins = form.plugins.filter(pin => pin !== b)">移除插件</NButton>
+                    <NButton v-if="canManage" size="tiny" type="error" quaternary :disabled="busy" @click="form.plugins = form.plugins.filter(pin => pin !== b)">{{ t('resources.packages.action.removePlugin') }}</NButton>
                   </div>
-                  <p class="resource-hint-sm">{{ pluginVersions[b.version_id] ? '当前使用版本 ' + pluginVersions[b.version_id]?.definition_version : '资源不可用' }} {{ pluginDefinition(b.plugin_id)?.listed === false ? ' · 已下架' : '' }}</p>
+                  <p class="resource-hint-sm">{{ pluginVersions[b.version_id] ? t('resources.packages.currentVersion', { version: pluginVersions[b.version_id]?.definition_version ?? '' }) : t('resources.packages.resourceUnavailable') }} {{ pluginDefinition(b.plugin_id)?.listed === false ? t('resources.packages.unlistedSuffix') : '' }}</p>
                   <template v-if="employeeId && existing && canManage && pluginDefinition(b.plugin_id)?.enabled && b.version_id !== pluginDefinition(b.plugin_id)?.version_id">
-                    <NButton v-if="preparing!==b.plugin_id" size="tiny" secondary :disabled="!upgradeReady || !existing.plugins.some(pin=>pin.plugin_id===b.plugin_id)" @click="preparing=b.plugin_id">升级至版本 {{ pluginDefinition(b.plugin_id)!.definition_version }}</NButton>
+                    <NButton v-if="preparing!==b.plugin_id" size="tiny" secondary :disabled="!upgradeReady || !existing.plugins.some(pin=>pin.plugin_id===b.plugin_id)" @click="preparing=b.plugin_id">{{ t('resources.packages.action.upgradeTo', { version: pluginDefinition(b.plugin_id)!.definition_version }) }}</NButton>
                     <div v-else>
-                      <p>确认后，此员工使用该插件的所有能力包都会升级。{{ pluginDefinition(b.plugin_id)!.auth_type === 'none' ? '' : '请先连接新版本的账号。' }}</p>
-                      <NButton size="small" type="primary" :disabled="!upgradeReady" @click="upgrade('plugin',b.plugin_id,b.version_id,pluginDefinition(b.plugin_id)!.version_id)">确认升级</NButton>
-                      <NButton size="small" quaternary :disabled="busy || dirty" @click="preparing=''">取消升级</NButton>
+                      <p>{{ pluginDefinition(b.plugin_id)!.auth_type === 'none' ? t('resources.packages.upgradeConfirmNoAuth') : t('resources.packages.upgradeConfirmWithAuth') }}</p>
+                      <NButton size="small" type="primary" :disabled="!upgradeReady" @click="upgrade('plugin',b.plugin_id,b.version_id,pluginDefinition(b.plugin_id)!.version_id)">{{ t('resources.packages.action.confirmUpgrade') }}</NButton>
+                      <NButton size="small" quaternary :disabled="busy || dirty" @click="preparing=''">{{ t('resources.packages.action.cancelUpgrade') }}</NButton>
                     </div>
                   </template>
                   <PlatformPluginAccount
@@ -445,28 +446,28 @@ onUnmounted(discard);
                 </div>
                 <div v-if="wechatAdded || wechatLegacyPin" class="resource-fieldset">
                   <div class="resource-fieldset-head">
-                    <strong>微信公众号</strong>
-                    <NButton v-if="canManage" size="tiny" type="error" quaternary :disabled="busy" @click="removeWechat">移除插件</NButton>
+                    <strong>{{ t('common.channel.wechat') }}</strong>
+                    <NButton v-if="canManage" size="tiny" type="error" quaternary :disabled="busy" @click="removeWechat">{{ t('resources.packages.action.removePlugin') }}</NButton>
                   </div>
-                  <p v-if="wechatLegacyPin && !wechatRebind" class="resource-hint-sm">此能力包使用旧版公众号连接。</p>
+                  <p v-if="wechatLegacyPin && !wechatRebind" class="resource-hint-sm">{{ t('resources.packages.wechat.legacyNote') }}</p>
                   <p v-if="wechatError" class="resource-hint-sm" role="status">{{ wechatError }}</p>
-                  <NButton v-if="wechatLegacyPin && !wechatRebind && canManage" size="small" :loading="wechatImporting" :disabled="busy" @click="addToLegacyWechat">添加公众号账号</NButton>
+                  <NButton v-if="wechatLegacyPin && !wechatRebind && canManage" size="small" :loading="wechatImporting" :disabled="busy" @click="addToLegacyWechat">{{ t('resources.packages.wechat.addAccount') }}</NButton>
                   <PlatformWechatAccounts v-if="employeeId && canManage && (!wechatLegacyPin || wechatRebind)" v-model="wechatSelection" :workspace-id="activeWorkspaceId"
                     :employee-id="employeeId" :disabled="saving" :start-adding="wechatRebind" @busy="busyAccounts.wechat = $event" @dirty="dirtyAccounts.wechat = $event" />
-                  <p v-else-if="!canManage && !wechatLegacyPin" class="resource-hint-sm">已绑定 {{ wechatSelection.length }} 个公众号。</p>
+                  <p v-else-if="!canManage && !wechatLegacyPin" class="resource-hint-sm">{{ t('resources.packages.wechat.boundCount', { count: wechatSelection.length }) }}</p>
                 </div>
                 <div v-if="xhsAdded" class="resource-fieldset">
                   <div class="resource-fieldset-head">
-                    <strong>小红书</strong>
-                    <NButton v-if="canManage" size="tiny" type="error" quaternary :disabled="busy" @click="xhsAdded=false; xhsSelection=[]">移除插件</NButton>
+                    <strong>{{ t('common.channel.xiaohongshu') }}</strong>
+                    <NButton v-if="canManage" size="tiny" type="error" quaternary :disabled="busy" @click="xhsAdded=false; xhsSelection=[]">{{ t('resources.packages.action.removePlugin') }}</NButton>
                   </div>
                   <PlatformXiaohongshuAccount v-if="xhsAccounts" v-model="xhsSelection" :workspace-id="activeWorkspaceId"
                     :employee-id="employeeId" :accounts="xhsAccounts" :disabled="saving" @scan-pending="xhsScanPending = $event" />
-                  <p v-else class="resource-hint-sm">已绑定 {{ xhsSelection.length }} 个账号。</p>
+                  <p v-else class="resource-hint-sm">{{ t('resources.packages.xhs.boundCount', { count: xhsSelection.length }) }}</p>
                 </div>
                 <NSelect v-if="canManage" v-model:value="addPluginID" :virtual-scroll="plugins.length > 30"
-                  :options="[...plugins.filter(p => p.enabled && p.listed !== false && !form.plugins.some(b => b.plugin_id === p.id) && (!isWechat(p) || (!!employeeId && !wechatAdded && !wechatLegacyPin))).map(p => ({ label: (p.scope === 'official' ? '官方 · ' : '空间 · ') + p.name, value: p.id })), ...(xhsAccounts && !xhsAdded ? [{label:'官方 · 小红书',value:xhsPluginID}] : [])]"
-                  placeholder="添加插件" @update:value="addPlugin" />
+                  :options="[...plugins.filter(p => p.enabled && p.listed !== false && !form.plugins.some(b => b.plugin_id === p.id) && (!isWechat(p) || (!!employeeId && !wechatAdded && !wechatLegacyPin))).map(p => ({ label: p.scope === 'official' ? t('resources.packages.optionOfficial', { name: p.name }) : t('resources.packages.optionWorkspace', { name: p.name }), value: p.id })), ...(xhsAccounts && !xhsAdded ? [{ label: t('resources.packages.optionOfficial', { name: t('common.channel.xiaohongshu') }), value: xhsPluginID }] : [])]"
+                  :placeholder="t('resources.packages.action.addPluginPlaceholder')" @update:value="addPlugin" />
               </fieldset>
               </template>
             </template>
@@ -475,14 +476,14 @@ onUnmounted(discard);
 
         <NAlert v-if="formError" class="resource-alert" type="error">
           {{ formError }}
-          <p style="margin: 4px 0 0 0;">如配置发生冲突，请保留当前草稿，核对最新版本后再操作。</p>
+          <p style="margin: 4px 0 0 0;">{{ t('resources.packages.conflictHint') }}</p>
         </NAlert>
         <template #footer>
           <div class="resource-drawer-footer" style="align-items: center;">
             <span v-if="canManage && Object.values(dirtyAccounts).some(Boolean)" class="resource-hint-sm" style="margin-right: auto; color: var(--id-status-warning);">
-              请先在上方插件卡片中保存账号配置
+              {{ t('resources.packages.dirtyAccountsHint') }}
             </span>
-            <NButton v-if="canManage" type="primary" :loading="saving" :disabled="!canSave" @click="save">保存能力包</NButton>
+            <NButton v-if="canManage" type="primary" :loading="saving" :disabled="!canSave" @click="save">{{ t('resources.packages.action.save') }}</NButton>
           </div>
         </template>
       </NDrawerContent>

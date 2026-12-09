@@ -27,6 +27,7 @@ import {
   type ChannelDirectoryDepartment, type ChannelDirectoryUser, type DigitalEmployee,
   type HumanConfirmationRule, type PrincipalRef, type WecomVerifySession
 } from '../../types';
+import { t } from '../../i18n';
 
 const { resourcesApi, workforceApi } = useWorkforcePorts();
 
@@ -116,7 +117,14 @@ const unifiedMemberAndDeptOptions = computed(() => {
     const identityKey = workforceAccessIdentityKey(ref.usageSelector);
     scopedKeys.set(visibleKey, scopedKeys.has(visibleKey) && scopedKeys.get(visibleKey) !== identityKey ? null : identityKey);
   }
-  const pNames: Record<string, string> = { web: '网页', feishu: '飞书', wecom: '企业微信', dingtalk: '钉钉' };
+  const pNames: Record<string, string> = {
+    web: t('workforce.utils.platformWeb'),
+    feishu: t('common.channel.feishu'),
+    wecom: t('common.channel.wecom'),
+    dingtalk: t('common.channel.dingtalk')
+  };
+  const deptTag = t('workforce.utils.deptTag');
+  const unconnectedSuffix = t('workforce.utils.unconnectedSuffix');
   return groups.map(group => ({
     ...group,
     children: group.children.map(opt => {
@@ -128,11 +136,11 @@ const unifiedMemberAndDeptOptions = computed(() => {
       const resolved = (identityKey ? names.get(identityKey) : undefined) || parsed.targetId;
       const pLabel = pNames[parsed.channel] || parsed.channel;
       const connTag = parsed.connectionId && parsed.channel !== 'web' ? ` · ${parsed.connectionId}` : '';
-      const suffix = opt.disabled ? ' [未接入该渠道，不可选]' : '';
+      const suffix = opt.disabled ? unconnectedSuffix : '';
       return {
         ...opt,
         label: parsed.targetType === 'department'
-          ? `[部门] ${pLabel}${connTag} · ${resolved}${suffix}`
+          ? `${deptTag} ${pLabel}${connTag} · ${resolved}${suffix}`
           : `${resolved} (${pLabel}${connTag})${suffix}`
       };
     })
@@ -218,7 +226,7 @@ watch(
         usageRead.value++;
       }
     } catch (error) {
-      if (!controller.signal.aborted) usageError.value = error instanceof Error ? error.message : '读取使用范围失败';
+      if (!controller.signal.aborted) usageError.value = error instanceof Error ? error.message : t('workforce.rules.loadUsageFailed');
     } finally {
       if (!controller.signal.aborted) usageLoading.value = false;
     }
@@ -257,8 +265,8 @@ async function saveAccessScope() {
     isSavingAccessScope,
     { unifiedAccess: normalizedAccess, ...(realPlatform ? {_usageVersion:draft.resourceVersions?.usageAccess, ...(legacyAccess.value && legacyReplacementConfirmed.value ? {_replaceLegacyAccess:true} : {})} : {}) },
     'unifiedAccess',
-    'AI 员工使用范围已保存！',
-    '保存使用范围失败，当前修改已保留'
+    t('workforce.rules.accessSaved'),
+    t('workforce.rules.accessSaveFailed')
   );
 }
 
@@ -284,10 +292,17 @@ async function saveHandoffScope() {
     isSavingHandoffScope,
     { handoffPolicy: props.employee.handoffPolicy },
     'handoffPolicy',
-    'AI 员工被交接范围已保存！',
-    '保存交接范围失败，当前修改已保留'
+    t('workforce.rules.handoffSaved'),
+    t('workforce.rules.handoffSaveFailed')
   );
 }
+
+const fallbackChannelOptions = computed(() => [
+  { label: t('workforce.rules.fallbackPlatformChat'), value: 'platform_chat' },
+  { label: t('workforce.rules.fallbackFeishuCard'), value: 'feishu_card' },
+  { label: t('workforce.rules.fallbackWecomDmCard'), value: 'wecom_dm_card' },
+  { label: t('workforce.rules.fallbackDingtalkNotice'), value: 'dingtalk_notice' }
+]);
 
 // 人工确认规则
 const showAddRuleModal = ref(false);
@@ -300,19 +315,29 @@ const newRuleForm = ref<{
   questionScope: '',
   selectedUserId: '',
   selectedTarget: null,
-  fallbackChannel: '平台对话'
+  fallbackChannel: 'platform_chat'
 });
 
 const confirmationUserOptions = computed(() => {
   const seen = new Set<string>();
+  const getPlatformLabel = (plat: string) =>
+    plat === 'feishu'
+      ? t('common.channel.feishu')
+      : plat === 'wecom'
+        ? t('common.channel.wecom')
+        : plat === 'dingtalk'
+          ? t('common.channel.dingtalk')
+          : t('workforce.rules.platformWebWorkspace');
+  const pendingSuffix = t('workforce.rules.pendingVerifySuffix');
+  const unconnectedSuffix = t('workforce.utils.unconnectedSuffix');
   const list: Array<{ label: string; value: string; disabled?: boolean }> = props.directoryUsers.map(u => {
     const value = getDirectoryUserCanonicalKey(u);
     seen.add(value);
-    const platLabel = u.platform === 'feishu' ? '飞书' : u.platform === 'wecom' ? '企业微信' : u.platform === 'dingtalk' ? '钉钉' : '工作区网页';
+    const platLabel = getPlatformLabel(u.platform);
     const connTag = u.connectionId && u.platform !== 'web' ? ` · ${u.connectionId}` : '';
-    const verifyTag = u.bindingStatus === 'pending_binding' || u.isWecomVerified === false ? ' · 待核验' : '';
+    const verifyTag = u.bindingStatus === 'pending_binding' || u.isWecomVerified === false ? pendingSuffix : '';
     const connected = isEmployeeSourceConnected(props.employee, u.platform, u.connectionId);
-    const unboundTag = !connected ? ' [未接入该渠道，不可选]' : '';
+    const unboundTag = !connected ? unconnectedSuffix : '';
     return {
       label: `${u.name} · ${u.department} (${platLabel}${connTag}${verifyTag})${unboundTag}`,
       value,
@@ -323,11 +348,11 @@ const confirmationUserOptions = computed(() => {
   if (selTarget) {
     const selKey = selTarget.canonicalKey || buildCanonicalPrincipalKey(selTarget);
     if (!seen.has(selKey)) {
-      const platLabel = selTarget.channel === 'feishu' ? '飞书' : selTarget.channel === 'wecom' ? '企业微信' : selTarget.channel === 'dingtalk' ? '钉钉' : '工作区网页';
+      const platLabel = getPlatformLabel(selTarget.channel);
       const connTag = selTarget.connectionId && selTarget.channel !== 'web' ? ` · ${selTarget.connectionId}` : '';
       const connected = isEmployeeSourceConnected(props.employee, selTarget.channel, selTarget.connectionId);
       list.unshift({
-        label: `${selTarget.displayName || selTarget.targetId} (${platLabel}${connTag})${!connected ? ' [未接入该渠道，不可选]' : ''}`,
+        label: `${selTarget.displayName || selTarget.targetId} (${platLabel}${connTag})${!connected ? unconnectedSuffix : ''}`,
         value: selKey,
         disabled: !connected
       });
@@ -370,7 +395,7 @@ function openAddConfirmationRule() {
     questionScope: '',
     selectedUserId: firstU ? getDirectoryUserCanonicalKey(firstU) : '',
     selectedTarget: firstU ? (firstU.principal ? { ...firstU.principal } : buildPrincipalFromUser(firstU)) : null,
-    fallbackChannel: '平台对话'
+    fallbackChannel: 'platform_chat'
   };
   showAddRuleModal.value = true;
 }
@@ -379,7 +404,7 @@ async function handleAddConfirmationRule() {
   if (!props.canManage || realPlatform) return;
   if (isSavingConfirmationRules.value) return;
   if (!newRuleForm.value.questionScope.trim()) {
-    message.warning('请输入问题范围（如 deploy-prod 或 *）');
+    message.warning(t('workforce.rules.questionScopeRequired'));
     return;
   }
   const selectedKey = newRuleForm.value.selectedUserId;
@@ -396,13 +421,13 @@ async function handleAddConfirmationRule() {
         )
       : props.directoryUsers.find(u => u.id === selectedKey));
   if (!user && !targetHint) {
-    message.warning('请先从企业通讯录选择一位确认人员');
+    message.warning(t('workforce.rules.selectConfirmerWarn'));
     return;
   }
   const channel = targetHint?.channel || user!.platform;
   const targetConnId = targetHint?.connectionId || user?.connectionId;
   if (!isEmployeeSourceConnected(props.employee, channel, targetConnId)) {
-    message.warning('当前员工尚未接入该成员所在渠道，无法选为确认人');
+    message.warning(t('workforce.rules.confirmerChannelUnconnected'));
     return;
   }
   const matchedCh = props.employee.channels.find(c => c.platform === channel && (!targetHint?.connectionId || c.connectionId === targetHint.connectionId)) ||
@@ -427,7 +452,7 @@ async function handleAddConfirmationRule() {
     target: {
       kind: channel === 'feishu' || channel === 'dingtalk' || channel === 'wecom' ? 'channel_user' : 'platform_member',
       targetType: 'user',
-      label: `${displayName} (${channel === 'feishu' ? '飞书' : channel === 'wecom' ? '企业微信' : channel === 'dingtalk' ? '钉钉' : '网页'})`,
+      label: `${displayName} (${channel === 'feishu' ? t('common.channel.feishu') : channel === 'wecom' ? t('common.channel.wecom') : channel === 'dingtalk' ? t('common.channel.dingtalk') : t('workforce.utils.platformWeb')})`,
       userId: user?.id || targetId,
       targetId,
       provider: channel,
@@ -438,15 +463,15 @@ async function handleAddConfirmationRule() {
       identityVerified: verified,
       bindingStatus: verified ? 'verified' : 'pending_binding'
     },
-    fallbackChannel: newRuleForm.value.fallbackChannel
+    fallbackChannel: fallbackChannelOptions.value.find(o => o.value === newRuleForm.value.fallbackChannel)?.label ?? newRuleForm.value.fallbackChannel
   };
   const nextRules = [...props.employee.humanConfirmationRules, newRule];
   const ok = await persistRulesSection(
     isSavingConfirmationRules,
     { humanConfirmationRules: nextRules },
     'humanConfirmationRules',
-    '已添加人工确认规则！',
-    '添加人工确认规则失败'
+    t('workforce.rules.confirmationAdded'),
+    t('workforce.rules.confirmationAddFailed')
   );
   if (ok) {
     showAddRuleModal.value = false;
@@ -460,8 +485,8 @@ async function handleRemoveConfirmationRule(ruleId: string) {
     isSavingConfirmationRules,
     { humanConfirmationRules: nextRules },
     'humanConfirmationRules',
-    '已移除该人工确认规则',
-    '移除人工确认规则失败'
+    t('workforce.rules.confirmationRemoved'),
+    t('workforce.rules.confirmationRemoveFailed')
   );
 }
 
@@ -549,7 +574,7 @@ async function openWecomVerifyModal(rule: HumanConfirmationRule) {
   const botId = rule.target.botId || wecomCh?.botId;
 
   if (!connectionId) {
-    message.error('当前尚未完成企业微信机器人配置，无法发起核验');
+    message.error(t('workforce.rules.wecomNotConfigured'));
     return;
   }
 
@@ -595,7 +620,7 @@ async function openWecomVerifyModal(rule: HumanConfirmationRule) {
           wecomVerifySimulated.value = true;
           stopWecomVerifyPoll();
           await applyVerifiedWecomScope(empId, rule, polled);
-          message.success('企业微信成员身份绑定已生效！');
+          message.success(t('workforce.rules.wecomBindingActivated'));
         } else if (polled.status === 'expired') {
           wecomVerifyStatus.value = 'expired';
           stopWecomVerifyPoll();
@@ -605,7 +630,7 @@ async function openWecomVerifyModal(rule: HumanConfirmationRule) {
       }
     }, 1500);
   } catch (err) {
-    const errMsg = err instanceof Error ? err.message : '申请企微验证码失败';
+    const errMsg = err instanceof Error ? err.message : t('workforce.rules.wecomCodeRequestFailed');
     wecomVerifyError.value = errMsg;
     message.error(errMsg);
   } finally {
@@ -631,10 +656,10 @@ async function simulateMemberSendCode() {
       wecomVerifySimulated.value = true;
       stopWecomVerifyPoll();
       await applyVerifiedWecomScope(empId, rule, polled);
-      message.success('企微身份核验已通过！');
+      message.success(t('workforce.rules.wecomVerifyPassed'));
     }
   } catch (err) {
-    message.error(err instanceof Error ? err.message : '模拟企微私聊验证失败');
+    message.error(err instanceof Error ? err.message : t('workforce.rules.wecomSimulateFailed'));
   }
 }
 
@@ -660,40 +685,40 @@ defineExpose({
     <!-- 1. AI 员工使用范围 -->
     <div class="settings-card-block" :class="{ 'is-dirty-card': usageReady && (isAccessScopeDirty || reviewingLegacyAccess) && (!legacyAccess || reviewingLegacyAccess) }">
       <div class="card-edit-header">
-        <h4 class="cb-title">1. AI 员工使用范围</h4>
+        <h4 class="cb-title">{{ t('workforce.rules.accessTitle') }}</h4>
         <div v-if="usageReady && (isAccessScopeDirty || reviewingLegacyAccess) && (!legacyAccess || reviewingLegacyAccess)" class="card-edit-actions">
-          <span class="card-dirty-pill">未保存</span>
-          <NButton size="tiny" :disabled="isSavingAccessScope" @click="cancelAccessScope">取消</NButton>
-          <NButton :disabled="!canManage || (!!legacyAccess && !legacyReplacementConfirmed)" size="tiny" type="primary" :loading="isSavingAccessScope" @click="saveAccessScope">保存</NButton>
+          <span class="card-dirty-pill">{{ t('workforce.common.unsaved') }}</span>
+          <NButton size="tiny" :disabled="isSavingAccessScope" @click="cancelAccessScope">{{ t('common.action.cancel') }}</NButton>
+          <NButton :disabled="!canManage || (!!legacyAccess && !legacyReplacementConfirmed)" size="tiny" type="primary" :loading="isSavingAccessScope" @click="saveAccessScope">{{ t('common.action.save') }}</NButton>
         </div>
       </div>
       <p class="cb-sub">
-        统一管理可在 Web 网页、飞书、企业微信、钉钉与该 AI 员工交互的人员与部门范围。
+        {{ t('workforce.rules.accessSubtitle') }}
       </p>
-      <p v-if="usageLoading" role="status">正在读取使用范围…</p>
+      <p v-if="usageLoading" role="status">{{ t('workforce.rules.usageLoading') }}</p>
       <NAlert v-else-if="usageError" type="error">
         {{ usageError }}
-        <NButton size="small" @click="usageRetry++">重试读取使用范围</NButton>
+        <NButton size="small" @click="usageRetry++">{{ t('workforce.rules.usageRetry') }}</NButton>
       </NAlert>
-      <p v-else-if="!usageReady">需要当前工作区管理权限读取使用范围。</p>
+      <p v-else-if="!usageReady">{{ t('workforce.rules.usageAdminRequired') }}</p>
       <NAlert v-if="usageReady && legacyAccess" type="warning" class="legacy-access-review">
-        既有使用范围需复核：包含新模式无法表示的规则。原有规则继续保留，不会自动转换或删除。需明确审阅并保存替换。
-        <div>原模式：{{ legacyAccess.mode === 'all' ? '全员' : '白名单' }}；群内可用：{{ legacyAccess.group_members_enabled ? '开启' : '关闭' }}</div>
-        <div>允许列表（{{ legacyAccess.allow.length }} 项）</div>
-        <ul><li v-for="(item, index) in legacyAccess.allow" :key="'allow-' + index">{{ item.channel }} / {{ item.kind }} / {{ item.id }}<span v-if="item.binding_id"> / 渠道绑定 {{ item.binding_id }}</span></li></ul>
-        <div>排除列表（{{ legacyAccess.deny.length }} 项）</div>
-        <ul><li v-for="(item, index) in legacyAccess.deny" :key="'deny-' + index">{{ item.channel }} / {{ item.kind }} / {{ item.id }}<span v-if="item.binding_id"> / 渠道绑定 {{ item.binding_id }}</span></li></ul>
-        <NButton v-if="!reviewingLegacyAccess" :disabled="!canManage" size="small" @click="reviewingLegacyAccess = true">审阅并转换使用范围</NButton>
+        {{ t('workforce.rules.legacyReviewIntro') }}
+        <div>{{ t('workforce.rules.legacyOriginalSummary', { mode: legacyAccess.mode === 'all' ? t('workforce.rules.legacyModeAll') : t('workforce.rules.legacyModeWhitelist'), groupEnabled: legacyAccess.group_members_enabled ? t('workforce.rules.toggleOn') : t('workforce.rules.toggleOff') }) }}</div>
+        <div>{{ t('workforce.rules.legacyAllowList', { count: legacyAccess.allow.length }) }}</div>
+        <ul><li v-for="(item, index) in legacyAccess.allow" :key="'allow-' + index">{{ item.channel }} / {{ item.kind }} / {{ item.id }}<span v-if="item.binding_id">{{ t('workforce.rules.legacyBindingSuffix', { id: item.binding_id }) }}</span></li></ul>
+        <div>{{ t('workforce.rules.legacyDenyList', { count: legacyAccess.deny.length }) }}</div>
+        <ul><li v-for="(item, index) in legacyAccess.deny" :key="'deny-' + index">{{ item.channel }} / {{ item.kind }} / {{ item.id }}<span v-if="item.binding_id">{{ t('workforce.rules.legacyBindingSuffix', { id: item.binding_id }) }}</span></li></ul>
+        <NButton v-if="!reviewingLegacyAccess" :disabled="!canManage" size="small" @click="reviewingLegacyAccess = true">{{ t('workforce.rules.legacyReviewAction') }}</NButton>
         <template v-else>
-          <p>保存差异：全部旧群主体规则将移除；选择全员模式将移除旧允许列表，选择纯白名单将移除旧排除列表。群内可用开关单独生效，可能改变实际可用人员范围。请核对下方新人员/部门名单。</p>
-          <NCheckbox v-model:checked="legacyReplacementConfirmed" :disabled="!canManage || isSavingAccessScope">我已审阅原规则和新范围，确认替换并接受上述权限变化</NCheckbox>
+          <p>{{ t('workforce.rules.legacyDiffNotice') }}</p>
+          <NCheckbox v-model:checked="legacyReplacementConfirmed" :disabled="!canManage || isSavingAccessScope">{{ t('workforce.rules.legacyConfirmCheckbox') }}</NCheckbox>
         </template>
       </NAlert>
       <div v-if="usageReady && (!legacyAccess || reviewingLegacyAccess)" class="cb-form">
         <div class="p-row">
           <div class="p-info">
-            <strong>使用范围模式</strong>
-            <p>支持面向全员开放（可排除黑名单），或向白名单成员/部门开放。</p>
+            <strong>{{ t('workforce.rules.accessModeLabel') }}</strong>
+            <p>{{ t('workforce.rules.accessModeDesc') }}</p>
           </div>
           <NRadioGroup
             :disabled="!canManage || (isSavingAccessScope)"
@@ -701,8 +726,8 @@ defineExpose({
             @update:value="emit('dirty')"
           >
             <NSpace wrap>
-              <NRadio value="all_with_blacklist">全员可用 + 黑名单排除</NRadio>
-              <NRadio value="whitelist_with_blacklist">白名单</NRadio>
+              <NRadio value="all_with_blacklist">{{ t('workforce.rules.accessModeAllWithDeny') }}</NRadio>
+              <NRadio value="whitelist_with_blacklist">{{ t('workforce.rules.accessModeWhitelist') }}</NRadio>
             </NSpace>
           </NRadioGroup>
         </div>
@@ -710,7 +735,7 @@ defineExpose({
         <div class="sub-scope-selectors">
           <div v-if="employee.unifiedAccess.mode === 'all_with_blacklist'" class="scope-row">
             <div class="scope-header-line">
-              <label style="margin: 0;">禁止使用的人员与部门黑名单（可选）</label>
+              <label style="margin: 0;">{{ t('workforce.rules.accessDenyLabel') }}</label>
               <NButton
                 size="tiny"
                 secondary
@@ -718,7 +743,7 @@ defineExpose({
                 :disabled="!canManage || (isSavingAccessScope)"
                 @click="emit('open-picker', 'access_blacklist', employee.unifiedAccess.blacklistMemberIds, employee.unifiedAccess.blacklistTargets || [])"
               >
-                从通讯录选择
+                {{ t('workforce.rules.pickFromDirectory') }}
               </NButton>
             </div>
             <NSelect
@@ -727,11 +752,11 @@ defineExpose({
               multiple
               filterable
               :options="unifiedMemberAndDeptOptions"
-              placeholder="选择禁止访问的成员或部门（可选）"
+              :placeholder="t('workforce.rules.accessDenyPlaceholder')"
               @update:value="ids => onAccessMemberIdsChange('blacklist', ids)"
             >
               <template #empty>
-                <span class="field-note">{{ realPlatform ? '请点击右上角「从通讯录选择」添加人员或部门' : '暂无可选人员或部门' }}</span>
+                <span class="field-note">{{ realPlatform ? t('workforce.rules.emptyRealHint') : t('workforce.rules.emptyMockHint') }}</span>
               </template>
             </NSelect>
           </div>
@@ -739,7 +764,7 @@ defineExpose({
           <div v-else class="scope-row-dual">
             <div class="dual-item">
               <div class="scope-header-line">
-                <label style="margin: 0;">允许使用的人员或部门白名单</label>
+                <label style="margin: 0;">{{ t('workforce.rules.accessAllowLabel') }}</label>
                 <NButton
                   size="tiny"
                   secondary
@@ -747,7 +772,7 @@ defineExpose({
                   :disabled="!canManage || (isSavingAccessScope)"
                 @click="emit('open-picker', 'access_whitelist', employee.unifiedAccess.whitelistMemberIds, employee.unifiedAccess.whitelistTargets || [])"
                 >
-                  从通讯录选择
+                  {{ t('workforce.rules.pickFromDirectory') }}
                 </NButton>
               </div>
               <NSelect
@@ -756,11 +781,11 @@ defineExpose({
                 multiple
                 filterable
                 :options="unifiedMemberAndDeptOptions"
-                placeholder="选择允许使用该 AI 员工的人员或部门 (白名单)"
+                :placeholder="t('workforce.rules.accessAllowPlaceholder')"
                 @update:value="ids => onAccessMemberIdsChange('whitelist', ids)"
               >
                 <template #empty>
-                  <span class="field-note">{{ realPlatform ? '请点击右上角「从通讯录选择」添加人员或部门' : '暂无可选人员或部门' }}</span>
+                  <span class="field-note">{{ realPlatform ? t('workforce.rules.emptyRealHint') : t('workforce.rules.emptyMockHint') }}</span>
                 </template>
               </NSelect>
             </div>
@@ -770,19 +795,19 @@ defineExpose({
           <div class="p-row scope-group-toggle-row">
             <div class="p-info">
               <div class="scope-toggle-title">
-                <strong>群内可用</strong>
+                <strong>{{ t('workforce.rules.groupToggleTitle') }}</strong>
                 <NTooltip placement="top" :style="{ maxWidth: '340px' }">
                   <template #trigger>
-                    <span class="scope-help-badge" tabindex="0" aria-label="群聊可用范围说明">?</span>
+                    <span class="scope-help-badge" tabindex="0" :aria-label="t('workforce.rules.groupToggleHelpAria')">?</span>
                   </template>
                   <div class="scope-tooltip-body">
-                    <div><strong>开启：</strong>在群聊中，除上方使用范围配置的人员/部门外，同群内的其他成员也可 @ 或触发该 AI 员工。</div>
-                    <div style="margin-top: 6px;"><strong>关闭：</strong>群聊中仅限上方使用范围配置的人员/部门可使用。</div>
+                    <div><strong>{{ t('workforce.rules.groupTooltipOnLabel') }}</strong>{{ t('workforce.rules.groupTooltipOnText') }}</div>
+                    <div style="margin-top: 6px;"><strong>{{ t('workforce.rules.groupTooltipOffLabel') }}</strong>{{ t('workforce.rules.groupTooltipOffText') }}</div>
                   </div>
                 </NTooltip>
               </div>
               <p>
-                开启后，同群内的其他成员也可在群聊中使用该 AI 员工；关闭则仅限上方授权成员可用。
+                {{ t('workforce.rules.groupToggleDesc') }}
               </p>
             </div>
             <NSwitch
@@ -801,56 +826,56 @@ defineExpose({
     <!-- 2. AI 员工交接接收范围 -->
     <div v-if="!realPlatform" class="settings-card-block" :class="{ 'is-dirty-card': isHandoffScopeDirty }">
       <div class="card-edit-header">
-        <h4 class="cb-title">2. AI 员工被交接限制或范围</h4>
+        <h4 class="cb-title">{{ t('workforce.rules.handoffMockTitle') }}</h4>
         <div v-if="isHandoffScopeDirty" class="card-edit-actions">
-          <span class="card-dirty-pill">未保存</span>
-          <NButton size="tiny" :disabled="isSavingHandoffScope" @click="cancelHandoffScope">取消</NButton>
-          <NButton :disabled="realPlatform || !canManage" size="tiny" type="primary" :loading="isSavingHandoffScope" @click="saveHandoffScope">保存</NButton>
+          <span class="card-dirty-pill">{{ t('workforce.common.unsaved') }}</span>
+          <NButton size="tiny" :disabled="isSavingHandoffScope" @click="cancelHandoffScope">{{ t('common.action.cancel') }}</NButton>
+          <NButton :disabled="realPlatform || !canManage" size="tiny" type="primary" :loading="isSavingHandoffScope" @click="saveHandoffScope">{{ t('common.action.save') }}</NButton>
         </div>
       </div>
-      <p class="cb-sub">决定哪些同工作区的其他员工可以把业务事项交接给本员工。</p>
+      <p class="cb-sub">{{ t('workforce.rules.handoffMockSubtitle') }}</p>
       <div class="cb-form">
         <div class="p-row">
           <div class="p-info">
-            <strong>交接权限策略</strong>
-            <p>支持「全部 + 黑名单」或「指定白名单」两种交接管控模式。</p>
+            <strong>{{ t('workforce.rules.handoffPolicyTitle') }}</strong>
+            <p>{{ t('workforce.rules.handoffPolicyDesc') }}</p>
           </div>
           <NRadioGroup :disabled="realPlatform || !canManage"
             v-model:value="employee.handoffPolicy.mode"
             @update:value="v => { employee.handoffPolicy.allowAll = (v === 'all_with_blacklist'); emit('dirty'); }"
           >
             <NSpace wrap>
-              <NRadio value="all_with_blacklist">全部员工 + 黑名单排除</NRadio>
-              <NRadio value="whitelist">白名单</NRadio>
+              <NRadio value="all_with_blacklist">{{ t('workforce.rules.handoffModeAllWithDeny') }}</NRadio>
+              <NRadio value="whitelist">{{ t('workforce.rules.accessModeWhitelist') }}</NRadio>
             </NSpace>
           </NRadioGroup>
         </div>
 
         <div v-if="employee.handoffPolicy.mode === 'all_with_blacklist'" class="handoff-whitelist-row">
-          <label>禁止交接的 AI 员工黑名单（可选）</label>
+          <label>{{ t('workforce.rules.handoffDenyLabel') }}</label>
           <NSelect :disabled="realPlatform || !canManage"
             v-model:value="employee.handoffPolicy.denyEmployeeIds"
             multiple
             :options="employees.filter(e => e.id !== employee.id).map(e => ({ label: `${e.avatar} ${e.name} (${e.code})`, value: e.id }))"
-            placeholder="选择禁止交接的员工（可选）"
+            :placeholder="t('workforce.rules.handoffDenyPlaceholder')"
             @update:value="emit('dirty')"
           />
           <p class="field-note" style="margin-top: 6px;">
-            未列出的同工作区 AI 员工均可将事项交接给本员工。
+            {{ t('workforce.rules.handoffDenyNote') }}
           </p>
         </div>
 
         <div v-else class="handoff-whitelist-row">
-          <label>允许交接的来源 AI 员工白名单 (仅名单内员工可发起交接)</label>
+          <label>{{ t('workforce.rules.handoffAllowLabel') }}</label>
           <NSelect :disabled="realPlatform || !canManage"
             v-model:value="employee.handoffPolicy.allowEmployeeIds"
             multiple
             :options="employees.filter(e => e.id !== employee.id).map(e => ({ label: `${e.avatar} ${e.name} (${e.code})`, value: e.id }))"
-            placeholder="选择允许交接的 AI 员工 (白名单)"
+            :placeholder="t('workforce.rules.handoffAllowPlaceholder')"
             @update:value="emit('dirty')"
           />
           <p class="field-note" style="margin-top: 6px;">
-            仅名单内勾选的 AI 员工在遇到超出范围事项时，才有权限将任务流转给本员工。
+            {{ t('workforce.rules.handoffAllowNote') }}
           </p>
         </div>
       </div>
@@ -860,48 +885,48 @@ defineExpose({
         :workspace="activeWorkspaceId" :employee="employee.id" v-slot="state">
         <section class="settings-card-block" :class="{ 'is-dirty-card': state.dirty }" aria-labelledby="employee-receiver-heading">
           <div class="card-edit-header">
-            <h4 id="employee-receiver-heading" class="cb-title">2. AI 员工接手范围</h4>
+            <h4 id="employee-receiver-heading" class="cb-title">{{ t('workforce.rules.receiverTitle') }}</h4>
             <div v-if="state.dirty" class="card-edit-actions">
-              <span class="card-dirty-pill">未保存</span>
-              <NButton size="tiny" :disabled="state.busy" @click="state.discard()">取消</NButton>
-              <NButton size="tiny" type="primary" :loading="state.busy" @click="state.save()">保存</NButton>
+              <span class="card-dirty-pill">{{ t('workforce.common.unsaved') }}</span>
+              <NButton size="tiny" :disabled="state.busy" @click="state.discard()">{{ t('common.action.cancel') }}</NButton>
+              <NButton size="tiny" type="primary" :loading="state.busy" @click="state.save()">{{ t('common.action.save') }}</NButton>
             </div>
           </div>
-          <p class="cb-sub">决定哪些同工作区的其他 AI 员工可以把业务事项交接给本员工。</p>
+          <p class="cb-sub">{{ t('workforce.rules.receiverSubtitle') }}</p>
           <NAlert v-if="state.error" type="error">
             {{ state.error }}
-            <NButton size="tiny" :disabled="state.busy" @click="state.reload()">重新读取</NButton>
+            <NButton size="tiny" :disabled="state.busy" @click="state.reload()">{{ t('common.action.reload') }}</NButton>
           </NAlert>
-          <p v-if="state.saved" class="field-note" role="status">接手规则已保存</p>
-          <p v-if="state.busy && !state.draft" class="field-note" role="status">正在读取接手范围…</p>
+          <p v-if="state.saved" class="field-note" role="status">{{ t('workforce.rules.receiverSaved') }}</p>
+          <p v-if="state.busy && !state.draft" class="field-note" role="status">{{ t('workforce.rules.receiverLoading') }}</p>
           <div v-if="state.draft" class="cb-form">
             <div class="p-row">
               <div class="p-info">
-                <strong>交接权限策略</strong>
-                <p>支持「全部 + 黑名单」或「指定白名单」两种交接管控模式。</p>
+                <strong>{{ t('workforce.rules.handoffPolicyTitle') }}</strong>
+                <p>{{ t('workforce.rules.handoffPolicyDesc') }}</p>
               </div>
-              <NRadioGroup :value="state.mode" :disabled="state.busy" aria-label="交接权限策略"
+              <NRadioGroup :value="state.mode" :disabled="state.busy" :aria-label="t('workforce.rules.handoffPolicyTitle')"
                 @update:value="v => state.updateMode(v === 'allowlist' ? 'allowlist' : 'denylist')">
                 <NSpace wrap>
-                  <NRadio value="denylist">全部员工 + 黑名单排除</NRadio>
-                  <NRadio value="allowlist">白名单</NRadio>
+                  <NRadio value="denylist">{{ t('workforce.rules.handoffModeAllWithDeny') }}</NRadio>
+                  <NRadio value="allowlist">{{ t('workforce.rules.accessModeWhitelist') }}</NRadio>
                 </NSpace>
               </NRadioGroup>
             </div>
             <div class="handoff-whitelist-row">
-              <label>{{ state.mode === 'denylist' ? '禁止交接的来源员工（可选）' : '允许交接的来源员工' }}</label>
-              <NSelect multiple filterable aria-label="交接来源员工" placeholder="选择同工作区的来源员工"
+              <label>{{ state.mode === 'denylist' ? t('workforce.rules.receiverDenyLabel') : t('workforce.rules.receiverAllowLabel') }}</label>
+              <NSelect multiple filterable :aria-label="t('workforce.rules.receiverSelectAria')" :placeholder="t('workforce.rules.receiverSelectPlaceholder')"
                 :value="state.draft.employee_ids" :options="state.options" :loading="state.optionsBusy" :disabled="state.busy"
                 @update:value="state.updateIds" />
-              <p v-if="state.optionsError" role="alert">{{ state.optionsError }} <NButton size="tiny" @click="state.loadOptions()">重试</NButton></p>
-              <p class="field-note">{{ state.mode === 'denylist' ? '未列出的员工可以交接。黑名单留空时允许全部员工。' : '只有名单内的员工可以交接。白名单留空时不接受任何员工的交接。' }}</p>
+              <p v-if="state.optionsError" role="alert">{{ state.optionsError }} <NButton size="tiny" @click="state.loadOptions()">{{ t('common.action.retry') }}</NButton></p>
+              <p class="field-note">{{ state.mode === 'denylist' ? t('workforce.rules.receiverDenyNote') : t('workforce.rules.receiverAllowNote') }}</p>
             </div>
           </div>
         </section>
       </WorkReceiverPolicy>
       <div v-else-if="!canManage" class="settings-card-block">
-        <h4 class="cb-title">2. AI 员工接手范围</h4>
-        <p class="cb-sub">仅工作区管理员可查看和配置接手范围。</p>
+        <h4 class="cb-title">{{ t('workforce.rules.receiverTitle') }}</h4>
+        <p class="cb-sub">{{ t('workforce.rules.receiverAdminOnly') }}</p>
       </div>
     </template>
 
@@ -909,11 +934,11 @@ defineExpose({
     <div v-if="!realPlatform" class="settings-card-block">
       <div class="cs-header-flex">
         <div>
-          <h4 class="cb-title">3. 人工确认接收人与问题范围规则 <NTag v-if="realPlatform" size="tiny">尚未接入</NTag></h4>
-          <p class="cb-sub">按问题范围指定确认人，* 表示匹配全部问题。企微确认人需先完成身份核验。</p>
+          <h4 class="cb-title">{{ t('workforce.rules.confirmMockTitle') }} <NTag v-if="realPlatform" size="tiny">{{ t('workforce.rules.notConnectedTag') }}</NTag></h4>
+          <p class="cb-sub">{{ t('workforce.rules.confirmMockSubtitle') }}</p>
         </div>
         <NButton :disabled="realPlatform || !canManage" size="tiny" type="primary" secondary @click="openAddConfirmationRule">
-          + 添加确认规则
+          {{ t('workforce.rules.addConfirmRuleAction') }}
         </NButton>
       </div>
 
@@ -921,11 +946,11 @@ defineExpose({
         <table class="custom-d2-table">
           <thead>
             <tr>
-              <th>问题范围</th>
-              <th>指定确认人</th>
-              <th>渠道与身份核验状态</th>
-              <th>未回复/失联处置策略</th>
-              <th>操作</th>
+              <th>{{ t('workforce.rules.colQuestionScope') }}</th>
+              <th>{{ t('workforce.rules.colConfirmer') }}</th>
+              <th>{{ t('workforce.rules.colVerifyStatus') }}</th>
+              <th>{{ t('workforce.rules.colFallbackPolicy') }}</th>
+              <th>{{ t('workforce.rules.colActions') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -939,7 +964,7 @@ defineExpose({
                     :type="(r.target.bindingStatus === 'verified' || r.target.identityVerified) ? 'success' : 'warning'"
                     round
                   >
-                    {{ (r.target.bindingStatus === 'verified' || r.target.identityVerified) ? '企微身份已核验' : '待企微私聊绑定' }}
+                    {{ (r.target.bindingStatus === 'verified' || r.target.identityVerified) ? t('workforce.rules.wecomVerifiedTag') : t('workforce.rules.wecomPendingBindTag') }}
                   </NTag>
                   <span v-if="r.target.connectionId || r.target.botId" style="font-size: 12px; color: var(--id-text-secondary); margin-left: 6px;">
                     <code>{{ r.target.botId || r.target.connectionId }}</code>
@@ -951,14 +976,14 @@ defineExpose({
                     quaternary
                     @click="verifyWecomIdentity(r)"
                   >
-                    核验并绑定
+                    {{ t('workforce.rules.verifyAndBindAction') }}
                   </NButton>
                 </span>
                 <span v-else>
-                  <NTag size="tiny" type="info">平台成员已认证</NTag>
+                  <NTag size="tiny" type="info">{{ t('workforce.rules.platformMemberVerifiedTag') }}</NTag>
                 </span>
               </td>
-              <td><span class="text-muted" style="font-size: 12px;">转入待人工确认中心由管理员处理</span></td>
+              <td><span class="text-muted" style="font-size: 12px;">{{ t('workforce.rules.fallbackAdminCenter') }}</span></td>
               <td>
                 <NButton
                   size="tiny"
@@ -967,7 +992,7 @@ defineExpose({
                   :disabled="realPlatform || !canManage || (isSavingConfirmationRules)"
                   @click="handleRemoveConfirmationRule(r.id)"
                 >
-                  移除
+                  {{ t('common.action.remove') }}
                 </NButton>
               </td>
             </tr>
@@ -980,18 +1005,18 @@ defineExpose({
     <WorkforceSharingRules v-if="realPlatform" :workspace="activeWorkspaceId" :employee-id="employee.id" :can-manage="canManage" />
 
     <!-- 添加人工确认规则弹窗 -->
-    <NModal v-model:show="showAddRuleModal" preset="card" title="添加人工确认规则" style="width: min(500px, 94vw);">
+    <NModal v-model:show="showAddRuleModal" preset="card" :title="t('workforce.rules.addConfirmModalTitle')" style="width: min(500px, 94vw);">
       <NForm label-placement="top">
-        <NFormItem label="确认问题范围（如 deploy-prod，或 * 表示全部）">
-          <NInput :disabled="realPlatform || !canManage" v-model:value="newRuleForm.questionScope" placeholder="例如：deploy-prod" />
+        <NFormItem :label="t('workforce.rules.questionScopeLabel')">
+          <NInput :disabled="realPlatform || !canManage" v-model:value="newRuleForm.questionScope" :placeholder="t('workforce.rules.questionScopePlaceholder')" />
         </NFormItem>
 
-        <NFormItem label="指定确认人员">
+        <NFormItem :label="t('workforce.rules.confirmerLabel')">
           <div style="width: 100%; display: flex; flex-direction: column; gap: 6px;">
             <NSelect :disabled="realPlatform || !canManage"
               :value="newRuleForm.selectedUserId || null"
               filterable
-              placeholder="从企业通讯录中选择确认人员"
+              :placeholder="t('workforce.rules.confirmerPlaceholder')"
               :options="confirmationUserOptions"
               @update:value="handleConfirmationUserSelect"
             />
@@ -1002,46 +1027,41 @@ defineExpose({
                 type="primary"
                 @click="emit('open-picker', 'confirmation_rule', newRuleForm.selectedUserId ? [newRuleForm.selectedUserId] : [], newRuleForm.selectedTarget ? [newRuleForm.selectedTarget] : [])"
               >
-                从企业通讯录筛选人员
+                {{ t('workforce.rules.pickConfirmerAction') }}
               </NButton>
             </div>
           </div>
         </NFormItem>
 
-        <NFormItem label="备用通知渠道">
+        <NFormItem :label="t('workforce.rules.fallbackChannelLabel')">
           <NSelect :disabled="realPlatform || !canManage"
             v-model:value="newRuleForm.fallbackChannel"
-            :options="[
-              { label: '平台对话', value: '平台对话' },
-              { label: '飞书群卡片', value: '飞书群卡片' },
-              { label: '企业微信私聊卡片', value: '企业微信私聊卡片' },
-              { label: '钉钉群工作通知', value: '钉钉群工作通知' }
-            ]"
+            :options="fallbackChannelOptions"
           />
         </NFormItem>
       </NForm>
       <template #footer>
         <div style="display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap;">
-          <NButton :disabled="isSavingConfirmationRules" @click="showAddRuleModal = false">取消</NButton>
-          <NButton :disabled="realPlatform || !canManage" type="primary" :loading="isSavingConfirmationRules" @click="handleAddConfirmationRule">添加规则</NButton>
+          <NButton :disabled="isSavingConfirmationRules" @click="showAddRuleModal = false">{{ t('common.action.cancel') }}</NButton>
+          <NButton :disabled="realPlatform || !canManage" type="primary" :loading="isSavingConfirmationRules" @click="handleAddConfirmationRule">{{ t('workforce.rules.submitAddRuleAction') }}</NButton>
         </div>
       </template>
     </NModal>
 
     <!-- 企业微信成员身份核验弹窗 -->
-    <NModal v-model:show="showWecomVerifyModal" preset="card" title="企业微信成员身份核验" style="width: min(540px, 94vw);">
+    <NModal v-model:show="showWecomVerifyModal" preset="card" :title="t('workforce.rules.wecomVerifyModalTitle')" style="width: min(540px, 94vw);">
       <div class="wecom-verify-body">
         <NAlert type="info" :show-icon="true" style="margin-bottom: 14px;">
-          请由该成员本人在企业微信中向对应机器人私聊发送下方 6 位验证码，发送后将自动完成身份核验。
+          {{ t('workforce.rules.wecomVerifyAlert') }}
         </NAlert>
 
         <div class="wv-user-card" style="background: var(--id-bg-subtle); border: 1px solid var(--id-border-subtle); padding: 12px; border-radius: var(--id-radius-md); margin-bottom: 14px;">
           <div style="display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 4px;">
-            <span style="color: var(--id-text-secondary); font-size: 12px;">待核验成员：</span>
+            <span style="color: var(--id-text-secondary); font-size: 12px;">{{ t('workforce.rules.wecomVerifyMemberLabel') }}</span>
             <strong style="color: var(--id-text-primary);">{{ currentVerifyingRule?.target.label }}</strong>
           </div>
           <div style="display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
-            <span style="color: var(--id-text-secondary); font-size: 12px;">对应 AI 员工：</span>
+            <span style="color: var(--id-text-secondary); font-size: 12px;">{{ t('workforce.rules.wecomVerifyEmployeeLabel') }}</span>
             <span style="color: var(--id-accent-primary); font-weight: 500;">{{ employee.name }}</span>
           </div>
         </div>
@@ -1051,27 +1071,27 @@ defineExpose({
         </NAlert>
 
         <div v-else class="wv-code-box" style="background: var(--id-accent-primary-soft); border: 1px dashed var(--id-accent-primary); padding: 16px; border-radius: var(--id-radius-lg); text-align: center; margin-bottom: 14px;">
-          <div style="font-size: 12px; color: var(--id-accent-primary); margin-bottom: 6px;">请通知该成员在企业微信中向该机器人私聊发送 6 位验证码：</div>
+          <div style="font-size: 12px; color: var(--id-accent-primary); margin-bottom: 6px;">{{ t('workforce.rules.wecomVerifyCodePrompt') }}</div>
           <div style="font-size: 26px; font-weight: 700; letter-spacing: 3px; color: var(--id-accent-primary); font-family: var(--id-font-mono); font-variant-numeric: tabular-nums;">
-            {{ wecomVerifyLoading ? '申请中...' : wecomVerifyDynamicCode }}
+            {{ wecomVerifyLoading ? t('workforce.rules.wecomVerifyRequesting') : wecomVerifyDynamicCode }}
           </div>
           <div style="font-size: 12px; margin-top: 8px;">
             <NTag size="small" :type="wecomVerifyStatus === 'verified' ? 'success' : wecomVerifyStatus === 'expired' ? 'error' : 'info'">
-              {{ wecomVerifyStatus === 'verified' ? '身份核验已通过' : wecomVerifyStatus === 'expired' ? '验证码已过期' : '等待成员发送验证码...' }}
+              {{ wecomVerifyStatus === 'verified' ? t('workforce.rules.wecomVerifyStatusVerified') : wecomVerifyStatus === 'expired' ? t('workforce.rules.wecomVerifyStatusExpired') : t('workforce.rules.wecomVerifyStatusWaiting') }}
             </NTag>
           </div>
         </div>
 
         <div v-if="isDevMode && wecomVerifyStatus === 'waiting' && wecomVerifyDynamicCode" style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; background: var(--id-status-warning-soft); border: 1px solid var(--id-status-warning-border); border-radius: var(--id-radius-md);">
-          <span style="font-size: 12px; color: var(--id-status-warning);">开发联调辅助（模拟企微网关入站消息）：</span>
+          <span style="font-size: 12px; color: var(--id-status-warning);">{{ t('workforce.rules.wecomDevHelperLabel') }}</span>
           <NButton size="tiny" type="warning" secondary :disabled="realPlatform || !canManage || (wecomVerifyLoading)" @click="simulateMemberSendCode">
-            调试：模拟企微私聊发送验证码回调
+            {{ t('workforce.rules.wecomDevSimulateAction') }}
           </NButton>
         </div>
       </div>
       <template #footer>
         <div style="display: flex; justify-content: flex-end; gap: 8px;">
-          <NButton @click="showWecomVerifyModal = false">{{ wecomVerifyStatus === 'verified' ? '完成并关闭' : '关闭' }}</NButton>
+          <NButton @click="showWecomVerifyModal = false">{{ wecomVerifyStatus === 'verified' ? t('workforce.rules.doneAndClose') : t('common.action.close') }}</NButton>
         </div>
       </template>
     </NModal>

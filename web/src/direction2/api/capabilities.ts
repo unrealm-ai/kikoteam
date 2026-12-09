@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import type {UsageSelector} from './agent-usage';
 import { platformRequest, post } from './platform';
 export const workspacePath = (workspace: string) => `/workspaces/${encodeURIComponent(workspace)}`;
@@ -5,7 +6,7 @@ const segment = encodeURIComponent;
 export interface Page<T> { items: T[]; total: number; page: number; page_size: number }
 export interface AssetManifest { format_version: number; files: { path: string; size: number; sha256: string }[]; digest: string }
 export interface SkillVersion { id: string; sequence: number; version_label: string; technical_name: string; description: string; manifest: AssetManifest; source: Record<string, string>; created_at: string }
-export interface ResourceCardCopy { category: string; summary_zh: string; summary_en: string; highlights: string }
+export interface ResourceCardCopy { category: string; summary_zh: string; summary_en: string; highlights: string; highlights_en?: string }
 export interface CatalogEntry { card?: ResourceCardCopy; scope?: "workspace"|"official"; listed?: boolean; assigned_agent_count?: number }
 export interface Skill extends CatalogEntry { id: string; name: string; description: string; enabled: boolean; version: number; current_version_id: string; current_version: SkillVersion; created_at: string; updated_at: string }
 export interface SkillImport { id: string; technical_name: string; description: string; manifest: AssetManifest; source: Record<string,string>; expires_at: string }
@@ -70,9 +71,9 @@ export const packagesApi={
  },
  copy:(w:string,a:string,template:CapabilityPackage)=>platformRequest<CapabilityPackage>(`${workspacePath(w)}/agents/${segment(a)}/capability-package-copies`,post({template_id:template.id,template_version:template.version}))
 };
-export async function allPages<T extends {id:string}>(get:(page:number)=>Promise<Page<T>>):Promise<T[]> {const all:T[]=[];const seen=new Set<string>();for(let page=1;page<=1000;page++){const r=await get(page);if(r.page!==page||r.items.some(i=>seen.has(i.id)))throw new Error('分页响应异常，请重试。');for(const i of r.items){seen.add(i.id);all.push(i);}if(!r.items.length||all.length>=r.total)return all;}throw new Error('资源数量过多，请缩小范围。');}
+export async function allPages<T extends {id:string}>(get:(page:number)=>Promise<Page<T>>):Promise<T[]> {const all:T[]=[];const seen=new Set<string>();for(let page=1;page<=1000;page++){const r=await get(page);if(r.page!==page||r.items.some(i=>seen.has(i.id)))throw new Error(t('api.pagination.invalidResponse'));for(const i of r.items){seen.add(i.id);all.push(i);}if(!r.items.length||all.length>=r.total)return all;}throw new Error(t('api.pagination.tooManyResources'));}
 
-async function allVersions(w:string,id:string):Promise<Plugin[]> {const all:Plugin[]=[];const seen=new Set<string>();for(let page=1;page<=1000;page++){const r=await platformRequest<Page<Plugin>>(`${pluginPath(w,id)}/versions?page=${page}&page_size=100`);if(r.page!==page||r.items.some(i=>seen.has(i.version_id)))throw new Error('插件版本分页异常');for(const i of r.items){seen.add(i.version_id);all.push(i);}if(!r.items.length||all.length>=r.total)return all;}throw new Error('插件版本过多');}
+async function allVersions(w:string,id:string):Promise<Plugin[]> {const all:Plugin[]=[];const seen=new Set<string>();for(let page=1;page<=1000;page++){const r=await platformRequest<Page<Plugin>>(`${pluginPath(w,id)}/versions?page=${page}&page_size=100`);if(r.page!==page||r.items.some(i=>seen.has(i.version_id)))throw new Error(t('api.pagination.pluginVersionsInvalid'));for(const i of r.items){seen.add(i.version_id);all.push(i);}if(!r.items.length||all.length>=r.total)return all;}throw new Error(t('api.pagination.pluginVersionsTooMany'));}
 
 export interface XiaohongshuBinding {id:string;account_id:string;account_name:string}
 export interface XiaohongshuAccountSelection {binding_id?:string;draft_id?:string;account_id?:string}

@@ -6,25 +6,35 @@ import {
 } from 'naive-ui';
 import { activeWorkspaceId } from '../api/client';
 import { skillsApi, type Skill, type SkillImport, type SkillImportInput, type SkillVersion } from '../api/capabilities';
-import { useResourcePanel, useDraftClose, bytesBase64, base64Bytes } from '../composables/useResourcePanel';
+import { useResourcePanel, useDraftClose, useSummaryLanguage, bytesBase64, base64Bytes } from '../composables/useResourcePanel';
 
 import ResourceCatalogToolbar from '../components/ResourceCatalogToolbar.vue';
 import ResourceOverview from '../components/ResourceOverview.vue';
 import ResourceCard from '../components/ResourceCard.vue';
 import { resourceSummary, type SummaryLanguage } from '../api/resource-display';
+import { formatDateTime, t } from '../i18n';
 import CatalogDrawer from './ResourceCatalogDrawer.vue';
 const catalogItem=ref<Skill>();
 const catalogScope=ref('all');
 const query = ref('');
-const language = defineModel<SummaryLanguage>('language', { default: 'zh' });
+const props = defineProps<{ platformAdmin?: boolean; targetId?: string | undefined; language?: SummaryLanguage | undefined }>();
+const emit = defineEmits<{ 'update:language': [value: SummaryLanguage] }>();
+const language = useSummaryLanguage(() => props.language, (value) => emit('update:language', value));
 const overview = ref<Skill>();
-const props = defineProps<{ platformAdmin?:boolean; targetId?: string | undefined }>();
 const message = useMessage();
-const sources: Record<string, string> = { github: '公开 GitHub', zip: 'ZIP', markdown: 'Markdown', manual: '手动填写', agent_template: '员工模板', official:'官方发布', copy:'另存副本' };
+const sources = computed<Record<string, string>>(() => ({
+  github: t('resources.skills.source.github'),
+  zip: 'ZIP',
+  markdown: 'Markdown',
+  manual: t('resources.skills.source.manual'),
+  agent_template: t('resources.skills.source.agentTemplate'),
+  official: t('resources.skills.source.official'),
+  copy: t('resources.skills.source.copy'),
+}));
 const editableSources = ['github', 'zip', 'markdown', 'manual'] as const;
 const renameOnly = ref(false);
 const sourceReady = ref(false);
-const { items, loading, error, page, total, canManage, load } = useResourcePanel('Skill', (w,p,signal)=>skillsApi.list(w,p,signal,catalogScope.value,query.value.trim()));
+const { items, loading, error, page, total, canManage, load } = useResourcePanel(() => t('resources.skills.label'), (w,p,signal)=>skillsApi.list(w,p,signal,catalogScope.value,query.value.trim()));
 watch([catalogScope, query],()=>{if(page.value!==1)page.value=1;else void load()});
 const show = ref(false);
 const existing = ref<Skill>();
@@ -78,7 +88,7 @@ async function open(item?: Skill, rename = false) {
       (await skillsApi.versions(activeWorkspaceId.value, item.id)).items.find(v => v.sequence === 1);
     if (current !== generation) return;
     const source = origin?.source.type === 'copy' ? 'zip' : editableSources.find(s => s === origin?.source.type);
-    if (!origin || !source) { detailError.value = '该来源无法在资源库重新上传。'; return; }
+    if (!origin || !source) { detailError.value = t('resources.skills.error.sourceNotReuploadable'); return; }
     const previous = item.current_version.source.type === source ? item.current_version : origin;
     Object.assign(form.value, {
       source, repository_url: previous.source.repository_url || '', ref: previous.source.ref || '',
@@ -88,37 +98,37 @@ async function open(item?: Skill, rename = false) {
     baseline.value = JSON.stringify(form.value);
     sourceReady.value = true;
   } catch (e) {
-    if (current === generation) detailError.value = e instanceof Error ? e.message : '读取原始导入方式失败';
+    if (current === generation) detailError.value = e instanceof Error ? e.message : t('resources.skills.error.loadSourceFailed');
   }
 }
 async function chooseZip(file: File) {
   zip.value = ''; zipName.value = ''; invalidate();
   const current = generation; const w = activeWorkspaceId.value; detailError.value = '';
-  if (file.size > 20 * 1024 * 1024) { detailError.value = 'ZIP 文件不得超过 20 MiB。'; return; }
+  if (file.size > 20 * 1024 * 1024) { detailError.value = t('resources.skills.error.zipTooLarge'); return; }
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (current !== generation || w !== activeWorkspaceId.value || !show.value) return;
     zip.value = bytesBase64(bytes); zipName.value = file.name;
-  } catch { if (current === generation) detailError.value = '无法读取 ZIP 文件，请重新选择。'; }
+  } catch { if (current === generation) detailError.value = t('resources.skills.error.zipReadFailed'); }
 }
 async function chooseMarkdown(event: Event) {
   const file = (event.target as HTMLInputElement).files?.[0];
   if (!file) return;
   form.value.markdown = ''; invalidate();
   const current = generation, w = activeWorkspaceId.value; detailError.value = '';
-  if (file.size > 64 * 1024) { detailError.value = 'Markdown 文件不得超过 64 KiB。'; return; }
+  if (file.size > 64 * 1024) { detailError.value = t('resources.skills.error.mdTooLarge'); return; }
   try {
     const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
     if (current === generation && w === activeWorkspaceId.value && show.value) form.value.markdown = text;
-  } catch { if (current === generation) detailError.value = '无法读取 UTF-8 Markdown 文件。'; }
+  } catch { if (current === generation) detailError.value = t('resources.skills.error.mdReadFailed'); }
 }
 async function prepare() {
   if (!canManage.value || busy.value || !sourceReady.value || renameOnly.value) return;
   invalidate(); detailError.value = '';
   const current = generation; const w = activeWorkspaceId.value; const f = form.value;
   const payload: SkillImportInput = { source: f.source };
-  if (f.source === 'zip') { if (!zip.value) { detailError.value = '请选择 ZIP 文件。'; return; } payload.zip_base64 = zip.value; }
-  else if (f.source === 'github') { if (!f.repository_url.trim()) { detailError.value = '请填写公开 GitHub 仓库地址。'; return; } Object.assign(payload, { repository_url: f.repository_url.trim(), ref: f.ref.trim(), subpath: f.subpath.trim() }); }
+  if (f.source === 'zip') { if (!zip.value) { detailError.value = t('resources.skills.error.zipRequired'); return; } payload.zip_base64 = zip.value; }
+  else if (f.source === 'github') { if (!f.repository_url.trim()) { detailError.value = t('resources.skills.error.githubUrlRequired'); return; } Object.assign(payload, { repository_url: f.repository_url.trim(), ref: f.ref.trim(), subpath: f.subpath.trim() }); }
   else if (f.source === 'markdown') payload.markdown = f.markdown;
   else Object.assign(payload, { name: f.name.trim(), description: f.description.trim(), body: f.body });
   importing.value = true; importController = new AbortController();
@@ -129,7 +139,7 @@ async function prepare() {
     if (!f.name && f.source !== 'manual') f.name = result.technical_name;
     receipt.value = result; now.value = Date.now();
   } catch (e) {
-    if (current === generation) detailError.value = e instanceof Error && e.name === 'AbortError' ? '导入已取消或超时；未发布任何版本。' : e instanceof Error ? e.message : '导入失败';
+    if (current === generation) detailError.value = e instanceof Error && e.name === 'AbortError' ? t('resources.skills.error.importAborted') : e instanceof Error ? e.message : t('resources.skills.error.importFailed');
   } finally { clearTimeout(timeout); if (current === generation) importing.value = false; }
 }
 async function publish() {
@@ -143,19 +153,19 @@ async function publish() {
       await skillsApi.publish(w, receipt.value.id, form.value.name.trim(), form.value.version_label.trim(), existing.value);
     } else return false;
     if (current !== generation || w !== activeWorkspaceId.value) return false;
-    discard(); message.success(renameOnly.value ? '展示名已更新' : 'Skill 完整目录版本已保存'); await load(); return true;
-  } catch (e) { if (current === generation) detailError.value = e instanceof Error ? e.message : '发布失败'; return false; }
+    discard(); message.success(renameOnly.value ? t('resources.skills.toast.renamed') : t('resources.skills.toast.saved')); await load(); return true;
+  } catch (e) { if (current === generation) detailError.value = e instanceof Error ? e.message : t('resources.skills.error.publishFailed'); return false; }
   finally { saving.value = false; }
 }
-const close = useDraftClose('Skill 导入', show, dirty, busy, discard, publish, () => canPublish.value);
+const close = useDraftClose(() => t('resources.skills.draftLabel'), show, dirty, busy, discard, publish, () => canPublish.value);
 const actionBusy = ref(false);
 async function toggle(item: Skill) {
   if (!canManage.value || actionBusy.value) return;
   const w = activeWorkspaceId.value; actionBusy.value = true;
   try {
     await skillsApi.update(w, item, { enabled: !item.enabled });
-    if (w === activeWorkspaceId.value) { message.success('Skill 状态已更新'); await load(); }
-  } catch (e) { if (w === activeWorkspaceId.value) message.error(e instanceof Error ? e.message : '更新失败'); }
+    if (w === activeWorkspaceId.value) { message.success(t('resources.skills.toast.statusUpdated')); await load(); }
+  } catch (e) { if (w === activeWorkspaceId.value) message.error(e instanceof Error ? e.message : t('resources.common.updateFailed')); }
   finally { actionBusy.value = false; }
 }
 const viewing = ref<Skill>();
@@ -192,7 +202,7 @@ async function inspect(item: Skill, instruction = false) {
     versionID.value = item.current_version_id;
   } catch (e) {
     if (current === historyEpoch) {
-      historyError.value = e instanceof Error ? e.message : '版本读取失败';
+      historyError.value = e instanceof Error ? e.message : t('resources.skills.error.versionsFailed');
       historyLoading.value = false;
     }
   }
@@ -204,13 +214,13 @@ async function preview(path: string) {
   try {
     const version = chosenVersion.value;
     const file = version.manifest.files.find(entry => entry.path === path);
-    if (file && file.size > 1024 * 1024) { content.value = '文件超过 1 MiB，不提供内联预览。'; return; }
+    if (file && file.size > 1024 * 1024) { content.value = t('resources.skills.preview.tooLarge'); return; }
     const f = await skillsApi.file(w, viewing.value.id, version.id, path);
     if (current !== historyEpoch || w !== activeWorkspaceId.value) return;
-    if (f.size > 1024 * 1024) { content.value = '文件超过 1 MiB，不提供内联预览。'; return; }
+    if (f.size > 1024 * 1024) { content.value = t('resources.skills.preview.tooLarge'); return; }
     try { content.value = new TextDecoder('utf-8', { fatal: true }).decode(base64Bytes(f.content_base64)); }
-    catch { content.value = '此文件为二进制附件，不提供文本预览。'; }
-  } catch (e) { if (current === historyEpoch) historyError.value = e instanceof Error ? e.message : '文件读取失败'; }
+    catch { content.value = t('resources.skills.preview.binary'); }
+  } catch (e) { if (current === historyEpoch) historyError.value = e instanceof Error ? e.message : t('resources.skills.error.fileReadFailed'); }
   finally { if (current === historyEpoch) fileLoading.value = false; }
 }
 function closeHistory(value: boolean) { if (!value) { viewing.value = undefined; ++historyEpoch; } }
@@ -224,7 +234,7 @@ watch(() => [activeWorkspaceId.value, props.targetId] as const, async ([w, id], 
     const skill = await skillsApi.get(w, id, controller.signal);
     if (!controller.signal.aborted) await inspect(skill, true);
   } catch (e) {
-    if (!controller.signal.aborted) message.error(e instanceof Error ? e.message : 'Skill 不可用');
+    if (!controller.signal.aborted) message.error(e instanceof Error ? e.message : t('resources.skills.error.unavailable'));
   }
 }, {immediate: true});
 watch(activeWorkspaceId, () => { overview.value=undefined; catalogItem.value=undefined; discard(); ++historyEpoch; viewing.value = undefined; saving.value = false; });
@@ -234,18 +244,18 @@ onUnmounted(() => { invalidate(); ++historyEpoch; clearInterval(timer); });
 <template>
   <section class="tab-content-panel">
     <ResourceCatalogToolbar v-model:scope="catalogScope" v-model:query="query" v-model:language="language"
-      kind="技能" :platform-admin="!!platformAdmin" :total="total" :loading="loading">
-      <NButton v-if="canManage" size="small" type="primary" @click="open()">+ 导入技能</NButton>
+      kind="skill" :platform-admin="!!platformAdmin" :total="total" :loading="loading">
+      <NButton v-if="canManage" size="small" type="primary" @click="open()">{{ t('resources.skills.action.import') }}</NButton>
     </ResourceCatalogToolbar>
     <ResourceOverview v-if="overview" :item="overview" :language="language" @close="overview=undefined">
-        <NButton v-if="canManage || platformAdmin" type="primary" size="small" @click="catalogItem=overview; overview=undefined">分配与管理</NButton>
-        <NButton size="small" @click="inspect(overview); overview=undefined">版本历史</NButton>
-        <NButton size="small" @click="inspect(overview,true); overview=undefined">查看指令</NButton>
+        <NButton v-if="canManage || platformAdmin" type="primary" size="small" @click="catalogItem=overview; overview=undefined">{{ t('resources.common.assignAndManage') }}</NButton>
+        <NButton size="small" @click="inspect(overview); overview=undefined">{{ t('resources.skills.action.versionHistory') }}</NButton>
+        <NButton size="small" @click="inspect(overview,true); overview=undefined">{{ t('resources.skills.action.viewInstructions') }}</NButton>
         <template v-if="canManage && overview.scope !== 'official'">
-          <NButton size="small" @click="open(overview,true); overview=undefined">改名</NButton>
-          <NButton size="small" @click="open(overview); overview=undefined">上传新版本</NButton>
+          <NButton size="small" @click="open(overview,true); overview=undefined">{{ t('resources.skills.action.rename') }}</NButton>
+          <NButton size="small" @click="open(overview); overview=undefined">{{ t('resources.skills.action.uploadNewVersion') }}</NButton>
         </template>
-        <NButton v-if="canManage && overview.scope !== 'official'" size="small" :disabled="actionBusy" @click="toggle(overview); overview=undefined">{{ overview.enabled ? '停用' : '启用' }}</NButton>
+        <NButton v-if="canManage && overview.scope !== 'official'" size="small" :disabled="actionBusy" @click="toggle(overview); overview=undefined">{{ overview.enabled ? t('common.action.disable') : t('common.action.enable') }}</NButton>
     </ResourceOverview>
     <CatalogDrawer v-if="catalogItem" :key="catalogItem.id" kind="skill" :item="catalogItem" :platform-admin="!!platformAdmin" :can-manage="canManage" @close="catalogItem=undefined" @changed="load" />
 
@@ -258,13 +268,13 @@ onUnmounted(() => { invalidate(); ++historyEpoch; clearInterval(timer); });
     </div>
     <NAlert v-else-if="error" type="error">
       {{ error }}
-      <NButton size="small" style="margin-left: 8px;" @click="load">重试</NButton>
+      <NButton size="small" style="margin-left: 8px;" @click="load">{{ t('common.action.retry') }}</NButton>
     </NAlert>
     <template v-else>
-      <NAlert v-if="!canManage" type="info">当前仅可查看，资源管理需要管理员权限。</NAlert>
+      <NAlert v-if="!canManage" type="info">{{ t('resources.skills.readonlyNotice') }}</NAlert>
       <div v-if="!items.length" class="empty-panel-box">
-        <NEmpty description="暂无匹配的技能">
-          <template v-if="canManage" #extra><NButton size="small" type="primary" @click="open()">+ 导入技能</NButton></template>
+        <NEmpty :description="t('resources.skills.empty')">
+          <template v-if="canManage" #extra><NButton size="small" type="primary" @click="open()">{{ t('resources.skills.action.import') }}</NButton></template>
         </NEmpty>
       </div>
       <div v-else class="catalog-card-grid">
@@ -280,13 +290,13 @@ onUnmounted(() => { invalidate(); ++historyEpoch; clearInterval(timer); });
       <NDrawerContent>
         <template #header>
           <div class="resource-heading">
-            <strong>{{ renameOnly ? '修改 Skill 展示名' : existing ? '上传 Skill 新版本' : '导入 / 创建 Skill' }}</strong>
-            <NButton size="small" quaternary :disabled="saving" @click="close">关闭</NButton>
+            <strong>{{ renameOnly ? t('resources.skills.drawer.renameTitle') : existing ? t('resources.skills.drawer.uploadTitle') : t('resources.skills.drawer.importTitle') }}</strong>
+            <NButton size="small" quaternary :disabled="saving" @click="close">{{ t('common.action.close') }}</NButton>
           </div>
         </template>
         <NForm label-placement="top" :disabled="busy">
           <template v-if="!renameOnly">
-            <NFormItem v-if="!existing" label="导入方式">
+            <NFormItem v-if="!existing" :label="t('resources.skills.form.importSource')">
               <NRadioGroup v-model:value="form.source" size="small">
                 <div class="resource-inline-row">
                   <NRadio value="zip">ZIP</NRadio>
@@ -296,62 +306,62 @@ onUnmounted(() => { invalidate(); ++historyEpoch; clearInterval(timer); });
               </NRadioGroup>
             </NFormItem>
 
-            <p v-if="existing && !sourceReady && !detailError" role="status">正在读取原始导入方式…</p>
-            <p v-if="existing && sourceReady" class="field-note">原始导入方式 · {{ sources[form.source] }}</p>
+            <p v-if="existing && !sourceReady && !detailError" role="status">{{ t('resources.skills.form.loadingSource') }}</p>
+            <p v-if="existing && sourceReady" class="field-note">{{ t('resources.skills.form.originalSource', { source: sources[form.source] ?? '' }) }}</p>
             <template v-if="sourceReady">
               <div v-if="form.source === 'zip'" class="import-mode-block">
-                <NFormItem label="完整 Skill ZIP（最多 20 MiB）">
+                <NFormItem :label="t('resources.skills.form.zipLabel')">
                   <NUpload :show-file-list="false" :default-upload="false" accept=".zip" :disabled="busy"
                     @change="({ file }) => file.file && chooseZip(file.file)">
-                    <NUploadDragger>点击或拖拽上传 .zip 格式 Skill 资源包</NUploadDragger>
+                    <NUploadDragger>{{ t('resources.skills.form.zipDragger') }}</NUploadDragger>
                   </NUpload>
                 </NFormItem>
-                <p v-if="zipName" class="resource-hint-sm">已选择：<strong>{{ zipName }}</strong></p>
+                <p v-if="zipName" class="resource-hint-sm">{{ t('resources.skills.form.zipSelectedPrefix') }}<strong>{{ zipName }}</strong></p>
               </div>
 
               <div v-if="form.source === 'github'" class="import-mode-block">
-                <NFormItem label="公开 GitHub 仓库"><NInput v-model:value="form.repository_url" placeholder="https://github.com/owner/repo" /></NFormItem>
+                <NFormItem :label="t('resources.skills.form.githubRepo')"><NInput v-model:value="form.repository_url" placeholder="https://github.com/owner/repo" /></NFormItem>
                 <div class="res-grid-2">
-                  <NFormItem label="分支、标签或 commit（选填）"><NInput v-model:value="form.ref" /></NFormItem>
-                  <NFormItem label="仓库内目录（选填）"><NInput v-model:value="form.subpath" placeholder="skills/example" /></NFormItem>
+                  <NFormItem :label="t('resources.skills.form.githubRef')"><NInput v-model:value="form.ref" /></NFormItem>
+                  <NFormItem :label="t('resources.skills.form.githubSubpath')"><NInput v-model:value="form.subpath" placeholder="skills/example" /></NFormItem>
                 </div>
-                <p class="resource-hint-sm">导入时固定实际 commit；私有仓库授权尚未开放。</p>
+                <p class="resource-hint-sm">{{ t('resources.skills.form.githubHint') }}</p>
               </div>
 
               <div v-if="form.source === 'markdown'" class="import-mode-block">
-                <NFormItem label="导入 Markdown 文件（或在下方粘贴）">
+                <NFormItem :label="t('resources.skills.form.mdFileLabel')">
                   <input type="file" accept=".md,.markdown,text/markdown" class="resource-file-input" :disabled="busy" @change="chooseMarkdown" />
                 </NFormItem>
-                <NFormItem label="Markdown 内容">
-                  <NInput v-model:value="form.markdown" type="textarea" :autosize="{ minRows: 8, maxRows: 20 }" placeholder="粘贴包含 name / description 的 SKILL.md" />
+                <NFormItem :label="t('resources.skills.form.mdContentLabel')">
+                  <NInput v-model:value="form.markdown" type="textarea" :autosize="{ minRows: 8, maxRows: 20 }" :placeholder="t('resources.skills.form.mdPlaceholder')" />
                 </NFormItem>
               </div>
 
             </template>
           </template>
-          <NFormItem :label="!renameOnly && form.source === 'manual' ? 'Skill 技术名称' : '展示名称'">
-            <NInput v-model:value="form.name" :disabled="!!existing && !renameOnly && form.source !== 'manual'" :maxlength="100" placeholder="Skill 名称" />
+          <NFormItem :label="!renameOnly && form.source === 'manual' ? t('resources.skills.form.technicalName') : t('resources.skills.form.displayName')">
+            <NInput v-model:value="form.name" :disabled="!!existing && !renameOnly && form.source !== 'manual'" :maxlength="100" :placeholder="t('resources.skills.form.namePlaceholder')" />
           </NFormItem>
           <template v-if="!renameOnly && sourceReady && form.source === 'manual'">
-            <NFormItem label="说明"><NInput v-model:value="form.description" /></NFormItem>
-            <NFormItem label="技能正文"><NInput v-model:value="form.body" type="textarea" :autosize="{ minRows: 8, maxRows: 20 }" /></NFormItem>
+            <NFormItem :label="t('resources.common.description')"><NInput v-model:value="form.description" /></NFormItem>
+            <NFormItem :label="t('resources.skills.form.body')"><NInput v-model:value="form.body" type="textarea" :autosize="{ minRows: 8, maxRows: 20 }" /></NFormItem>
           </template>
-          <NFormItem v-if="!renameOnly && sourceReady" label="版本标签（选填）">
-            <NInput v-model:value="form.version_label" placeholder="仅作为展示，不替代系统版本 ID" />
+          <NFormItem v-if="!renameOnly && sourceReady" :label="t('resources.skills.form.versionLabel')">
+            <NInput v-model:value="form.version_label" :placeholder="t('resources.skills.form.versionLabelPlaceholder')" />
           </NFormItem>
         </NForm>
 
         <NAlert v-if="detailError" class="resource-alert" type="error">{{ detailError }}</NAlert>
         <div v-if="!renameOnly && sourceReady" class="resource-inline-row" style="margin-top: 4px;">
-          <NButton type="primary" secondary :loading="importing" :disabled="busy || !canManage" @click="prepare">校验并预览</NButton>
-          <NButton v-if="importing" @click="invalidate">取消导入</NButton>
+          <NButton type="primary" secondary :loading="importing" :disabled="busy || !canManage" @click="prepare">{{ t('resources.skills.action.validateAndPreview') }}</NButton>
+          <NButton v-if="importing" @click="invalidate">{{ t('resources.skills.action.cancelImport') }}</NButton>
         </div>
 
         <template v-if="receipt">
           <NAlert class="resource-alert" :type="Date.parse(receipt.expires_at) > now ? 'success' : 'warning'">
-            {{ Date.parse(receipt.expires_at) > now ? '目录已校验，请确认后发布。' : '导入预览已过期，请重新校验。' }} {{ receipt.technical_name }}
+            {{ Date.parse(receipt.expires_at) > now ? t('resources.skills.receipt.valid') : t('resources.skills.receipt.expired') }} {{ receipt.technical_name }}
           </NAlert>
-          <p v-if="receipt.source.commit" class="resource-hint-sm" style="margin-bottom: 6px;">Commit：<code class="mono-pill">{{ receipt.source.commit }}</code></p>
+          <p v-if="receipt.source.commit" class="resource-hint-sm" style="margin-bottom: 6px;">{{ t('resources.skills.receipt.commitPrefix') }}<code class="mono-pill">{{ receipt.source.commit }}</code></p>
           <ul class="resource-files">
             <li v-for="file in receipt.manifest.files" :key="file.path">{{ file.path }} · {{ file.size }} bytes</li>
           </ul>
@@ -359,50 +369,50 @@ onUnmounted(() => { invalidate(); ++historyEpoch; clearInterval(timer); });
 
         <template #footer>
           <div class="resource-drawer-footer">
-            <NButton :disabled="saving" @click="close">取消</NButton>
-            <NButton type="primary" :disabled="!canPublish" :loading="saving" @click="publish">{{ renameOnly ? '保存名称' : existing ? '发布新版本' : '保存 Skill' }}</NButton>
+            <NButton :disabled="saving" @click="close">{{ t('common.action.cancel') }}</NButton>
+            <NButton type="primary" :disabled="!canPublish" :loading="saving" @click="publish">{{ renameOnly ? t('resources.skills.action.saveName') : existing ? t('resources.skills.action.publishNewVersion') : t('resources.skills.action.saveSkill') }}</NButton>
           </div>
         </template>
       </NDrawerContent>
     </NDrawer>
 
     <NDrawer class="library-drawer" :show="!!viewing" :width="instructionView ? 'min(540px,95vw)' : 'min(560px,95vw)'" @update:show="closeHistory">
-      <NDrawerContent v-if="viewing" :title="(instructionView ? 'Skill 详情 · ' : '历史版本归档 · ') + viewing.name" closable>
+      <NDrawerContent v-if="viewing" :title="instructionView ? t('resources.skills.drawer.detailTitle', { name: viewing.name }) : t('resources.skills.drawer.historyTitle', { name: viewing.name })" closable>
         <NAlert v-if="historyError" type="error" class="resource-alert">{{ historyError }}</NAlert>
         <div v-if="instructionView" class="skill-drawer-content">
           <div class="sk-info-row">
-            <span>当前版本 <strong>v{{ viewing.current_version.sequence }}</strong></span>
+            <span>{{ t('resources.skills.detail.currentVersionPrefix') }}<strong>{{ t('common.unit.version', { version: viewing.current_version.sequence }) }}</strong></span>
             <span>{{ sources[viewing.current_version.source.type || ''] || viewing.current_version.source.type }}</span>
             <code v-if="viewing.current_version.source.commit">{{ viewing.current_version.source.commit }}</code>
           </div>
           <div class="sk-desc-box">{{ resourceSummary(viewing,language) }}</div>
           <div class="sk-prompt-section">
             <div class="sk-prompt-header">SKILL.md</div>
-            <p v-if="fileLoading" role="status">正在读取指令…</p>
+            <p v-if="fileLoading" role="status">{{ t('resources.skills.detail.loadingInstructions') }}</p>
             <pre v-else-if="!historyError" class="sk-prompt-body">{{ content }}</pre>
           </div>
         </div>
         <div v-else class="skill-history-drawer-body">
-          <p v-if="historyLoading" role="status">正在读取版本…</p>
+          <p v-if="historyLoading" role="status">{{ t('resources.skills.history.loadingVersions') }}</p>
           <div class="history-version-cards">
             <article v-for="v in history" :key="v.id" class="history-ver-card">
               <div class="hvc-top">
                 <div class="hvc-ver-title">
-                  <span class="v-tag">v{{ v.sequence }}</span><span v-if="v.version_label">{{ v.version_label }}</span>
+                  <span class="v-tag">{{ t('common.unit.version', { version: v.sequence }) }}</span><span v-if="v.version_label">{{ v.version_label }}</span>
                   <span class="neutral-pill">{{ sources[v.source.type || ''] || v.source.type }}</span>
                   <code v-if="v.source.commit" class="hvc-commit" :title="v.source.commit">{{ v.source.commit.slice(0,8) }}</code>
                 </div>
-                <span class="hvc-time">{{ new Date(v.created_at).toLocaleString() }}</span>
+                <span class="hvc-time">{{ formatDateTime(v.created_at) }}</span>
               </div>
               <p class="hvc-log">{{ v.description }}</p>
               <NButton size="tiny" secondary :aria-expanded="versionID === v.id" @click="versionID = versionID === v.id ? '' : v.id">
-                {{ versionID === v.id ? '收起文件' : '查看文件' }}（{{ v.manifest.files.length }}）
+                {{ versionID === v.id ? t('resources.skills.history.collapseFiles', { count: v.manifest.files.length }) : t('resources.skills.history.viewFiles', { count: v.manifest.files.length }) }}
               </NButton>
               <template v-if="versionID === v.id">
                 <ul class="resource-files"><li v-for="file in v.manifest.files" :key="file.path">
                   <button type="button" @click="preview(file.path)">{{ file.path }} · {{ file.size }} bytes</button>
                 </li></ul>
-                <p v-if="fileLoading" role="status">正在读取文件…</p>
+                <p v-if="fileLoading" role="status">{{ t('resources.skills.history.loadingFile') }}</p>
                 <pre v-else-if="content" class="sk-prompt-body">{{ content }}</pre>
               </template>
             </article>

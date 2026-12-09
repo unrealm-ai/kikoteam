@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { D2ApiError } from './client';
 import type { EventPage } from './manager';
 import type { TaskProgress } from './tasks';
@@ -36,7 +37,7 @@ async function request(token: string, signal: AbortSignal, suffix = '', init: Re
   });
   if (response.ok) return response;
   const body = await response.json().catch(() => null);
-  throw new D2ApiError(response.status, body?.error?.code || '', body?.error?.message || '无法访问任务详情');
+  throw new D2ApiError(response.status, body?.error?.code || '', body?.error?.message || t('api.publicTask.cannotAccess'));
 }
 
 export async function readTaskSnapshot(response: Response): Promise<PublicTask> {
@@ -44,13 +45,13 @@ export async function readTaskSnapshot(response: Response): Promise<PublicTask> 
 }
 
 export function parseTaskSnapshot(value: unknown): PublicTask {
-  if (!value || typeof value !== 'object') throw new Error('任务详情响应格式无效');
+  if (!value || typeof value !== 'object') throw new Error(t('api.publicTask.invalidFormat'));
   const task = value as Partial<PublicTask>;
   if (typeof task.cursor !== 'string' || !task.cursor || typeof task.title !== 'string' || typeof task.status !== 'string' ||
       (task.permission !== 'read' && task.permission !== 'write') ||
       !Array.isArray(task.activities) || !task.activities.every(item => item && typeof item.text === 'string' && typeof item.kind === 'string' && typeof item.occurred_at === 'string') ||
       !Array.isArray(task.artifacts) || !task.artifacts.every(file => file && typeof file.id === 'string' && typeof file.name === 'string' && Number.isSafeInteger(file.size))) {
-    throw new Error('任务详情响应格式无效');
+    throw new Error(t('api.publicTask.invalidFormat'));
   }
   return task as PublicTask;
 }

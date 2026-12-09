@@ -6,6 +6,7 @@ import { wecomContactsApi, type WecomVerification } from '../../api/wecom-contac
 import { filterLiveGroupNames, loadLiveFeishuGroups, selectLiveFeishuGroup } from '../../api/feishu-group-selection';
 import { D2ApiError } from '../../api/client';
 import type { UsageChannel } from '../../api/agent-usage';
+import { t } from '../../i18n';
 
 const props = defineProps<{workspace: string; employeeId: string; kind: 'groups' | 'people'; disabled?: boolean}>();
 const emit = defineEmits<{pick: [candidate: SelectionCandidate]; revoked: []}>();
@@ -13,12 +14,12 @@ const channel = ref<UsageChannel>('feishu'), query = ref(''), rows = ref<Selecti
 const snapshotVersion = ref<number>();
 const next = ref<string | null>(null), loading = ref(false), error = ref(''), limited = ref(false), loaded = ref(false);
 const verification = ref<WecomVerification>(), job = ref(''), jobStatus = ref(''), discoveryCursor = ref('');
-const labels = {feishu: '飞书', wecom: '企微'};
+const labels = computed(() => ({ feishu: t('common.channel.feishu'), wecom: t('workforce.utils.platformWecomShort') }));
 const feishuGroupSource = ref<'provider' | 'observed'>();
 const visibleRows = computed(() => feishuGroupSource.value === 'provider' ? filterLiveGroupNames(rows.value, query.value) : rows.value);
-const channelOptions = Object.entries(labels).map(([value, label]) => ({value, label}));
-const options = computed(() => visibleRows.value.filter(row => row.ref.provider === channel.value && row.ref.provider in labels && row.ref.kind === (props.kind === 'groups' ? 'group' : 'user')).map(row => ({
-  value: selectorKey(row.ref), label: row.display_name || row.name || row.ref.external_id || row.search_user_id || '未命名',
+const channelOptions = computed(() => Object.entries(labels.value).map(([value, label]) => ({ value, label })));
+const options = computed(() => visibleRows.value.filter(row => row.ref.provider === channel.value && row.ref.provider in labels.value && row.ref.kind === (props.kind === 'groups' ? 'group' : 'user')).map(row => ({
+  value: selectorKey(row.ref), label: row.display_name || row.name || row.ref.external_id || row.search_user_id || t('workforce.sharing.picker.unnamed'),
   disabled: !row.selectable
 })));
 const pendingPeople = computed(() => props.kind === 'people' && channel.value === 'wecom' ? rows.value.filter(row => !row.selectable && row.search_user_id) : []);
@@ -27,7 +28,7 @@ const requests = new Map<string, string>();
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 const available = computed(() => !props.disabled && !loading.value);
 function fail(e: unknown) {
-  error.value = e instanceof Error ? e.message : '读取候选失败';
+  error.value = e instanceof Error ? e.message : t('workforce.sharing.picker.loadFailed');
   if (e instanceof D2ApiError && [401, 403].includes(e.status)) { rows.value = []; emit('revoked'); }
 }
 async function search(more = false) {
@@ -46,9 +47,9 @@ async function search(more = false) {
   try {
     const result = await selectorsApi.search(props.workspace, props.employeeId, props.kind, channel.value, query.value, cursor, 'sharing', controller.signal, more ? snapshotVersion.value : undefined);
     if (g !== generation || r !== read) return;
-    if (more && snapshotVersion.value !== undefined && result.snapshot_version !== snapshotVersion.value) throw new Error('通讯录快照已变化，请重新搜索');
+    if (more && snapshotVersion.value !== undefined && result.snapshot_version !== snapshotVersion.value) throw new Error(t('workforce.sharing.picker.snapshotChanged'));
     snapshotVersion.value = result.snapshot_version;
-    if (result.next_cursor && (result.next_cursor === cursor || seen.has(result.next_cursor))) throw new Error('候选分页异常，请重新搜索');
+    if (result.next_cursor && (result.next_cursor === cursor || seen.has(result.next_cursor))) throw new Error(t('workforce.sharing.picker.cursorError'));
     seen.add(cursor);
     rows.value = [...rows.value.filter(old => !result.items.some(row => selectorKey(old.ref) === selectorKey(row.ref))), ...result.items];
     next.value = result.next_cursor; limited.value = !!result.limited; loaded.value = true;
@@ -62,7 +63,7 @@ function changeQuery(value: string) {
 async function pick(key: string) {
   if (!available.value) return;
   const row = rows.value.find(item => selectorKey(item.ref) === key);
-  if (!row?.selectable || !(row.ref.provider in labels) || row.ref.provider !== channel.value) return;
+  if (!row?.selectable || !(row.ref.provider in labels.value) || row.ref.provider !== channel.value) return;
   const g = generation; loading.value = true; error.value = '';
   try {
     if (row.selection_token) {
@@ -73,7 +74,7 @@ async function pick(key: string) {
     const result = await selectorsApi.resolve(props.workspace, props.employeeId, props.kind, [row.ref], 'sharing', controller.signal);
     if (g !== generation) return;
     const current = result.items.find(item => selectorKey(item.ref) === key);
-    if (!current?.selectable) throw new Error(current?.disabled_reason || '候选已失效，请重新搜索');
+    if (!current?.selectable) throw new Error(current?.disabled_reason || t('workforce.sharing.picker.candidateInvalid'));
     emit('pick', current);
   } catch (e) { if (g === generation) fail(e); }
   finally { if (g === generation) loading.value = false; }
@@ -115,7 +116,7 @@ async function refresh(more = false) {
       if (result.source === 'observed') {
         discoveryCursor.value = ''; discovered = new Set(); loading.value = false; await search(); return;
       }
-      if (result.cursor && (result.cursor === cursor || discovered.has(result.cursor))) throw new Error('群刷新游标重复，请重新搜索');
+      if (result.cursor && (result.cursor === cursor || discovered.has(result.cursor))) throw new Error(t('workforce.sharing.picker.groupCursorDuplicate'));
       if (!more) discovered = new Set();
       discovered.add(cursor); discoveryCursor.value = result.cursor; next.value = null;
       const kept = more ? rows.value.filter(old => !result.rows.some(row => selectorKey(row.ref) === selectorKey(old.ref))) : [];
@@ -127,7 +128,7 @@ async function refresh(more = false) {
       if (g !== generation) return;
       job.value = result.job_id; jobStatus.value = result.status;
       if (result.status === 'completed') { job.value = ''; loading.value = false; await search(); }
-      else if (result.status === 'failed') { job.value = ''; throw new Error('企微近期群刷新失败'); }
+      else if (result.status === 'failed') { job.value = ''; throw new Error(t('workforce.sharing.picker.wecomRefreshFailed')); }
     }
   } catch (e) { if (g === generation) fail(e); }
   finally { if (g === generation) loading.value = false; }
@@ -149,35 +150,34 @@ onUnmounted(() => { clearTimeout(searchTimer); clearInterval(verificationPoll); 
   <div class="sharing-picker">
     <div class="sharing-picker-search">
       <NSelect :virtual-scroll="false" v-model:value="channel" :options="channelOptions" :disabled="disabled || loading" style="width: 95px; flex-shrink: 0;" />
-      <NSelect :virtual-scroll="false" :value="null" filterable remote clearable :options="options" :loading="loading" :disabled="disabled" :placeholder="kind === 'groups' ? '搜索 AI 员工所在群' : '搜索对应渠道的真人'" @search="changeQuery" @update:value="pick" />
-      <NButton :disabled="!available" @click="search()">搜索</NButton>
+      <NSelect :virtual-scroll="false" :value="null" filterable remote clearable :options="options" :loading="loading" :disabled="disabled" :placeholder="kind === 'groups' ? t('workforce.sharing.picker.searchGroupsPlaceholder') : t('workforce.sharing.picker.searchPeoplePlaceholder')" @search="changeQuery" @update:value="pick" />
+      <NButton :disabled="!available" @click="search()">{{ t('common.action.search') }}</NButton>
     </div>
     <div v-if="next || (kind === 'groups' && ['feishu', 'wecom'].includes(channel))" class="sharing-picker-actions">
-      <NButton v-if="next" size="tiny" secondary :disabled="!available" @click="search(true)">加载更多候选</NButton>
+      <NButton v-if="next" size="tiny" secondary :disabled="!available" @click="search(true)">{{ t('workforce.sharing.picker.loadMore') }}</NButton>
       <template v-if="kind === 'groups' && ['feishu', 'wecom'].includes(channel)">
-        <NButton size="tiny" secondary :disabled="!available" @click="refresh()">{{ channel === 'feishu' ? '刷新飞书群' : job ? '查询刷新状态' : '刷新企微近期群' }}</NButton>
-        <NButton v-if="discoveryCursor" size="tiny" secondary :disabled="!available" @click="refresh(true)">继续刷新飞书群</NButton>
+        <NButton size="tiny" secondary :disabled="!available" @click="refresh()">{{ channel === 'feishu' ? t('workforce.sharing.picker.refreshFeishuGroups') : job ? t('workforce.sharing.picker.checkRefreshStatus') : t('workforce.sharing.picker.refreshWecomGroups') }}</NButton>
+        <NButton v-if="discoveryCursor" size="tiny" secondary :disabled="!available" @click="refresh(true)">{{ t('workforce.sharing.picker.continueRefreshFeishuGroups') }}</NButton>
         <small v-if="jobStatus">{{ jobStatus }}</small>
-        <small v-if="feishuGroupSource === 'observed'">飞书接口暂不可用，显示历史观察到的群，可能不全。</small>
+        <small v-if="feishuGroupSource === 'observed'">{{ t('workforce.sharing.picker.feishuObservedNote') }}</small>
       </template>
     </div>
-    <small v-if="loaded && !loading && !rows.length && !error">没有匹配的候选。</small>
-    <small v-if="limited">仅返回部分结果，请缩小搜索范围。</small>
+    <small v-if="loaded && !loading && !rows.length && !error">{{ t('workforce.sharing.picker.empty') }}</small>
+    <small v-if="limited">{{ t('workforce.sharing.picker.limited') }}</small>
     <NAlert v-if="error" type="error">{{ error }}</NAlert>
     <template v-if="kind === 'people' && channel === 'wecom'">
-      <small>企微仅支持搜索与绑定验证，不提供完整通讯录或部门查询。</small>
+      <small>{{ t('workforce.sharing.picker.wecomHint') }}</small>
       <div v-for="row in pendingPeople" :key="row.search_user_id" class="pending-person-row">
-        <span>{{ row.display_name || row.name || row.search_user_id }} · {{ row.disabled_reason || '待绑定验证' }}</span>
-        <NButton size="tiny" secondary :disabled="!available" @click="verify(row)">绑定验证</NButton>
+        <span>{{ row.display_name || row.name || row.search_user_id }} · {{ row.disabled_reason || t('workforce.sharing.picker.pendingVerification') }}</span>
+        <NButton size="tiny" secondary :disabled="!available" @click="verify(row)">{{ t('workforce.sharing.picker.verifyAction') }}</NButton>
       </div>
       <NAlert v-if="verification" type="info">
         <div>
-          验证状态：{{ verification.status }}
-          <template v-if="verification.status === 'pending' && Date.parse(verification.expires_at) > Date.now()">，请让该用户私聊此机器人发送：{{ verification.code }}</template>
+          {{ t('workforce.sharing.picker.verifyStatus', { status: verification.status }) }}<template v-if="verification.status === 'pending' && Date.parse(verification.expires_at) > Date.now()">{{ t('workforce.sharing.picker.verifyCodeHint', { code: verification.code ?? '' }) }}</template>
         </div>
         <div class="sharing-picker-actions" style="margin-top: 6px;">
-          <NButton size="tiny" secondary :disabled="!available" @click="verifyStatus()">查询状态</NButton>
-          <NButton v-if="verification.status === 'pending'" size="tiny" quaternary type="error" :disabled="!available" @click="verifyStatus(true)">取消验证</NButton>
+          <NButton size="tiny" secondary :disabled="!available" @click="verifyStatus()">{{ t('workforce.sharing.picker.checkVerifyStatus') }}</NButton>
+          <NButton v-if="verification.status === 'pending'" size="tiny" quaternary type="error" :disabled="!available" @click="verifyStatus(true)">{{ t('workforce.sharing.picker.cancelVerify') }}</NButton>
         </div>
       </NAlert>
     </template>

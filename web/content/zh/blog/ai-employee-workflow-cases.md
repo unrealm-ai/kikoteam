@@ -8,6 +8,7 @@ order: 8
 diagram: parallel-lanes
 publishedAt: "2026-12-06"
 updatedAt: "2026-12-06"
+translationKey: ai-employee-workflow-cases
 tags: ["场景案例", "客诉处理", "会议跟进", "Excel对账", "AI员工"]
 keywords: ["AI客诉处理", "AI会议跟进专员", "AI Excel对账", "经营数据分析师", "AI员工案例", "KIKO", "Kikoteam"]
 related:

@@ -2,8 +2,10 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import type { SessionEvent } from '../api/manager';
 import { useSubSessionActivity } from '../composables/useSubSessionActivity';
+import { listSeparator, useI18n } from '../i18n';
 import { clockTime, eventText, sessionStatus, toolName, toolStatus, toolTarget } from '../utils/session-presentation';
 
+const { t } = useI18n();
 const props = defineProps<{ workspace: string; session: string; compact?: boolean; visible?: boolean }>();
 const emit = defineEmits<{ latest: [text: string] }>();
 const flow = useSubSessionActivity(props.workspace, props.session);
@@ -12,7 +14,7 @@ const viewport = ref<HTMLElement>();
 const full = computed(() => !props.compact || expanded.value);
 function activity(event: SessionEvent) {
   switch (event.type) {
-    case 'task.progress_updated': return { label: '步骤更新', text: event.summary || '' };
+    case 'task.progress_updated': return { label: t('chat.subSession.label.progressUpdated'), text: event.summary || '' };
     case 'agent.tool_use':
     case 'agent.tool_result':
       if (event.name?.split('__').at(-1) === 'update_task_progress' && event.status !== 'failed') return;
@@ -22,12 +24,12 @@ function activity(event: SessionEvent) {
         const preview = command ? '' : target.startsWith('/') ? target.split('/').filter(Boolean).slice(-2).join('/') : target;
         return { label: toolName(event), text: [toolStatus(event), preview].filter(Boolean).join(' · '), target };
       }
-    case 'agent.message': return { label: '子会话回复', text: eventText(event) };
-    case 'user.message': return { label: '收到输入', text: eventText(event), input: true };
-    case 'input.updated': return { label: '输入状态', text: sessionStatus(event.status) };
-    case 'turn.updated': return { label: '执行轮次', text: event.error?.message || sessionStatus(event.status) };
-    case 'session.requires_action': return { label: '等待处理', text: event.required_actions?.map(action => action.title).join('、') || '' };
-    case 'session.error': return { label: '执行异常', text: event.error?.message || event.message || '' };
+    case 'agent.message': return { label: t('chat.subSession.label.reply'), text: eventText(event) };
+    case 'user.message': return { label: t('chat.subSession.label.userInput'), text: eventText(event), input: true };
+    case 'input.updated': return { label: t('chat.subSession.label.inputUpdated'), text: sessionStatus(event.status) };
+    case 'turn.updated': return { label: t('chat.subSession.label.turnUpdated'), text: event.error?.message || sessionStatus(event.status) };
+    case 'session.requires_action': return { label: t('chat.subSession.label.requiresAction'), text: event.required_actions?.map(action => action.title).join(listSeparator()) || '' };
+    case 'session.error': return { label: t('chat.subSession.label.error'), text: event.error?.message || event.message || '' };
   }
 }
 const rows = computed(() => {
@@ -42,11 +44,21 @@ const rows = computed(() => {
   return Array.from(result.values());
 });
 const latest = computed(() => rows.value.reduce((last, row) => BigInt(row.seq) > BigInt(last) ? row.seq : last, '0'));
+const latestSummary = computed(() => {
+  const last = rows.value.at(-1);
+  return last ? last.label + (last.input || !last.text ? '' : ' · ' + last.text) : '';
+});
+const isStreaming = computed(() =>
+  !flow.error.value &&
+  !flow.loading.value &&
+  (!flow.connection.value || flow.connection.value === t('common.state.connected')) &&
+  flow.session.value?.execution.state === 'running'
+);
 const state = computed(() => {
-  if (flow.error.value) return '连接异常';
-  if (flow.loading.value) return '加载中';
-  if (flow.connection.value && flow.connection.value !== '已连接') return flow.connection.value;
-  return flow.session.value?.execution.state === 'running' ? '实时更新' : sessionStatus(flow.session.value?.execution.state);
+  if (flow.error.value) return t('chat.subSession.state.connectionError');
+  if (flow.loading.value) return t('chat.subSession.state.loading');
+  if (flow.connection.value && flow.connection.value !== t('common.state.connected')) return flow.connection.value;
+  return flow.session.value?.execution.state === 'running' ? t('chat.subSession.state.live') : sessionStatus(flow.session.value?.execution.state);
 });
 function bottom() {
   following.value = true;
@@ -77,11 +89,10 @@ async function toggle() {
   if (expanded.value && viewport.value) { following.value = false; viewport.value.scrollTop = 0; }
   else bottom();
 }
+watch(latestSummary, text => { emit('latest', text); }, { immediate: true });
 watch(latest, async () => {
   const el = viewport.value;
   const pinned = following.value && (!el || el.scrollHeight - el.clientHeight - el.scrollTop < 5);
-  const last = rows.value.at(-1);
-  emit('latest', last ? last.label + (last.input || !last.text ? '' : ' · ' + last.text) : '');
   await nextTick();
   if (pinned && following.value) bottom();
   else unread.value = true;
@@ -90,25 +101,25 @@ watch(() => props.visible, async visible => { if (visible && following.value) { 
 </script>
 
 <template>
-  <section class="activity-stream" :class="{compact, expanded}" :aria-label="compact ? '子会话实时执行过程' : '子会话执行实况'">
-    <header><strong>执行过程</strong><span role="status" :class="{ streaming: state === '实时更新' }">{{ state }}</span></header>
+  <section class="activity-stream" :class="{compact, expanded}" :aria-label="compact ? t('chat.subSession.aria.compact') : t('chat.subSession.aria.full')">
+    <header><strong>{{ t('chat.subSession.heading') }}</strong><span role="status" :class="{ streaming: isStreaming }">{{ state }}</span></header>
     <div ref="viewport" class="activity-viewport" @scroll="onScroll">
-      <button v-if="full && flow.olderCursor.value" type="button" :disabled="flow.loadingOlder.value" @click="earlier">加载更早活动</button>
-      <p v-if="flow.error.value" role="alert">{{ flow.error.value }} <button @click="flow.reload()">重新连接</button></p>
-      <p v-else-if="!rows.length">{{ flow.loading.value ? '正在加载执行记录…' : '等待执行活动' }}</p>
+      <button v-if="full && flow.olderCursor.value" type="button" :disabled="flow.loadingOlder.value" @click="earlier">{{ t('chat.subSession.loadEarlier') }}</button>
+      <p v-if="flow.error.value" role="alert">{{ flow.error.value }} <button @click="flow.reload()">{{ t('chat.subSession.reconnect') }}</button></p>
+      <p v-else-if="!rows.length">{{ flow.loading.value ? t('chat.subSession.loadingRecords') : t('chat.subSession.waiting') }}</p>
       <article v-for="row in rows" :key="row.key" :data-seq="row.seq">
         <time :datetime="row.at">{{ clockTime(row.at, true) }}</time>
-        <details v-if="row.input && full && row.text"><summary>收到输入 · 查看要求</summary><p>{{ row.text }}</p></details>
+        <details v-if="row.input && full && row.text"><summary>{{ t('chat.subSession.viewInput') }}</summary><p>{{ row.text }}</p></details>
         <div v-else>
           <strong>{{ row.label }}</strong><span v-if="row.text">{{ row.text }}</span>
-          <details v-if="full && row.target && !row.text.includes(row.target)"><summary>查看调用内容</summary><p>{{ row.target }}</p></details>
+          <details v-if="full && row.target && !row.text.includes(row.target)"><summary>{{ t('chat.subSession.viewCall') }}</summary><p>{{ row.target }}</p></details>
         </div>
       </article>
     </div>
     <footer v-if="compact || !following">
-      <button v-if="compact" type="button" :aria-expanded="expanded" @click="toggle">{{ expanded ? '收起过程 ▴' : '展开完整过程 ▾' }}</button>
-      <button v-if="!following" type="button" @click="bottom">{{ unread ? '有新动态 ↓' : '回到最新 ↓' }}</button>
-      <small v-else>↓ 跟随最新</small>
+      <button v-if="compact" type="button" :aria-expanded="expanded" @click="toggle">{{ expanded ? t('chat.subSession.collapse') : t('chat.subSession.expand') }}</button>
+      <button v-if="!following" type="button" @click="bottom">{{ unread ? t('chat.subSession.unread') : t('chat.subSession.jumpLatest') }}</button>
+      <small v-else>{{ t('chat.subSession.following') }}</small>
     </footer>
   </section>
 </template>

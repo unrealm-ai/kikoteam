@@ -14,6 +14,7 @@ import {
   type ConnectionDirectoryQueryResult,
   type PrincipalRef
 } from '../types';
+import { t } from '../i18n';
 
 export interface DirectorySourceOption {
   sourceType: MemberProviderType;
@@ -152,7 +153,7 @@ async function fetchDirectoryPage() {
       res = await reader.page(props.realContext, src.sourceType, src.connectionId, searchQuery.value.trim(), expectedPage, props.includeDepartments || ['feishu','dingtalk'].includes(src.sourceType), realController.signal,departmentTrail.value.at(-1)?.id);
       if(src.sourceType==='feishu'||src.sourceType==='dingtalk'){
         try {const status=await feishuDirectoryApi.status(props.realContext.workspace,props.realContext.employeeId,realController.signal,src.sourceType);if(reqSeq===dirFetchSeq){directoryStatus.value=status;statusError.value='';}}
-        catch(e){if(reqSeq===dirFetchSeq){directoryStatus.value=undefined;statusError.value=e instanceof Error?e.message:'同步状态读取失败';}}
+        catch(e){if(reqSeq===dirFetchSeq){directoryStatus.value=undefined;statusError.value=e instanceof Error?e.message:t('channels.directoryPicker.statusReadFailed');}}
       }
     } else if (src.sourceType === 'feishu' || src.sourceType === 'dingtalk') {
       res = await resourcesApi.queryChannelSnapshotDirectory(src.sourceType, src.connectionId, params);
@@ -163,7 +164,7 @@ async function fetchDirectoryPage() {
     }
     const currentKey = activeSource.value ? `${activeSource.value.sourceType}::${activeSource.value.connectionId}` : '';
     if (reqSeq !== dirFetchSeq || currentKey !== expectedKey) {
-      // 丢弃切换渠道或重新搜索后晚返回的过期响应，避免覆盖新渠道数据
+      // Discard stale late responses after switching channels or starting a new search so they do not overwrite newer data.
       return;
     }
     if ((src.sourceType === 'feishu' || src.sourceType === 'dingtalk') && expectedPage === 1 && res.snapshotVersion) {
@@ -174,7 +175,7 @@ async function fetchDirectoryPage() {
   } catch (err) {
     const currentKey = activeSource.value ? `${activeSource.value.sourceType}::${activeSource.value.connectionId}` : '';
     if (reqSeq !== dirFetchSeq || currentKey !== expectedKey) return;
-    errorMsg.value = err instanceof Error ? err.message : '加载通讯录数据源失败';
+    errorMsg.value = err instanceof Error ? err.message : t('channels.directoryPicker.loadFailed');
     result.value = null;
   } finally {
     if (reqSeq === dirFetchSeq) {
@@ -219,14 +220,14 @@ async function handleManualSync(simulateFailure = false) {
     if (props.realContext) {
       const context = {...props.realContext};
       const status = await feishuDirectoryApi.sync(context.workspace, context.employeeId, realController.signal, src.sourceType);
-      activeSyncJobText.value = `同步状态：${status.status}`;
+      activeSyncJobText.value = t('channels.directoryPicker.syncStatusText', { status: status.status });
       const poll = async () => {
         if (props.realContext?.workspace !== context.workspace || props.realContext?.employeeId !== context.employeeId || activeSource.value?.connectionId !== src.connectionId) { stopSyncJobPoll(); return; }
         try {
           const latest = await feishuDirectoryApi.status(context.workspace,context.employeeId,realController.signal,src.sourceType as 'feishu'|'dingtalk');
-          activeSyncJobText.value = `同步状态：${latest.status}`;
+          activeSyncJobText.value = t('channels.directoryPicker.syncStatusText', { status: latest.status });
           if (latest.status !== 'syncing') { stopSyncJobPoll(); syncing.value=false; page.value=1; reader.reset(); await fetchDirectoryPage(); }
-        } catch(err) { stopSyncJobPoll(); syncing.value=false; errorMsg.value=err instanceof Error?err.message:'同步状态读取失败'; }
+        } catch(err) { stopSyncJobPoll(); syncing.value=false; errorMsg.value=err instanceof Error?err.message:t('channels.directoryPicker.statusReadFailed'); }
       };
       if (status.status === 'syncing') syncJobPollTimer=setInterval(() => { void poll(); },1500);
       else { syncing.value=false; page.value=1; reader.reset(); await fetchDirectoryPage(); }
@@ -238,7 +239,7 @@ async function handleManualSync(simulateFailure = false) {
     });
     const firstJob = startRes.jobs[0];
     if (firstJob?.status === 'failed' || simulateFailure) {
-      activeSyncJobText.value = `同步失败 (${firstJob?.error || '已保留上次数据'})`;
+      activeSyncJobText.value = t('channels.directoryPicker.syncFailedDetail', { detail: firstJob?.error || t('channels.directoryPicker.previousDataKept') });
       syncing.value = false;
       pinnedSnapshotVersion.value = '';
       page.value = 1;
@@ -246,13 +247,16 @@ async function handleManualSync(simulateFailure = false) {
       return;
     }
 
-    activeSyncJobText.value = `正在同步通讯录 (${firstJob?.progressPercent ?? 25}%)`;
+    activeSyncJobText.value = t('channels.directoryPicker.syncingProgress', { percent: firstJob?.progressPercent ?? 25 });
     syncJobPollTimer = setInterval(async () => {
       try {
         const job = await resourcesApi.getDirectorySyncJob(startRes.syncJobId);
-        activeSyncJobText.value = `${
-          job.status === 'succeeded' ? '同步完成' : job.status === 'failed' ? '同步失败' : '正在同步'
-        } (${job.progressPercent}%)`;
+        const jobStatusLabel = job.status === 'succeeded'
+          ? t('channels.directoryPicker.jobSucceeded')
+          : job.status === 'failed'
+            ? t('channels.directoryPicker.jobFailed')
+            : t('channels.directoryPicker.jobRunning');
+        activeSyncJobText.value = `${jobStatusLabel} (${job.progressPercent}%)`;
         if (job.status === 'succeeded' || job.status === 'failed') {
           stopSyncJobPoll();
           syncing.value = false;
@@ -263,18 +267,18 @@ async function handleManualSync(simulateFailure = false) {
             await fetchDirectoryPage();
           }
           if (job.status === 'failed') {
-            errorMsg.value = job.error || '同步失败，当前展示的是上次同步的通讯录数据';
+            errorMsg.value = job.error || t('channels.directoryPicker.syncFailedFallback');
           }
         }
       } catch (err) {
         stopSyncJobPoll();
         syncing.value = false;
-        errorMsg.value = err instanceof Error ? err.message : '查询同步状态失败';
+        errorMsg.value = err instanceof Error ? err.message : t('channels.directoryPicker.pollStatusFailed');
       }
     }, 650);
   } catch (err) {
     syncing.value = false;
-    errorMsg.value = err instanceof Error ? err.message : '同步通讯录失败';
+    errorMsg.value = err instanceof Error ? err.message : t('channels.directoryPicker.syncFailed');
   }
 }
 
@@ -340,7 +344,7 @@ async function toggleSelect(item: DirectoryPickItem) {
       const principal = await reader.verify(props.realContext,item.principal as DirectoryPrincipal,realController.signal);
       if (seq !== dirFetchSeq) return;
       item = {...item,principal};
-    } catch (e) { if (seq === dirFetchSeq) errorMsg.value = e instanceof Error ? e.message : '身份核验失败'; return; }
+    } catch (e) { if (seq === dirFetchSeq) errorMsg.value = e instanceof Error ? e.message : t('channels.directoryPicker.verifyFailed'); return; }
     finally { if(seq===dirFetchSeq) loading.value=false; }
   }
   const canonicalKey = getCanonicalKey(item.principal);
@@ -384,7 +388,7 @@ async function startVerification(user: ChannelDirectoryUser) {
   try { const result=row.verification_id && row.verification_status==='pending'
     ? await wecomContactsApi.status(context.workspace,context.employeeId,row.verification_id,realController.signal)
     : await wecomContactsApi.start(context.workspace,context.employeeId,row.search_user_id,request,realController.signal);if(seq===dirFetchSeq)verification.value=result; }
-  catch(e){if(seq===dirFetchSeq)errorMsg.value=e instanceof Error?e.message:'绑定验证失败';}
+  catch(e){if(seq===dirFetchSeq)errorMsg.value=e instanceof Error?e.message:t('channels.directoryPicker.bindVerifyFailed');}
   finally{if(seq===dirFetchSeq)verifying.value=false;}
 }
 async function checkVerification(cancel=false) {
@@ -394,14 +398,14 @@ async function checkVerification(cancel=false) {
   const stillCurrent=()=>!controller.signal.aborted && verification.value?.id===current.id;
   verifying.value=true;
   try {const result=await(cancel?wecomContactsApi.cancel:wecomContactsApi.status)(context.workspace,context.employeeId,current.id,controller.signal);if(!stillCurrent())return;verification.value=result;if(['expired','cancelled','conflict'].includes(result.status))verificationRequests.delete(result.search_user_id);if(result.status==='verified'){verifying.value=false;page.value=1;await fetchDirectoryPage();}}
-  catch(e){if(stillCurrent())errorMsg.value=e instanceof Error?e.message:'绑定状态读取失败';}
+  catch(e){if(stillCurrent())errorMsg.value=e instanceof Error?e.message:t('channels.directoryPicker.bindStatusReadFailed');}
   finally{if(stillCurrent())verifying.value=false;}
 }
 
 function modeLabel(mode: ConnectionDirectoryQueryResult['queryMode']): string {
-  if (mode === 'snapshot') return '已同步通讯录';
-  if (mode === 'live_search') return '实时成员查询';
-  return '工作区成员目录';
+  if (mode === 'snapshot') return t('channels.directoryPicker.modeSnapshot');
+  if (mode === 'live_search') return t('channels.directoryPicker.modeLiveSearch');
+  return t('channels.directoryPicker.modeWorkspace');
 }
 </script>
 
@@ -418,12 +422,12 @@ function modeLabel(mode: ConnectionDirectoryQueryResult['queryMode']): string {
       >
         <D2ChannelLogo :platform="src.sourceType" :size="14" />
         <span>{{ src.label }}</span>
-        <NTag v-if="!src.connected" size="tiny" type="default" :bordered="false">未绑定</NTag>
+        <NTag v-if="!src.connected" size="tiny" type="default" :bordered="false">{{ t('channels.directoryPicker.unbound') }}</NTag>
       </button>
     </div>
 
     <NAlert v-if="activeSource && !activeSource.connected" type="warning" :show-icon="true" style="margin-bottom: 10px;">
-      当前员工尚未接入此渠道，仅支持查看或取消已勾选的旧配置，不可新增选择。
+      {{ t('channels.directoryPicker.unboundWarning') }}
     </NAlert>
 
     <div v-if="activeSource" class="udp-toolbar">
@@ -431,12 +435,12 @@ function modeLabel(mode: ConnectionDirectoryQueryResult['queryMode']): string {
         v-model:value="searchQuery"
         size="small"
         clearable
-        :placeholder="activeSource.sourceType === 'wecom' ? '按姓名搜索企业微信成员...' : '按姓名或部门搜索成员...'"
+        :placeholder="activeSource.sourceType === 'wecom' ? t('channels.directoryPicker.searchWecomPlaceholder') : t('channels.directoryPicker.searchPlaceholder')"
         style="flex: 1;"
         @keyup.enter="handleSearchTrigger"
       />
       <NButton size="small" type="primary" secondary :loading="loading" @click="handleSearchTrigger">
-        搜索
+        {{ t('common.action.search') }}
       </NButton>
       <NButton
         v-if="activeSource.sourceType === 'feishu' || activeSource.sourceType === 'dingtalk'"
@@ -445,25 +449,24 @@ function modeLabel(mode: ConnectionDirectoryQueryResult['queryMode']): string {
         :loading="syncing"
         @click="handleManualSync(false)"
       >
-        同步通讯录
+        {{ t('channels.shared.syncDirectory') }}
       </NButton>
     </div>
 
-    <div v-if="realContext && activeSource && ['feishu','dingtalk'].includes(activeSource.sourceType)" class="udp-meta-bar" aria-label="部门路径">
-      <NButton size="tiny" @click="breadcrumb(0)">全部部门</NButton>
+    <div v-if="realContext && activeSource && ['feishu','dingtalk'].includes(activeSource.sourceType)" class="udp-meta-bar" :aria-label="t('channels.shared.departmentPathAria')">
+      <NButton size="tiny" @click="breadcrumb(0)">{{ t('channels.directoryPicker.allDepartments') }}</NButton>
       <NButton v-for="(d,i) in departmentTrail" :key="d.id" size="tiny" @click="breadcrumb(i+1)">{{d.name}}</NButton>
     </div>
     <NAlert v-if="realContext && directoryStatus" :type="directoryStatus.error_code ? 'warning':'info'" style="margin-bottom:10px">
-      快照版本：{{directoryStatus.snapshot_version}} · 最近同步：{{directoryStatus.synced_at || '暂无同步记录'}} · 有效期至：{{directoryStatus.expires_at || '未知'}} · 同步状态：{{directoryStatus.status}}
-      <template v-if="directoryStatus.error_code">；最近同步错误：{{directoryStatus.error_code}}。{{previousSnapshotValid ? '上次完整快照仍在有效期内，可继续使用。':'没有可确认有效的旧快照，请重新同步。'}}</template>
+      {{ t('channels.directoryPicker.snapshotSummary', { version: directoryStatus.snapshot_version, syncedAt: directoryStatus.synced_at || t('channels.directoryPicker.noSyncRecord'), expiresAt: directoryStatus.expires_at || t('common.state.unknown'), status: directoryStatus.status }) }}<template v-if="directoryStatus.error_code">{{ previousSnapshotValid ? t('channels.directoryPicker.snapshotErrorValid', { code: directoryStatus.error_code }) : t('channels.directoryPicker.snapshotErrorInvalid', { code: directoryStatus.error_code }) }}</template>
     </NAlert>
-    <NAlert v-if="statusError" type="warning">同步状态未确认：{{statusError}}</NAlert>
+    <NAlert v-if="statusError" type="warning">{{ t('channels.directoryPicker.statusUnconfirmed', { detail: statusError }) }}</NAlert>
     <div v-if="result" class="udp-meta-bar">
       <NTag size="tiny" :type="result.queryMode === 'snapshot' ? 'info' : result.queryMode === 'live_search' ? 'warning' : 'default'">
         {{ modeLabel(result.queryMode) }}
       </NTag>
       <span v-if="result.snapshotSyncedAt" class="udp-meta-text">
-        最近同步：{{ result.snapshotSyncedAt }}
+        {{ t('channels.directoryPicker.lastSynced', { time: result.snapshotSyncedAt }) }}
       </span>
       <span v-if="activeSyncJobText" class="udp-meta-text">
         {{ activeSyncJobText }}
@@ -471,14 +474,14 @@ function modeLabel(mode: ConnectionDirectoryQueryResult['queryMode']): string {
     </div>
 
     <NAlert v-if="result?.snapshotFallbackUsed" type="warning" :show-icon="true" style="margin-bottom: 10px;">
-      {{ result.lastSyncError || '最近一次同步失败，当前展示的是上次同步的通讯录数据。' }}
+      {{ result.lastSyncError || t('channels.directoryPicker.fallbackNotice') }}
     </NAlert>
     <NAlert v-if="errorMsg" type="error" :show-icon="true" style="margin-bottom: 10px;">
       {{ errorMsg }}
     </NAlert>
 
     <div v-if="result && (includeDepartments || realContext) && result.departments.length" class="udp-section">
-      <div class="udp-sec-title">部门 ({{ result.departments.length }})</div>
+      <div class="udp-sec-title">{{ t('channels.directoryPicker.departmentsCount', { count: result.departments.length }) }}</div>
       <div class="udp-list">
         <div
           v-for="d in result.departments"
@@ -497,20 +500,20 @@ function modeLabel(mode: ConnectionDirectoryQueryResult['queryMode']): string {
             @click.stop
             @update:checked="() => toggleSelect({ kind: 'department', id: d.id, refId: d.refId, name: d.name, sourceType: result!.sourceType, connectionId: result!.connectionId, principal: d.principal || makePrincipalRef('department', result!.sourceType, result!.connectionId, d.refId || d.id, d.name), dept: d })"
           />
-          <NTag size="tiny" type="info">部门</NTag>
+          <NTag size="tiny" type="info">{{ t('channels.shared.department') }}</NTag>
           <strong class="udp-name">{{ d.name }}</strong>
-          <span v-if="!realContext" class="udp-sub">{{ d.memberCount }} 人</span>
-          <NButton v-if="realContext" size="tiny" @click.stop="enterDepartment(d)">查看子部门和人员</NButton>
+          <span v-if="!realContext" class="udp-sub">{{ t('channels.directoryPicker.memberCount', { count: d.memberCount }) }}</span>
+          <NButton v-if="realContext" size="tiny" @click.stop="enterDepartment(d)">{{ t('channels.directoryPicker.viewDeptChildren') }}</NButton>
         </div>
       </div>
     </div>
 
     <div v-if="result" class="udp-section">
       <div class="udp-sec-title">
-        人员列表 (本页 {{ result.users.length }}<template v-if="!realContext"> / 共 {{ result.totalUsers }} 人</template>)
+        {{ realContext ? t('channels.directoryPicker.usersCountPageOnly', { count: result.users.length }) : t('channels.directoryPicker.usersCountWithTotal', { count: result.users.length, total: result.totalUsers }) }}
       </div>
       <div v-if="!result.users.length" class="udp-empty">
-        未匹配到成员记录
+        {{ t('channels.directoryPicker.emptyUsers') }}
       </div>
       <div v-else class="udp-list">
         <div
@@ -531,37 +534,35 @@ function modeLabel(mode: ConnectionDirectoryQueryResult['queryMode']): string {
             @update:checked="() => toggleSelect({ kind: 'user', id: u.id, refId: u.refId, name: u.name, department: u.department, sourceType: result!.sourceType, connectionId: result!.connectionId, bindingStatus: u.bindingStatus, principal: u.principal || makePrincipalRef('user', result!.sourceType, result!.connectionId, u.refId || u.id, u.name), user: u })"
           />
           <strong class="udp-name">{{ u.name }}</strong>
-          <NButton v-if="realContext && result.sourceType === 'wecom' && u.bindingStatus !== 'verified'" size="tiny" :loading="verifying" @click.stop="startVerification(u)">绑定验证</NButton>
+          <NButton v-if="realContext && result.sourceType === 'wecom' && u.bindingStatus !== 'verified'" size="tiny" :loading="verifying" @click.stop="startVerification(u)">{{ t('channels.shared.bindVerify') }}</NButton>
           <span class="udp-sub">{{ u.department }}</span>
-          <span v-if="realContext && result.sourceType==='wecom'" class="udp-sub">搜索 ID：{{ (u.principal as DirectoryPrincipal)?.selectionCandidate.search_user_id || '未返回' }} · 消息／回调 ID：{{u.bindingStatus==='verified' ? u.refId : '待验证后确认'}}</span>
+          <span v-if="realContext && result.sourceType==='wecom'" class="udp-sub">{{ t('channels.directoryPicker.wecomIds', { searchId: (u.principal as DirectoryPrincipal)?.selectionCandidate.search_user_id || t('channels.directoryPicker.notReturned'), callbackId: u.bindingStatus === 'verified' ? (u.refId ?? '') : t('channels.directoryPicker.pendingCallbackId') }) }}</span>
           <NTag
             v-if="result.sourceType === 'wecom'"
             size="tiny"
             :type="u.bindingStatus === 'verified' ? 'success' : 'warning'"
             round
           >
-            {{ u.bindingStatus === 'verified' ? '已核验' : '待核验' }}
+            {{ u.bindingStatus === 'verified' ? t('channels.shared.verified') : t('channels.shared.pendingVerification') }}
           </NTag>
         </div>
       </div>
     </div>
 
     <NAlert v-if="realContext && verification" type="info">
-      绑定验证：{{ verification.status }} · 有效期至：{{verification.expires_at}}
-      <template v-if="verification.status === 'pending' && Date.parse(verification.expires_at) > now">，核对联系人后将验证码私下交给本人，让本人私聊本机器人发送：{{ verification.code }}。不要在群里公开；验证完成不会自动授予权限，仍需选择并保存配置。</template>
-      <template v-if="verification.status === 'pending' && Date.parse(verification.expires_at) <= now">，验证码已过期，正在更新状态。</template>
-      <NButton size="tiny" :disabled="verifying" @click="checkVerification()">查询状态</NButton>
-      <NButton v-if="verification.status === 'pending'" size="tiny" :disabled="verifying" @click="checkVerification(true)">取消验证</NButton>
+      {{ t('channels.directoryPicker.verifySummary', { status: verification.status, expiresAt: verification.expires_at }) }}<template v-if="verification.status === 'pending' && Date.parse(verification.expires_at) > now">{{ t('channels.directoryPicker.verifyPendingDetail', { code: verification.code ?? '' }) }}</template><template v-if="verification.status === 'pending' && Date.parse(verification.expires_at) <= now">{{ t('channels.directoryPicker.verifyExpiredDetail') }}</template>
+      <NButton size="tiny" :disabled="verifying" @click="checkVerification()">{{ t('channels.directoryPicker.checkStatus') }}</NButton>
+      <NButton v-if="verification.status === 'pending'" size="tiny" :disabled="verifying" @click="checkVerification(true)">{{ t('channels.directoryPicker.cancelVerify') }}</NButton>
     </NAlert>
     <div v-if="realContext && result && (result.page > 1 || result.nextCursor)" class="udp-pagination">
-      <span class="udp-page-info">第 {{ result.page }} 页</span>
-      <div class="udp-page-btns"><NButton size="tiny" secondary :disabled="loading || result.page <= 1" @click="page--">上一页</NButton><NButton size="tiny" secondary :disabled="loading || !result.nextCursor" @click="page++">下一页</NButton></div>
+      <span class="udp-page-info">{{ t('common.pagination.page', { page: result.page }) }}</span>
+      <div class="udp-page-btns"><NButton size="tiny" secondary :disabled="loading || result.page <= 1" @click="page--">{{ t('common.action.prevPage') }}</NButton><NButton size="tiny" secondary :disabled="loading || !result.nextCursor" @click="page++">{{ t('common.action.nextPage') }}</NButton></div>
     </div>
     <div v-if="!realContext && result && totalPages > 1" class="udp-pagination">
-      <span class="udp-page-info">第 {{ result.page }} / {{ totalPages }} 页 (共 {{ result.totalUsers }} 人)</span>
+      <span class="udp-page-info">{{ t('channels.directoryPicker.paginationSummary', { page: result.page, totalPages, total: result.totalUsers }) }}</span>
       <div class="udp-page-btns">
-        <NButton size="tiny" secondary :disabled="result.page <= 1" @click="page = Math.max(1, page - 1)">上一页</NButton>
-        <NButton size="tiny" secondary :disabled="result.page >= totalPages" @click="page = Math.min(totalPages, page + 1)">下一页</NButton>
+        <NButton size="tiny" secondary :disabled="result.page <= 1" @click="page = Math.max(1, page - 1)">{{ t('common.action.prevPage') }}</NButton>
+        <NButton size="tiny" secondary :disabled="result.page >= totalPages" @click="page = Math.min(totalPages, page + 1)">{{ t('common.action.nextPage') }}</NButton>
       </div>
     </div>
   </div>

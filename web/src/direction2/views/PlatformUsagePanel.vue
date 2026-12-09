@@ -6,13 +6,27 @@ import { D2ApiError } from '../api/client';
 import PlatformSelectedSubjects from '../components/PlatformSelectedSubjects.vue';
 import PlatformIdentityPicker from '../components/PlatformIdentityPicker.vue';
 import { toUsageSelector, type SelectionCandidate } from '../api/selectors';
+import { t } from '../i18n';
 
 const props = defineProps<{ workspace: string; employeeId: string; canManage: boolean }>();
 const emit = defineEmits<{ close: [] }>(), dialog = useDialog();
 const data = ref<UsageResource>(), baseline = ref(''), error = ref(''), notice = ref(''), loading = ref(false), busy = ref(false), denied = ref(false);
 const side = ref<'allow' | 'deny'>('allow');
 let generation = 0, controller = new AbortController();
-const labels: Record<UsageChannel, string> = { web: 'Web', feishu: '飞书', dingtalk: '钉钉', wecom: '企业微信' };
+const labels = computed<Record<UsageChannel, string>>(() => ({
+  web: t('common.channel.web'),
+  feishu: t('common.channel.feishu'),
+  dingtalk: t('common.channel.dingtalk'),
+  wecom: t('common.channel.wecom'),
+}));
+const modeOptions = computed(() => [
+  { label: t('channels.usage.modeAllowlist'), value: 'allowlist' },
+  { label: t('channels.usage.modeAll'), value: 'all' },
+]);
+const sideOptions = computed(() => [
+  { label: t('channels.usage.sideAllow'), value: 'allow' },
+  { label: t('channels.usage.sideDeny'), value: 'deny' },
+]);
 const dirty = computed(() => !!data.value && JSON.stringify(data.value) !== baseline.value);
 const writable = computed(() => props.canManage && !denied.value && !busy.value && !loading.value && !!data.value);
 function picked(candidate: SelectionCandidate, includeDescendants: boolean) {
@@ -31,7 +45,7 @@ async function load() {
     data.value = r; baseline.value = JSON.stringify(r);
   } catch (e) {
     if (g === generation) {
-      error.value = e instanceof Error ? e.message : '读取失败';
+      error.value = e instanceof Error ? e.message : t('channels.shared.readFailed');
       denied.value = e instanceof D2ApiError && [401, 403].includes(e.status);
     }
   } finally { if (g === generation) loading.value = false; }
@@ -42,10 +56,10 @@ async function save() {
   try {
     const r = await usageApi.save(props.workspace, props.employeeId, JSON.parse(JSON.stringify(data.value)), controller.signal);
     if (g !== generation) return false;
-    data.value = r; baseline.value = JSON.stringify(r); notice.value = '员工统一配置已保存。'; return true;
+    data.value = r; baseline.value = JSON.stringify(r); notice.value = t('channels.usage.savedNotice'); return true;
   } catch (e) {
     if (g === generation) {
-      error.value = e instanceof Error ? e.message : '保存失败';
+      error.value = e instanceof Error ? e.message : t('channels.shared.saveFailed');
       if (e instanceof D2ApiError && [401, 403].includes(e.status)) { denied.value = true; data.value = undefined; }
     }
     return false;
@@ -55,15 +69,15 @@ function confirm(action: () => void) {
   if (busy.value) return;
   if (!dirty.value) { action(); return; }
   dialog.warning({
-    title: '统一配置尚未保存',
-    content: '继续将放弃当前草稿。版本冲突时请重新读取后核对，不会自动覆盖。',
-    positiveText: '放弃修改',
-    negativeText: '继续编辑',
+    title: t('channels.usage.unsavedTitle'),
+    content: t('channels.usage.unsavedContent'),
+    positiveText: t('common.confirm.discard'),
+    negativeText: t('common.confirm.stay'),
     onPositiveClick: action
   });
 }
 function close() { confirm(() => emit('close')); }
-const draft = { hasUnsaved: () => dirty.value || busy.value, getLabel: () => '员工统一使用配置', save, discard: () => emit('close') };
+const draft = { hasUnsaved: () => dirty.value || busy.value, getLabel: () => t('channels.usage.title'), save, discard: () => emit('close') };
 const guard = inject<{ register: (v: typeof draft) => void; unregister: (v: typeof draft) => void }>('d2DraftGuard');
 guard?.register(draft);
 watch(() => [props.workspace, props.employeeId, props.canManage], () => void load(), { immediate: true });
@@ -75,41 +89,41 @@ const sides = ['allow', 'deny'] as const, patterns = ['keywords', 'regexes'] as 
   <section class="usage">
     <header class="usage-header">
       <div>
-        <h2>员工统一使用配置</h2>
-        <p class="field-note">四渠道共用一份配置。主体保留渠道和应用身份，同名人员不会自动合并。</p>
+        <h2>{{ t('channels.usage.title') }}</h2>
+        <p class="field-note">{{ t('channels.usage.subtitle') }}</p>
       </div>
-      <NButton size="small" secondary :disabled="busy" @click="close">返回员工列表</NButton>
+      <NButton size="small" secondary :disabled="busy" @click="close">{{ t('channels.shared.backToEmployees') }}</NButton>
     </header>
 
     <NSkeleton v-if="loading" text :repeat="4" />
     <NAlert v-if="error" type="error">{{ error }}</NAlert>
-    <NAlert v-if="denied" type="warning">仅工作区管理员可管理。</NAlert>
+    <NAlert v-if="denied" type="warning">{{ t('channels.usage.adminOnly') }}</NAlert>
     <NAlert v-if="notice" type="success">{{ notice }}</NAlert>
 
     <template v-if="data && !denied">
       <fieldset class="ch-section">
-        <legend class="fs-legend">使用范围</legend>
+        <legend class="fs-legend">{{ t('channels.usage.accessLegend') }}</legend>
         <div class="p-row">
           <div class="p-info">
-            <strong>群成员免白名单</strong>
-            <p>默认开启，群成员跳过允许名单，但拒绝规则始终优先。关闭不是禁用群聊，而是按统一使用范围判定。</p>
+            <strong>{{ t('channels.usage.groupBypassTitle') }}</strong>
+            <p>{{ t('channels.usage.groupBypassDesc') }}</p>
           </div>
           <NSwitch v-model:value="data.usage_config.access.group_members_enabled" :disabled="!writable" />
         </div>
         <div class="usage-field">
-          <span class="usage-field-label">授权模式</span>
+          <span class="usage-field-label">{{ t('channels.usage.modeLabel') }}</span>
           <NSelect
             v-model:value="data.usage_config.access.mode"
             :disabled="!writable"
-            :options="[{ label: '仅允许指定主体', value: 'allowlist' }, { label: '允许全部，拒绝规则优先', value: 'all' }]"
+            :options="modeOptions"
           />
         </div>
         <div class="usage-field">
-          <h3 class="usage-sub-title">选择主体</h3>
+          <h3 class="usage-sub-title">{{ t('channels.usage.selectSubjects') }}</h3>
           <NSelect
             v-model:value="side"
             :disabled="!writable"
-            :options="[{ label: '加入允许名单', value: 'allow' }, { label: '加入拒绝名单', value: 'deny' }]"
+            :options="sideOptions"
           />
           <PlatformIdentityPicker
             :key="`people:${side}`"
@@ -134,7 +148,7 @@ const sides = ['allow', 'deny'] as const, patterns = ['keywords', 'regexes'] as 
           />
         </div>
         <div v-for="s in sides" :key="s" class="usage-field">
-          <h3 class="usage-sub-title">全部{{ s === 'allow' ? '允许' : '拒绝' }}规则</h3>
+          <h3 class="usage-sub-title">{{ s === 'allow' ? t('channels.usage.allAllowRules') : t('channels.usage.allDenyRules') }}</h3>
           <PlatformSelectedSubjects
             :workspace="workspace"
             :employee-id="employeeId"
@@ -147,19 +161,19 @@ const sides = ['allow', 'deny'] as const, patterns = ['keywords', 'regexes'] as 
       </fieldset>
 
       <fieldset class="ch-section">
-        <legend class="fs-legend">群触发规则</legend>
+        <legend class="fs-legend">{{ t('channels.usage.triggerLegend') }}</legend>
         <div class="p-row">
           <div class="p-info">
-            <strong>Web / 飞书群内 @ 触发</strong>
-            <p>钉钉、企业微信固定按平台 @ / 定向消息路由。私聊不经过群触发筛选。</p>
+            <strong>{{ t('channels.usage.mentionTitle') }}</strong>
+            <p>{{ t('channels.usage.mentionDesc') }}</p>
           </div>
           <NSwitch v-model:value="data.usage_config.trigger.mention" :disabled="!writable" />
         </div>
         <div v-for="kind in patterns" :key="kind" class="usage-field">
           <div class="cs-header-flex">
-            <h3 class="usage-sub-title">{{ kind === 'keywords' ? '关键词' : '正则表达式' }}</h3>
+            <h3 class="usage-sub-title">{{ kind === 'keywords' ? t('channels.usage.keywordsTitle') : t('channels.usage.regexesTitle') }}</h3>
             <NButton size="tiny" secondary :disabled="!writable || data.usage_config.trigger[kind].length >= 32" @click="data.usage_config.trigger[kind].push({ text: '', channels: ['feishu'] })">
-              添加{{ kind === 'keywords' ? '关键词' : '正则' }}
+              {{ kind === 'keywords' ? t('channels.usage.addKeyword') : t('channels.usage.addRegex') }}
             </NButton>
           </div>
           <article v-for="(r, i) in data.usage_config.trigger[kind]" :key="i" class="pattern-row">
@@ -175,17 +189,17 @@ const sides = ['allow', 'deny'] as const, patterns = ['keywords', 'regexes'] as 
                 {{ labels[c] }}
               </NCheckbox>
             </div>
-            <NButton size="tiny" quaternary type="error" :disabled="!writable" @click="data.usage_config.trigger[kind].splice(i, 1)">移除</NButton>
+            <NButton size="tiny" quaternary type="error" :disabled="!writable" @click="data.usage_config.trigger[kind].splice(i, 1)">{{ t('common.action.remove') }}</NButton>
           </article>
         </div>
       </fieldset>
 
       <fieldset class="ch-section">
-        <legend class="fs-legend">群历史上下文</legend>
+        <legend class="fs-legend">{{ t('channels.usage.historyLegend') }}</legend>
         <div class="p-row">
           <div class="p-info">
-            <strong>按需补拉群历史上下文</strong>
-            <p>钉钉不补拉历史，企微通过 CLI 查询当前群近 7 天历史，按时间窗口与全文唯一锚点匹配，不支持话题。私聊不补拉。历史逐条进入 Input、不触发模型，由引擎合批。</p>
+            <strong>{{ t('channels.usage.historyTitle') }}</strong>
+            <p>{{ t('channels.usage.historyDesc') }}</p>
           </div>
           <NSwitch v-model:value="data.usage_config.history.enabled" :disabled="!writable" />
         </div>
@@ -207,8 +221,8 @@ const sides = ['allow', 'deny'] as const, patterns = ['keywords', 'regexes'] as 
     </template>
 
     <footer class="usage-footer">
-      <NButton :disabled="busy" @click="confirm(() => void load())">重新读取</NButton>
-      <NButton type="primary" :loading="busy" :disabled="!writable || !dirty" @click="save">保存统一配置</NButton>
+      <NButton :disabled="busy" @click="confirm(() => void load())">{{ t('common.action.reload') }}</NButton>
+      <NButton type="primary" :loading="busy" :disabled="!writable || !dirty" @click="save">{{ t('channels.usage.save') }}</NButton>
     </footer>
   </section>
 </template>

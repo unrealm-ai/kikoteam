@@ -9,6 +9,7 @@ cover: "/content-assets/media/cover-team-shift.webp"
 coverAlt: "孤立黑曜石球体经由细线连接至右侧多层有序建筑平台与祖母绿玻璃隔断的极简插画，象征从个人助手迈向组织协作"
 publishedAt: "2026-12-06"
 updatedAt: "2026-12-06"
+translationKey: personal-ai-assistant-to-ai-employee
 tags: ["AI员工", "组织提效", "品类教育", "SOP沉淀"]
 keywords: ["个人AI助手和AI员工区别", "企业级AI员工", "组织提效", "大模型落地", "KIKO", "Kikoteam"]
 related:

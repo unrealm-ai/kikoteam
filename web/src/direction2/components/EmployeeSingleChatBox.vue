@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { NButton, NInput, NSkeleton, useMessage, type InputInst } from 'naive-ui';
 import D2EmployeeAvatar from './D2EmployeeAvatar.vue';
 import D2ChannelLogo from './D2ChannelLogo.vue';
 import { chatApi, getOrCreateActionIdempotencyKey, clearActionIdempotencyKey } from '../api';
+import { useI18n, type MessageKey } from '../i18n';
 import { getEmployeeStatusMeta, getExecutionEngineMeta, getTaskStatusMeta } from '../utils/presentation';
 import type { DigitalEmployee, EmployeeConversationSession } from '../types';
+
+const { t } = useI18n();
 
 const props = defineProps<{
   employee: DigitalEmployee;
@@ -33,9 +36,9 @@ function scrollToBottom() {
 const session = ref<EmployeeConversationSession>({
   id: `sess-${props.employee.id}`,
   employeeId: props.employee.id,
-  title: `与「${props.employee.name}」的唯一直连对话`,
-  createdAt: '今天',
-  updatedAt: '加载中',
+  title: t('chat.single.defaultTitle', { name: props.employee.name }),
+  createdAt: t('chat.single.today'),
+  updatedAt: t('chat.single.loadingShort'),
   messages: [],
   sessionTasks: []
 });
@@ -44,7 +47,13 @@ const chatInputText = ref('');
 const isGenerating = ref(false);
 const activeExecutionId = ref<string | null>(null);
 const activeExecutionStatus = ref<'accepted' | 'running' | 'completed' | 'interrupted' | 'failed' | null>(null);
-const activeThinkingText = ref('');
+const activeThinkingKey = ref<MessageKey | ''>('');
+const activeThinkingRaw = ref('');
+const activeThinkingText = computed(() => activeThinkingRaw.value || (activeThinkingKey.value ? t(activeThinkingKey.value) : ''));
+function clearActiveThinking() {
+  activeThinkingKey.value = '';
+  activeThinkingRaw.value = '';
+}
 const showInSessionTasks = ref(false);
 const simulateSendError = ref(false);
 const lastFailedUserMessage = ref<string | null>(null);
@@ -52,7 +61,10 @@ const loadingOlder = ref(false);
 const isInterrupting = ref(false);
 const isLoadingSession = ref(false);
 const hasLoadedSession = ref(false);
-const sessionLoadError = ref<string | null>(null);
+const sessionLoadErrorState = ref<{ key: MessageKey } | { raw: string } | null>(null);
+const sessionLoadError = computed<string | null>(() =>
+  !sessionLoadErrorState.value ? null : 'key' in sessionLoadErrorState.value ? t(sessionLoadErrorState.value.key) : sessionLoadErrorState.value.raw
+);
 const expandedThinkingIds = ref<Record<string, boolean>>({});
 let execPollTimer: ReturnType<typeof setInterval> | null = null;
 let chatRequestSeq = 0;
@@ -102,18 +114,21 @@ function startExecutionPoll(empId: string, executionId: string, expectedSeq = ch
         return;
       }
       activeExecutionStatus.value = exec.status;
-      if (exec.thinking) activeThinkingText.value = exec.thinking;
+      if (exec.thinking) {
+        activeThinkingRaw.value = exec.thinking;
+        activeThinkingKey.value = '';
+      }
       if (exec.status === 'completed' || exec.status === 'interrupted' || exec.status === 'failed') {
         stopExecutionPoll();
         const fresh = await chatApi.getEmployeeConversation(empId, { limit: 30 });
         if (expectedSeq !== chatRequestSeq || props.employee.id !== empId) return;
         isGenerating.value = false;
         activeExecutionId.value = null;
-        activeThinkingText.value = '';
+        clearActiveThinking();
         session.value = fresh;
         emit('turnCompleted', fresh);
         if (exec.status === 'failed') {
-          message.error(exec.errorMessage || '对话执行失败');
+          message.error(exec.errorMessage || t('chat.single.error.executionFailed'));
         }
       }
     } catch {
@@ -126,7 +141,7 @@ async function loadConversation(empId: string) {
   const seq = ++chatRequestSeq;
   stopExecutionPoll();
   isLoadingSession.value = true;
-  sessionLoadError.value = null;
+  sessionLoadErrorState.value = null;
   try {
     const loaded = await chatApi.getEmployeeConversation(empId, { limit: 30 });
     if (seq !== chatRequestSeq || props.employee.id !== empId) return;
@@ -135,20 +150,20 @@ async function loadConversation(empId: string) {
     if (loaded.activeExecutionId) {
       isGenerating.value = true;
       activeExecutionStatus.value = 'running';
-      activeThinkingText.value = '正在恢复之前的任务进度...';
+      activeThinkingKey.value = 'chat.single.thinking.resuming';
+      activeThinkingRaw.value = '';
       startExecutionPoll(empId, loaded.activeExecutionId, seq);
     } else {
       isGenerating.value = false;
       activeExecutionId.value = null;
       activeExecutionStatus.value = null;
-      activeThinkingText.value = '';
+      clearActiveThinking();
     }
   } catch (err) {
     if (seq !== chatRequestSeq || props.employee.id !== empId) return;
-    const msg = err instanceof Error ? err.message : '加载对话上下文失败';
-    sessionLoadError.value = msg;
-    if (hasLoadedSession.value) {
-      message.error(msg);
+    sessionLoadErrorState.value = err instanceof Error ? { raw: err.message } : { key: 'chat.single.error.loadContextFailed' };
+    if (hasLoadedSession.value && sessionLoadError.value) {
+      message.error(sessionLoadError.value);
     }
   } finally {
     if (seq === chatRequestSeq && props.employee.id === empId) {
@@ -176,7 +191,7 @@ async function loadOlderMessages() {
     };
   } catch (err) {
     if (seq !== chatRequestSeq || props.employee.id !== empId) return;
-    message.error(err instanceof Error ? err.message : '加载历史消息失败');
+    message.error(err instanceof Error ? err.message : t('chat.single.error.loadHistoryFailed'));
   } finally {
     loadingOlder.value = false;
   }
@@ -193,9 +208,9 @@ watch(
     isGenerating.value = false;
     activeExecutionId.value = null;
     activeExecutionStatus.value = null;
-    activeThinkingText.value = '';
+    clearActiveThinking();
     hasLoadedSession.value = false;
-    sessionLoadError.value = null;
+    sessionLoadErrorState.value = null;
     expandedThinkingIds.value = {};
     showInSessionTasks.value = false;
     loadConversation(empId);
@@ -228,13 +243,13 @@ async function sendChatMessage(retryText?: string) {
 
   const targetEmp = props.employee;
   if (targetEmp.status === 'disabled') {
-    message.error('该员工已被管理员停用，无法接收与处理新消息');
+    message.error(t('chat.single.error.employeeDisabled'));
     return;
   }
 
   if (simulateSendError.value || userText.includes('/fail')) {
     lastFailedUserMessage.value = userText;
-    message.error('消息发送失败：网络超时或暂无访问权限');
+    message.error(t('chat.single.error.simulatedSend'));
     return;
   }
   lastFailedUserMessage.value = null;
@@ -244,7 +259,8 @@ async function sendChatMessage(retryText?: string) {
   const idemKey = getOrCreateActionIdempotencyKey('chat_turn', targetEmp.id, 'chat', chatPayload);
   isGenerating.value = true;
   activeExecutionStatus.value = 'accepted';
-  activeThinkingText.value = '正在理解您的指令...';
+  activeThinkingKey.value = 'chat.single.thinking.understanding';
+  activeThinkingRaw.value = '';
 
   try {
     const submitted = await chatApi.sendTurn(targetEmp.id, userText, {
@@ -261,15 +277,15 @@ async function sendChatMessage(retryText?: string) {
     if (seq !== chatRequestSeq || props.employee.id !== targetEmp.id) return;
     isGenerating.value = false;
     activeExecutionStatus.value = 'failed';
-    activeThinkingText.value = '';
+    clearActiveThinking();
     lastFailedUserMessage.value = userText;
-    message.error(err instanceof Error ? err.message : '对话消息发送失败');
+    message.error(err instanceof Error ? err.message : t('chat.single.error.sendFailed'));
   }
 }
 
 function retryLastMessage() {
   if (lastFailedUserMessage.value) {
-    const cleanText = lastFailedUserMessage.value.replace('/fail', '').trim() || '重试发送需求';
+    const cleanText = lastFailedUserMessage.value.replace('/fail', '').trim() || t('chat.single.retryDefaultText');
     simulateSendError.value = false;
     sendChatMessage(cleanText);
   }
@@ -291,9 +307,9 @@ async function interruptGeneration() {
         stopExecutionPoll();
         isGenerating.value = false;
         activeExecutionId.value = null;
-        activeThinkingText.value = '';
+        clearActiveThinking();
         if (res.execution.status === 'interrupted') {
-          message.warning('已停止当前处理，对话记录已保留。');
+          message.warning(t('chat.single.notice.interrupted'));
         }
       }
     } else {
@@ -304,12 +320,12 @@ async function interruptGeneration() {
       isGenerating.value = false;
       activeExecutionId.value = null;
       activeExecutionStatus.value = 'interrupted';
-      activeThinkingText.value = '';
-      message.warning('已停止当前处理，对话记录已保留。');
+      clearActiveThinking();
+      message.warning(t('chat.single.notice.interrupted'));
     }
   } catch (err) {
     if (seq !== chatRequestSeq || props.employee.id !== targetEmpId) return;
-    message.error(err instanceof Error ? `停止请求失败：${err.message}` : '停止执行失败，请稍后刷新查看');
+    message.error(err instanceof Error ? t('chat.single.error.interruptWithReason', { reason: err.message }) : t('chat.single.error.interruptFailed'));
     // 真实回查服务端执行与会话状态，禁止在中断失败后伪造“已中断”
     try {
       const [exec, fresh] = await Promise.all([
@@ -324,7 +340,7 @@ async function interruptGeneration() {
           stopExecutionPoll();
           isGenerating.value = false;
           activeExecutionId.value = null;
-          activeThinkingText.value = '';
+          clearActiveThinking();
         } else {
           isGenerating.value = true;
           activeExecutionId.value = exec.executionId;
@@ -387,10 +403,10 @@ function handleChatInputKeydown(e: KeyboardEvent) {
           <button
             type="button"
             class="mobile-back-list-btn"
-            aria-label="返回 AI 员工列表"
+            :aria-label="t('chat.single.backToListAria')"
             @click="emit('backToList')"
           >
-            ← 列表
+            {{ t('chat.single.backToList') }}
           </button>
           <D2EmployeeAvatar :name="employee.name" :preset="employee.avatar" :identity-key="employee.id" size="sm" />
           <div class="ch-info-meta">
@@ -403,7 +419,7 @@ function handleChatInputKeydown(e: KeyboardEvent) {
               </span>
               <span
                 class="ch-model-txt"
-                :title="`执行引擎：${getExecutionEngineMeta(employee.executionEngine).label} · 基座模型：${employee.modelName}`"
+                :title="t('chat.single.modelTooltip', { engine: getExecutionEngineMeta(employee.executionEngine).label, model: employee.modelName })"
               >
                 {{ getExecutionEngineMeta(employee.executionEngine).shortLabel }} · {{ employee.modelName.replace(/\s*\(.*?\)\s*/g, '') }}
               </span>
@@ -424,7 +440,7 @@ function handleChatInputKeydown(e: KeyboardEvent) {
         </div>
         <div class="ch-actions">
           <NButton size="small" secondary @click="showInSessionTasks = !showInSessionTasks">
-            {{ showInSessionTasks ? '收起任务栏' : `会话任务 (${session.sessionTasks.length})` }}
+            {{ showInSessionTasks ? t('chat.platform.drawer.collapseTasksAria') : t('chat.platform.drawer.tasksTab', { count: session.sessionTasks.length }) }}
           </NButton>
         </div>
       </div>
@@ -444,22 +460,22 @@ function handleChatInputKeydown(e: KeyboardEvent) {
         </div>
 
         <div v-else-if="sessionLoadError && !hasLoadedSession" class="session-error-card">
-          <div class="session-error-title">无法加载与「{{ employee.name }}」的会话</div>
+          <div class="session-error-title">{{ t('chat.single.error.loadSessionTitle', { name: employee.name }) }}</div>
           <div class="session-error-desc">{{ sessionLoadError }}</div>
           <NButton type="primary" size="small" :loading="isLoadingSession" @click="loadConversation(employee.id)">
-            重新加载会话
+            {{ t('chat.single.error.reloadSession') }}
           </NButton>
         </div>
 
         <div v-else class="chat-messages-inner">
           <div v-if="session.hasMoreMessages" class="load-older-bar">
             <NButton size="small" secondary :loading="loadingOlder" @click="loadOlderMessages">
-              加载更早历史消息
+              {{ t('chat.session.loadOlder') }}
             </NButton>
           </div>
 
           <div v-if="session.messages.length === 0 && !isGenerating" class="chat-empty-hint">
-            暂无历史协同记录，请在下方输入框直接向「{{ employee.name }}」下达工作指令。
+            {{ t('chat.single.emptyHint', { name: employee.name }) }}
           </div>
 
           <div
@@ -475,14 +491,14 @@ function handleChatInputKeydown(e: KeyboardEvent) {
                   class="thinking-toggle-btn"
                   @click="toggleThinking(msg.id)"
                 >
-                  <span class="th-label">思考过程</span>
-                  <span class="th-chevron">{{ expandedThinkingIds[msg.id] ? '收起 ▲' : '展开详情 ▼' }}</span>
+                  <span class="th-label">{{ t('chat.session.thinking.badge') }}</span>
+                  <span class="th-chevron">{{ expandedThinkingIds[msg.id] ? t('chat.single.thinking.collapse') : t('chat.single.thinking.expand') }}</span>
                 </button>
                 <p v-if="expandedThinkingIds[msg.id]" class="thinking-content">{{ msg.thinking }}</p>
               </div>
               <div class="msg-content">{{ msg.content }}</div>
               <div v-if="msg.generatedTaskId" class="msg-task-pill">
-                <span>已关联任务：<code>{{ msg.generatedTaskId }}</code></span>
+                <span>{{ t('chat.single.linkedTask') }}<code>{{ msg.generatedTaskId }}</code></span>
               </div>
               <span class="msg-time">{{ msg.time }}</span>
             </div>
@@ -492,7 +508,7 @@ function handleChatInputKeydown(e: KeyboardEvent) {
             <div class="msg-bubble">
               <div class="msg-thinking-box active">
                 <span class="th-label">
-                  {{ activeExecutionStatus === 'accepted' ? '正在启动' : '正在处理中' }}
+                  {{ activeExecutionStatus === 'accepted' ? t('chat.single.status.starting') : t('chat.single.status.processing') }}
                 </span>
                 <p class="thinking-content">{{ activeThinkingText }}</p>
               </div>
@@ -508,7 +524,7 @@ function handleChatInputKeydown(e: KeyboardEvent) {
                 style="margin-top: 6px; align-self: flex-start;"
                 @click="interruptGeneration"
               >
-                中断本次执行
+                {{ t('chat.single.interruptButton') }}
               </NButton>
             </div>
           </div>
@@ -517,8 +533,8 @@ function handleChatInputKeydown(e: KeyboardEvent) {
             <div class="msg-bubble error-bubble">
               <div class="msg-content">{{ lastFailedUserMessage }}</div>
               <div class="error-retry-pill">
-                <span>发送失败: 网络超时或权限受阻</span>
-                <NButton size="tiny" type="error" @click="retryLastMessage">重试发送</NButton>
+                <span>{{ t('chat.single.error.retryHint') }}</span>
+                <NButton size="tiny" type="error" @click="retryLastMessage">{{ t('chat.session.send.retry') }}</NButton>
               </div>
             </div>
           </div>
@@ -528,7 +544,7 @@ function handleChatInputKeydown(e: KeyboardEvent) {
       <!-- 输入栏 -->
       <div class="chat-input-bar">
         <div v-if="employee.status === 'disabled'" class="chat-disabled-banner">
-          该 AI 员工当前已被停用，仅可查看历史消息，无法发送指令与执行任务。
+          {{ t('chat.single.disabledBanner') }}
         </div>
         <div v-else class="input-controls-flex">
           <NInput
@@ -536,7 +552,7 @@ function handleChatInputKeydown(e: KeyboardEvent) {
             v-model:value="chatInputText"
             type="textarea"
             :rows="2"
-            :placeholder="`向「${employee.name}」下发工作需求（Enter 发送，Ctrl + Enter 换行）...`"
+            :placeholder="t('chat.single.inputPlaceholder', { name: employee.name })"
             :disabled="isGenerating"
             @keydown="handleChatInputKeydown"
           />
@@ -548,7 +564,7 @@ function handleChatInputKeydown(e: KeyboardEvent) {
               :disabled="!chatInputText.trim()"
               @click="sendChatMessage()"
             >
-              发送指令
+              {{ t('chat.single.sendButton') }}
             </NButton>
           </div>
         </div>
@@ -558,8 +574,8 @@ function handleChatInputKeydown(e: KeyboardEvent) {
     <!-- 右侧可展开本会话生成任务面板 -->
     <div v-if="showInSessionTasks" class="session-tasks-panel">
       <div class="stp-header">
-        <strong>本会话任务列表 ({{ session.sessionTasks.length }})</strong>
-        <button type="button" class="close-btn" title="收起任务面板" @click="showInSessionTasks = false">✕</button>
+        <strong>{{ t('chat.single.tasksPanel.title', { count: session.sessionTasks.length }) }}</strong>
+        <button type="button" class="close-btn" :title="t('chat.single.tasksPanel.closeTitle')" @click="showInSessionTasks = false">✕</button>
       </div>
       <div class="stp-list">
         <div
@@ -574,15 +590,15 @@ function handleChatInputKeydown(e: KeyboardEvent) {
               {{ getTaskStatusMeta(task.status).label }}
             </span>
           </div>
-          <p class="stp-tool">工具：{{ task.toolUsed }}</p>
-          <p class="stp-artifact">{{ task.outputArtifact || '暂无执行产出摘要' }}</p>
+          <p class="stp-tool">{{ t('chat.single.tasksPanel.tool', { tool: task.toolUsed }) }}</p>
+          <p class="stp-artifact">{{ task.outputArtifact || t('chat.single.tasksPanel.noArtifact') }}</p>
           <div class="stp-logs">
             <span v-for="(log, idx) in task.logs" :key="idx">{{ log }}</span>
-            <span v-if="!task.logs?.length" class="stp-no-logs">暂无执行日志</span>
+            <span v-if="!task.logs?.length" class="stp-no-logs">{{ t('chat.single.tasksPanel.noLogs') }}</span>
           </div>
         </div>
         <div v-if="!session.sessionTasks.length" class="empty-note">
-          当前对话暂未生成任务
+          {{ t('chat.single.tasksPanel.empty') }}
         </div>
       </div>
     </div>

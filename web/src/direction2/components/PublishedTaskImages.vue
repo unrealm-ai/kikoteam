@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue';
+import { useI18n } from '../i18n';
+
+const { t } = useI18n();
 
 const props = defineProps<{
   workspace: string;
@@ -34,7 +37,7 @@ function contentURL(id: string) {
 </script>
 <template>
   <div v-if="compact" class="artifact-tiles">
-    <a v-for="image in images" :key="image.id" class="artifact-tile" :href="contentURL(image.id) + '?download=1'" download :aria-label="'下载原图 ' + image.name">
+    <a v-for="image in images" :key="image.id" class="artifact-tile" :href="contentURL(image.id) + '?download=1'" download :aria-label="t('chat.artifact.downloadOriginalAria', { name: image.name })">
       <img :src="contentURL(image.id)" alt="" loading="lazy" @load="recordDimensions(image.id, $event)" />
       <span><strong>{{ image.name }}</strong><small>{{ [dimensions[image.id], 'PNG', sizeLabel(image.size)].filter(Boolean).join(' · ') }}</small></span>
     </a>
@@ -42,7 +45,7 @@ function contentURL(id: string) {
   <template v-else>
   <figure v-for="image in images" :key="image.id">
     <img :src="contentURL(image.id)" :alt="image.name" loading="lazy" />
-    <figcaption><a :href="contentURL(image.id) + '?download=1'" download>下载原图</a></figcaption>
+    <figcaption><a :href="contentURL(image.id) + '?download=1'" download>{{ t('chat.artifact.downloadOriginal') }}</a></figcaption>
   </figure>
   </template>
 </template>

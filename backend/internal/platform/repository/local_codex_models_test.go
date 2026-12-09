@@ -199,27 +199,44 @@ func TestPostgresLocalCodexModelsRequireProofAndDoNotExecuteViaPi(t *testing.T) 
 }
 
 func TestPostgresEmployeeHarnessBackfill(t *testing.T) {
-	const cutoff = "000149_local_codex_models.sql"
-	ctx := context.Background()
+	// Rows written against main before any of the Codex migrations existed.
+	const cutoff = "000148_process_completion_receipt_queue.sql"
+	const oldEndpoint = "https://models.example.test/v1"
+	ctx := t.Context()
 	db, _, workspace, actor := modelFixtureThrough(t, cutoff)
-	for _, row := range []struct{ protocol, base, harness string }{
-		{"openai_responses", "https://models.example.test/v1", "pi"},
-	} {
-		model, agent := service.NewID(), service.NewID()
-		if _, err := db.ExecContext(ctx, `INSERT INTO platform_model_profiles(id,workspace_id,name,protocol,base_url,model_id,version,has_key,validated,credential,credential_revision,vision_status,tested_at)
-  VALUES($1,$2,$3,$3,$4,'synthetic',1,false,true,''::bytea,1,'unknown',now())`, model, workspace, row.protocol, row.base); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.ExecContext(ctx, `INSERT INTO platform_agents(id,workspace_id,name,model_profile_id,version,config_version,admission_epoch,creator_account_id) VALUES($1,$2,$3,$4,1,1,1,$5)`, agent, workspace, row.protocol, model, actor); err != nil {
-			t.Fatal(err)
-		}
+	type binding struct {
+		protocol, profile, official, workspaceAgent, platformAgent string
 	}
-	applyTestMigrations(t, ctx, db, cutoff, "000150_employee_harness.sql")
-	for _, row := range []struct{ protocol, harness string }{{"openai_responses", "pi"}} {
-		var model, agent string
-		err := db.QueryRowContext(ctx, `SELECT m.harness,a.harness FROM platform_agents a JOIN platform_model_profiles m ON m.id=a.model_profile_id WHERE a.workspace_id=$1 AND m.protocol=$2`, workspace, row.protocol).Scan(&model, &agent)
-		if err != nil || model != row.harness || agent != row.harness {
-			t.Fatalf("%s backfill: model=%s agent=%s err=%v", row.protocol, model, agent, err)
+	var before []binding
+	for _, protocol := range []string{"chat_completions", "openai_responses", "anthropic_messages"} {
+		b := binding{protocol, service.NewID(), service.NewID(), service.NewID(), service.NewID()}
+		before = append(before, b)
+		preferred := protocol == "chat_completions"
+		reviewExec(t, db, `INSERT INTO platform_model_profiles(id,workspace_id,name,protocol,base_url,model_id,version,has_key,validated,enabled,is_default,credential,credential_revision,vision_status,tested_at)
+ VALUES($1,$2,$3,$3,$4,'legacy-model',7,false,true,true,$5,''::bytea,1,'unknown',now())`, b.profile, workspace, protocol, oldEndpoint, preferred)
+		reviewExec(t, db, `INSERT INTO platform_proxy_models(id,name,protocol,base_url,upstream_model_id,input_price_units,output_price_units,enabled,is_default,validated,version,updated_by)
+ VALUES($1,$2,$2,$3,'legacy-platform-model',2,3,true,$4,true,9,$5)`, b.official, protocol, oldEndpoint, preferred, actor)
+		reviewExec(t, db, `INSERT INTO platform_agents(id,workspace_id,name,model_profile_id,version,config_version,admission_epoch,creator_account_id)
+ VALUES($1,$2,$3,$4,4,3,2,$5)`, b.workspaceAgent, workspace, "legacy workspace "+protocol, b.profile, actor)
+		reviewExec(t, db, `INSERT INTO platform_agents(id,workspace_id,name,platform_model_id,version,config_version,admission_epoch,creator_account_id)
+ VALUES($1,$2,$3,$4,4,3,2,$5)`, b.platformAgent, workspace, "legacy platform "+protocol, b.official, actor)
+	}
+	applyTestMigrations(t, ctx, db, cutoff, "000151_codex_reasoning_effort.sql")
+	for _, b := range before {
+		var workspaceOK, platformOK bool
+		preferred := b.protocol == "chat_completions"
+		if err := db.QueryRowContext(ctx, `SELECT a.harness='pi' AND a.reasoning_effort='' AND a.version=4 AND a.config_version=3 AND a.admission_epoch=2
+ AND m.harness='pi' AND m.protocol=$1 AND m.model_id='legacy-model' AND m.base_url=$4 AND m.version=7 AND m.enabled AND m.validated AND m.is_default=$5
+ FROM platform_agents a JOIN platform_model_profiles m ON m.id=a.model_profile_id WHERE a.id=$2 AND m.id=$3`,
+			b.protocol, b.workspaceAgent, b.profile, oldEndpoint, preferred).Scan(&workspaceOK); err != nil || !workspaceOK {
+			t.Fatalf("legacy workspace %s changed on upgrade: %v", b.protocol, err)
+		}
+		if err := db.QueryRowContext(ctx, `SELECT a.harness='pi' AND a.reasoning_effort='' AND a.version=4 AND a.config_version=3 AND a.admission_epoch=2
+ AND m.harness='pi' AND m.protocol=$1 AND m.upstream_model_id='legacy-platform-model' AND m.base_url=$4 AND m.version=9 AND m.enabled AND m.validated AND m.is_default=$5
+ AND m.input_price_units=2 AND m.output_price_units=3
+ FROM platform_agents a JOIN platform_proxy_models m ON m.id=a.platform_model_id WHERE a.id=$2 AND m.id=$3`,
+			b.protocol, b.platformAgent, b.official, oldEndpoint, preferred).Scan(&platformOK); err != nil || !platformOK {
+			t.Fatalf("legacy platform %s changed on upgrade: %v", b.protocol, err)
 		}
 	}
 }

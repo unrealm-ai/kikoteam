@@ -591,6 +591,11 @@ func (f *proxyFixture) startEngine(t *testing.T, ctx context.Context, root strin
 	if out, e := build.CombinedOutput(); e != nil {
 		t.Fatalf("Engine build failed: %v\n%s", e, out)
 	}
+	return f.startEngineBinary(t, ctx, root, binary, filepath.Join(temp, "state"))
+}
+
+func (f *proxyFixture) startEngineBinary(t *testing.T, ctx context.Context, root, binary, storage string) func() {
+	t.Helper()
 	dsn, e := url.Parse(os.Getenv("BACKEND_TEST_DATABASE_URL"))
 	if e != nil {
 		t.Fatal(e)
@@ -602,14 +607,14 @@ func (f *proxyFixture) startEngine(t *testing.T, ctx context.Context, root strin
 	query := dsn.Query()
 	query.Set("search_path", schema)
 	dsn.RawQuery = query.Encode()
-	logs, e := os.Create(filepath.Join(temp, "engine.log"))
+	logs, e := os.Create(filepath.Join(t.TempDir(), "engine.log"))
 	if e != nil {
 		t.Fatal(e)
 	}
 	run, cancel := context.WithCancel(ctx)
 	cmd := exec.CommandContext(run, binary)
 	cmd.Env = append(os.Environ(), "DATABASE_URL="+dsn.String(), "KIKO_BACKEND_URL="+f.server.URL, "KIKO_ENGINE_TOKEN="+f.engineToken,
-		"KIKO_REPO_ROOT="+root, "KIKO_STORAGE_LOCAL_ROOT="+filepath.Join(temp, "state"), "KIKO_ENGINE_HOST_ID=model-proxy-test", "KIKO_ENGINE_ADDRESS=127.0.0.1:0")
+		"KIKO_REPO_ROOT="+root, "KIKO_STORAGE_LOCAL_ROOT="+storage, "KIKO_ENGINE_HOST_ID=model-proxy-test", "KIKO_ENGINE_ADDRESS=127.0.0.1:0")
 	cmd.Stderr = logs
 	if e = cmd.Start(); e != nil {
 		cancel()

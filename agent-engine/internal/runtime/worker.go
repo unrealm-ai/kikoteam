@@ -376,6 +376,22 @@ func prepareTurnEndpoint(ctx context.Context, runner *integration.Runner, sessio
 	return endpoint, err
 }
 
+func codexTurnInstructions(prepared pi.Config, servers map[string]codexlab.MCPServer) string {
+	instruction := prepared.Instruction
+	if !prepared.Chat || !prepared.ChatPromptManaged {
+		instruction += "\n\n" + prompts.Text("session/input-source")
+	}
+	runnerGuidance := ""
+	if _, runnerAvailable := servers["kiko_runner"]; runnerAvailable {
+		runnerGuidance = "\n" + prompts.Text("session/runner-tool-boundary")
+	}
+	instruction += "\n\n" + prompts.Fill("session/kiko-tool-boundary", map[string]string{"runner_guidance": runnerGuidance})
+	if reminder := renderChatSystemReminder(prepared.HumanTools.ChatClock, prepared.HumanTools.ChatTurnInstruction); reminder != "" {
+		instruction += "\n\n" + reminder
+	}
+	return instruction
+}
+
 func (w *Worker) execute(ctx context.Context, current repository.Work, turn repository.Turn, client harnessClient, prior string, harness string, runner *integration.Runner, bridge *chatToolBridge, warmup *chatRunnerWarmup) (nextClient harnessClient, nextSignature, nextHarness string, keep bool) {
 	setupStage := "harness_config"
 	setupStart := time.Now()
@@ -477,13 +493,7 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 				servers = map[string]codexlab.MCPServer{}
 			}
 			configureCodexBoundaries(servers, cfg, turn, w.Backend.URL)
-			instruction = prepared.Instruction + "\n" + prompts.Text("session/codex-tool-boundary")
-			if prepared.HumanTools.ChatTurnInstruction != "" {
-				instruction += "\n" + prepared.HumanTools.ChatTurnInstruction
-			}
-			if prepared.HumanTools.ChatClock != "" {
-				instruction += "\n" + prepared.HumanTools.ChatClock
-			}
+			instruction = codexTurnInstructions(prepared, servers)
 			var skillPrompt string
 			skillPrompt, err = projectCodexResources(w.Root, w.Backend.URL, current, turn, cfg, servers)
 			if err == nil && current.CardHandoffExecution && !turn.Input.CorrectionOnly {
@@ -546,6 +556,10 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 					reason := "native_identity_uncommitted"
 					if e := w.Store.Activity(ctx, current, nil, &reason); e != nil {
 						w.Log.Error("Native identity commit unresolved", "event", "session.native_unresolved", "session_id", current.SessionID)
+					}
+				} else if cx, ok := client.(*bridgedCodex); ok {
+					if e := writeCodexSessionRecord(cx.recordDirectory, cx.SessionID(), cx.protocol); e != nil && w.Log != nil {
+						w.Log.Warn("Codex Session record unavailable", "event", "codex.session_record_failed", "session_id", current.SessionID)
 					}
 				}
 			}

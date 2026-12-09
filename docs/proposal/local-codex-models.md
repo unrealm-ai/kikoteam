@@ -68,3 +68,13 @@ Go Engine ── 私有 App Server RPC ── Codex（会话、模型、工具�
 旧实验配置不兼容、不迁移。Codex 首版允许异步压缩和工具搜索降级，Pi 保持原行为；权限校验与结果隔离不在降级范围。
 
 推理强度：本地 Codex 连通性测试从 `model/list` 记录所选模型的可用档位与默认值，随可信回执保存，表单不自行提供目录。测试通过后可从目录中设置工作区模型默认档位，不选则跟随 Codex 返回的默认值。员工创建后独立选择，可恢复工作区模型默认；从下一轮开始传 `turn/start.effort`，不更换模型或原生 thread。重测发现旧档位不可用时使用更新后的默认档位。Pi 仍使用现有固定策略，不增加设置入口。
+
+## 会话工作目录对齐
+
+**状态：** 已确认实施。沿用 Pi 既有目录且不改 Pi；API Codex 使用 `<Engine 会话临时根>/<session_id>/work`；连接 Mac 宿主 App Server 时，使用 `<宿主机专用工作根>/sessions/<session_id>/work`，容器仅挂载 `sessions/` 以创建每个目录。Engine 和 App Server 分别使用各自命名空间内的绝对路径。默认 Compose 不增加挂载。原生 thread、登录、Runner 项目和持久历史不迁移。
+
+验收：两种 CX 新会话使用独立工作目录、普通 Compose 保持不依赖宿主机挂载。此次不加旧目录兼容和迁移，也不承诺宿主机强隔离。
+
+## 会话目录收口（已确认）
+
+按[会话目录规范](../spec/harness-work-directories.md)共用相对目录布局。内置 Pi 与 API CX 共享 Engine 持久根，本机 CX 使用独立的 Mac 数据根。保留 Pi 路径及 Runner、Skill 行为。内置和本机 App Server 各自管理自己根下的 `codex/`，本机登录用 Keychain。Engine 不搬单个原生历史文件，也不重置旧 thread。

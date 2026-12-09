@@ -15,7 +15,7 @@ import (
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
-	"github.com/unrealm-ai/kikoteam/contracts/prompts"
+	toolcontract "github.com/unrealm-ai/kikoteam/contracts/mcp"
 )
 
 // Codex uses the same signed Manager routes as Pi, never the Pi extension's
@@ -31,7 +31,6 @@ func labServers(c pi.Config, endpoint integration.Endpoint, backend string, allo
 		"task_card_confirmation_list", "task_card_confirmation_answer", "task_card_confirmation_receipt",
 		"task_card_todo_create", "task_card_todo_list", "task_card_todo_start", "task_card_todo_update", "task_card_todo_cancel",
 		"task_card_schedule_create", "task_card_schedule_list", "task_card_schedule_update", "task_card_schedule_cancel",
-		"task_space_history_list_tasks", "task_space_history_get_task", "task_space_history_save_summary",
 		"generate_image", "edit_image", "generate_video",
 	} {
 		permit[n] = true
@@ -39,6 +38,7 @@ func labServers(c pi.Config, endpoint integration.Endpoint, backend string, allo
 	if allowStart {
 		permit["task_card_start_sub_session"] = true
 	}
+	spaceHistoryTools := toolcontract.TaskSpaceHistoryTools()
 	add := func(name, endpoint string, headers map[string]string, tools []string, timeout int) {
 		switch name {
 		case "task_cards", "task_progress", "task_delegation", "artifacts", humanMCPServer,
@@ -61,8 +61,11 @@ func labServers(c pi.Config, endpoint integration.Endpoint, backend string, allo
 		var selected []string
 		for _, t := range tools {
 			allowed := permit[t]
-			if name == "xiaohongshu" {
+			switch name {
+			case "xiaohongshu":
 				allowed = t == "list_accounts" || t == "post_comment" || t == "publish_note"
+			case "task_space_history":
+				allowed = slices.Contains(spaceHistoryTools, t)
 			}
 			if allowed && !set[t] {
 				selected = append(selected, t)
@@ -114,7 +117,7 @@ func labServers(c pi.Config, endpoint integration.Endpoint, backend string, allo
 	if cfg := c.HumanTools; cfg.TaskSpaceHistoryToken != "" {
 		add("task_space_history", cfg.TaskSpaceHistoryURL, map[string]string{
 			"Authorization": "Bearer " + cfg.TaskSpaceHistoryToken, "X-Kiko-Task-Space-Input": cfg.Input,
-		}, []string{"task_space_history_list_tasks", "task_space_history_get_task", "task_space_history_save_summary"}, 0)
+		}, spaceHistoryTools, 0)
 	}
 	for name, entry := range c.RelayServers {
 		var tools []string
@@ -148,12 +151,13 @@ func projectCodexGroupHistory(out map[string]codexlab.MCPServer, c pi.Config, ba
 	// Pi discovers the rest of this signed catalogue itself. Its chat
 	// readiness probe lists only list_contexts, not the whole tool set.
 	var tools []string
-	for _, tool := range []string{"group_history_get_query", "group_history_list_contexts", "group_history_read_messages"} {
+	for _, tool := range toolcontract.GroupHistoryTools() {
 		if exposure[tool] != "hidden" && exposure[tool] != "deferred" {
 			tools = append(tools, tool)
 		}
 	}
 	if len(tools) != 0 {
+		sort.Strings(tools)
 		out[name] = codexlab.MCPServer{URL: address, Headers: headers, Tools: tools}
 	}
 }
@@ -202,8 +206,10 @@ func labSignature(model, instruction string, servers map[string]codexlab.MCPServ
 
 type bridgedCodex struct {
 	*codexlab.Client
-	cleanup func()
-	gate    *codexlab.TurnGate
+	cleanup         func()
+	gate            *codexlab.TurnGate
+	recordDirectory string
+	protocol        string
 }
 
 func (c *bridgedCodex) Close() error { c.cleanup(); return c.Client.Close() }
@@ -215,48 +221,58 @@ func (w *Worker) startCodex(ctx context.Context, current repository.Work, input 
 		return nil, err
 	}
 	onHost := target.Hostname() == "host.docker.internal"
-	var cwd string
-	if onHost {
-		cwd = os.Getenv("KIKO_LOCAL_CODEX_WORK_ROOT")
-		if !filepath.IsAbs(cwd) || w.CodexMCP == nil {
-			return nil, errors.New("host Codex requires an isolated work directory and MCP bridge")
-		}
-	} else {
-		// A fresh conversation doesn't have to wait for Runner to create
-		// durable storage. CX has a private, stable node-local directory.
-		session, e := sessionNodePath("temp", current.SessionID)
-		if e != nil {
-			return nil, e
-		}
-		if e = ensurePrivateDir(session); e != nil {
-			return nil, e
-		}
-		cwd = filepath.Join(session, "codex-work")
-		if e = ensurePrivateDir(cwd); e != nil {
-			return nil, e
-		}
-	}
 	if w.CodexMCP == nil {
 		return nil, errors.New("Codex requires a per-turn MCP bridge")
+	}
+	dirs, err := prepareCodexSessionDirectories(w.Root, current.WorkspaceID, current.SessionID, protocol == "codex_local", onHost)
+	if err != nil {
+		return nil, err
 	}
 	servers, gate, cleanup, err := w.CodexMCP.RegisterTurn(servers, onHost)
 	if err != nil {
 		return nil, err
 	}
-	provider := codexlab.Provider{Protocol: protocol, BaseURL: cfg.Configuration.BaseURL, APIKey: cfg.APIKey, Effort: cfg.ReasoningEffort}
-	if input.ProcessCompletion {
-		provider.TrustedCompletion = prompts.Fill("turn/codex-process-completion", map[string]string{"receipt": input.Text})
-	} else if input.CorrectionOnly {
-		provider.TrustedCompletion = prompts.Text("turn/task-plan-only")
-	} else if input.HumanRequestID != nil {
-		// useHumanResume verified the authorized source, card, revision and
-		// status. Keep raw answers in the input, never at developer priority.
-		provider.TrustedCompletion = prompts.Text("turn/codex-human-resume")
+	provider := codexlab.Provider{
+		Protocol: protocol, BaseURL: cfg.Configuration.BaseURL, APIKey: cfg.APIKey, Effort: cfg.ReasoningEffort,
+		TrustedCompletion: trustedSceneInstruction(input),
 	}
-	c, err := target.Start(ctx, cfg.Configuration.ModelID, cwd, instruction, nativeID, servers, provider)
+	c, err := target.Start(ctx, cfg.Configuration.ModelID, dirs.work, instruction, nativeID, servers, provider)
 	if err != nil {
 		cleanup()
 		return nil, err
 	}
-	return &bridgedCodex{Client: c, cleanup: cleanup, gate: gate}, nil
+	return &bridgedCodex{Client: c, cleanup: cleanup, gate: gate, recordDirectory: dirs.record, protocol: protocol}, nil
+}
+
+// The DB remains authoritative. This private, rebuildable record is for
+// correlating KIKO's per-Session directory with App Server-managed history.
+func writeCodexSessionRecord(dir, nativeID, protocol string) error {
+	payload, err := json.Marshal(struct {
+		ThreadID string `json:"native_thread_id"`
+		Protocol string `json:"protocol"`
+	}{nativeID, protocol})
+	if err != nil {
+		return err
+	}
+	payload = append(payload, '\n')
+	file := filepath.Join(dir, "session.json")
+	if info, err := os.Lstat(file); err == nil && info.Mode().IsRegular() &&
+		info.Mode().Perm() == 0600 && info.Size() == int64(len(payload)) {
+		if current, err := os.ReadFile(file); err == nil && string(current) == string(payload) {
+			return nil
+		}
+	}
+	tmp, err := os.CreateTemp(dir, ".session-*.json")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, writeErr := tmp.Write(payload)
+	if writeErr == nil {
+		writeErr = tmp.Sync()
+	}
+	if err := errors.Join(writeErr, tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), file)
 }

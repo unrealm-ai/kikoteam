@@ -48,17 +48,12 @@ start_managed_codex() {
   if [ "${KIKO_CODEX_API_AUTOSTART:-1}" != 1 ] || [ -n "${KIKO_RESPONSES_CODEX_WS_URL:-}" ]; then return 0; fi
   if [ -n "${KIKO_RESPONSES_CODEX_WS_TOKEN:-}${KIKO_RESPONSES_CODEX_WS_TOKEN_FILE:-}" ]; then return 1; fi
   command -v codex >/dev/null || return 1
-  local root=${KIKO_CODEX_API_STATE_ROOT:-/var/lib/kiko/codex-api}
+  local root=${KIKO_STORAGE_LOCAL_ROOT:-/mnt/kikoteam}
   [[ "$root" == /* && -d "$root" && ! -L "$root" ]] || return 1
-  local state="$root"
-  if ! private_dir "$root"; then
-    [ "$(stat -c '%a:%u' -- "$root" 2>/dev/null)" = 1777:0 ] || return 1
-    state="$root/$(id -u)"
-    mkdir -m 700 -- "$state" 2>/dev/null || private_dir "$state" || return 1
-  fi
-  # The sticky volume root allows arbitrary Compose UIDs without making
-  # their respective Codex homes world-readable or sharing login state.
-  private_dir "$state" || return 1
+  local state="$root/codex"
+  # Managed App Server state belongs to the same persistent POSIX data root
+  # as Pi; do not fall back to an anonymous volume or the engine temp disk.
+  mkdir -m 700 -- "$state" 2>/dev/null || private_dir "$state" || return 1
   local home="$state/process-home"
   mkdir -m 700 -- "$home" 2>/dev/null || private_dir "$home" || return 1
   private_dir "$home" || return 1

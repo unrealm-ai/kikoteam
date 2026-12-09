@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 	_ "time/tzdata" // Keep platform IANA timezones available in minimal deployment images.
 
@@ -41,6 +42,38 @@ func renderPromptInput(work repository.Work, cfg integration.HarnessConfig, inpu
 		return prompts.Fill("input/task-card-context", map[string]string{"card_json": cfg.CardContext, "user_input": text})
 	}
 	return text
+}
+
+// trustedSceneInstruction selects only fixed, application-owned instructions.
+// Root metadata comes from the admitted input; Text may contain a whole batch.
+// Receipts, frozen answers, and card snapshots are never developer messages.
+func trustedSceneInstruction(input repository.Input) string {
+	switch {
+	case input.CorrectionOnly:
+		// Set only after the repository verifies a revision of the active request.
+		return prompts.Text("turn/task-plan-only")
+	case input.HumanRequestID != nil:
+		return prompts.Text("turn/human-resume-provenance")
+	case input.ProcessCompletion:
+		return prompts.Text("turn/bash-completion-provenance")
+	default:
+		return ""
+	}
+}
+
+// The chat adapters use the same source policy for current turn reminders. Only
+// pass the platform clock and authorized configuration/availability messages.
+func renderChatSystemReminder(clock, anomaly string) string {
+	var blocks []string
+	for _, block := range []string{clock, anomaly} {
+		if block = strings.TrimSpace(block); block != "" {
+			blocks = append(blocks, block)
+		}
+	}
+	if len(blocks) == 0 {
+		return ""
+	}
+	return prompts.Fill("turn/chat-system-reminder", map[string]string{"content": strings.Join(blocks, "\n\n")})
 }
 
 // Only Manager's business card projection can advertise a Space. Do not use

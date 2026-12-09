@@ -73,8 +73,9 @@ func boundarySchemaRejections(next sdk.MethodHandler) sdk.MethodHandler {
 }
 
 type boundaryOutput struct {
-	value any
-	id    string
+	value  any
+	id     string
+	cardID string
 }
 
 type boundaryQuestion struct {
@@ -128,7 +129,7 @@ func registerCardBoundaryTools(server *sdk.Server, store CardBoundaryStore, prof
 		if !ok || request.State != "preparing" || !service.ValidID(request.ID) {
 			return boundaryOutput{}, errors.New("unexpected confirmation preparation receipt")
 		}
-		return boundaryOutput{value: map[string]string{"status": "accepted", "request_id": request.ID}, id: request.ID}, nil
+		return boundaryOutput{value: map[string]string{"status": "accepted", "request_id": request.ID}, id: request.ID, cardID: request.Question.TaskID}, nil
 	}); err != nil {
 		return err
 	}
@@ -177,7 +178,7 @@ func registerCardBoundaryTools(server *sdk.Server, store CardBoundaryStore, prof
 		if !ok || receipt["state"] != "preparing" || !service.ValidID(receipt["id"]) || !service.ValidID(receipt["task_id"]) {
 			return boundaryOutput{}, errors.New("unexpected handoff preparation receipt")
 		}
-		return boundaryOutput{value: map[string]string{"state": "accepted", "task_id": receipt["task_id"]}, id: receipt["id"]}, nil
+		return boundaryOutput{value: map[string]string{"state": "accepted", "task_id": receipt["task_id"]}, id: receipt["id"], cardID: receipt["task_id"]}, nil
 	})
 }
 
@@ -199,7 +200,11 @@ func boundaryTool[Args any](server *sdk.Server, name, kind string, taskSchema bo
 		if err == nil {
 			result := &sdk.CallToolResult{}
 			if kind != "" {
-				result.Meta = sdk.Meta{boundaryMeta: map[string]string{"kind": kind, "id": out.id}}
+				receipt := map[string]string{"kind": kind, "id": out.id}
+				if service.ValidID(out.cardID) {
+					receipt["task_id"] = out.cardID
+				}
+				result.Meta = sdk.Meta{boundaryMeta: receipt}
 			}
 			return result, out.value, nil
 		}

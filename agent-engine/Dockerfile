@@ -54,9 +54,7 @@ ENV PATH=/opt/office/bin:$PATH \
     KIKO_CONTEXT_ROOT=/mnt/context \
     KIKO_RUNTIME_TEMP_ROOT=/var/tmp/kikoteam/temp
 RUN install -d -o node -g node /mnt/kikoteam \
-    && install -d -m 1777 /mnt/context /var/tmp/kikoteam/temp /var/lib/kiko/codex-api
-# Keep API-native thread history separate from the Runner/storage mount.
-VOLUME ["/var/lib/kiko/codex-api"]
+    && install -d -m 1777 /mnt/context /var/tmp/kikoteam/temp
 WORKDIR /opt/kikoteam
 COPY --from=go-build /out/agent-engine ./agent-engine/bin/agent-engine
 COPY --from=go-build /out/sandbox-runner ./sandbox-runner/bin/sandbox-runner

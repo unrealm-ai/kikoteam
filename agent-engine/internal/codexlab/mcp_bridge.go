@@ -71,20 +71,10 @@ func (b *MCPBridge) RegisterTurn(servers map[string]MCPServer, onHost bool) (map
 	}
 	result := make(map[string]MCPServer, len(servers))
 	for name, server := range servers {
-		var handler http.Handler
-		if server.LocalHandler != nil {
-			if name != "kiko_skills" || server.URL != "" || len(server.Headers) != 0 {
-				cleanup()
-				return nil, nil, nil, errors.New("untrusted local Codex MCP route")
-			}
-			handler = server.LocalHandler
-		} else {
-			var err error
-			handler, err = b.proxy(name, server)
-			if err != nil {
-				cleanup()
-				return nil, nil, nil, err
-			}
+		handler, err := b.proxy(name, server)
+		if err != nil {
+			cleanup()
+			return nil, nil, nil, err
 		}
 		var entropy [32]byte
 		if _, err := rand.Read(entropy[:]); err != nil {
@@ -93,10 +83,10 @@ func (b *MCPBridge) RegisterTurn(servers map[string]MCPServer, onHost bool) (map
 		}
 		path := "/kiko-codex-mcp/" + hex.EncodeToString(entropy[:])
 		b.mu.Lock()
-		b.routes[path] = limitMCPTools(handler, server.Tools, gate, name, time.Duration(server.ToolTimeoutSeconds)*time.Second)
+		b.routes[path] = limitMCPTools(handler, server.Tools, gate, name, time.Duration(server.ToolTimeoutSeconds)*time.Second, server.FilterCall)
 		b.mu.Unlock()
 		paths = append(paths, path)
-		server.URL, server.Headers, server.LocalHandler = origin+path, nil, nil
+		server.URL, server.Headers, server.FilterCall = origin+path, nil, nil
 		result[name] = server
 	}
 	return result, gate, cleanup, nil
@@ -180,7 +170,7 @@ func (b *MCPBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // Preserve the narrowed catalogue even if a client sends tools/call directly.
-func limitMCPTools(next http.Handler, allowed []string, gate *TurnGate, server string, callBudget time.Duration) http.Handler {
+func limitMCPTools(next http.Handler, allowed []string, gate *TurnGate, server string, callBudget time.Duration, filter func(context.Context, string, json.RawMessage) bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		budget := mcpHeaderBudget
 		if r.Method == http.MethodPost {
@@ -190,8 +180,12 @@ func limitMCPTools(next http.Handler, allowed []string, gate *TurnGate, server s
 				return
 			}
 			var call struct {
+				ID     json.RawMessage
 				Method string
-				Params struct{ Name string }
+				Params struct {
+					Name      string
+					Arguments json.RawMessage
+				}
 			}
 			if json.Unmarshal(raw, &call) != nil || call.Method == "" {
 				http.Error(w, "invalid MCP request", http.StatusBadRequest)
@@ -212,12 +206,19 @@ func limitMCPTools(next http.Handler, allowed []string, gate *TurnGate, server s
 					http.Error(w, "tool not available", http.StatusForbidden)
 					return
 				}
-				boundary, release, ok := gate.admit(server, call.Params.Name)
+				boundary, release, ok := gate.admit(server, call.Params.Name, call.Params.Arguments)
 				if !ok {
 					http.Error(w, "此轮有尚未收尾的确认、交接或工具调用。不要并行执行该操作。", http.StatusConflict)
 					return
 				}
 				defer release()
+				if filter != nil && !filter(r.Context(), call.Params.Name, call.Params.Arguments) {
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": call.ID, "result": map[string]any{
+						"isError": true, "content": []map[string]string{{"type": "text", "text": "当前轮未获准读取该技能或文件。"}},
+					}})
+					return
+				}
 				if boundary != nil {
 					r = r.WithContext(context.WithValue(r.Context(), boundaryContextKey{}, boundary))
 				}

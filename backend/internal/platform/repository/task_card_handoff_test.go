@@ -149,6 +149,15 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		originChat, originSession, input, originConversation = chat.ID, chat.ID, *chat.InitialInputID, conv.ID
 	}
 	id, turn := startHistoryTestTask(t, store, workspace, originSession, input)
+	var otherCard struct {
+		ID string `json:"task_id"`
+	}
+	if source == "codex" {
+		value, err := store.WorkTool(ctx, manager.WorkScope{Identity: id.DelegationIdentity, InputID: input}, "create_task",
+			manager.WorkArguments{RequestKey: "independent-card", Title: "另一张任务卡", Goal: "同轮检查另一张任务卡"})
+		check(err)
+		check(json.Unmarshal(value.(json.RawMessage), &otherCard))
+	}
 	if !trigger {
 		value, err := store.WorkTool(ctx, manager.WorkScope{Identity: id.DelegationIdentity, InputID: input}, "create_task", manager.WorkArguments{RequestKey: "same-card", Title: "核对报表", Goal: requirement})
 		check(err)
@@ -301,6 +310,13 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		if !errors.As(err, &denied) || denied.Code != "card_handoff_pending" {
 			t.Fatalf("old handler was able to write progress during handoff: %v", err)
 		}
+		if source == "codex" && scope.Identity.SessionID == originSession {
+			if _, err := store.UpdateTaskProgress(ctx, manager.WorkScope{Identity: scope.Identity, InputID: scope.InputID},
+				manager.ProgressUpdate{TaskID: otherCard.ID, BaseVersion: "0", Summary: "继续推进另一张卡"}); err != nil {
+				t.Fatalf("Manager rejected the independently authorized card while handoff was preparing: %v", err)
+			}
+		}
+
 		check(store.ReconcileCardHandoffs(ctx))
 		var waiting bool
 		check(db.QueryRow(`SELECT state='preparing' AND destination_session_id IS NULL FROM manager_task_card_handoffs WHERE id=$1`, receipt["id"]).Scan(&waiting))
@@ -712,7 +728,11 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 	var cards, active, work int
 	check(db.QueryRow(`SELECT (SELECT count(*) FROM manager_tasks WHERE card_title IS NOT NULL),
  (SELECT count(*) FROM manager_sessions WHERE task_id=$1 AND card_released_at IS NULL),(SELECT count(*) FROM manager_work_items)`, card.ID).Scan(&cards, &active, &work))
-	if cards != 1 || active != 1 || work != 0 {
+	wantCards := 1
+	if otherCard.ID != "" {
+		wantCards++
+	}
+	if cards != wantCards || active != 1 || work != 0 {
 		t.Fatal(cards, active, work)
 	}
 	if _, err := store.Session(ctx, workspace, owner, third); err != nil {

@@ -66,7 +66,13 @@ func asyncAttachmentModelReply(t *testing.T, w http.ResponseWriter, body runtime
 			}
 			return true
 		}
-		humanToolStream(t, w, []string{"mcp__input_attachments__file_materialize"}, []any{map[string]any{"file": map[string]string{"kind": "input_attachment", "id": asyncTaskAttachmentID(user, body)}}})
+		materialize := "mcp__task_cards__file_materialize"
+		for _, tool := range body.Tools {
+			if tool.Function.Name == "mcp__input_attachments__file_materialize" {
+				materialize = tool.Function.Name
+			}
+		}
+		humanToolStream(t, w, []string{materialize}, []any{map[string]any{"file": map[string]string{"kind": "input_attachment", "id": asyncTaskAttachmentID(user, body)}}})
 		return true
 	}
 	if strings.Contains(user, asyncLaterText) {
@@ -83,16 +89,18 @@ func asyncAttachmentModelReply(t *testing.T, w http.ResponseWriter, body runtime
 		humanTextStream(t, w, "fixture failure")
 		return true
 	}
-	args := map[string]any{"instructions": asyncTaskRequest, "attachment_ids": []string{id[1]}}
+	files := []map[string]string{{"kind": "input_attachment", "id": id[1]}}
+	args := map[string]any{"instructions": asyncTaskRequest, "files": files}
 	tool := "mcp__task_delegation__task_card_start_sub_session"
 	if isAppend {
+		_, suffix, _ := strings.Cut(user, "task_id=")
+		selector := strings.Fields(suffix)[0]
 		if last.Role == "user" {
-			_, suffix, _ := strings.Cut(user, "task_id=")
-			humanToolStream(t, w, []string{"mcp__task_cards__task_card_get"}, []any{map[string]string{"task_id": strings.Fields(suffix)[0]}})
+			humanToolStream(t, w, []string{"mcp__task_cards__task_card_get"}, []any{map[string]string{"task_id": selector}})
 			return true
 		}
-		tool = "mcp__task_delegation__task_card_send_to_sub_session"
-		args = map[string]any{"sub_session_id": receiptID(body, childFieldID), "message": asyncRetry, "attachment_ids": []string{id[1]}}
+		tool = "mcp__task_cards__task_card_supplement"
+		args = map[string]any{"task_id": selector, "changes": asyncRetry, "files": files}
 	} else if last.Role == "user" {
 		humanToolStream(t, w, []string{"mcp__task_cards__task_card_create"}, []any{map[string]string{"title": "核对上传附件", "goal": "核对指定附件内容", "request_key": "attachment"}})
 		return true
@@ -100,21 +108,21 @@ func asyncAttachmentModelReply(t *testing.T, w http.ResponseWriter, body runtime
 		args["task_id"] = receiptID(body, cardFieldID)
 	}
 	switch {
-	case strings.Contains(lastText, "permission_denied"):
-		delete(args, "attachment_ids")
-		args["source_files_unused"] = true
-	case strings.Contains(lastText, "attachment_retry_required"):
+	case strings.Contains(lastText, "permission_denied") || strings.Contains(lastText, "attachment_retry_required"):
 		// Correct the rejected selector while keeping the user's actual file.
-	case strings.Contains(lastText, "accepted") || isAppend && strings.Contains(lastText, "receipt"):
+	case strings.Contains(lastText, "accepted") || isAppend && (strings.Contains(lastText, "queued") || strings.Contains(lastText, "recorded")):
 		humanTextStream(t, w, "attachment task queued")
 		return true
 	case strings.Contains(lastText, "edition"):
-		args["attachment_paths"] = []string{"outputs/unreferenced.csv"}
+		if !isAppend {
+			args["files"] = append(append([]map[string]string{}, files...), map[string]string{"kind": "project_file", "path": "outputs/unreferenced.csv"})
+		}
 	default:
 		t.Errorf("unexpected delegation receipt: %s", lastText)
 		humanTextStream(t, w, "fixture failure")
 		return true
 	}
+
 	humanToolStream(t, w, []string{tool}, []any{args})
 	return true
 }

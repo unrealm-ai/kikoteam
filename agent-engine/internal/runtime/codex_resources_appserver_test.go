@@ -35,7 +35,7 @@ func wireCodexTool(list any, name, namespace string) wireCodexFunction {
 
 // Use the real, isolated App Server over WebSocket, but a deterministic local
 // model provider, fake Manager authority and fake approved remote MCP relay.
-func callCodexResourcesWithRealAppServer(t *testing.T, prompt string, servers map[string]codexlab.MCPServer) {
+func callCodexResourcesWithRealAppServer(t *testing.T, prompt string, servers map[string]codexlab.MCPServer, skillFile string) {
 	t.Helper()
 	if os.Getenv("KIKO_RESPONSES_CODEX_WS_URL") == "" {
 		t.Skip("isolated Responses App Server not configured")
@@ -51,7 +51,8 @@ func callCodexResourcesWithRealAppServer(t *testing.T, prompt string, servers ma
 			return
 		}
 		input := fmt.Sprint(req["input"])
-		step, tool, args := "skill", codexSkillTool, `{"skill":"pinned-skill"}`
+		skillArgs, _ := json.Marshal(map[string]string{"path": skillFile})
+		step, tool, args := "skill", codexSkillTool, string(skillArgs)
 		if strings.Contains(input, "Pinned private fixture body") {
 			step, tool, args = "relay", "example", "{}"
 		}
@@ -136,7 +137,7 @@ func callCodexResourcesWithRealAppServer(t *testing.T, prompt string, servers ma
 
 // Opt-in only. The recorded model transport is a real local Codex login,
 // while both resources and their Manager/third-party data remain synthetic.
-func callCodexResourcesWithMacLogin(t *testing.T, prompt string, servers map[string]codexlab.MCPServer) {
+func callCodexResourcesWithMacLogin(t *testing.T, prompt string, servers map[string]codexlab.MCPServer, skillFile string) {
 	t.Helper()
 	model := os.Getenv("KIKO_CODEX_RESOURCE_LIVE_MODEL")
 	if model == "" {
@@ -150,7 +151,7 @@ func callCodexResourcesWithMacLogin(t *testing.T, prompt string, servers map[str
 	}
 	defer c.Close()
 	var final string
-	_, err = c.Prompt(ctx, "This is a fixture integration check. First actually call the available skill_read tool with skill pinned-skill to read SKILL.md. Then actually call the available third-party tool named example. Do not substitute filesystem or network calls for these tools. If both calls succeed, output only CX_SKILL_AND_PLUGIN_OK.", nil, func(event pi.Update) {
+	_, err = c.Prompt(ctx, "This is a fixture integration check. First actually call the KIKO Runner read tool to read `"+skillFile+"`. Then actually call the available third-party tool named example. Do not substitute filesystem or network calls for these tools. If both calls succeed, output only CX_SKILL_AND_PLUGIN_OK.", nil, func(event pi.Update) {
 		if event["type"] == "message_end" && event["intermediate"] != true {
 			final = fmt.Sprint(event["message"])
 		}

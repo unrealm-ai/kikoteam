@@ -14,8 +14,9 @@ import (
 // BoundaryReceipt is produced only by the authorized Manager MCP route. It is
 // not derived from freeform model messages or MCP content returned to a model.
 type BoundaryReceipt struct {
-	Kind string `json:"kind"`
-	ID   string `json:"id"`
+	Kind   string `json:"kind"`
+	ID     string `json:"id"`
+	CardID string `json:"task_id,omitempty"`
 }
 
 // TurnGate protects every MCP tool route of a single native turn, including
@@ -51,29 +52,43 @@ func boundaryKind(server, tool string) string {
 	return ""
 }
 
-func allowedAfterBoundary(kind, server, tool string) bool {
+// The Manager receipt supplies the card affected by the accepted operation.
+// A model-provided target is only a selector for Manager authorization; it
+// cannot widen access to the original card or unlock an implicit target.
+func allowedAfterBoundary(receipt BoundaryReceipt, server, tool string, args json.RawMessage) bool {
+	anotherCard := func() bool {
+		if !validBoundaryID(receipt.CardID) {
+			return false // Older Managers still get the previous policy.
+		}
+		var target struct {
+			ID string `json:"task_id"`
+		}
+		return json.Unmarshal(args, &target) == nil && validBoundaryID(target.ID) && target.ID != receipt.CardID
+	}
 	switch server {
 	case "task_cards":
 		switch tool {
 		case "task_card_get", "task_card_list":
 			return true
+		case "task_card_supplement", "task_card_stop", "task_card_submit_result":
+			return anotherCard()
 		case "save_artifact_to_task_card":
-			return kind == "human" // Manager allows supporting material only on the waiting card.
+			return receipt.Kind == "human" || anotherCard()
 		}
 	case "artifacts":
-		return kind == "human" && tool == "save_artifact_to_task_card"
+		return tool == "save_artifact_to_task_card" && (receipt.Kind == "human" || anotherCard())
 	case "task_progress":
-		return kind == "human" && tool == "task_card_update_progress" // Manager allows facts, not plan changes.
+		return tool == "task_card_update_progress" && (receipt.Kind == "human" || anotherCard())
 	case "kiko_card_boundary":
 		return tool == "task_card_confirmation_list_candidates" || tool == "task_card_confirmation_replace"
 	}
 	return false
 }
 
-func (g *TurnGate) admit(server, tool string) (*boundaryCall, func(), bool) {
+func (g *TurnGate) admit(server, tool string, args json.RawMessage) (*boundaryCall, func(), bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.closed || g.exclusive || g.uncertain != "" || (g.boundary.ID != "" && !allowedAfterBoundary(g.boundary.Kind, server, tool)) {
+	if g.closed || g.exclusive || g.uncertain != "" || (g.boundary.ID != "" && !allowedAfterBoundary(g.boundary, server, tool, args)) {
 		return nil, nil, false
 	}
 	kind := boundaryKind(server, tool)

@@ -53,10 +53,10 @@ type MCPServer struct {
 	Headers            map[string]string
 	Tools              []string
 	RequiredTool       string
-	RequiredTools      []string     // Additional tools that must be ready before submitting the model turn.
-	AwaitTool          string       // A bounded best-effort wait, not a native readiness prerequisite.
-	LocalHandler       http.Handler `json:"-"`
-	ToolTimeoutSeconds int          // Optional business call budget; never supplied by the model.
+	RequiredTools      []string                                            // Additional tools that must be ready before submitting the model turn.
+	AwaitTool          string                                              // A bounded best-effort wait, not a native readiness prerequisite.
+	FilterCall         func(context.Context, string, json.RawMessage) bool `json:"-"`
+	ToolTimeoutSeconds int                                                 // Optional business call budget; never supplied by the model.
 }
 
 type Provider struct {
@@ -64,7 +64,7 @@ type Provider struct {
 	BaseURL           string
 	APIKey            string
 	Effort            string
-	TrustedCompletion string // Trusted Engine receipt framing, never from a model-provided marker.
+	TrustedCompletion string // Fixed Engine scene guidance, never a receipt, answer, or model-provided marker.
 }
 
 // EndpointForProtocol never falls back between login and API deployments.
@@ -342,13 +342,13 @@ func (e Endpoint) Start(ctx context.Context, model, cwd, instructions, native st
 		}
 	}
 	// A warm thread/resume can retain the previous developer instructions.
-	// Append verified receipt evidence or a fixed provenance explanation,
-	// not a dynamic authority override or raw user-supplied answers.
+	// Only append fixed Engine instructions scoped to the upcoming input.
+	// Never inject a receipt, a user-supplied answer, or a new grant.
 	if provider.TrustedCompletion != "" {
-		receipt := map[string]any{"type": "message", "role": "developer", "content": []map[string]string{
+		scene := map[string]any{"type": "message", "role": "developer", "content": []map[string]string{
 			{"type": "input_text", "text": provider.TrustedCompletion},
 		}}
-		if e := c.call(ready, "thread/inject_items", map[string]any{"threadId": c.thread, "items": []any{receipt}}, nil); e != nil {
+		if e := c.call(ready, "thread/inject_items", map[string]any{"threadId": c.thread, "items": []any{scene}}, nil); e != nil {
 			return nil, e
 		}
 	}

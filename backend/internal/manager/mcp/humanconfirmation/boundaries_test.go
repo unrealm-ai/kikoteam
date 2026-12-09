@@ -26,7 +26,7 @@ func (s *boundaryTestStore) HumanTaskTool(_ context.Context, scope service.Human
 	if op == "recipients" {
 		return map[string]string{"version": "1"}, s.err
 	}
-	return service.HumanRequest{ID: s.receipt, State: "preparing"}, s.err
+	return service.HumanRequest{ID: s.receipt, State: "preparing", Question: service.HumanQuestion{TaskID: s.task}}, s.err
 }
 func (s *boundaryTestStore) ReplaceCardConfirmation(_ context.Context, scope service.HumanRuntimeScope, _ string, version int64, q *service.HumanQuestion) (any, error) {
 	s.scope, s.op, s.question = scope, "replace", q
@@ -165,7 +165,7 @@ func TestCardBoundaryReturnsTrustedMetadataOnlyForPreparation(t *testing.T) {
 	args := fmt.Sprintf(`{"candidateId":%q,"rules_version":"1","type":"approval","goal":"核对","background":"示例","knownFacts":[],"proposedAction":"继续","impactScope":"本卡","ifNotConfirmed":"等待"}`, service.NewID())
 	resp := decodeBoundary(t, call("correction-task", cc, boundaryCall("task_card_confirmation_request", args), nil))
 	meta, _ := resp.Result.Meta[boundaryMeta].(map[string]any)
-	if resp.Result.IsError || meta["kind"] != "human" || meta["id"] != store.receipt ||
+	if resp.Result.IsError || meta["kind"] != "human" || meta["id"] != store.receipt || meta["task_id"] != store.task ||
 		store.op != "request" || store.scope.InputID != input || store.scope.Identity != identity || store.scope.CardBoundaryProfile != "correction-task" ||
 		store.question.TaskID != "" || store.question.DecisionRequired == nil || !*store.question.DecisionRequired {
 		t.Fatalf("incorrect preparation or scope: %+v, %+v", resp.Result, store)
@@ -200,7 +200,7 @@ func TestCardBoundaryReturnsTrustedMetadataOnlyForPreparation(t *testing.T) {
 	resp = decodeBoundary(t, call("task", tc, boundaryCall("task_card_handoff",
 		fmt.Sprintf(`{"target_employee_id":%q,"summary":"核对完毕"}`, employee)), nil))
 	meta, _ = resp.Result.Meta[boundaryMeta].(map[string]any)
-	if resp.Result.IsError || meta["kind"] != "handoff" || meta["id"] != store.receipt ||
+	if resp.Result.IsError || meta["kind"] != "handoff" || meta["id"] != store.receipt || meta["task_id"] != store.task ||
 		store.work.TargetEmployeeID != employee || store.work.OperationID != "card-mcp:"+input {
 		t.Fatalf("handoff result / derived operation ID: %+v, %+v", resp.Result, store)
 	}

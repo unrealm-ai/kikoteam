@@ -67,7 +67,7 @@ func TestMCPBridgeBusinessBudgetAppliesOnlyToToolCalls(t *testing.T) {
 			}
 			w.WriteHeader(http.StatusOK)
 		})
-		h := limitMCPTools(next, []string{"publish_note"}, &TurnGate{}, "xiaohongshu", toolBudget)
+		h := limitMCPTools(next, []string{"publish_note"}, &TurnGate{}, "xiaohongshu", toolBudget, nil)
 		out := httptest.NewRecorder()
 		h.ServeHTTP(out, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tc.wire)))
 		if out.Code != http.StatusOK {

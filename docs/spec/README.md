@@ -7,6 +7,7 @@
 | 平台服务配置 | [邮件与注册、GitHub 插件 OAuth、开发者模式](platform-service-settings.md) | 自动化夹具和隔离 PostgreSQL；未验证真实 SMTP 送达或真实 GitHub 授权 |
 | 账号拉新邀请 | [独立推荐链接、归因与积分](account-referrals.md) | 真实 PostgreSQL、HTTP 流程、Web 请求契约；邮件走夹具 |
 | 本地启动器 | [无宿主机 Python 的 Compose 启停与安装引导](local-launcher.md) | macOS 真机 Compose；macOS/Linux CLI 黑盒（含模拟 Docker 安装） |
+| CX 工作目录 | [API 与本机 Codex 会话工作目录](harness-work-directories.md) | 路径、会话隔离与可选挂载回归；不迁移旧目录 |
 | 镜像发布 | [主分支与版本标签的 AMD64 镜像发布](tagged-multiarch-release.md) | 推送到主分支后构建三个服务镜像，通过 AMD64 验收后更新部署指针 |
 | 渠道接收反应 | [飞书、钉钉原消息接收反应](channel-receipt-reactions.md) | 隔离 PostgreSQL、供应商 HTTP 夹具与钉钉实测通过；飞书真实贴表情待验 |
 | 主对话与任务提示词 | [轮内即时回复、委派回执、员工身份和能力包](task-package-prompt.md) | 工具契约、隔离 PostgreSQL、原生 Pi；真实 IM 客户端送达另验 |

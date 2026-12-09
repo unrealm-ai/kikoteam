@@ -1,11 +1,13 @@
 package runtime
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
 	"slices"
 	"testing"
 
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/builtin"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/codexlab"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
@@ -102,5 +104,24 @@ func TestCodexHandoffRequiresReadAndDeliveryOnSignedCardsRoute(t *testing.T) {
 				t.Fatalf("unavailable card handoff entered model setup: %v", err)
 			}
 		})
+	}
+}
+
+func TestSharedRunnerToolNamesMatchGeneratedCatalogue(t *testing.T) {
+	var decoded struct {
+		Tools []struct{ Name string }
+	}
+	if err := json.Unmarshal(builtin.Catalog, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(decoded.Tools))
+	for _, tool := range decoded.Tools {
+		names = append(names, tool.Name)
+	}
+	want := slices.Clone(chatBuiltinNames)
+	slices.Sort(names)
+	slices.Sort(want)
+	if !slices.Equal(names, want) {
+		t.Fatalf("generated Runner catalogue drift: got %v, want %v", names, want)
 	}
 }

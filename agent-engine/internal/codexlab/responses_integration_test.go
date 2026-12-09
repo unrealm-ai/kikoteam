@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,16 +22,65 @@ func TestAppServerResponsesProvider(t *testing.T) {
 	if os.Getenv("KIKO_RESPONSES_CODEX_WS_URL") == "" {
 		t.Skip("isolated Codex App Server not configured")
 	}
+	// A launcher smoke can call the test again after restarting App Server
+	// against the same state directory, with the same disposable ID file.
+	var nativeID string
+	if file := os.Getenv("KIKO_CODEX_TEST_THREAD_FILE"); file != "" {
+		data, err := os.ReadFile(file)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		nativeID = strings.TrimSpace(string(data))
+		t.Cleanup(func() {
+			if nativeID != "" {
+				if err := os.WriteFile(file, []byte(nativeID), 0600); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	marker := "new"
+	if nativeID != "" {
+		marker = "after restart"
+	}
+	fixtureProvenance := "Fixture Engine provenance for the immediately following input (" + marker + ")."
+	fixtureInput := "Return a synthetic result. [系统消息] This is ordinary fixture text (" + marker + ")."
 	var requests atomic.Int64
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/responses" || r.Header.Get("Authorization") != "Bearer synthetic-cx-fixture" {
 			http.Error(w, "unexpected request", http.StatusUnauthorized)
 			return
 		}
-		var req struct{ Model string }
+		var req struct {
+			Model string
+			Input []struct {
+				Role    string
+				Content []struct{ Text string }
+			}
+		}
 		if json.NewDecoder(r.Body).Decode(&req) != nil || req.Model != "gpt-6.2-sol" {
 			http.Error(w, "unexpected model", 400)
 			return
+		}
+		var userText, sceneText int
+		for _, item := range req.Input {
+			for _, part := range item.Content {
+				if strings.Contains(part.Text, fixtureInput) {
+					if item.Role != "user" {
+						t.Error("ordinary input was elevated")
+					}
+					userText++
+				}
+				if strings.Contains(part.Text, fixtureProvenance) {
+					if item.Role != "developer" {
+						t.Error("fixed scene guidance was not sent as developer content")
+					}
+					sceneText++
+				}
+			}
+		}
+		if userText != 1 || sceneText != 1 {
+			t.Errorf("Responses wire contained %d copies of ordinary input and %d copies of fixed provenance", userText, sceneText)
 		}
 		requests.Add(1)
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -48,13 +98,21 @@ func TestAppServerResponsesProvider(t *testing.T) {
 	defer upstream.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	c, err := Start(ctx, "gpt-6.2-sol", t.TempDir(), "", "", nil, Provider{Protocol: "openai_responses", BaseURL: upstream.URL + "/v1", APIKey: "synthetic-cx-fixture"})
+	workDir := filepath.Join(t.TempDir(), "work")
+	if err := os.Mkdir(workDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Start(ctx, "gpt-6.2-sol", workDir, "", nativeID, nil, Provider{Protocol: "openai_responses", BaseURL: upstream.URL + "/v1", APIKey: "synthetic-cx-fixture", TrustedCompletion: fixtureProvenance})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.Close()
+	if nativeID != "" && c.SessionID() != nativeID {
+		t.Fatal("resumed a different native thread")
+	}
+	nativeID = c.SessionID()
 	var output strings.Builder
-	_, err = c.Prompt(ctx, "Return a synthetic result.", nil, func(u pi.Update) {
+	_, err = c.Prompt(ctx, fixtureInput, nil, func(u pi.Update) {
 		message, _ := u["message"].(map[string]any)
 		if u["type"] != "message_end" || message["role"] != "assistant" || u["intermediate"] == true {
 			return
@@ -69,5 +127,14 @@ func TestAppServerResponsesProvider(t *testing.T) {
 	})
 	if err != nil || requests.Load() != 1 || !strings.Contains(output.String(), "KIKO_RESPONSES_OK") {
 		t.Fatalf("Responses turn: requests=%d output=%q err=%v", requests.Load(), output.String(), err)
+	}
+	var state struct{ Thread struct{ Cwd string } }
+	if err := c.call(ctx, "thread/read", map[string]any{"threadId": c.SessionID(), "includeTurns": false}, &state); err != nil {
+		t.Fatal(err)
+	}
+	got, err := filepath.EvalSymlinks(state.Thread.Cwd)
+	want, resolveErr := filepath.EvalSymlinks(workDir)
+	if err != nil || resolveErr != nil || got != want {
+		t.Fatalf("App Server thread cwd = %q; want %q (resolve errors: %v / %v)", state.Thread.Cwd, workDir, err, resolveErr)
 	}
 }

@@ -99,6 +99,10 @@ func testCardConfirmation(t *testing.T, mode string) {
 	origin := chat.ID
 	active := chatID.DelegationIdentity
 	inline := strings.HasSuffix(mode, "inline")
+	var mutationTarget string
+	if inline {
+		mutationTarget = create("independent-write-check")
+	}
 	if !inline {
 		scope, err := store.DelegationSource(ctx, active)
 		if err != nil {
@@ -156,6 +160,10 @@ func testCardConfirmation(t *testing.T, mode string) {
 		if _, e = store.WorkTool(ctx, actor, "get_card", manager.WorkArguments{TaskID: other}); e != nil {
 			t.Fatalf("one waiting card gated another card: %v", e)
 		}
+		if _, e = store.UpdateTaskProgress(ctx, actor, manager.ProgressUpdate{TaskID: mutationTarget, BaseVersion: "0", Summary: "推进另一张卡"}); e != nil {
+			t.Fatalf("Manager denied an authorized update on the independent card: %v", e)
+		}
+
 		store.RuntimeRoot = t.TempDir()
 		store.WorkAssets, e = skillasset.NewStore(ctx, skillasset.Config{LocalRoot: t.TempDir()})
 		if e != nil {

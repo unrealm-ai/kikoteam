@@ -114,3 +114,5 @@ registration=$(sql "SELECT EXISTS (SELECT 1 FROM public.manager_engines WHERE ho
 # API Codex is present without any model account, API key, host App Server,
 # or operator-provisioned WebSocket secret; it is not Engine liveness.
 wait_until 'packaged API Codex App Server' ready_managed_codex
+# Built-in Codex state must be backed by the same data mount as Pi sessions.
+test -f "$storage/codex/config.toml"

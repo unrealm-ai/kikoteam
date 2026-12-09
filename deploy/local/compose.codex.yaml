@@ -4,12 +4,19 @@ services:
     environment:
       KIKO_LOCAL_CODEX_WS_URL: ${KIKO_LOCAL_CODEX_WS_URL:-}
       KIKO_LOCAL_CODEX_WS_TOKEN: ${KIKO_LOCAL_CODEX_WS_TOKEN:-}
-      KIKO_LOCAL_CODEX_WORK_ROOT: ${KIKO_LOCAL_CODEX_WORK_ROOT:-}
+      KIKO_LOCAL_CODEX_DATA_ROOT: ${KIKO_LOCAL_CODEX_DATA_ROOT:-${HOME}/.kiko-codex}
+      KIKO_ENGINE_DATA_HOST_ROOT: ${KIKO_LOCAL_STORAGE_HOST_ROOT:?use start.sh}
+      KIKO_LOCAL_CODEX_WORKSPACES_MOUNT: /run/kiko-local-codex/workspaces
       KIKO_CODEX_MCP_BRIDGE_LISTEN: 0.0.0.0:4188
       KIKO_CODEX_MCP_BRIDGE_INNER_ORIGIN: http://127.0.0.1:4188
       KIKO_CODEX_MCP_BRIDGE_HOST_ORIGIN: http://127.0.0.1:${KIKO_CODEX_MCP_HOST_PORT:-4188}
     ports:
       - "127.0.0.1:${KIKO_CODEX_MCP_HOST_PORT:-4188}:4188"
     volumes:
-      # Preserve previously configured API thread history when using its private bind.
-      - "${KIKO_CODEX_API_STATE_DIR:-codex-api-state}:/var/lib/kiko/codex-api"
+      # Only platform session records and empty working directories. The
+      # Mac's sibling codex/ directory is owned by its App Server.
+      - type: bind
+        source: "${KIKO_LOCAL_CODEX_DATA_ROOT:-${HOME}/.kiko-codex}/workspaces"
+        target: /run/kiko-local-codex/workspaces
+        bind:
+          create_host_path: false

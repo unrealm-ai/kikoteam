@@ -1,12 +1,16 @@
 package runtime
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/builtin"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/harness"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -65,12 +69,15 @@ func TestCodexResourcesThroughPerTurnBridge(t *testing.T) {
 			scope = filepath.Join("workspaces", work.WorkspaceID)
 		}
 		target := filepath.Join(root, scope, "skills", skill.SkillID, "versions", skill.VersionID, "files")
-		if err := os.MkdirAll(filepath.Join(target, "references"), 0700); err != nil {
-			t.Fatal(err)
+		for _, dir := range []string{"references", "scripts"} {
+			if err := os.MkdirAll(filepath.Join(target, dir), 0700); err != nil {
+				t.Fatal(err)
+			}
 		}
 		for name, data := range map[string][]byte{
 			"SKILL.md":            []byte("---\nname: " + skill.Name + "\ndescription: Pinned capability description\n" + extra + "---\nPinned private fixture body"),
 			"references/guide.md": []byte("Pinned reference"),
+			"scripts/check.sh":    []byte("printf 'RUNNER_SKILL_ALIAS_OK'"),
 			"archive.zip":         {0x00, 0xFF},
 		} {
 			if err := os.WriteFile(filepath.Join(target, name), data, 0600); err != nil {
@@ -95,8 +102,8 @@ func TestCodexResourcesThroughPerTurnBridge(t *testing.T) {
 			}
 			var data map[string]string
 			if json.NewDecoder(r.Body).Decode(&data) != nil || data["phase"] != "skill_check" ||
-				data["skill_id"] != public.SkillID && data["skill_id"] != explicit.SkillID ||
-				data["version_id"] != public.VersionID && data["version_id"] != explicit.VersionID {
+				!(data["skill_id"] == public.SkillID && data["version_id"] == public.VersionID ||
+					data["skill_id"] == explicit.SkillID && data["version_id"] == explicit.VersionID) {
 				t.Error("Skill authorization did not bind selected release")
 				http.Error(w, "wrong scope", 403)
 				return
@@ -106,6 +113,47 @@ func TestCodexResourcesThroughPerTurnBridge(t *testing.T) {
 				return
 			}
 			_, _ = io.WriteString(w, `{"allowed":true}`)
+		case "/fixture-runner":
+			var rpc struct {
+				ID     json.RawMessage
+				Method string
+				Params struct {
+					Name      string
+					Arguments struct{ Path string }
+				}
+			}
+			if r.Header.Get("Authorization") != "Bearer fixture-runner-token" || json.NewDecoder(r.Body).Decode(&rpc) != nil {
+				http.Error(w, "invalid Runner fixture request", 400)
+				return
+			}
+			switch rpc.Method {
+			case "tools/list":
+				writeChatToolResult(w, rpc.ID, builtin.Catalog)
+			case "initialize":
+				writeChatToolResult(w, rpc.ID, map[string]any{"protocolVersion": codexRunnerWireVersion, "serverInfo": map[string]string{"name": "fixture-runner", "version": "1"}, "capabilities": map[string]any{"tools": map[string]any{}}})
+			case "notifications/initialized", "notifications/cancelled":
+				w.WriteHeader(http.StatusAccepted)
+			case "ping":
+				writeChatToolResult(w, rpc.ID, map[string]any{})
+			case "tools/call":
+				if rpc.Params.Name != "read" {
+					t.Error("wrong Runner fixture tool")
+					http.Error(w, "wrong Runner fixture tool", 400)
+					return
+				}
+				if rpc.Params.Arguments.Path == "ordinary.txt" {
+					writeChatToolResult(w, rpc.ID, map[string]any{"content": []map[string]string{{"type": "text", "text": "ORDINARY_RUNNER_RESULT"}}})
+					return
+				}
+				data, err := os.ReadFile(rpc.Params.Arguments.Path)
+				if err != nil {
+					writeChatToolError(w, rpc.ID, "Runner fixture no file")
+					return
+				}
+				writeChatToolResult(w, rpc.ID, map[string]any{"content": []map[string]string{{"type": "text", "text": string(data)}}})
+			default:
+				http.Error(w, "unknown Runner fixture method", 400)
+			}
 		case plugin.Endpoint:
 			if r.Header.Get("Authorization") != "Bearer deployment-relay-token" || r.Header.Get("X-Api-Key") != "" || r.Header.Get("Cookie") != "" {
 				t.Error("Unsigned caller credentials escaped the bridge")
@@ -152,15 +200,22 @@ func TestCodexResourcesThroughPerTurnBridge(t *testing.T) {
 	cfg := integration.HarnessConfig{Mode: "chat", ChatExecution: true, WorkspaceID: work.WorkspaceID,
 		AgentID: work.AgentID, SessionID: work.SessionID, ConversationID: work.ConversationID, CapabilityToken: "scoped-capability",
 		Resources: integration.Resources{Skills: []integration.Skill{public, explicit}, Plugins: []integration.Plugin{plugin}}}
-	if _, problems, err := (&Worker{Root: root}).linkSkills(t.Context(), work, cfg.Resources.Skills); err != nil || len(problems) != 0 {
+	skillDir, problems, err := (&Worker{Root: root}).linkSkills(t.Context(), work, cfg.Resources.Skills)
+	if err != nil || len(problems) != 0 {
 		t.Fatalf("failed to link pinned versions: %v %v", problems, err)
 	}
-	servers := map[string]codexlab.MCPServer{}
+	runnerServer := codexlab.MCPServer{URL: backend.URL + "/fixture-runner", Headers: map[string]string{"Authorization": "Bearer fixture-runner-token"}, Tools: []string{"read"}, RequiredTool: "read"}
+	servers := map[string]codexlab.MCPServer{codexSkillServer: runnerServer}
 	turn := repository.Turn{Input: repository.Input{ID: NewID()}}
 	prompt, err := projectCodexResources(root, backend.URL, work, turn, cfg, servers)
-	if err != nil || !strings.Contains(prompt, public.Name) || strings.Contains(prompt, explicit.Name) ||
-		strings.Contains(prompt, target) || strings.Contains(prompt, "fixture body") {
-		t.Fatalf("unexpected Skill catalogue: %v %q", err, prompt)
+	publicAlias := filepath.Join(skillDir, public.Name)
+	skillFile := filepath.Join(publicAlias, "SKILL.md")
+	piCatalogue, piErr := harness.LinkedSkillCatalogue(skillDir)
+	if err != nil || piErr != nil || prompt != piCatalogue || !strings.Contains(prompt, skillFile) ||
+		!strings.Contains(prompt, "<available_skills>") || !strings.Contains(prompt, "内置工具 read") ||
+		strings.Contains(prompt, "skill_read") || strings.Contains(prompt, explicit.Name) ||
+		strings.Contains(prompt, root) || strings.Contains(prompt, cfg.CapabilityToken) || strings.Contains(prompt, "fixture body") {
+		t.Fatalf("unexpected Skill catalogue: %v %v %q", err, piErr, prompt)
 	}
 	wire := httptest.NewUnstartedServer(nil)
 	defer wire.Close()
@@ -177,7 +232,7 @@ func TestCodexResourcesThroughPerTurnBridge(t *testing.T) {
 	}
 	defer closeRoutes()
 	for key, server := range applied {
-		if !strings.HasPrefix(server.URL, wire.URL+"/kiko-codex-mcp/") || server.LocalHandler != nil || len(server.Headers) != 0 {
+		if !strings.HasPrefix(server.URL, wire.URL+"/kiko-codex-mcp/") || server.FilterCall != nil || len(server.Headers) != 0 {
 			t.Fatalf("%s leaked connection implementation", key)
 		}
 	}
@@ -202,25 +257,60 @@ func TestCodexResourcesThroughPerTurnBridge(t *testing.T) {
 		}
 		return res.StatusCode, string(body)
 	}
-	skill := func(args string, want string) {
+	readArgs := func(path string) string {
+		data, _ := json.Marshal(map[string]string{"path": path})
+		return string(data)
+	}
+	skill := func(path, want string) {
 		t.Helper()
-		status, body := call(codexSkillServer, codexSkillTool, args)
+		status, body := call(codexSkillServer, codexSkillTool, readArgs(path))
 		if status != 200 || !strings.Contains(body, want) || strings.Contains(body, target) || strings.Contains(body, "scoped-capability") {
 			t.Fatalf("unexpected Skill RPC result: %d %s", status, body)
 		}
 	}
-	skill(`{"skill":"pinned-skill"}`, "Pinned private fixture body")
-	skill(`{"skill":"pinned-skill","path":"references/guide.md"}`, "Pinned reference")
-	skill(`{"skill":"pinned-skill","path":"archive.zip"}`, "runner_only")
-	skill(`{"skill":"only-when-asked"}`, "Pinned private fixture body")
-	skill(`{"skill":"pinned-skill","path":"escape"}`, "文件不可用")
-	skill(`{"skill":"pinned-skill","path":"../other-workspace-file"}`, "未获准")
-	skill(`{"skill":"not-in-this-workspace"}`, "未获准")
-	if capabilityChecks.Load() != 5 {
+	skill(skillFile, "Pinned private fixture body")
+	skill(filepath.Join(publicAlias, "references", "guide.md"), "Pinned reference")
+	skill(filepath.Join(skillDir, explicit.Name, "SKILL.md"), "Pinned private fixture body")
+	skill(filepath.Join(publicAlias, "escape"), "未获准")
+	skill(publicAlias+"/../other-workspace-file", "未获准")
+	skill(filepath.Join(skillDir, "not-in-this-workspace", "SKILL.md"), "未获准")
+	skill("ordinary.txt", "ORDINARY_RUNNER_RESULT")
+	if capabilityChecks.Load() != 4 {
 		t.Fatalf("unexpected live authorization count: %d", capabilityChecks.Load())
 	}
+	script := filepath.Join(publicAlias, "scripts", "check.sh")
+	command := exec.CommandContext(t.Context(), "/bin/sh", script)
+	command.Dir = t.TempDir()
+	if output, err := command.CombinedOutput(); err != nil || string(output) != "RUNNER_SKILL_ALIAS_OK" {
+		t.Fatalf("script alias did not resolve from a separate project directory: %v %s", err, output)
+	}
+	// A version swap keeps the model-facing path identical, but an old
+	// in-flight grant may not follow the retargeted link.
+	nextPublic := public
+	nextPublic.VersionID = NewID()
+	nextTarget := publish(nextPublic, "")
+	if err := os.WriteFile(filepath.Join(nextTarget, "references", "guide.md"), []byte("New version reference"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := (&Worker{Root: root}).linkSkills(t.Context(), work, []integration.Skill{nextPublic, explicit}); err != nil {
+		t.Fatal(err)
+	}
+	skill(skillFile, "未获准")
+	if nextPrompt, err := harness.LinkedSkillCatalogue(skillDir); err != nil || nextPrompt != prompt {
+		t.Fatalf("repin changed the stable path or unchanged description: %v %q", err, nextPrompt)
+	}
+	newGrant := codexSkillGrant{skill: nextPublic, published: nextTarget, runnerAlias: publicAlias}
+	newGuard := codexSkillReadGuard(filepath.Dir(filepath.Dir(skillDir)), skillDir, map[string]codexSkillGrant{public.Name: newGrant},
+		func(_ context.Context, g integration.Skill) bool { return g.VersionID == nextPublic.VersionID })
+	ref := filepath.Join(publicAlias, "references", "guide.md")
+	if content, err := os.ReadFile(ref); !newGuard(t.Context(), "read", json.RawMessage(readArgs(ref))) || err != nil || string(content) != "New version reference" {
+		t.Fatalf("same path did not resolve to the admitted new version: %v", err)
+	}
+	if _, _, err := (&Worker{Root: root}).linkSkills(t.Context(), work, cfg.Resources.Skills); err != nil {
+		t.Fatal(err)
+	}
 	active.Store(false)
-	skill(`{"skill":"pinned-skill"}`, "未获准")
+	skill(skillFile, "未获准")
 	name := "plugin_" + plugin.PluginID
 	if status, body := call(name, "example", "{}"); status != 200 || !strings.Contains(body, "REMOTE_TOOL_RESULT") {
 		t.Fatalf("signed plugin was not usable: %d %s", status, body)
@@ -230,21 +320,21 @@ func TestCodexResourcesThroughPerTurnBridge(t *testing.T) {
 	}
 	t.Run("real App Server", func(t *testing.T) {
 		active.Store(true)
-		callCodexResourcesWithRealAppServer(t, prompt, applied)
+		callCodexResourcesWithRealAppServer(t, prompt, applied, skillFile)
 	})
 	t.Run("Mac with local login", func(t *testing.T) {
 		active.Store(true)
 		checks, calls := capabilityChecks.Load(), pluginCalls.Load()
-		callCodexResourcesWithMacLogin(t, prompt, applied)
+		callCodexResourcesWithMacLogin(t, prompt, applied, skillFile)
 		if capabilityChecks.Load() <= checks || pluginCalls.Load() <= calls {
 			t.Fatal("ordinary native Codex did not actually use both approved tools")
 		}
 	})
 	closeRoutes()
-	if status, _ := call(codexSkillServer, codexSkillTool, `{"skill":"pinned-skill"}`); status != 404 {
+	if status, _ := call(codexSkillServer, codexSkillTool, readArgs(skillFile)); status != 404 {
 		t.Fatal("revoked turn route remained open")
 	}
-	for _, kind := range []string{"report", "restricted-confirmation", "correction", "not-authorized"} {
+	for _, kind := range []string{"report", "restricted-confirmation", "correction", "not-authorized", "assignee", "review"} {
 		testCfg, testTurn := cfg, turn
 		switch kind {
 		case "report":
@@ -255,6 +345,8 @@ func TestCodexResourcesThroughPerTurnBridge(t *testing.T) {
 			testTurn.Input.CorrectionOnly = true
 		case "not-authorized":
 			testCfg.ChatExecution = false
+		case "assignee", "review":
+			testCfg.WorkRole = kind
 		}
 		routes := map[string]codexlab.MCPServer{}
 		prompt, err := projectCodexResources(root, backend.URL, work, testTurn, testCfg, routes)
@@ -264,8 +356,8 @@ func TestCodexResourcesThroughPerTurnBridge(t *testing.T) {
 	}
 	taskWork, taskCfg := work, cfg
 	taskWork.Mode, taskCfg.Mode = "task", "task"
-	routes := map[string]codexlab.MCPServer{}
-	if _, err := projectCodexResources(root, backend.URL, taskWork, turn, taskCfg, routes); err != nil || len(routes) != 2 {
+	routes := map[string]codexlab.MCPServer{codexSkillServer: runnerServer}
+	if _, err := projectCodexResources(root, backend.URL, taskWork, turn, taskCfg, routes); err != nil || len(routes) != 2 || routes[codexSkillServer].FilterCall == nil {
 		t.Fatalf("ordinary CX task capability projection: %v", err)
 	}
 }

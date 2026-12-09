@@ -21,7 +21,7 @@ const workMCPServer = "work_items"
 const attachmentMCPServer = "input_attachments"
 
 func (w *Worker) nativeDirectory(current repository.Work) string {
-	return filepath.Join(w.Root, "workspaces", current.WorkspaceID, "sessions", current.SessionID, "pi")
+	return filepath.Join(sessionDataDirectory(w.Root, current.WorkspaceID, current.SessionID), "pi")
 }
 
 func (w *Worker) prepareConfiguration(ctx context.Context, current repository.Work, turn repository.Turn, cfg integration.HarnessConfig, endpoint integration.Endpoint) (pi.Config, string, error) {
@@ -54,7 +54,11 @@ func (w *Worker) prepareConfiguration(ctx context.Context, current repository.Wo
 	}
 	if turn.Input.CorrectionOnly {
 		out.PlanOnly = true
-		out.Instruction += prompts.Text("turn/task-plan-only")
+		// Pi takes the common instruction in its system prompt. Codex applies
+		// it once at the current turn, even if native history is resumed.
+		if cfg.Configuration.Harness != "codex" {
+			out.Instruction += prompts.Text("turn/task-plan-only")
+		}
 		if cfg.HumanToolsToken != "" {
 			w.configureHumanTools(&out, turn, cfg, false)
 			out.HumanTools.ReapprovalOnly = true

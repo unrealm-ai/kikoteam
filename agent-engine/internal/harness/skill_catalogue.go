@@ -35,6 +35,10 @@ func LinkedSkillCatalogue(dir string) (string, error) {
 
 // SkillCatalogue renders the release-pinned Skill metadata, never its body.
 func SkillCatalogue(files []string) (string, error) {
+	return renderSkillCatalogue(files)
+}
+
+func renderSkillCatalogue(files []string) (string, error) {
 	var entries []string
 	for _, path := range files {
 		metadata, err := readSkillMetadata(path)
@@ -44,14 +48,17 @@ func SkillCatalogue(files []string) (string, error) {
 		if metadata.description == "" || metadata.explicitOnly {
 			continue
 		}
-		entries = append(entries, fmt.Sprintf("  <skill>\n    <name>%s</name>\n    <description>%s</description>\n    <location>%s</location>\n  </skill>",
-			xmlEntities.Replace(metadata.name), xmlEntities.Replace(metadata.description), xmlEntities.Replace(path)))
+		location := fmt.Sprintf("\n    <location>%s</location>", xmlEntities.Replace(path))
+		entries = append(entries, fmt.Sprintf("  <skill>\n    <name>%s</name>\n    <description>%s</description>%s\n  </skill>",
+			xmlEntities.Replace(metadata.name), xmlEntities.Replace(metadata.description), location))
 	}
 	if len(entries) == 0 {
 		return "", nil
 	}
-	catalogue := prompts.Fill("turn/skill-catalogue", map[string]string{"skill_entries_xml": strings.Join(entries, "\n")})
-	return prompts.Fill("turn/skill-usage", map[string]string{"skill_catalog": catalogue}), nil
+	access := prompts.Text("turn/skill-runner-read")
+	pathGuide := "\n" + prompts.Text("turn/skill-absolute-path")
+	catalogue := prompts.Fill("turn/skill-catalogue", map[string]string{"skill_entries_xml": strings.Join(entries, "\n"), "skill_path_guide": pathGuide})
+	return prompts.Fill("turn/skill-usage", map[string]string{"skill_catalog": catalogue, "skill_access": access}), nil
 }
 
 type skillMetadata struct {

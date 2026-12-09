@@ -906,9 +906,19 @@ $$;
 CREATE FUNCTION public.manager_ordinary_chat_input(input_id uuid) RETURNS boolean
     LANGUAGE sql STABLE
     AS $_$
+ SELECT CASE WHEN manager_ordinary_chat_source($1) THEN manager_input_actor_allowed($1) ELSE false END;
+$_$;
+
+
+--
+-- Name: manager_ordinary_chat_source(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_ordinary_chat_source(input_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $_$
  SELECT EXISTS (SELECT FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id
  WHERE i.id=$1 AND s.mode='chat' AND i.source_kind='user' AND i.trigger_agent_loop
- AND manager_input_actor_allowed(i.id)
  AND NOT EXISTS (SELECT FROM manager_human_chat_inputs h WHERE h.input_id=i.id));
 $_$;
 
@@ -2706,7 +2716,13 @@ CREATE TABLE public.manager_process_completions (
     session_id uuid NOT NULL,
     process_id uuid NOT NULL,
     origin_turn_id uuid NOT NULL,
-    reply_origin_input_id uuid
+    reply_origin_input_id uuid,
+    outcome text,
+    exit_code smallint,
+    next_attempt_at timestamp with time zone,
+    CONSTRAINT manager_process_completions_exit_code_check CHECK (((exit_code >= 0) AND (exit_code <= 255))),
+    CONSTRAINT manager_process_completions_outcome_check CHECK ((outcome = ANY (ARRAY['succeeded'::text, 'failed'::text, 'cancelled'::text, 'timed_out'::text, 'unknown'::text]))),
+    CONSTRAINT manager_process_receipt_payload CHECK ((((next_attempt_at IS NULL) OR (outcome IS NOT NULL)) AND ((exit_code IS NULL) OR ((outcome IS NOT NULL) AND (outcome <> 'unknown'::text))) AND ((outcome IS DISTINCT FROM 'succeeded'::text) OR ((exit_code IS NOT NULL) AND (exit_code = 0))) AND ((outcome IS DISTINCT FROM 'failed'::text) OR (exit_code IS DISTINCT FROM 0))))
 );
 
 
@@ -8097,6 +8113,13 @@ CREATE INDEX manager_inputs_queued ON public.manager_inputs USING btree (session
 --
 
 CREATE UNIQUE INDEX manager_one_active_turn ON public.manager_turns USING btree (session_id) WHERE (status = ANY (ARRAY['running'::text, 'stopping'::text]));
+
+
+--
+-- Name: manager_process_completion_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX manager_process_completion_due ON public.manager_process_completions USING btree (next_attempt_at, session_id, process_id) WHERE (next_attempt_at IS NOT NULL);
 
 
 --

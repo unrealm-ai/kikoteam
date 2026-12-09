@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -31,28 +30,32 @@ func (s *Server) imageMCP(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 }
-func (s *Server) videoMCP(w http.ResponseWriter, r *http.Request) {
-	serveGeneration(s, w, r, videoPlugin, s.Videos != nil, func(server *sdk.Server, cfg manager.HarnessConfig, scope manager.GenerationScope, tool platform.MCPTool) {
-		if cfg.CardEnabled {
-			tool = videoToolWithCard(tool)
-		}
-		addGenerationTool(server, scope, tool, s.Videos.Run)
-	})
-}
-func videoToolWithCard(tool platform.MCPTool) platform.MCPTool {
-	var schema map[string]any
-	if err := json.Unmarshal(tool.InputSchema, &schema); err != nil {
-		return tool
-	}
-	properties, ok := schema["properties"].(map[string]any)
-	if !ok {
-		return tool
-	}
-	properties["task_id"] = map[string]string{"type": "string", "format": "uuid", "description": "本轮有多个任务时传目标任务编号"}
-	if raw, err := json.Marshal(schema); err == nil {
-		tool.InputSchema = raw
+
+var videoContracts = [2]platform.MCPTool{mustVideoContract(false), mustVideoContract(true)}
+
+func mustVideoContract(task bool) platform.MCPTool {
+	tool, err := platform.ManagedVideoContract(task)
+	if err != nil {
+		panic(err)
 	}
 	return tool
+}
+
+func (s *Server) videoMCP(w http.ResponseWriter, r *http.Request) {
+	serveGeneration(s, w, r, videoPlugin, s.Videos != nil, func(server *sdk.Server, cfg manager.HarnessConfig, scope manager.GenerationScope, _ platform.MCPTool) {
+		tool := videoContracts[0]
+		if cfg.Mode == "task" {
+			tool = videoContracts[1]
+		}
+		addGenerationTool(server, scope, tool, func(ctx context.Context, scope manager.GenerationScope, args videogen.Arguments) (videogen.Result, error) {
+			// The stable chat schema advertises task_id in all scenes.
+			// This is not a grant to bind a generation to a card.
+			if args.TaskID != "" && !cfg.CardEnabled {
+				return videogen.Result{}, platform.Fail("card_changed", 403, "当前执行不能绑定任务卡")
+			}
+			return s.Videos.Run(ctx, scope, args)
+		})
+	})
 }
 
 func (p generationPlugin) tool(cfg manager.HarnessConfig) (platform.MCPTool, string, bool) {

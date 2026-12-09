@@ -1,0 +1,48 @@
+{
+  "description": "把获准的用户附件、产物、交接文件或卡上补充材料取到当前项目。已有项目相对路径时直接用项目工具读取。只在 ready 后读取返回的 path；downloading 时不轮询，failed 时按失败说明处理，不猜路径或声称已阅读。",
+  "taskBinding": "current_task",
+  "source": {
+    "registration": "backend/internal/manager/mcp/workitems/http.go",
+    "implementation": "backend/internal/manager/repository/task_cards.go"
+  },
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "file"
+    ],
+    "properties": {
+      "file": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "input_attachment",
+              "artifact",
+              "handoff_file",
+              "card_material"
+            ],
+            "description": "复制来源引用的 kind：input_attachment、artifact、handoff_file 或 card_material。"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 56,
+            "description": "填写来源引用的完整 ID，不填文件名、URL 或路径。"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ]
+      },
+      "task_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "主对话读取任务卡上的交接文件或补充材料时必须填写；读取产物时填写所属卡，已通过界面明确选中的产物可省略；用户附件不传。"
+      }
+    }
+  }
+}

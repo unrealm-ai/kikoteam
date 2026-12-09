@@ -39,7 +39,7 @@ func testNativeTerminalSteer(t *testing.T, drain bool) {
 			close(entered)
 			select {
 			case <-release:
-				_, _ = fmt.Fprint(w, `{"id":"fixture-human-receipt","state":"preparing"}`)
+				_, _ = fmt.Fprint(w, `{"id":"fixture-human-receipt","state":"preparing","question":{"task_id":"55d4f7d3-dc0a-4c66-9682-30d2445caef0"}}`)
 			case <-r.Context().Done():
 			}
 			return

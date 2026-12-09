@@ -1,0 +1,39 @@
+{
+  "description": "查询当前用户可操作的子会话执行事实，无需子会话上报。默认返回最近活动、执行状态、结果摘要和补充回执；用 after_cursor 续读活动，或用 turn_id、include_messages、cursor 查询指定轮次结果。",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "sub_session_id"
+    ],
+    "properties": {
+      "sub_session_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "after_cursor": {
+        "type": "string",
+        "minLength": 1
+      },
+      "turn_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "include_messages": {
+        "type": "boolean"
+      },
+      "cursor": {
+        "type": "string",
+        "minLength": 1
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      }
+    }
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/taskdelegation/http.go"
+  }
+}

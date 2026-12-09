@@ -1,0 +1,60 @@
+{
+  "description": "Read a managed process's current state and cursor-based output. Canceling this observation does not terminate the process or extend its runtime deadline.",
+  "source": {
+    "registration": "sandbox-runner/builtin-mcp/src/process/tools.ts",
+    "implementation": "sandbox-runner/builtin-mcp/src/process/manager.ts"
+  },
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "process_id": {
+        "$ref": "#/$defs/ProcessID"
+      },
+      "cursor": {
+        "$ref": "#/$defs/Cursor"
+      },
+      "yield_time_ms": {
+        "$ref": "#/$defs/YieldTime",
+        "default": 5000
+      },
+      "max_output_bytes": {
+        "$ref": "#/$defs/OutputBudget",
+        "default": 16384
+      }
+    },
+    "required": [
+      "process_id"
+    ],
+    "examples": [
+      {
+        "process_id": "proc-00000000000000000000000001",
+        "cursor": "opaque-position",
+        "yield_time_ms": 5000
+      }
+    ],
+    "description": "Read a managed process's current state and cursor-based output. Canceling this observation does not terminate the process or extend its runtime deadline.",
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$defs": {
+      "Cursor": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096
+      },
+      "OutputBudget": {
+        "type": "integer",
+        "minimum": 1024,
+        "maximum": 65536
+      },
+      "ProcessID": {
+        "type": "string",
+        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+      },
+      "YieldTime": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 20000
+      }
+    }
+  }
+}

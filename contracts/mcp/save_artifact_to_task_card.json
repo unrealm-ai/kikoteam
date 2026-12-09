@@ -1,0 +1,36 @@
+{
+  "description": "把当前项目文件的固定版本保存到任务卡，返回产物引用，不向用户发消息或附件。仅转交素材用交接工具的 files。要在当前对话发文件时可直接用 reply_with_files；需要先保存再发时，复用返回的产物引用。",
+  "taskBinding": "current_task",
+  "source": {
+    "registration": "backend/internal/manager/mcp/workitems/http.go",
+    "implementation": "backend/internal/manager/repository/work_items.go"
+  },
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "path"
+    ],
+    "properties": {
+      "task_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "主对话涉及多卡或保存补充材料时明确指定目标任务卡。不要用其他任务的 ID。"
+      },
+      "purpose": {
+        "type": "string",
+        "enum": [
+          "deliverable",
+          "supporting_material"
+        ],
+        "description": "默认 deliverable（交付产物）。任务待确认时只能用 supporting_material（补充材料），不计入交付，也不改确认单。"
+      },
+      "path": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096,
+        "description": "当前项目内文件的相对路径，不填用户附件、产物或交接文件的 ID。"
+      }
+    }
+  }
+}

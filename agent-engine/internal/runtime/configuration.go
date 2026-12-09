@@ -8,11 +8,11 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/builtin"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/harness"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
-	"github.com/unrealm-ai/kikoteam/contracts/builtin"
 	"github.com/unrealm-ai/kikoteam/contracts/prompts"
 )
 
@@ -326,7 +326,7 @@ func (w *Worker) configureCardTools(out *pi.Config, cfg integration.HarnessConfi
 	exposure := map[string]string{submit: "direct", "file_materialize": "direct", "task_card_get": "direct"}
 	if cfg.Mode == "task" {
 		exposure["save_artifact_to_task_card"] = "direct"
-		out.RelayServers["task_cards"] = pi.RelayServer{URL: url, ToolExposure: exposure}
+		out.RelayServers["task_cards"] = pi.RelayServer{URL: url + "?profile=task", ToolExposure: exposure}
 		out.RelayHeaders["task_cards"] = headers
 		return
 	}
@@ -366,7 +366,7 @@ func (w *Worker) configureBusinessTools(out *pi.Config, cfg integration.HarnessC
 		w.configureCardTools(out, cfg)
 	}
 	if cfg.Mode == "task" && cfg.TaskProgressToken != "" && !cfg.ReportOnly {
-		out.RelayServers["task_progress"] = pi.RelayServer{URL: w.Backend.URL + "/mcp/task-progress", ToolExposure: map[string]string{"task_card_update_progress": "direct"}}
+		out.RelayServers["task_progress"] = pi.RelayServer{URL: w.Backend.URL + "/mcp/task-progress?profile=task", ToolExposure: map[string]string{"task_card_update_progress": "direct"}}
 		out.RelayHeaders["task_progress"] = map[string]string{"Authorization": "Bearer " + cfg.TaskProgressToken, "X-Kiko-Progress-Input": out.HumanTools.Input}
 	}
 	w.configureImageTool(out, cfg.ImageGenerationToken, cfg.ImageEditEnabled)
@@ -397,7 +397,13 @@ func (w *Worker) configureConversationFiles(out *pi.Config, current repository.W
 	// When the card lane is present its materializer also resolves input
 	// attachments. Otherwise Web groups and legacy chat use this narrower lane.
 	if !(cfg.FixedChatCatalog && cfg.ChatCatalogTaskCards || !cfg.FixedChatCatalog && cfg.CardToken != "") {
-		configureContextMCP(out, attachmentMCPServer, w.Backend.URL+"/mcp/input-attachments", cfg.AttachmentToken, "file_materialize")
+		name, url := attachmentMCPServer, w.Backend.URL+"/mcp/input-attachments"
+		if cfg.Mode == "task" {
+			url += "?profile=task"
+		} else if cfg.FixedChatCatalog {
+			name = "task_cards" // Keep one model tool name even in attachment-only chat.
+		}
+		configureContextMCP(out, name, url, cfg.AttachmentToken, "file_materialize")
 	}
 }
 

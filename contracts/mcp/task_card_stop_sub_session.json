@@ -1,0 +1,19 @@
+{
+  "description": "请求停止该子会话的执行。保留原任务及产物。",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "sub_session_id"
+    ],
+    "properties": {
+      "sub_session_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    }
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/taskdelegation/http.go"
+  }
+}

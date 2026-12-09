@@ -47,7 +47,7 @@ func cardVideoReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) bool 
 		}
 	case strings.Contains(user, "视频生成已完成") && strings.Contains(user, "CLIP-ADOPT"):
 		if n == 0 {
-			call("task_cards__task_card_submit_result", map[string]string{"task_id": id, "result": "后台已核对原生成请求交付的成片。"})
+			call("task_cards__task_card_submit_result", map[string]string{"result": "后台已核对原生成请求交付的成片。"})
 		} else {
 			text()
 		}

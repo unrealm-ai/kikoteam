@@ -1,0 +1,19 @@
+{
+  "description": "取消一条定时计划，只影响未来触发，不停止已生成的任务卡。先用 task_card_schedule_list 确认规则；结果不明先查看原计划，不重复取消或停止其他任务。",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "schedule_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "schedule_id"
+    ]
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/taskdelegation/http.go"
+  }
+}

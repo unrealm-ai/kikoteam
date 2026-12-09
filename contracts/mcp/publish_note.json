@@ -1,0 +1,37 @@
+{
+  "description": "在小红书公开发布图文或视频。首次传 account_id、最终 title/content，以及当前项目内的 image_paths（1–9 张图，每张不超过 32 MB）或 video_path（一个不超过 500 MB 的 MP4），二选一。不接受网址。多个账号须由用户明确选定。首次传内容只生成提案，不发送。按本轮 Skill 和用户要求决定是否用现有人工确认流程；不要求确认时可直接提交原提案。提交只传 proposal_id。提案不表示已发送，结果不确定不要新建提案重发。",
+  "source": {
+    "registration": "backend/internal/manager/controller/xiaohongshu_actions.go",
+    "implementation": "backend/internal/manager/controller/xiaohongshu_actions.go"
+  },
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "account_id": {
+        "type": "string"
+      },
+      "title": {
+        "type": "string"
+      },
+      "content": {
+        "type": "string"
+      },
+      "image_paths": {
+        "type": [
+          "null",
+          "array"
+        ],
+        "items": {
+          "type": "string"
+        }
+      },
+      "video_path": {
+        "type": "string"
+      },
+      "proposal_id": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false
+  }
+}

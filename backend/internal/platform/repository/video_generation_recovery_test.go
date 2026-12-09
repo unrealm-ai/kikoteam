@@ -97,6 +97,10 @@ func TestVideoGenerationAdmissionAndRecovery(t *testing.T) {
 	if err != nil || first.Status != "queued" {
 		t.Fatal(first, err)
 	}
+	var bound string
+	if err := db.QueryRowContext(ctx, "SELECT card_task_id FROM platform_video_generations WHERE id=$1", first.ID).Scan(&bound); err != nil || bound != task.TaskID {
+		t.Fatalf("task video without task_id did not bind to its card: %q, %v", bound, err)
+	}
 	changed := args
 	changed.Seconds = 3
 	_, err = svc.Run(ctx, scope, changed)

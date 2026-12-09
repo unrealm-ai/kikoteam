@@ -1,0 +1,49 @@
+{
+  "description": "只查询本会话委派的任务，返回 task_id、任务标题、当前状态及定位事实，不返回执行配置或历史正文。有多个匹配时，先请用户澄清，不猜 ID；已完成的轮次不等于业务完成。不要反复查询等待执行结束。可选筛选 planning_state、execution_state、latest_turn_status 同时生效。每页最多 20 项；要看更多时用 next_cursor。",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "cursor": {
+        "type": "string",
+        "maxLength": 4096
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 200
+      },
+      "planning_state": {
+        "type": "string",
+        "enum": [
+          "planned",
+          "started",
+          "canceled"
+        ]
+      },
+      "execution_state": {
+        "type": "string",
+        "enum": [
+          "idle",
+          "queued",
+          "running",
+          "stopping",
+          "blocked"
+        ]
+      },
+      "latest_turn_status": {
+        "type": "string",
+        "enum": [
+          "running",
+          "completed",
+          "failed",
+          "canceled",
+          "interrupted"
+        ]
+      }
+    }
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/taskdelegation/http.go"
+  }
+}

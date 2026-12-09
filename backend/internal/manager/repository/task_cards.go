@@ -296,6 +296,35 @@ func (s *Store) cardOperation(ctx context.Context, tx *sql.Tx, src workSource, o
 	return beginCard(ctx, tx, src, conversation, arg, op)
 }
 
+// currentCardTaskID is for callers that already authenticated and locked
+// this execution session. The caller still checks current card authority.
+func currentCardTaskID(ctx context.Context, tx *sql.Tx, session string) (string, error) {
+	var task string
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(k.id::text,'') FROM manager_sessions s
+ LEFT JOIN manager_tasks k ON k.id=s.task_id AND k.card_title IS NOT NULL WHERE s.id=$1 AND s.mode='task'`, session).Scan(&task)
+	return task, visibleError(err)
+}
+
+// Task tools omit the card selector; only derive it from the already
+// authorized and locked execution session. boundCard still checks the edition
+// and current ownership before any card file is exposed.
+func bindMaterializeTask(ctx context.Context, tx *sql.Tx, src workSource, args *service.WorkArguments) error {
+	if src.role != "chat" && args.TaskID == "" {
+		task, err := currentCardTaskID(ctx, tx, src.session)
+		if err != nil {
+			return err
+		}
+		args.TaskID = task
+		if args.TaskID == "" {
+			return cardConflict()
+		}
+	}
+	if (args.File.Kind == service.FileHandoff || args.File.Kind == service.FileCardMaterial) && !service.ValidID(args.TaskID) {
+		return service.Fail("invalid_file_ref", 400, "读取任务卡文件需要当前任务卡 ID")
+	}
+	return nil
+}
+
 func (s *Store) materializeCardFile(ctx context.Context, tx *sql.Tx, src workSource, a service.WorkArguments) (any, error) {
 	if a.TaskID != "" && !service.ValidID(a.TaskID) || !service.ValidID(a.FileID) {
 		return nil, service.Fail("invalid_card", 400, "需要任务和产物编号")

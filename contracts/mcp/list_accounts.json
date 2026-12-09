@@ -1,0 +1,11 @@
+{
+  "description": "List the Xiaohongshu accounts permitted for this task. account_id is the provider internal user ID.",
+  "source": {
+    "registration": "backend/internal/manager/controller/xiaohongshu_mcp.go",
+    "implementation": "backend/internal/manager/controller/xiaohongshu_mcp.go"
+  },
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false
+  }
+}

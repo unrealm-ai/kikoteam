@@ -1,0 +1,117 @@
+{
+  "description": "修改、暂停或恢复本会话已有定时计划，只影响未来；取消用 task_card_schedule_cancel，不停止已生成的任务。先用 task_card_schedule_list 读取当前计划和准确的 schedule_id。结果不明先查计划，不盲目重试或新建。",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "schedule_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "使用 task_card_schedule_list 查出的匹配计划的准确 schedule_id。"
+      },
+      "instruction": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 65536,
+        "description": "全量替换未来执行的已保存说明。按最新确认合并变化，删掉被替代或撤回的部分，其余要求、限制及审批前提保留。写清对象、用户明确要求和禁止的事；不编计划、进展、验收或授权，必要时逐字引用用户原话作为原文证据。时间放在 schedule；业务内容不变时省略。"
+      },
+      "title": {
+        "type": "string",
+        "maxLength": 200,
+        "description": "用一个简短短语概括用户目标；完整要求写在 instruction。"
+      },
+      "schedule": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "frequency"
+        ],
+        "properties": {
+          "frequency": {
+            "type": "string",
+            "enum": [
+              "once",
+              "hourly",
+              "daily",
+              "weekly",
+              "monthly"
+            ]
+          },
+          "timezone": {
+            "type": "string",
+            "description": "可选，仅在用户明确指定时填写 IANA 时区。新计划默认平台时区；修改计划时不指定就保留当前时区。"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "仅用于单次：未来的 RFC3339 日期和时间，包含时区偏移，精确到分钟。"
+          },
+          "minute": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 59,
+            "description": "仅用于每小时：每个自然小时内的分钟，默认 0；不得与大于 1 的 interval 同传。"
+          },
+          "interval": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 168,
+            "description": "仅用于每小时：两次运行实际相隔的小时数，大于 1 时以创建或重新排期的时刻为基准。"
+          },
+          "times": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$"
+            },
+            "maxItems": 24,
+            "uniqueItems": true,
+            "minItems": 1
+          },
+          "weekdays": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 7,
+              "description": "仅用于每周：ISO 星期数，周一为 1，周日为 7。"
+            },
+            "maxItems": 7,
+            "uniqueItems": true,
+            "minItems": 1
+          },
+          "month_days": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "anyOf": [
+                {
+                  "const": -1
+                },
+                {
+                  "minimum": 1,
+                  "maximum": 31
+                }
+              ],
+              "description": "仅用于每月：每月第几天，-1 为最后一天；跳过日历中不存在的日期。"
+            },
+            "maxItems": 32,
+            "uniqueItems": true,
+            "minItems": 1
+          }
+        },
+        "description": "描述何时执行，不写在执行说明里。改时间才传完整的新规则，保留未改的时段和周期；只改执行内容时省略。单次用带偏移的 at；每小时用 minute 或 interval；按日、周或月用当地时间（HH:mm），按周还须给 weekdays，按月还须给 month_days。不猜缺失的必要时间。"
+      },
+      "enabled": {
+        "type": "boolean",
+        "description": "false 暂停，true 恢复且不补跑。只改时间或执行内容、不改启停状态时省略。"
+      }
+    },
+    "required": [
+      "schedule_id"
+    ]
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/taskdelegation/http.go"
+  }
+}

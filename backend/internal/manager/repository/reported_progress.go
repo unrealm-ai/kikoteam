@@ -71,6 +71,12 @@ func (s *Store) UpdateTaskProgress(ctx context.Context, scope service.WorkScope,
 	if err != nil {
 		return nil, err
 	}
+	if src.role != "chat" && update.TaskID == "" {
+		update.TaskID, err = currentCardTaskID(ctx, tx, src.session)
+		if err != nil {
+			return nil, err
+		}
+	}
 	check := ensureTurnToolCallsOpen
 	if service.ValidID(update.TaskID) {
 		check = ensureExplicitCardTool
@@ -90,13 +96,19 @@ func (s *Store) UpdateTaskProgress(ctx context.Context, scope service.WorkScope,
 		if err != nil {
 			return nil, err
 		}
+		var out *service.ReportedProgress
 		if waiting {
 			if update.Steps != nil {
 				return nil, service.Fail("task_waiting_confirmation", 409, "任务正在等待确认，只能追加已发生的事实，不能改变步骤或状态")
 			}
-			return appendWaitingCardFact(ctx, tx, card, src, update.Summary)
+			out, err = appendWaitingCardFact(ctx, tx, card, src, update.Summary)
+		} else {
+			out, err = updateCardProgress(ctx, tx, src, card, update, next)
 		}
-		return updateCardProgress(ctx, tx, src, card, update, next)
+		if out != nil {
+			out.TaskCardBound = true
+		}
+		return out, err
 	}
 	if src.role == "chat" {
 		return nil, service.Fail("card_required", 409, "请先建立或选择任务")

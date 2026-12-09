@@ -1,0 +1,22 @@
+{
+  "description": "List trigger-created task cards in the current business Space, newest first. One Space may contain several independent cards, which keep distinct task_id values; this does not open their sessions, files, or conversation history. Use task_card_get for the current card. Follow next_cursor for more.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "cursor": {
+        "type": "string",
+        "maxLength": 4096
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100,
+        "description": "Default 20"
+      }
+    }
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/taskspacehistory/http.go"
+  }
+}

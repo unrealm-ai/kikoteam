@@ -72,7 +72,7 @@ businessKey 只是同工作区触发历史分组，不能直接当作跨员工�
 
 ## 执行 Agent 读取同空间任务与语义摘要
 
-**任务卡边界：只有业务触发任务卡可以共享关联卡摘要。** 已有 `list/get/save_summary` 工具入口保留。精确字段、长度限制与分页以同步更新后的 [MCP 契约](../contracts/taskspacehistory/tools.json) 为准。
+**任务卡边界：只有业务触发任务卡可以共享关联卡摘要。** 已有 `list/get/save_summary` 工具入口保留。精确字段、长度限制与分页以同步更新后的 [任务空间 MCP 契约](../../contracts/mcp/task_space_history_list_tasks.json) 为准。
 
 ### 默认共享范围与授权
 

@@ -1,0 +1,26 @@
+{
+  "description": "列出当前对话中自己有权操作的任务卡。可按标题筛选；用回执的 next_before_task_id 读取下一页；多项匹配时先确认对象。",
+  "source": {
+    "registration": "backend/internal/manager/mcp/workitems/http.go",
+    "implementation": "backend/internal/manager/repository/work_items.go"
+  },
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "q": {
+        "type": "string",
+        "maxLength": 200
+      },
+      "before_task_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      }
+    }
+  }
+}

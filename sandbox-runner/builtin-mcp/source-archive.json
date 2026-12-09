@@ -197,7 +197,9 @@
     {
       "source": "contracts/json-schema/builtin/tools.json",
       "path": "contracts/json-schema/builtin/tools.json",
-      "sha256": "de26cd516be231e775be1768dc1c660f3801426904b3261aa77247e9c22753bd"
+      "sha256": "de26cd516be231e775be1768dc1c660f3801426904b3261aa77247e9c22753bd",
+      "removed": true,
+      "replacement": "KIKO input definitions in repository contracts/mcp/bash_*.json and local output validation in contracts/json-schema/builtin/tool-output-schemas.json"
     },
     {
       "source": "contracts/json-schema/builtin/activity.json",
@@ -207,7 +209,9 @@
     {
       "source": "sandbox-executor/builtin-mcp/fixtures/tools.json",
       "path": "fixtures/tools.json",
-      "sha256": "5ccdc5588e237b67df9e16cfa40d2cb23976ac9c08fea9073c05da18ea366a2f"
+      "sha256": "5ccdc5588e237b67df9e16cfa40d2cb23976ac9c08fea9073c05da18ea366a2f",
+      "removed": true,
+      "replacement": "Locked Pi factory checks against the generated Engine builtin catalog"
     },
     {
       "source": "sandbox-executor/builtin-mcp/tests/activity-store.test.mjs",

@@ -91,16 +91,19 @@ func cardRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 	}
 	path := generatedPath.FindString(source)
 	step := func(version, status, summary string) {
-		call("task_progress__task_card_update_progress", map[string]any{"task_id": id, "base_plan_version": version, "summary": summary, "steps": []map[string]string{{"id": "source", "label": "核对原图", "status": "done"}, {"id": "export", "label": "导出海报", "status": status}}})
+		args := map[string]any{"base_plan_version": version, "summary": summary, "steps": []map[string]string{{"id": "source", "label": "核对原图", "status": "done"}, {"id": "export", "label": "导出海报", "status": status}}}
+		if reportToolCatalog(body)["mcp__task_delegation__task_card_start_sub_session"] != "" {
+			args["task_id"] = id
+		}
+		call("task_progress__task_card_update_progress", args)
 	}
 	appendTask := func(instruction string) {
-		child := childFieldID.FindStringSubmatch(source)
-		if len(child) < 2 {
-			t.Error("focused task lost its child session")
+		if id == "" || !childFieldID.MatchString(source) {
+			t.Error("focused task lost its card/execution binding")
 			write()
 			return
 		}
-		call("task_delegation__task_card_send_to_sub_session", map[string]any{"sub_session_id": child[1], "message": instruction})
+		call("task_cards__task_card_supplement", map[string]string{"task_id": id, "changes": instruction})
 	}
 	n := len(results)
 	if n > 0 && strings.Contains(results[n-1], `"error"`) {
@@ -136,33 +139,31 @@ func cardRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 			write()
 		}
 	case "CARD-HANDOFF":
-		if n < 2 {
+		if n == 0 {
 			call("task_delegation__task_card_start_sub_session", map[string]string{"task_id": id, "instructions": "CARD-WORK 接着办理，核对原图已完成，等我补充导出要求。"})
 		} else {
 			write()
 		}
 	case "CARD-INSPECT":
-		switch n {
-		case 0:
+		if n == 0 {
 			call("task_cards__task_card_get", map[string]string{"task_id": id})
-		case 1:
-			matched := childFieldID.FindStringSubmatch(strings.ReplaceAll(results[0], `\"`, `"`))
-			if len(matched) < 2 {
-				t.Error("missing sub_session_id")
-				write()
-				return true
-			}
-			call("task_delegation__task_card_inspect_sub_session", map[string]string{"sub_session_id": matched[1]})
-		default:
-			if !strings.Contains(results[1], "agent.tool_result") {
-				t.Errorf("missing observed runtime activity: %.400s", results[1])
+		} else {
+			status := strings.ReplaceAll(results[0], `\"`, `"`)
+			if !childFieldID.MatchString(status) || !strings.Contains(status, `"background":true`) {
+				t.Errorf("card query lost observed execution status: %.400s", status)
 			}
 			humanTextStream(t, w, "已核对后台工具活动。")
 		}
 	case "CARD-WORK":
 		if n == 0 {
-			call("builtin__bash_start", map[string]any{"command": "pwd", "yield_time_ms": 1000})
+			if reportToolCatalog(body)["mcp__builtin__bash_start"] == "" {
+				t.Error("card worker did not receive bash_start")
+			}
+			call("builtin__bash_start", map[string]any{"command": "printf card-browser-worked", "yield_time_ms": 1000})
 		} else {
+			if !strings.Contains(results[0], "card-browser-worked") {
+				t.Errorf("card worker shell result missing: %.400s", results[0])
+			}
 			write()
 		}
 	case "CARD-AMEND":
@@ -176,7 +177,7 @@ func cardRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 		case 0:
 			step("1", "done", "已核对本版交付")
 		case 1:
-			call("task_cards__task_card_submit_result", map[string]string{"task_id": id, "result": "原图已发布，可验收。"})
+			call("task_cards__task_card_submit_result", map[string]string{"result": "原图已发布，可验收。"})
 		default:
 			write()
 		}
@@ -195,7 +196,7 @@ func cardRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 		}
 		switch n {
 		case 0:
-			call("task_cards__file_materialize", map[string]any{"task_id": id, "file": map[string]string{"kind": "artifact", "id": match[1]}})
+			call("task_cards__file_materialize", map[string]any{"file": map[string]string{"kind": "artifact", "id": match[1]}})
 		case 1:
 			p := pinnedPath.FindString(results[0])
 			if p == "" {
@@ -205,13 +206,13 @@ func cardRuntimeReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 			}
 			call("builtin__bash_start", map[string]any{"command": "ffmpeg -loglevel error -y -i " + p + " -frames:v 1 outputs/poster-revised.jpg", "yield_time_ms": 20000})
 		case 2:
-			call("work_items__save_artifact_to_task_card", map[string]string{"task_id": id, "path": "outputs/poster-revised.jpg"})
+			call("task_cards__save_artifact_to_task_card", map[string]string{"path": "outputs/poster-revised.jpg"})
 		case 3:
-			call("work_items__save_artifact_to_task_card", map[string]string{"task_id": id, "path": pinnedPath.FindString(results[0])})
+			call("task_cards__save_artifact_to_task_card", map[string]string{"path": pinnedPath.FindString(results[0])})
 		case 4:
 			step("0", "done", "已导出第二版")
 		case 5:
-			call("task_cards__task_card_submit_result", map[string]string{"task_id": id, "result": "第二版 PNG 和 JPEG 已发布。"})
+			call("task_cards__task_card_submit_result", map[string]string{"result": "第二版 PNG 和 JPEG 已发布。"})
 		default:
 			write()
 		}

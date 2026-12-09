@@ -1,0 +1,24 @@
+{
+  "description": "在当前工作区分页查找员工；可按名称搜索或用 ID 精确过滤，只返回概览。",
+  "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "page": {
+        "type": "integer"
+      },
+      "page_size": {
+        "type": "integer"
+      }
+    },
+    "type": "object"
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/platform/tools.go"
+  }
+}

@@ -1,7 +1,8 @@
-// Package grouphistory owns the task-only group history MCP contract.
+// Package grouphistory owns the registered MCP tool catalogue and its order.
 package grouphistory
 
-import _ "embed"
+import (
+	toolcontract "github.com/unrealm-ai/kikoteam/contracts/mcp"
+)
 
-//go:embed tools.json
-var Tools []byte
+var Tools = toolcontract.MustCatalogJSON(false, "group_history_list_contexts", "group_history_read_messages", "group_history_get_query")

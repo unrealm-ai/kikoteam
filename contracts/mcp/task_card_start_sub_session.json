@@ -1,0 +1,95 @@
+{
+  "description": "将当前会话中本次发起人的已有任务转给同一员工在后台处理，沿用原任务卡。子会话可用 task_card_get 查原卡附件，再用 file_materialize 读取有权访问的指定版本；files 只带明确选中的附件或项目文件，无需先保存到任务卡。返回 sub_session_id 仅表示已受理，不轮询等完成。同一请求不会重复下发；结果不明先查原卡，不另建任务。",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "task_id",
+      "instructions"
+    ],
+    "properties": {
+      "task_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "instructions": {
+        "type": "string",
+        "minLength": 1,
+        "description": "只交接已核实的进展、未完成的工作和仍未知的结果。用户原始要求和限制以卡片为准，不重复填写，不添加未经确认的做法、约束、验收或授权。"
+      },
+      "source_files_unused": {
+        "type": "boolean",
+        "description": "仅当任务独立于来源消息中的所有文件，且没有其他文件输入时设为 true；否则转交本任务需要的文件。重试须保留所有必需引用，不得用此标记丢弃。"
+      },
+      "files": {
+        "type": "array",
+        "maxItems": 32,
+        "uniqueItems": true,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "input_attachment",
+                "project_file"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 56,
+              "description": "使用回执返回的完整 ID。kind=project_file 时不传 id。"
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096,
+              "description": "仅 kind=project_file 使用项目内相对路径；其他种类不传 path。"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "oneOf": [
+            {
+              "required": [
+                "id"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "input_attachment"
+                }
+              },
+              "not": {
+                "required": [
+                  "path"
+                ]
+              }
+            },
+            {
+              "required": [
+                "path"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "project_file"
+                }
+              },
+              "not": {
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          ]
+        },
+        "description": "仅选本次所需、由当前用户通过结构化引用提供的文件。用户附件用 input_attachment + 完整 ID；用户选中的项目文件用 project_file + 相对路径。不猜 ID 或路径。"
+      }
+    }
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/taskdelegation/http.go"
+  }
+}

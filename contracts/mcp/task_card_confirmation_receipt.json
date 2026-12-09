@@ -1,0 +1,26 @@
+{
+  "description": "提交超时或结果未知时，仅在当前用户消息内查原提交的回执。unknown 不能推定成功或失败，不开新操作补发。已记录或已排队不代表任务完成。",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "request_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "发生超时或结果未知的原确认单完整 UUID。"
+      },
+      "operationId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,64}$",
+        "description": "原提交的标识，原样使用，不生成新的标识。"
+      }
+    },
+    "required": [
+      "request_id",
+      "operationId"
+    ],
+    "additionalProperties": false
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/humanconfirmation/http.go"
+  }
+}

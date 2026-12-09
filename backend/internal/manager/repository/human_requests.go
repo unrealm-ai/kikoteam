@@ -300,8 +300,8 @@ func createHumanRequest(ctx context.Context, tx *sql.Tx, scope service.HumanRunt
 	if err := question.Validate(); err != nil {
 		return out, err
 	}
-	if scope.CorrectionRequestID != "" && question.AnswerType != "decision" {
-		return out, service.Fail("human_reapproval_required", 409, "请为修改后的方案提交需要明确批准的问题")
+	if scope.CorrectionRequestID != "" && (question.AnswerType != "decision" || len(question.Questions) != 0) {
+		return out, service.Fail("human_reapproval_required", 409, "请为修改后的方案发起审批，不要提交表单或题目")
 	}
 
 	existing, err := scanHumanRequest(tx.QueryRowContext(ctx, `SELECT id,version,state,question,fenced_at IS NOT NULL FROM manager_human_requests WHERE turn_id=$1 AND replaces_request_id IS NULL`, scope.Turn))

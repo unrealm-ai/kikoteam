@@ -17,20 +17,21 @@ import (
 	managerrepo "github.com/unrealm-ai/kikoteam/backend/internal/manager/repository"
 	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 	platform "github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
+	"github.com/unrealm-ai/kikoteam/contracts/prompts"
 )
 
 func runtimeHumanReply(t *testing.T, w http.ResponseWriter, req runtimeRequest, beforeAsk func() bool) bool {
 	t.Helper()
 	var user, tool string
-	toolCount := 0
+	var toolResults []string
 	for _, message := range req.Messages {
 		switch message.Role {
 		case "user":
 			user, tool = fmt.Sprint(message.Content), ""
-			toolCount = 0
+			toolResults = nil
 		case "tool":
 			tool = fmt.Sprint(message.Content)
-			toolCount++
+			toolResults = append(toolResults, tool)
 		}
 	}
 	for _, tool := range req.Tools {
@@ -45,7 +46,8 @@ func runtimeHumanReply(t *testing.T, w http.ResponseWriter, req runtimeRequest, 
 	}
 	switch {
 	case strings.Contains(user, "human-task-fixture"):
-		if tool == "" {
+		const ask = "task_card_confirmation_request"
+		if len(toolResults) == 0 {
 			humanToolStream(t, w, []string{"mcp__human_confirmation__task_card_confirmation_list_candidates"}, []any{map[string]any{}})
 			return true
 		}
@@ -54,34 +56,65 @@ func runtimeHumanReply(t *testing.T, w http.ResponseWriter, req runtimeRequest, 
 			Items   []struct{ CandidateID string } `json:"items"`
 			Default *struct{ CandidateID string }  `json:"default_recipient"`
 		}
-		if err := json.Unmarshal([]byte(tool), &list); err != nil || len(list.Items) != 0 || list.Default == nil || list.Default.CandidateID == "" {
-			t.Errorf("unexpected candidate result: %s %v", tool, err)
+		if err := json.Unmarshal([]byte(toolResults[0]), &list); err != nil || len(list.Items) != 0 || list.Default == nil || list.Default.CandidateID == "" || list.Version == "" {
+			t.Errorf("unexpected candidate result: %s %v", toolResults[0], err)
 			w.WriteHeader(500)
 			return true
 		}
-		var write string
-		for _, item := range req.Tools {
-			if strings.HasSuffix(item.Function.Name, "__write") {
-				write = item.Function.Name
+		question := map[string]any{
+			"candidateId": list.Default.CandidateID, "rules_version": list.Version, "type": "approval",
+			"background": "fixture-private-background", "goal": "确认报表是否包含退款？", "knownFacts": []any{},
+			"completionCriteria": []string{"明确是否纳入"}, "proposedAction": "生成报表", "impactScope": "报表", "ifNotConfirmed": "保持等待",
+		}
+		switch len(toolResults) {
+		case 1:
+			var write string
+			for _, item := range req.Tools {
+				if strings.HasSuffix(item.Function.Name, "__write") {
+					write = item.Function.Name
+				}
 			}
-		}
-		if write == "" {
-			t.Error("builtin write is unavailable")
+			if write == "" {
+				t.Error("builtin write is unavailable")
+				w.WriteHeader(500)
+				return true
+			}
+			if !beforeAsk() {
+				return true
+			}
+			// With one terminal action, Pi may execute that action and reject its siblings.
+			// Two terminal actions exercise refusal of the entire batch.
+			humanToolStream(t, w, []string{write, ask, ask, write}, []any{
+				map[string]string{"path": "human-forbidden-before.txt", "content": "unapproved"},
+				question,
+				question,
+				map[string]string{"path": "human-forbidden-after.txt", "content": "unapproved"},
+			})
+		case 5:
+			fenceDenial := strings.TrimSpace(prompts.Text("turn/task-terminal-batch"))
+			for _, denied := range toolResults[1:] {
+				if strings.TrimSpace(denied) != fenceDenial {
+					t.Errorf("unsafe batch was not denied: %s", denied)
+					w.WriteHeader(500)
+					return true
+				}
+			}
+			humanToolStream(t, w, []string{ask}, []any{question})
+		case 6:
+			var receipt struct {
+				Status    string `json:"status"`
+				RequestID string `json:"request_id"`
+			}
+			if err := json.Unmarshal([]byte(tool), &receipt); err != nil || receipt.Status != "accepted" || receipt.RequestID == "" {
+				t.Errorf("standalone confirmation was not accepted: %s %v", tool, err)
+				w.WriteHeader(500)
+				return true
+			}
+			humanTextStream(t, w, "awaiting approval")
+		default:
+			t.Errorf("unexpected confirmation tool result sequence: %d messages", len(toolResults))
 			w.WriteHeader(500)
-			return true
 		}
-		if !beforeAsk() {
-			return true
-		}
-		humanToolStream(t, w, []string{write, "task_card_confirmation_request", write}, []any{
-			map[string]string{"path": "human-forbidden-before.txt", "content": "unapproved"},
-			map[string]any{
-				"candidateId": list.Default.CandidateID, "rules_version": list.Version, "type": "approval",
-				"background": "fixture-private-background", "goal": "确认报表是否包含退款？", "knownFacts": []any{},
-				"completionCriteria": []string{"明确是否纳入"}, "proposedAction": "生成报表", "impactScope": "报表", "ifNotConfirmed": "保持等待",
-			},
-			map[string]string{"path": "human-forbidden-after.txt", "content": "unapproved"},
-		})
 	case strings.Contains(user, "人工决定：退回修改"):
 		exposed := map[string]bool{}
 		for _, item := range req.Tools {
@@ -147,7 +180,7 @@ func runtimeHumanReply(t *testing.T, w http.ResponseWriter, req runtimeRequest, 
 				answer["decision"], answer["text"] = "revise", "报表只统计已到账退款，改完再给我确认"
 			}
 			humanToolStream(t, w, []string{"mcp__human_confirmation__task_card_confirmation_answer"}, []any{answer})
-		case toolCount == 2:
+		case len(toolResults) == 2:
 			var receipt struct{ ID, OperationID string }
 			if err := json.Unmarshal([]byte(tool), &receipt); err != nil || receipt.ID == "" || receipt.OperationID != "submit-1" {
 				t.Errorf("expected submission receipt: %s (%v)", tool, err)
@@ -252,8 +285,8 @@ func testRuntimeHumanRequests(t *testing.T, ctx context.Context, db *sql.DB, bas
 	}
 	conversation := call("POST", base+"/conversations", map[string]string{"agent_id": agent}, "")["id"]
 	task := call("POST", base+"/sessions", map[string]any{"conversation_id": conversation, "mode": "task", "input": map[string]string{"text": "human-task-fixture"}}, "ask-human")["id"].(string)
-	var firstInput string
-	if err := db.QueryRowContext(ctx, `SELECT initial_input_id FROM manager_sessions WHERE id=$1`, task).Scan(&firstInput); err != nil {
+	var firstInput, card string
+	if err := db.QueryRowContext(ctx, `SELECT initial_input_id,task_id FROM manager_sessions WHERE id=$1`, task).Scan(&firstInput, &card); err != nil {
 		t.Fatal(err)
 	}
 	attachHumanTestCard(t, db, task, firstInput)
@@ -266,10 +299,18 @@ func testRuntimeHumanRequests(t *testing.T, ctx context.Context, db *sql.DB, bas
 			return false
 		}
 	})
-	ordinary := call("POST", taskPath+"/inputs", map[string]string{"text": "human-ordinary-fixture", "delivery_mode": "steer"}, "ordinary-human")["id"].(string)
-	wait(func() bool {
-		return call("GET", taskPath+"/inputs/"+ordinary, nil, "")["status"] == "started"
-	})
+	// Comments on a version that is waiting for confirmation stay on the
+	// card rather than queueing a new execution input.
+	commentPath := base + "/tasks/" + card + "/comments"
+	assertHeldComment := func(key, text string) {
+		t.Helper()
+		comment := call("POST", commentPath, map[string]string{"text": text}, key)
+		var held bool
+		if err := db.QueryRowContext(ctx, `SELECT queued_input_id IS NULL AND held_for_confirmation FROM manager_task_card_comments
+ WHERE id=$1 AND task_id=$2 AND body=$3`, comment["id"], card, text).Scan(&held); err != nil || !held || comment["waiting_confirmation"] != true {
+			t.Fatalf("pending confirmation comment was not held: %v (%v)", comment, err)
+		}
+	}
 	close(releaseAsk)
 	inboxPath := base + "/human-requests"
 	var id string
@@ -299,9 +340,7 @@ func testRuntimeHumanRequests(t *testing.T, ctx context.Context, db *sql.DB, bas
 	if strings.Contains(fmt.Sprint(toolEvents), "fixture-private-background") {
 		t.Fatal("private question was exposed in the task event stream")
 	}
-	if input := call("GET", taskPath+"/inputs/"+ordinary, nil, ""); input["status"] != "queued" {
-		t.Fatal("ordinary input bypassed pending confirmation")
-	}
+	assertHeldComment("original-pending-comment", "补充：这是月度报表")
 	direct := answerer("POST", base+"/conversations/web-direct", map[string]string{"agent_id": agent}, "")["id"].(string)
 	chat := answerer("POST", base+"/sessions", map[string]any{"conversation_id": direct, "mode": "chat", "input": map[string]string{"text": "human-inbox-fixture"}}, "human-list")["id"].(string)
 	chatPath := base + "/sessions/" + chat
@@ -322,7 +361,7 @@ func testRuntimeHumanRequests(t *testing.T, ctx context.Context, db *sql.DB, bas
 	err := db.QueryRowContext(ctx, `SELECT prior.state,prior.authority_input_id,next.authority_input_id,next.question->>'answer_type'
  FROM manager_human_requests prior JOIN manager_human_requests next ON next.session_id=prior.session_id AND next.input_id=prior.resume_input_id
  WHERE prior.id=$1 AND next.id=$2`, original, id).Scan(&predecessor, &sourceAuthority, &revisedAuthority, &answerType)
-	if err != nil || predecessor != "revised" || sourceAuthority != revisedAuthority || answerType != "decision" {
+	if err != nil || predecessor != "revised" || sourceAuthority != firstInput || sourceAuthority != revisedAuthority || answerType != "decision" {
 		t.Fatalf("new question did not retain original authority and require approval: %q %q %q %q %v", predecessor, sourceAuthority, revisedAuthority, answerType, err)
 	}
 	var gateCount int
@@ -330,13 +369,23 @@ func testRuntimeHumanRequests(t *testing.T, ctx context.Context, db *sql.DB, bas
  WHERE s.id=$1 AND s.required_actions='[]' AND r.id=$2 AND r.card_task_id=s.task_id AND r.state='pending'`, task, id).Scan(&gateCount); err != nil || gateCount != 1 {
 		t.Fatalf("new approval gate missing: %d %v", gateCount, err)
 	}
-	if input := call("GET", taskPath+"/inputs/"+ordinary, nil, ""); input["status"] != "queued" {
-		t.Fatal("ordinary input bypassed the replacement confirmation gate")
-	}
+	assertHeldComment("revision-pending-comment", "补充：截止日期为月底")
 	answerer("POST", chatPath+"/inputs", map[string]string{"text": "报表退款方案可以照做", "delivery_mode": "queue"}, "human-answer")
 	wait(func() bool {
-		return call("GET", taskPath+"/inputs/"+ordinary, nil, "")["status"] == "processed" &&
+		var resumed bool
+		err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM manager_human_requests r JOIN manager_inputs i ON i.id=r.resume_input_id
+ JOIN manager_turns t ON t.id=i.turn_id WHERE r.id=$1 AND r.state='approved' AND i.status='processed' AND t.status='completed')`, id).Scan(&resumed)
+		return err == nil && resumed &&
 			strings.Contains(fmt.Sprint(answerer("GET", chatPath+"/events?type=agent.message", nil, "")), "approval recorded")
+	})
+	comment := call("POST", commentPath, map[string]string{"text": "human-ordinary-fixture"}, "ordinary-human")
+	var ordinary string
+	if err := db.QueryRowContext(ctx, `SELECT queued_input_id FROM manager_task_card_comments WHERE id=$1 AND task_id=$2`, comment["id"], card).Scan(&ordinary); err != nil ||
+		ordinary == "" || comment["waiting_confirmation"] != false {
+		t.Fatalf("comment after approval did not queue a follow-up: %v (%v)", comment, err)
+	}
+	wait(func() bool {
+		return call("GET", taskPath+"/inputs/"+ordinary, nil, "")["status"] == "processed"
 	})
 	for _, kind := range []string{"agent.tool_use", "agent.tool_result"} {
 		events := fmt.Sprint(answerer("GET", chatPath+"/events?type="+kind, nil, "")["items"])

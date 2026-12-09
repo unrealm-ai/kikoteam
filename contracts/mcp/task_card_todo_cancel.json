@@ -1,0 +1,24 @@
+{
+  "description": "取消尚未启动的待办（撤销待办）。用户明确要取消时，仅取消未启动的待办，不停止、暂停或取消运行中的工作。返回 already_started 表示没有停止正在运行的工作。读取当前 planning_version；结果不明先核对状态，同一用户输入内相同参数去重。",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "task_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "expected_version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "task_id",
+      "expected_version"
+    ]
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/taskdelegation/http.go"
+  }
+}

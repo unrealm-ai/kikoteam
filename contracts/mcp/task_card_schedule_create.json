@@ -1,0 +1,179 @@
+{
+  "description": "用户明确要求在指定时间执行一次、重复执行或到点提醒时，在当前会话沙箱中创建计划，不立即启动任务。平台绑定原会话和发起人，每次运行重新核验权限并向原会话回报；提醒也由平台发回原会话。必要时间条件不明先澄清。不是设置业务触发器，也不是保存待办。同一输入内参数完全相同则去重。定时指令不存拟定的执行计划或未来进度；每次真正执行才记录本次事实。",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "instruction": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 65536,
+        "description": "按用户给出的粒度写清需求，让执行者不依赖原会话也能读懂。简单目标用短句。不重不漏地转述与本任务相关、获准转交且仍有效的信息，包括用户明确要求什么、禁止什么和设定的前提。以用户最近确认的决定为准，舍弃被替代或拒绝的方案，保留未改要求。形式按需求选择，简单工作直接写，无固定栏目。不要编造要求、验收标准或授权。从会话解析指代；仅缺关键信息时澄清。只交接用户已明确的需求、已确认的方案和必要事实；保持禁止事项的原有力度，只有用户已确定才转达做法、规格、交付或审批要求，其他细节由执行者自行选择。若原话影响执行，可在本字段直接逐字引用相关用户原话作为「原文证据」，无须单独分栏。助手的话、转述和推断不是原文证据，也不能把引用当成新授权。不写无关请求或未选文件。时间放在 schedule，不放在本说明里。若用户要求提醒，在说明里写清任务应向原会话回传的提醒内容；不要执行被提醒的活动，也不要使用外部通知工具。"
+      },
+      "title": {
+        "type": "string",
+        "maxLength": 200,
+        "description": "用一个简短短语概括用户目标；完整要求写在 instruction。"
+      },
+      "source_files_unused": {
+        "type": "boolean",
+        "description": "仅当任务独立于来源消息中的所有文件，且没有其他文件输入时设为 true；否则转交本任务需要的文件。重试须保留所有必需引用，不得用此标记丢弃。"
+      },
+      "schedule": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "frequency"
+        ],
+        "properties": {
+          "frequency": {
+            "type": "string",
+            "enum": [
+              "once",
+              "hourly",
+              "daily",
+              "weekly",
+              "monthly"
+            ]
+          },
+          "timezone": {
+            "type": "string",
+            "description": "可选，仅在用户明确指定时填写 IANA 时区。新计划默认平台时区；修改计划时不指定就保留当前时区。"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "仅用于单次：未来的 RFC3339 日期和时间，包含时区偏移，精确到分钟。"
+          },
+          "minute": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 59,
+            "description": "仅用于每小时：每个自然小时内的分钟，默认 0；不得与大于 1 的 interval 同传。"
+          },
+          "interval": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 168,
+            "description": "仅用于每小时：两次运行实际相隔的小时数，大于 1 时以创建或重新排期的时刻为基准。"
+          },
+          "times": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$"
+            },
+            "maxItems": 24,
+            "uniqueItems": true,
+            "minItems": 1
+          },
+          "weekdays": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 7,
+              "description": "仅用于每周：ISO 星期数，周一为 1，周日为 7。"
+            },
+            "maxItems": 7,
+            "uniqueItems": true,
+            "minItems": 1
+          },
+          "month_days": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "anyOf": [
+                {
+                  "const": -1
+                },
+                {
+                  "minimum": 1,
+                  "maximum": 31
+                }
+              ],
+              "description": "仅用于每月：每月第几天，-1 为最后一天；跳过日历中不存在的日期。"
+            },
+            "maxItems": 32,
+            "uniqueItems": true,
+            "minItems": 1
+          }
+        },
+        "description": "用本字段描述何时执行，不写在执行说明里。单次用带偏移的 at；每小时用 minute 或 interval；按日、周或月运行须给当地时间（HH:mm），按周还须给 weekdays，按月还须给 month_days。未用的字段省略，不猜缺失的必要时间。"
+      },
+      "files": {
+        "type": "array",
+        "maxItems": 32,
+        "uniqueItems": true,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "input_attachment",
+                "project_file"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 56,
+              "description": "使用回执返回的完整 ID。kind=project_file 时不传 id。"
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096,
+              "description": "仅 kind=project_file 使用项目内相对路径；其他种类不传 path。"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "oneOf": [
+            {
+              "required": [
+                "id"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "input_attachment"
+                }
+              },
+              "not": {
+                "required": [
+                  "path"
+                ]
+              }
+            },
+            {
+              "required": [
+                "path"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "project_file"
+                }
+              },
+              "not": {
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          ]
+        },
+        "description": "仅选本次所需、由当前用户通过结构化引用提供的文件。用户附件用 input_attachment + 完整 ID；用户选中的项目文件用 project_file + 相对路径。不猜 ID 或路径。"
+      }
+    },
+    "required": [
+      "instruction",
+      "schedule"
+    ]
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/taskdelegation/http.go"
+  }
+}

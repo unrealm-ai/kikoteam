@@ -1,15 +1,30 @@
-import { mkdir, copyFile, chmod } from 'node:fs/promises';
+import { mkdir, copyFile, chmod, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 
-// Runtime and validation read the same archived JSON Schema authority.
-// The runtime artifact is self-contained and never reads the source checkout.
+// Bundle KIKO's canonical inputs with the Runner's existing exit/result
+// schemas. The runtime reads only this local artifact and never forwards the
+// source metadata to a model.
 const output = new URL('../dist/assets/', import.meta.url);
-await mkdir(output, { recursive: true });
-await copyFile(
-  new URL('../contracts/json-schema/builtin/tools.json', import.meta.url),
-  new URL('bash-tools.json', output),
+const inputs = new URL('../../../contracts/mcp/', import.meta.url);
+const outputSchemas = JSON.parse(
+  await readFile(
+    new URL('../contracts/json-schema/builtin/tool-output-schemas.json', import.meta.url),
+    'utf8',
+  ),
 );
+const tools = await Promise.all(
+  Object.entries(outputSchemas).map(async ([name, outputSchema]) => {
+    const { description, inputSchema } = JSON.parse(
+      await readFile(new URL(name + '.json', inputs), 'utf8'),
+    );
+    if (typeof description !== 'string' || inputSchema?.type !== 'object')
+      throw new Error('Invalid canonical input definition for ' + name);
+    return { name, description, inputSchema, outputSchema };
+  }),
+);
+await mkdir(output, { recursive: true });
+await writeFile(new URL('bash-tools.json', output), JSON.stringify({ tools }) + '\n');
 await copyFile(
   new URL('../contracts/json-schema/builtin/activity.json', import.meta.url),
   new URL('activity.json', output),

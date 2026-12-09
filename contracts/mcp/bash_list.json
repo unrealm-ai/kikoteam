@@ -1,0 +1,36 @@
+{
+  "description": "List this Session's managed processes and retained exit records. Results contain metadata only; use bash_poll to retrieve output.",
+  "source": {
+    "registration": "sandbox-runner/builtin-mcp/src/process/tools.ts",
+    "implementation": "sandbox-runner/builtin-mcp/src/process/manager.ts"
+  },
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "cursor": {
+        "$ref": "#/$defs/Cursor"
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 200,
+        "default": 50
+      }
+    },
+    "examples": [
+      {
+        "limit": 50
+      }
+    ],
+    "description": "List this Session's managed processes and retained exit records. Results contain metadata only; use bash_poll to retrieve output.",
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$defs": {
+      "Cursor": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096
+      }
+    }
+  }
+}

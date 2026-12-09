@@ -1,0 +1,57 @@
+{
+  "description": "用当前获准的 PNG 参考图编辑一张方形 PNG。source 传带类型的文件引用：input_attachment 为用户附件，artifact 为发布产物，handoff_file 为显式交接附件。用相同 request_key 重试。结果返回项目路径；留档或任务交付用 save_artifact_to_task_card，随当前主对话回复附送用 reply_with_files。",
+  "source": {
+    "registration": "backend/internal/manager/controller/generation_mcp.go",
+    "implementation": "backend/internal/platform/imagegen/run.go"
+  },
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "source": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "input_attachment",
+              "artifact",
+              "handoff_file"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ]
+      },
+      "prompt": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 16000
+      },
+      "aspect_ratio": {
+        "type": "string",
+        "enum": [
+          "square"
+        ]
+      },
+      "request_key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "source",
+      "prompt",
+      "request_key"
+    ]
+  }
+}

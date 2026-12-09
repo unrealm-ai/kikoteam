@@ -92,6 +92,15 @@ func currentWorkItem(ctx context.Context, tx *sql.Tx, src workSource) (workItem,
 		src.session, src.role, src.submission, src.assignment))
 }
 
+func currentCardOperation(op string) bool {
+	switch op {
+	case "get_card", "finish_task", "artifact_publish":
+		return true
+	default:
+		return false
+	}
+}
+
 func cardScopedWorkOperation(op, task string) bool {
 	switch op {
 	case "get_card", "list_task_cards", "create_task":
@@ -113,9 +122,6 @@ func (s *Store) WorkTool(ctx context.Context, scope service.WorkScope, op string
 				return nil, service.Fail("invalid_file_ref", 400, "用户附件不传 task_id")
 			}
 			return s.materializeInputReference(ctx, scope, *arg.File)
-		}
-		if (arg.File.Kind == service.FileHandoff || arg.File.Kind == service.FileCardMaterial) && !service.ValidID(arg.TaskID) {
-			return nil, service.Fail("invalid_file_ref", 400, "交接附件需要当前任务卡 ID")
 		}
 		arg.FileID = arg.File.ID
 		op = "read_task_artifact"
@@ -188,6 +194,18 @@ func (s *Store) WorkTool(ctx context.Context, scope service.WorkScope, op string
 	}
 	if err != nil {
 		return nil, err
+	}
+	if op == "read_task_artifact" && arg.File != nil {
+		if err = bindMaterializeTask(ctx, tx, src, &arg); err != nil {
+			return nil, err
+		}
+	}
+
+	if src.role != "chat" && arg.TaskID == "" && currentCardOperation(op) {
+		arg.TaskID, err = currentCardTaskID(ctx, tx, src.session)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	switch op {

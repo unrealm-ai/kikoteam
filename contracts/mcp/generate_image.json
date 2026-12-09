@@ -1,0 +1,35 @@
+{
+  "description": "根据提示生成一张 PNG 图片。相同请求重试沿用 request_key，用户要求另一版时使用新键。生成后返回项目路径。任务交付用 save_artifact_to_task_card 后再用 task_card_submit_result；随主对话回复附送用 reply_with_files。结果待核对时不要重复生成。",
+  "source": {
+    "registration": "backend/internal/manager/controller/generation_mcp.go",
+    "implementation": "backend/internal/platform/imagegen/run.go"
+  },
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "prompt": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 16000
+      },
+      "aspect_ratio": {
+        "type": "string",
+        "enum": [
+          "square",
+          "landscape",
+          "portrait"
+        ]
+      },
+      "request_key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "prompt",
+      "request_key"
+    ]
+  }
+}

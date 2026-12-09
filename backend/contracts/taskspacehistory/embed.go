@@ -1,7 +1,8 @@
-// Package taskspacehistory owns the internal task history MCP contract.
+// Package taskspacehistory owns the registered MCP tool catalogue and its order.
 package taskspacehistory
 
-import _ "embed"
+import (
+	toolcontract "github.com/unrealm-ai/kikoteam/contracts/mcp"
+)
 
-//go:embed tools.json
-var Tools []byte
+var Tools = toolcontract.MustCatalogJSON(false, "task_space_history_list_tasks", "task_space_history_get_task", "task_space_history_save_summary")

@@ -166,7 +166,7 @@ Engine 按同一主 chat Session 的待处理顺序检查队列：
 
 对已经确认安静、没有旧轮待恢复或待停止的主对话，Engine 在后台准备共享 Runner；消息领取和 Pi 的首个请求不等它。平台内置 11 个文件/Bash 工具从生成的固定契约注册；目录查询只访问 Engine 本地，不开启执行窗口。第一次实际调用才等待 Runner、复核仍是原输入和原轮次，并按现有协议开启执行窗口。等不到则返回工具错误，不自动重放未知写入。轮次结束撤销入口；发过开窗请求的轮仍必须确认关窗。后台、触发、交接任务及存在未知活动或待停止的会话仍走原来的准备或恢复路径。其它 MCP 的首次未知目录仍可能需要等待；已验证的插件定义用 Manager 保存的契约，不等插件联网。
 
-内置工具契约由 `sandbox-runner/builtin-mcp` 构建后执行 `node dist/catalog.js --all` 生成于 `contracts/builtin/catalog.json`。其中 Bash 工具省略机器特定的默认 cwd，实际调用时仍使用 Runner 的项目目录；工具名、描述及其它输入输出契约来自同一套内置工具定义。
+内置工具契约由 `sandbox-runner/builtin-mcp` 构建后执行 `node dist/catalog.js --all` 生成于 `agent-engine/internal/builtin/catalog.json`。其中 Bash 工具省略机器特定的默认 cwd，实际调用时仍使用 Runner 的项目目录；工具名、描述及其它输入输出契约来自同一套内置工具定义。
 
 #### 工具目录与当前输入权限
 
@@ -181,7 +181,7 @@ Engine 按同一主 chat Session 的待处理顺序检查队列：
 ### 附件与产物工具边界
 
 - 用户附件用 `{kind:"input_attachment",id}`；本地可读文件用 `{kind:"project_file",path}`；固定产物用 `{kind:"artifact",id}`；本次跨员工快照用 `{kind:"handoff_file",id}`。引用不是授权，校验仍在 Manager。
-- 已有可信路径直接读。其他输入用 `file_materialize`，仅在 `ready` 时读取返回路径。任务产物带对应 `task_id`，跨员工文件必带当前卡 ID；无权读取不能换一种类型猜测。
+- 已有可信路径直接读。其他输入用 `file_materialize`，仅在 `ready` 时读取返回路径。主对话取卡上文件时按 [文件契约](../../contracts/mcp/file_materialize.json) 指定目标卡；任务 Agent 不传 `task_id`，Manager 仅对卡上文件绑定当前任务卡，用户附件仍按附件权限查找。无权读取不能换一种类型猜测。
 - 留在任务卡用 `save_artifact_to_task_card` 并带卡 ID；需要把文件随当前回复发给用户时用 `reply_with_files`。二者都要时复用发布回执的 `file`，不重复发布。仅排入回复未证明送达。系统回报轮仅能附已授权的固定产物，不能发布沙箱文件。
 - 后台下发的 `files` 只选本次需要且获准使用的用户附件或项目文件；跨员工交接的 `files` 仅传当前项目中明确选中的文件，接手者所获快照不能自动传给下一个员工。Web 的任务卡下载根据卡授权校验已发布的对应版本，不需要看接手人的私有会话。
 

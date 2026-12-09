@@ -1,0 +1,19 @@
+{
+  "description": "只停止指定委派任务中当前已受理的工作和该任务所属的后台命令。用户明确要停止这一已有任务才使用；任务或意图不明先澄清。此工具不用于暂停或恢复。按权威执行状态判断：受理停止不等于已停稳，未知或尚有后台活动不能报已停。不要循环等停稳。关闭页面、取消 HTTP 请求、停止来源聊天都不会停止其委派任务。不提供 request_key，重复调用可能停止期间新增的输入。结果不明时只查询同一任务；没有用户再次明确要求，不再发起停止。看到新的输入在运行，不能据此判断之前的停止是否生效。",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "task_id"
+    ],
+    "properties": {
+      "task_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    }
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/taskdelegation/http.go"
+  }
+}

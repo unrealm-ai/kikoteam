@@ -1,0 +1,22 @@
+{
+  "description": "读取原卡要求、步骤、产物和交付状态。当前经办执行还可看到本次明确授予的交接附件；待确认时返回 pending_confirmation 的编号和版本；已转后台返回 sub_session_id，未启动或取消的待办返回完整 instruction 和 planning_version。",
+  "taskBinding": "current_task",
+  "source": {
+    "registration": "backend/internal/manager/mcp/workitems/http.go",
+    "implementation": "backend/internal/manager/repository/work_items.go"
+  },
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "task_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "主对话选择要操作的任务卡。"
+      }
+    },
+    "required": [
+      "task_id"
+    ]
+  }
+}

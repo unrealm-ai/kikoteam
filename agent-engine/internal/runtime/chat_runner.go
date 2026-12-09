@@ -14,9 +14,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/builtin"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
-	"github.com/unrealm-ai/kikoteam/contracts/builtin"
 )
 
 type chatRunnerWarmup struct {

@@ -158,7 +158,7 @@ func TestAttachmentToolUsesStableAssignmentCredentialForConversationTasks(t *tes
 		t.Fatal("keep the conditional vision warning, not duplicated attachment guidance")
 	}
 	server, ok := first.MCP[attachmentMCPServer].(map[string]any)
-	if !ok || server["url"] != "http://manager.invalid/mcp/input-attachments" || server["exposure"] != "direct" {
+	if !ok || server["url"] != "http://manager.invalid/mcp/input-attachments?profile=task" || server["exposure"] != "direct" {
 		t.Fatalf("unexpected attachment MCP: %#v", server)
 	}
 	headers, ok := server["headers"].(map[string]string)
@@ -320,6 +320,27 @@ func TestNegotiatedTaskVocabulary(t *testing.T) {
 		tools := out.RelayServers["task_cards"].ToolExposure
 		if len(tools) != 4 || tools["save_artifact_to_task_card"] != "direct" || tools["file_materialize"] != "direct" || tools["reply_now"] != "" || tools["task_card_get"] != "direct" || tools["task_card_supplement"] != "" || tools["task_card_stop"] != "" || tools["task_card_submit_result"] != "direct" || tools["finish_task"] != "" {
 			t.Fatalf("wrong worker vocabulary for modern=%v: %v", modern, tools)
+		}
+	}
+}
+
+func TestMainChatMaterializerUsesOneToolNamespace(t *testing.T) {
+	w := Worker{Backend: &integration.Backend{URL: "http://manager.invalid"}}
+	for _, hasCards := range []bool{false, true} {
+		cfg := integration.HarnessConfig{Mode: "chat", FixedChatCatalog: true, ChatCatalogTaskCards: hasCards,
+			CardToken: "card", AttachmentToken: "input-only"}
+		out := pi.Config{Chat: true, ChatMCP: map[string]pi.ChatMCPServer{}}
+		w.configureFixedChatWorkCatalogue(&out, cfg)
+		w.configureConversationFiles(&out, repository.Work{Mode: "chat", ConversationID: "conversation"}, cfg)
+		spec, ok := out.ChatMCP["task_cards"]
+		if !ok || !slices.Contains(spec.RequiredTools, "file_materialize") {
+			t.Fatalf("card availability %v changed the model name: %+v", hasCards, out.ChatMCP)
+		}
+		if _, found := out.ChatMCP[attachmentMCPServer]; found {
+			t.Fatal("duplicate attachment tool name")
+		}
+		if hasCards != strings.Contains(spec.URL, "/work-items/task-cards") || !hasCards && spec.Headers["Authorization"] != "Bearer input-only" {
+			t.Fatal("fallback did not retain input-only authority", spec.URL)
 		}
 	}
 }

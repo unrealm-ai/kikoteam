@@ -1,0 +1,119 @@
+{
+  "description": "修改未启动待办，不启动执行。先用 task_card_todo_list 定位，再用 task_card_get 读取完整说明和 planning_version；有分页就读完整。相同输入同参数去重。结果不明先查原待办，不另建一条。",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "task_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "instruction": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 65536,
+        "description": "传更新后的完整说明，整体替换已保存正文。删除已撤回的要求，保留其他要求、限制、业务截止时间和审批前提。只写用户明确要求、已确认结论和必要事实；需要时逐字引用原话作为原文证据，不补造计划、进展或授权。仅追加附件时省略。"
+      },
+      "expected_version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$",
+        "description": "使用 task_card_get 返回的 planning_version（十进制字符串）。遇到 version_conflict，重新读取最新版本和完整正文，合并后再提交；不只换版本号重发。变化有冲突时先澄清。"
+      },
+      "files": {
+        "type": "array",
+        "maxItems": 32,
+        "uniqueItems": true,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "input_attachment",
+                "project_file"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 56,
+              "description": "使用回执返回的完整 ID。kind=project_file 时不传 id。"
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096,
+              "description": "仅 kind=project_file 使用项目内相对路径；其他种类不传 path。"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "oneOf": [
+            {
+              "required": [
+                "id"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "input_attachment"
+                }
+              },
+              "not": {
+                "required": [
+                  "path"
+                ]
+              }
+            },
+            {
+              "required": [
+                "path"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "project_file"
+                }
+              },
+              "not": {
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          ]
+        },
+        "description": "仅选本次所需、由当前用户通过结构化引用提供的文件。用户附件用 input_attachment + 完整 ID；用户选中的项目文件用 project_file + 相对路径。不猜 ID 或路径。"
+      }
+    },
+    "required": [
+      "task_id",
+      "expected_version"
+    ],
+    "anyOf": [
+      {
+        "required": [
+          "instruction"
+        ],
+        "properties": {
+          "instruction": {
+            "minLength": 1
+          }
+        }
+      },
+      {
+        "required": [
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "minItems": 1
+          }
+        }
+      }
+    ]
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/taskdelegation/http.go"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "description": "查询当前发起人在本会话创建的定时计划。传 schedule_id 可查询单个计划及最近运行回执，任务已受理时回执含任务 ID。修改或取消前先用它定位确切计划。运行回执不证明业务已完成。",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "schedule_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    }
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/taskdelegation/http.go"
+  }
+}

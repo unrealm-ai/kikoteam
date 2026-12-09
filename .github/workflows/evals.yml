@@ -5,18 +5,20 @@ on:
     paths:
       - 'contracts/**'
       - 'evals/**'
-      - 'backend/contracts/taskdelegation/tools.json'
+      - 'backend/contracts/taskdelegation/**'
       - 'backend/internal/manager/service/prompts.go'
       - 'agent-engine/internal/runtime/configuration.go'
+      - 'agent-engine/internal/builtin/catalog.json'
       - '.github/workflows/evals.yml'
   push:
     branches: [main]
     paths:
       - 'contracts/**'
       - 'evals/**'
-      - 'backend/contracts/taskdelegation/tools.json'
+      - 'backend/contracts/taskdelegation/**'
       - 'backend/internal/manager/service/prompts.go'
       - 'agent-engine/internal/runtime/configuration.go'
+      - 'agent-engine/internal/builtin/catalog.json'
       - '.github/workflows/evals.yml'
   workflow_dispatch:
 

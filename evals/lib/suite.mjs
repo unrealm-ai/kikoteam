@@ -8,9 +8,19 @@ import { names, bashTools, cardTools, toolName } from './fixtures.mjs';
 import { readPrompt as prompt } from '../../contracts/prompts/read.mjs';
 
 const manager = new URL('../../backend/', import.meta.url);
-const delegationCatalog = JSON.parse(fs.readFileSync(new URL('contracts/taskdelegation/tools.json', manager)));
-const workCatalog = JSON.parse(fs.readFileSync(new URL('contracts/workitems/tools.json', manager)));
-const builtinCatalog = JSON.parse(fs.readFileSync(new URL('../../contracts/builtin/catalog.json', import.meta.url))).tools;
+const delegationNames = JSON.parse(fs.readFileSync(new URL('contracts/taskdelegation/names.json', manager)));
+const delegationCatalog = delegationNames.map(name => {
+  if(name==='work_item_get_current') {
+    return JSON.parse(fs.readFileSync(new URL('contracts/taskdelegation/legacy_work_item_get_current.json', manager)));
+  }
+  const {description,inputSchema}=JSON.parse(fs.readFileSync(new URL('../../contracts/mcp/'+name+'.json',import.meta.url)));
+  return {name,description,inputSchema};
+});
+const workCatalog = Object.fromEntries([...cardTools].map(name => {
+  const {description,inputSchema}=JSON.parse(fs.readFileSync(new URL('../../contracts/mcp/'+name+'.json',import.meta.url)));
+  return [name,{name,description,inputSchema}];
+}));
+const builtinCatalog = JSON.parse(fs.readFileSync(new URL('../../agent-engine/internal/builtin/catalog.json', import.meta.url))).tools;
 const catalog = [...delegationCatalog.filter(t=>!['task_card_inspect_sub_session','task_card_send_to_sub_session','task_card_stop_sub_session'].includes(t.name)),
   ...[...cardTools].map(name=>workCatalog[name]), ...builtinCatalog.filter(t=>bashTools.has(t.name))];
 const platformChat = ['chat-base', 'chat-routing', 'chat-task-flow'].map(name => prompt('session/' + name)).join('\n\n');

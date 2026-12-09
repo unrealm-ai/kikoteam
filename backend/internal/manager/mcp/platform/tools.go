@@ -10,6 +10,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/defaultplugins"
 	ps "github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
+	toolcontract "github.com/unrealm-ai/kikoteam/contracts/mcp"
 )
 
 type Directory interface {
@@ -40,8 +41,12 @@ type toolResponse struct {
 	Data    any    `json:"data,omitempty"`
 }
 
-func addTool[I any](sv *sdk.Server, name, description string, run func(context.Context, ps.EmployeeManagementCaller, I) (any, error)) {
-	sdk.AddTool(sv, &sdk.Tool{Name: name, Description: description}, func(ctx context.Context, _ *sdk.CallToolRequest, in I) (*sdk.CallToolResult, toolResponse, error) {
+func addTool[I any](sv *sdk.Server, name string, assistant bool, run func(context.Context, ps.EmployeeManagementCaller, I) (any, error)) {
+	spec, err := toolcontract.LoadEmployee(name, assistant)
+	if err != nil {
+		panic(err)
+	}
+	sdk.AddTool(sv, &sdk.Tool{Name: name, Description: spec.Description, InputSchema: spec.InputSchema}, func(ctx context.Context, _ *sdk.CallToolRequest, in I) (*sdk.CallToolResult, toolResponse, error) {
 		caller, ok := ps.EmployeeManagementFrom(ctx)
 		if !ok {
 			return nil, toolResponse{Msg: "缺少有效的员工管理身份", Code: "employee_management_forbidden"}, nil
@@ -62,7 +67,7 @@ func addTool[I any](sv *sdk.Server, name, description string, run func(context.C
 }
 
 type targetInput struct {
-	EmployeeID string `json:"employee_id,omitempty" jsonschema:"仅 KIKO 助手可指定同工作区其他员工的 ID；省略则是当前员工"`
+	EmployeeID string `json:"employee_id,omitempty"`
 }
 
 func (v targetInput) target(c ps.EmployeeManagementCaller) (string, error) {
@@ -77,33 +82,33 @@ func (v targetInput) target(c ps.EmployeeManagementCaller) (string, error) {
 func invalid(s string) error { return ps.Fail("invalid_employee_management_request", 400, s) }
 
 type getFields struct {
-	Key  string `json:"config_key,omitempty" jsonschema:"省略只返回概览；配置 key 以 available_configs 为准"`
-	Page int    `json:"page,omitempty" jsonschema:"只用于能力包分页，默认 1"`
+	Key  string `json:"config_key,omitempty"`
+	Page int    `json:"page,omitempty"`
 }
 type resourceFields struct {
 	ps.ManagementQuery
-	Kind string `json:"resource_type" jsonschema:"model、skill 或 mcp"`
+	Kind string `json:"resource_type"`
 }
 type createInput struct {
 	Name        string `json:"name"`
 	Role        string `json:"role,omitempty"`
 	Instruction string `json:"instruction,omitempty"`
-	ModelID     string `json:"model_id,omitempty" jsonschema:"不指定时省略。指定时用模型列表返回的短 ID（如 m42）；省略时优先工作区默认模型，其次平台默认模型"`
+	ModelID     string `json:"model_id,omitempty"`
 }
 type bindingInput struct {
-	PackageID  string `json:"package_id" jsonschema:"从 get_employee 的 capability_packages 取目标能力包的 id"`
-	Kind       string `json:"resource_type" jsonschema:"skill 或 mcp"`
-	Action     string `json:"action" jsonschema:"add 或 remove"`
-	ResourceID string `json:"resource_id" jsonschema:"添加时用资源列表的 id；移除时用目标包已挂载的 skill_id 或 plugin_id"`
-	VersionID  string `json:"resource_version_id,omitempty" jsonschema:"添加时填写查询到的资源版本 ID，移除时无需填写"`
+	PackageID  string `json:"package_id"`
+	Kind       string `json:"resource_type"`
+	Action     string `json:"action"`
+	ResourceID string `json:"resource_id"`
+	VersionID  string `json:"resource_version_id,omitempty"`
 }
 type updateFields struct {
-	Key         string        `json:"config_key" jsonschema:"profile、instruction 或 capability_packages"`
-	Version     int64         `json:"version" jsonschema:"从同一 config_key 读取的当前版本；能力包填该包版本"`
+	Key         string        `json:"config_key"`
+	Version     int64         `json:"version"`
 	Name        *string       `json:"name,omitempty"`
 	Role        *string       `json:"role,omitempty"`
 	Instruction *string       `json:"instruction,omitempty"`
-	Binding     *bindingInput `json:"binding,omitempty" jsonschema:"仅 config_key=capability_packages，填写一项共享 Skill 或 MCP 的增删动作"`
+	Binding     *bindingInput `json:"binding,omitempty"`
 }
 
 type getInput struct {
@@ -113,7 +118,7 @@ type getInput struct {
 type resourceInput struct {
 	targetInput
 	resourceFields
-	Purpose string `json:"purpose,omitempty" jsonschema:"为创建员工选模型时填 create，且不要传 employee_id；省略用于修改已有员工"`
+	Purpose string `json:"purpose,omitempty"`
 }
 type updateInput struct {
 	targetInput
@@ -122,27 +127,24 @@ type updateInput struct {
 
 func (t Tools) Server(assistant bool) *sdk.Server {
 	sv := sdk.NewServer(&sdk.Implementation{Name: "employee-management", Version: "1.0.0"}, nil)
-	const getDesc = "查询员工能力时同时查看 default_plugins（平台默认继承）和 capability_packages（手动挂载）。用户要求安装默认插件时直接说明已继承，无需挂载，不调用 update_employee。图片插件 edit_enabled=true 时也支持基于用户图片进行编辑。available 表示可在后台任务使用，platform_enabled 表示平台已启用；其余状态如实说明。可管理时 available_configs 列出配置 key。"
-	const resDesc = "分页查共享模型、Skill 或 MCP，支持名称搜索或 ID 精确过滤。MCP 的 distribution=all_agents 表示全员默认继承，请用 get_employee 查看状态并直接答复；manual 才可按权限挂载。"
-	const updateDesc = "按 config_key 保存用户明确要求的一项配置，先读取对应版本。仅手动分发的 MCP 可增删。平台预置 MCP 已由全员继承，直接向用户说明当前状态。"
 	if !assistant {
-		addTool(sv, "get_employee", "仅当前员工。"+getDesc, func(ctx context.Context, c ps.EmployeeManagementCaller, i getFields) (any, error) {
+		addTool(sv, "get_employee", false, func(ctx context.Context, c ps.EmployeeManagementCaller, i getFields) (any, error) {
 			return t.get(ctx, c, getInput{getFields: i})
 		})
-		addTool(sv, "list_employee_resources", resDesc+" 渠道私聊仍按当前员工管理权限查询。", func(ctx context.Context, c ps.EmployeeManagementCaller, i resourceFields) (any, error) {
+		addTool(sv, "list_employee_resources", false, func(ctx context.Context, c ps.EmployeeManagementCaller, i resourceFields) (any, error) {
 			return t.resources(ctx, c, resourceInput{resourceFields: i})
 		})
-		addTool(sv, "update_employee", "仅当前员工。"+updateDesc, func(ctx context.Context, c ps.EmployeeManagementCaller, i updateFields) (any, error) {
+		addTool(sv, "update_employee", false, func(ctx context.Context, c ps.EmployeeManagementCaller, i updateFields) (any, error) {
 			return t.update(ctx, c, updateInput{updateFields: i})
 		})
 	} else {
-		addTool(sv, "get_employee", getDesc, t.get)
-		addTool(sv, "list_employee_resources", resDesc+" 创建员工前可用 purpose=create、resource_type=model 查询，返回的短 id 可直接作为可选的 model_id。", t.resources)
-		addTool(sv, "update_employee", updateDesc, t.update)
-		addTool(sv, "list_employees", "在当前工作区分页查找员工；可按名称搜索或用 ID 精确过滤，只返回概览。", func(ctx context.Context, c ps.EmployeeManagementCaller, i ps.ManagementQuery) (any, error) {
+		addTool(sv, "get_employee", true, t.get)
+		addTool(sv, "list_employee_resources", true, t.resources)
+		addTool(sv, "update_employee", true, t.update)
+		addTool(sv, "list_employees", true, func(ctx context.Context, c ps.EmployeeManagementCaller, i ps.ManagementQuery) (any, error) {
 			return t.Directory.Employees(ctx, c, i)
 		})
-		addTool(sv, "create_employee", "按用户明确要求创建 AI 员工，仅 Web 身份支持；平台会自动选头像。", t.create)
+		addTool(sv, "create_employee", true, t.create)
 	}
 	return sv
 }

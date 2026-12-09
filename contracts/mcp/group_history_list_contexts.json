@@ -1,0 +1,11 @@
+{
+  "description": "List directly authorized group history contexts for the active task input. References are frozen for this input; only controlled group-history reads enforce inherited source restrictions. No arbitrary destination or user identity may be supplied.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/grouphistory/http.go"
+  }
+}

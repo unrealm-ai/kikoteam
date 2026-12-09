@@ -9,6 +9,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 	platform "github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
+	toolcontract "github.com/unrealm-ai/kikoteam/contracts/mcp"
 )
 
 type xiaohongshuAccountStore interface {
@@ -21,6 +22,20 @@ type xiaohongshuPublicAccount struct {
 }
 
 var xiaohongshuPluginID = platform.CatalogID("plugin", platform.XiaohongshuPluginKey)
+
+var (
+	xiaohongshuListAccountsTool = mustXiaohongshuTool("list_accounts")
+	xiaohongshuPostCommentTool  = mustXiaohongshuTool("post_comment")
+	xiaohongshuPublishNoteTool  = mustXiaohongshuTool("publish_note")
+)
+
+func mustXiaohongshuTool(name string) *sdk.Tool {
+	tool, err := toolcontract.Load(name, false)
+	if err != nil {
+		panic(err)
+	}
+	return &sdk.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema}
+}
 
 func (s *Server) effectiveXiaohongshuAccounts(ctx context.Context, cfg manager.HarnessConfig, actor string) ([]platform.XiaohongshuBinding, error) {
 	if s.XiaohongshuAccounts == nil || s.Runtime == nil || !xiaohongshuExecution(cfg) {
@@ -98,7 +113,7 @@ func (s *Server) xiaohongshuMCP(w http.ResponseWriter, r *http.Request) {
 	type result struct {
 		Accounts []xiaohongshuPublicAccount `json:"accounts"`
 	}
-	sdk.AddTool(server, &sdk.Tool{Name: "list_accounts", Description: "List the Xiaohongshu accounts permitted for this task. account_id is the provider internal user ID."},
+	sdk.AddTool(server, xiaohongshuListAccountsTool,
 		func(_ context.Context, _ *sdk.CallToolRequest, _ struct{}) (*sdk.CallToolResult, result, error) {
 			out := result{Accounts: make([]xiaohongshuPublicAccount, 0, len(accounts))}
 			for _, a := range accounts {

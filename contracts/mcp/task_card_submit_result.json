@@ -1,0 +1,29 @@
+{
+  "description": "把核实过的结果提交到任务卡，不负责向用户发送文件。必需文件先用 save_artifact_to_task_card 保存；成片仍在生成或还要剪辑时不提前结案。按返回的卡状态区分已交付、待验收和待材料。",
+  "taskBinding": "current_task",
+  "source": {
+    "registration": "backend/internal/manager/mcp/workitems/http.go",
+    "implementation": "backend/internal/manager/repository/work_items.go"
+  },
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "task_id",
+      "result"
+    ],
+    "properties": {
+      "task_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "主对话选择要操作的任务卡。"
+      },
+      "result": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4000,
+        "description": "只写可核实的业务结果、未完成部分或待核实事项。文件路径不算交付。"
+      }
+    }
+  }
+}

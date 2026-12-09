@@ -12,6 +12,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	contract "github.com/unrealm-ai/kikoteam/backend/contracts/workitems"
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
+	toolcontract "github.com/unrealm-ai/kikoteam/contracts/mcp"
 )
 
 type scopeKey struct{}
@@ -41,23 +42,33 @@ func RegisterWithLogger(mux *http.ServeMux, store service.WorkToolStore, secret 
 	}
 	artifacts := sdk.NewServer(&sdk.Implementation{Name: "artifacts", Version: "1.0.0"}, nil)
 	artifacts.AddReceivingMiddleware(acceptOldSaveToolName)
-	chatSave := *specs[saveToolName]
-	chatSave.Description = "只把文件保存到任务卡，返回产物引用。不把文件发进对话。用户要发文件到当前对话时，直接用 reply_with_files，无需先保存。若同时要求保存到任务卡和发到对话，可把返回的产物引用交给 reply_with_files。"
-	addTool(artifacts, &chatSave, store, "artifact_publish")
-	mux.Handle("/mcp/work-items/chat-artifacts", stableChatWorkCatalog(handler(artifacts, secret, "chat-artifacts"), artifacts, secret, false))
-	cards := sdk.NewServer(&sdk.Implementation{Name: "task_cards", Version: "1.0.0"}, nil)
-	cards.AddReceivingMiddleware(acceptOldSaveToolName)
-	for name, op := range map[string]string{
-		"task_card_create": "create_task", "task_card_get": "get_card", "task_card_supplement": "supplement_card", "task_card_stop": "stop_card", "task_card_list": "list_task_cards",
-		"task_card_submit_result": "finish_task", "file_materialize": "file_materialize", saveToolName: "artifact_publish",
-	} {
-		addCardTool(cards, specs[name], store, op, log, cardBusinessBudget)
+	chatSave, err := loadCardTool(saveToolName, false)
+	if err != nil {
+		return err
 	}
-	mux.Handle("/mcp/work-items/task-cards", stableChatWorkCatalog(cardHandler(cards, secret, log, 5*time.Second), cards, secret, true))
+	addTool(artifacts, chatSave, store, "artifact_publish")
+	mux.Handle("/mcp/work-items/chat-artifacts", stableChatWorkCatalog(handler(artifacts, secret, "chat-artifacts"), artifacts, secret, false))
+	cards, err := taskCardServer(store, log, false)
+	if err != nil {
+		return err
+	}
+	taskCards, err := taskCardServer(store, log, true)
+	if err != nil {
+		return err
+	}
+	chat := stableChatWorkCatalog(cardHandler(cards, secret, log, 5*time.Second), cards, secret, true)
+	task := cardHandler(taskCards, secret, log, 5*time.Second)
+	mux.HandleFunc("/mcp/work-items/task-cards", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("profile") == "task" {
+			task.ServeHTTP(w, r)
+			return
+		}
+		chat.ServeHTTP(w, r)
+	})
 	for _, role := range []string{"ordinary", "assignee", "review"} {
 		server := sdk.NewServer(&sdk.Implementation{Name: "work_items", Version: "1.0.0"}, nil)
 		server.AddReceivingMiddleware(acceptOldSaveToolName)
-		addTool(server, specs[saveToolName], store, "artifact_publish")
+		addTool(server, chatSave, store, "artifact_publish")
 		if role != "ordinary" {
 			addTool(server, specs["work_item_list_handoff_employees"], store, "employees")
 			addTool(server, specs["work_item_get_current"], store, "get")
@@ -69,6 +80,30 @@ func RegisterWithLogger(mux *http.ServeMux, store service.WorkToolStore, secret 
 		mux.Handle("/mcp/work-items/"+role, handler(server, secret, role))
 	}
 	return nil
+}
+
+func loadCardTool(name string, task bool) (*sdk.Tool, error) {
+	spec, err := toolcontract.Load(name, task)
+	if err != nil {
+		return nil, err
+	}
+	return &sdk.Tool{Name: spec.Name, Description: spec.Description, InputSchema: spec.InputSchema}, nil
+}
+
+func taskCardServer(store service.WorkToolStore, log *slog.Logger, task bool) (*sdk.Server, error) {
+	server := sdk.NewServer(&sdk.Implementation{Name: "task_cards", Version: "1.0.0"}, nil)
+	server.AddReceivingMiddleware(acceptOldSaveToolName)
+	for name, op := range map[string]string{
+		"task_card_create": "create_task", "task_card_get": "get_card", "task_card_supplement": "supplement_card", "task_card_stop": "stop_card", "task_card_list": "list_task_cards",
+		"task_card_submit_result": "finish_task", saveToolName: "artifact_publish", "file_materialize": "file_materialize",
+	} {
+		spec, err := loadCardTool(name, task)
+		if err != nil {
+			return nil, err
+		}
+		addCardTool(server, spec, store, op, log, cardBusinessBudget)
+	}
+	return server, nil
 }
 
 func addTool(server *sdk.Server, spec *sdk.Tool, store service.WorkToolStore, op string) {

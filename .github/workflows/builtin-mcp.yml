@@ -4,6 +4,8 @@ on:
   pull_request:
     paths: &paths
       - 'sandbox-runner/builtin-mcp/**'
+      - 'agent-engine/internal/builtin/catalog.json'
+      - 'contracts/mcp/bash_*.json'
       - '.github/workflows/builtin-mcp.yml'
       - '.github/scripts/install-runtime-packages.sh'
       - 'Makefile'

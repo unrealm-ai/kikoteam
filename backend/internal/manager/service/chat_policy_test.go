@@ -78,12 +78,14 @@ func TestChatInteractionPolicyScenarios(t *testing.T) {
 	}
 }
 
-func TestChatBuildsIndependentTrackableWorkBeforeChoosingWhereToExecute(t *testing.T) {
-	const rule = "需要跟踪的独立交付或跨轮工作，先建任务卡，再决定留在主对话做还是转后台。"
+func TestChatPrefersCardsBeforeChoosingWhereToExecute(t *testing.T) {
+	const rule = "其他工作优先在动手前用 `task_card_create` 建任务卡，再决定留在主对话做还是转后台。"
 	cfg := HarnessConfig{Mode: "chat", ChatPromptSections: true}
 	ApplyHarnessPrompt(&cfg)
 	prompt := cfg.Configuration.Instruction
-	if strings.Count(prompt, rule) != 1 || !strings.Contains(prompt, "普通问答直接回复，顺手发送已有文件不用建卡。") {
+	if strings.Count(prompt, rule) != 1 ||
+		!strings.Contains(prompt, "简单问答或一次查询就能回答的直接处理。") ||
+		!strings.Contains(prompt, "如果是在补充或修改已有任务，沿用原卡，不重复创建。") {
 		t.Fatal("missing stable rule that separates creating a card from execution routing")
 	}
 	if cfg.ChatTurnInstruction == nil || strings.Contains(*cfg.ChatTurnInstruction, rule) {

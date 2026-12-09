@@ -1,0 +1,30 @@
+{
+  "description": "查询员工能力时同时查看 default_plugins（平台默认继承）和 capability_packages（手动挂载）。用户要求安装默认插件时直接说明已继承，无需挂载，不调用 update_employee。图片插件 edit_enabled=true 时也支持基于用户图片进行编辑。available 表示可在后台任务使用，platform_enabled 表示平台已启用；其余状态如实说明。可管理时 available_configs 列出配置 key。",
+  "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "config_key": {
+        "description": "省略只返回概览；配置 key 以 available_configs 为准",
+        "type": "string"
+      },
+      "employee_id": {
+        "description": "仅 KIKO 助手可指定同工作区其他员工的 ID；省略则是当前员工",
+        "type": "string"
+      },
+      "page": {
+        "description": "只用于能力包分页，默认 1",
+        "type": "integer"
+      }
+    },
+    "type": "object"
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/platform/tools.go"
+  },
+  "employeeSelf": {
+    "description": "仅当前员工。查询员工能力时同时查看 default_plugins（平台默认继承）和 capability_packages（手动挂载）。用户要求安装默认插件时直接说明已继承，无需挂载，不调用 update_employee。图片插件 edit_enabled=true 时也支持基于用户图片进行编辑。available 表示可在后台任务使用，platform_enabled 表示平台已启用；其余状态如实说明。可管理时 available_configs 列出配置 key。",
+    "omitProperties": [
+      "employee_id"
+    ]
+  }
+}

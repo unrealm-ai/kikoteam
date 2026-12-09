@@ -1,0 +1,22 @@
+{
+  "description": "会后跟进：按会议号查询会议决议、承诺和待定项。不用于查订单或告警。",
+  "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "case_id": {
+        "description": "须与当前子任务中的样例编号一致；不要改用另一个场景的编号。",
+        "enum": [
+          "MEET-301"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "case_id"
+    ],
+    "type": "object"
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/demo/tools.go"
+  }
+}

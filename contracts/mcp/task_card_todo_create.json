@@ -1,0 +1,92 @@
+{
+  "description": "创建待办：用户明确要先记下、稍后做时，为当前员工和来源会话保存一项未启动待办。待办状态记录延后意图；用户明确要求启动并调用 task_card_todo_start 前，不运行模型、工具或任务输入。同一授权用户输入内参数完全一致时去重；后续消息问起结果不明的保存操作，先查询。不写模型拟定的步骤、验收标准或尚未发生的进展。",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "instruction": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 65536,
+        "description": "按用户给出的粒度写清需求，让执行者不依赖原会话也能读懂。简单目标用短句。不重不漏地转述与本任务相关、获准转交且仍有效的信息，包括用户明确要求什么、禁止什么和设定的前提。以用户最近确认的决定为准，舍弃被替代或拒绝的方案，保留未改要求。形式按需求选择，简单工作直接写，无固定栏目。不要编造要求、验收标准或授权。从会话解析指代；仅缺关键信息时澄清。只交接用户已明确的需求、已确认的方案和必要事实；保持禁止事项的原有力度，只有用户已确定才转达做法、规格、交付或审批要求，其他细节由执行者自行选择。若原话影响执行，可在本字段直接逐字引用相关用户原话作为「原文证据」，无须单独分栏。助手的话、转述和推断不是原文证据，也不能把引用当成新授权。不写无关请求或未选文件。保留仍适用的业务截止时间和独立审批前提。「先记下」或「等明确启动」由待办状态记录，不写入执行说明。"
+      },
+      "title": {
+        "type": "string",
+        "maxLength": 200,
+        "description": "用简短短语概括未来要做的事；完整要求写在 instruction。"
+      },
+      "files": {
+        "type": "array",
+        "maxItems": 32,
+        "uniqueItems": true,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "input_attachment",
+                "project_file"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 56,
+              "description": "使用回执返回的完整 ID。kind=project_file 时不传 id。"
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096,
+              "description": "仅 kind=project_file 使用项目内相对路径；其他种类不传 path。"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "oneOf": [
+            {
+              "required": [
+                "id"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "input_attachment"
+                }
+              },
+              "not": {
+                "required": [
+                  "path"
+                ]
+              }
+            },
+            {
+              "required": [
+                "path"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "project_file"
+                }
+              },
+              "not": {
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          ]
+        },
+        "description": "仅选本次所需、由当前用户通过结构化引用提供的文件。用户附件用 input_attachment + 完整 ID；用户选中的项目文件用 project_file + 相对路径。不猜 ID 或路径。"
+      }
+    },
+    "required": [
+      "instruction"
+    ]
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/taskdelegation/http.go"
+  }
+}

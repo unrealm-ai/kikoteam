@@ -18,7 +18,7 @@ func replacedHumanConflict() error {
 // The previous turn has already settled. Replace the business approval on the
 // same continuation; do not start or stop either the old execution or the chat.
 func (s *Store) ReplaceCardConfirmation(ctx context.Context, scope service.HumanRuntimeScope, oldID string, version int64, question *service.HumanQuestion) (any, error) {
-	if !service.ValidID(oldID) || version < 1 || question == nil || !service.ValidID(question.TaskID) || question.DecisionRequired == nil {
+	if !service.ValidID(oldID) || version < 1 || question == nil || question.TaskID != "" && !service.ValidID(question.TaskID) || question.DecisionRequired == nil {
 		return nil, service.Fail("invalid_human_replacement", 400, "需要任务卡、旧确认单及版本、完整的新确认问题")
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -36,6 +36,19 @@ func (s *Store) ReplaceCardConfirmation(ctx context.Context, scope service.Human
 	}
 	if scope.CorrectionRequestID != "" {
 		return nil, replacedHumanConflict()
+	}
+	if scope.Mode == "task" {
+		taskID, err := currentCardTaskID(ctx, tx, scope.Identity.SessionID)
+		if err != nil {
+			return nil, err
+		}
+		if taskID == "" || question.TaskID != "" && question.TaskID != taskID {
+			return nil, replacedHumanConflict()
+		}
+		question.TaskID = taskID
+	}
+	if !service.ValidID(question.TaskID) {
+		return nil, service.Fail("invalid_human_replacement", 400, "需要任务卡 ID")
 	}
 	card, err := lockReplaceCard(ctx, tx, scope, question.TaskID)
 	if err != nil {

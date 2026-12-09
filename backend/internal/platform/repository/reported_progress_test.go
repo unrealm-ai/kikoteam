@@ -34,7 +34,7 @@ func TestReportedProgressMCPHistoryAndTaskReads(t *testing.T) {
 		t.Fatal("missing input-scoped task progress credential")
 	}
 	update := func(body string, input string) (int, string) {
-		req := httptest.NewRequest(http.MethodPost, "/mcp/task-progress", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"update_task_progress","arguments":`+body+`}}`))
+		req := httptest.NewRequest(http.MethodPost, "/mcp/task-progress?profile=task", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_card_update_progress","arguments":`+body+`}}`))
 		req.Header.Set(manager.ProgressInputHeader, input)
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", "application/json")

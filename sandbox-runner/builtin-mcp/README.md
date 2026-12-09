@@ -44,10 +44,10 @@ make check
 
 移植的 Pi 源码在 vendor 下单独以 strict 模式编译，沿用上游的数组索引检查设置，并保留来源摘要。平台实现继续开启 noUncheckedIndexedAccess。第三方源码不套用本包的风格重排或复杂度阈值。项目不再维护或编译自有 C 辅助程序；PTY 仍使用 node-pty，其第三方原生依赖在没有预构建包时仍需 C++ 构建工具。
 
-也可构建独立容器，Docker 或 Podman 均可：
+也可从仓库根目录构建独立容器，Docker 或 Podman 均可：
 
 ```sh
-podman build -t builtin-mcp .
+podman build -t builtin-mcp -f sandbox-runner/builtin-mcp/Dockerfile .
 podman run --rm builtin-mcp npm run check
 ```
 
@@ -144,7 +144,7 @@ supervisor 与 Bash 使用同一进程组。停止时 supervisor 向自身进程
 
 ## 契约与验收记录
 
-六个文件工具的 schema 从移植源码派生，`fixtures/tools.json` 与上游 1.5.2 工厂做目录对照。五个 Bash 工具及旧 stdio 私有管理方法使用 `contracts/json-schema/builtin/` 的归档 JSON Schema，构建原样复制，运行时由同一份 schema 校验输入/输出。`activity-result.json` 是为 OpenAPI 引用提取的派生文件，使用 `npm run generate` 更新，检查入口校验其与来源一致。原 TypeSpec 放在 references 中作为来源参考；本包当前不提供 TypeSpec 生成器，不把两份格式同时当作可编辑契约。
+六个文件工具的 schema 从固定版本 Pi 移植源码派生，不另维护可编辑输入定义。五个 Bash 工具的模型侧输入统一维护在仓库 [contracts/mcp](../../contracts/mcp/README.md)，原输出校验仍在本包。构建把它们组合成可独立运行的产物，不向模型发送契约来源元数据。Engine 使用 [生成的内置工具目录](../../agent-engine/internal/builtin/catalog.json) 预注册工具；测试对照固定版本 Pi 工厂，并逐字节校验完整 Runner 目录。更新时在仓库根目录执行 `npm run build --prefix sandbox-runner/builtin-mcp && node sandbox-runner/builtin-mcp/dist/catalog.js --all > agent-engine/internal/builtin/catalog.json`。旧 stdio 私有管理定义仍在 `contracts/json-schema/builtin/`；`activity-result.json` 是为 OpenAPI 引用提取的派生文件，使用 `npm run generate` 更新。原 TypeSpec 放在 references 作为来源参考，不作为可编辑契约。
 
 2026-11-16 更新为同账号、无自有 C 的实现。Linux arm64、Node 24.18.1、普通账号 10001:10001 下，`npm run check` 通过：59 项普通/HTTP/握手回归和 4 项 Linux 进程验收，共 63 项，零失败、零跳过。覆盖全部 11 个工具、记录失败与放行前取消、执行门禁竞争、账号继承、文件保护、stdin/PTY、输出分页、TERM/KILL、管理断连收尾、存储损坏和重启未知结果。类型、ESLint、格式和派生 Schema 检查通过，私有 OpenAPI 校验通过；打包产物不含已删除的 C 辅助程序或身份切换入口。
 

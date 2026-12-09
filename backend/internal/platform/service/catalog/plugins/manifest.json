@@ -16,46 +16,6 @@
       "direct",
       "group",
       "trigger"
-    ],
-    "public_tools": [
-      {
-        "name": "generate_video",
-        "description": "提交一条短片，返回生成记录。主对话收到受理回执可先回复，平台处理成片回传；不要称视频已完成。任务将在成片保存后收到项目路径。待核对时不要重复创建，查询沿用原 request_key。",
-        "input_schema": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "prompt": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 7000
-            },
-            "aspect_ratio": {
-              "type": "string",
-              "enum": [
-                "square",
-                "landscape",
-                "portrait"
-              ]
-            },
-            "request_key": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            },
-            "seconds": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 15
-            }
-          },
-          "required": [
-            "prompt",
-            "request_key"
-          ]
-        },
-        "schema_digest": "d306c3f431b026623bcf4a8c164419ef3feb6071cc50796bffe38f15e11c6999"
-      }
     ]
   },
   {
@@ -77,96 +37,6 @@
       "group",
       "trigger",
       "work"
-    ],
-    "public_tools": [
-      {
-        "name": "generate_image",
-        "description": "根据提示生成一张 PNG 图片。相同请求重试沿用 request_key，用户要求另一版时使用新键。生成后返回项目路径。任务交付用 save_artifact_to_task_card 后再用 task_card_submit_result；随主对话回复附送用 reply_with_files。结果待核对时不要重复生成。",
-        "input_schema": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "prompt": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 16000
-            },
-            "aspect_ratio": {
-              "type": "string",
-              "enum": [
-                "square",
-                "landscape",
-                "portrait"
-              ]
-            },
-            "request_key": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            }
-          },
-          "required": [
-            "prompt",
-            "request_key"
-          ]
-        },
-        "schema_digest": "e5476579e334590713f022ea02399cb43bf14d85beed0608ce3f07ca5ecc3d6d"
-      },
-      {
-        "name": "edit_image",
-        "description": "用当前获准的 PNG 参考图编辑一张方形 PNG。source 传带类型的文件引用：input_attachment 为用户附件，artifact 为发布产物，handoff_file 为显式交接附件。用相同 request_key 重试。结果返回项目路径；留档或任务交付用 save_artifact_to_task_card，随当前主对话回复附送用 reply_with_files。",
-        "input_schema": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "source": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "kind": {
-                  "type": "string",
-                  "enum": [
-                    "input_attachment",
-                    "artifact",
-                    "handoff_file"
-                  ]
-                },
-                "id": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 64
-                }
-              },
-              "required": [
-                "kind",
-                "id"
-              ]
-            },
-            "prompt": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 16000
-            },
-            "aspect_ratio": {
-              "type": "string",
-              "enum": [
-                "square"
-              ]
-            },
-            "request_key": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            }
-          },
-          "required": [
-            "source",
-            "prompt",
-            "request_key"
-          ]
-        },
-        "schema_digest": "3f285b89617519828b022b5c89d4d4c07b722902f9fa4a6a8815daab2df23b4c"
-      }
     ]
   },
   {
@@ -380,52 +250,6 @@
     "header": "X-Kiko-Wechat-Account",
     "tools": [
       "wechat_create_draft"
-    ],
-    "public_tools": [
-      {
-        "name": "wechat_create_draft",
-        "description": "将标题、正文、封面及可选插图写入当前连接的微信公众号草稿箱。成功返回草稿 ID；不发表、不群发。结果不明时先在公众号草稿箱核对，不要重复提交。",
-        "input_schema": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "title": {
-              "type": "string",
-              "description": "草稿标题。",
-              "minLength": 1,
-              "maxLength": 32
-            },
-            "body": {
-              "type": "string",
-              "description": "正文纯文本，用空行分段。插图作为正文末尾的独立段落，按 image_paths 顺序插入。",
-              "minLength": 1,
-              "maxLength": 20000
-            },
-            "cover_path": {
-              "type": "string",
-              "description": "当前会话项目内的封面 PNG/JPEG 相对路径。",
-              "minLength": 1,
-              "maxLength": 512
-            },
-            "image_paths": {
-              "type": "array",
-              "description": "当前会话项目内的正文 PNG/JPEG 相对路径，最多 9 张。",
-              "maxItems": 9,
-              "items": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 512
-              }
-            }
-          },
-          "required": [
-            "title",
-            "body",
-            "cover_path"
-          ]
-        },
-        "schema_digest": "1370b2f4bd876dfa6849cb305dcec0fdf862c27711fa0168f9b3a8d5f538b2ad"
-      }
     ]
   }
 ]

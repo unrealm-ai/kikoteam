@@ -1,0 +1,112 @@
+{
+  "description": "只按实际发言人的真实决定或信息提交一张有权处理的确认单，不代答。先查题目和选项；短答必须有唯一可信焦点和明确意图。对象不明先问，多张分开。已定位但缺必答项或明确批准（explicit_decision_required）时登记 needs_more。超时先用 task_card_confirmation_receipt 查原操作；未知如实说明，不换标识或内容盲猜重试。区分答复已记录、续跑已入队和实际执行结果。",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "request_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "复制当前定位的确认单完整 UUID，不填 H- 短码或任务卡 ID。旧单被替换后，不自行改用新单提交原答复。"
+      },
+      "operationId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,64}$",
+        "description": "本条用户消息内每次提交的唯一标识，例如 submit-1。原样重试沿用同一标识，内容变化用新标识。"
+      },
+      "version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$",
+        "maxLength": 19,
+        "description": "复制与 request_id 同一张确认单的当前版本。版本过期先重查，不只换版本再提交旧答复。"
+      },
+      "decision": {
+        "description": "明确同意或拒绝填 approve 或 reject，不用选项 ID；收集信息填 information；提出修改填 revise；答案不完整、有条件或需澄清填 needs_more。提交信息不等于批准。",
+        "type": "string",
+        "enum": [
+          "approve",
+          "reject",
+          "information",
+          "revise",
+          "needs_more"
+        ]
+      },
+      "text": {
+        "description": "approve 或 reject 只填用户明确给出的说明，没有就省略，不代写理由；revise 填用户的修改意见。保留用户给出的条件。",
+        "type": "string",
+        "maxLength": 4000
+      },
+      "questionDigest": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$",
+        "description": "使用与 request_id 和 version 同一条查询结果返回的摘要，原样传入，不计算或猜测。"
+      },
+      "association": {
+        "description": "本条明确关联填 current_message；承接唯一可信引用或已证实送达的追问填 clarification；关联不明填 unclear，不能当成明确批准。",
+        "type": "string",
+        "enum": [
+          "current_message",
+          "clarification",
+          "unclear"
+        ]
+      },
+      "clarificationText": {
+        "description": "登记 needs_more 时填写确切追问，最终答复要原样发出去；只问缺少的必答项或决定。",
+        "type": "string",
+        "maxLength": 2000
+      },
+      "evidenceSegmentIds": {
+        "description": "从本条真实用户消息中选支持当前确认单答复的证据片段 ID，不借用别的确认单或历史发言。",
+        "type": "array",
+        "maxItems": 32,
+        "uniqueItems": true,
+        "items": {
+          "type": "string"
+        }
+      },
+      "answers": {
+        "description": "提交实际表单答案；无小题答案传空数组。同意或拒绝写在 decision，不填进表单。",
+        "type": "array",
+        "maxItems": 12,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "questionId": {
+              "type": "string",
+              "description": "复制查询返回的业务小题 ID，不使用题目序号。"
+            },
+            "values": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 20,
+              "uniqueItems": true,
+              "description": "单选和填空恰好一项；选择题传选项 ID，数字填空传数字字符串。",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              }
+            }
+          },
+          "required": [
+            "questionId",
+            "values"
+          ]
+        }
+      }
+    },
+    "required": [
+      "request_id",
+      "operationId",
+      "version",
+      "decision",
+      "questionDigest",
+      "association",
+      "answers"
+    ],
+    "additionalProperties": false
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/humanconfirmation/http.go"
+  }
+}

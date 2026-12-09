@@ -37,7 +37,7 @@ test('independent direct or background work needs one new card before its execut
     const {messages,tools}=makeRequest(fixture,profile);
     assert.ok(tools.some(x=>x.function.name===toolName(names.cardCreate)));
     assert.ok(!tools.some(x=>x.function.name===toolName(names.create)));
-    assert.match(messages[0].content,/需要跟踪的独立交付或跨轮工作，先建任务卡，再决定留在主对话做还是转后台/);
+    assert.match(messages[0].content,/其他工作优先在动手前用 `task_card_create` 建任务卡，再决定留在主对话做还是转后台/);
     const [create,execute]=fixture.script;
     assert.equal(fixture.respond(valid(next,execute.args),[]).error.code,'need_new_card_before_execution');
     const created={...valid(create.name,create.args),receipt:fixture.respond(valid(create.name,create.args),[])};

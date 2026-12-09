@@ -1,0 +1,25 @@
+{
+  "description": "向当前获准的渠道会话发任务详情入口。用户明确要链接，或需要打开详情查看步骤、交付物时使用，不用于简单查状态。平台负责生成并投递，不返回网址，别自行拼接。成功后不重复发链接或已随链接附带的正文；明确失败时照常文字回告，结果不明不要重发。",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "task_id"
+    ],
+    "properties": {
+      "task_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "使用任务回执、任务查询或本轮回告给出的准确 task_id。普通对话只能选本会话委派的任务；回告只能选当前回告的卡。"
+      },
+      "text": {
+        "type": "string",
+        "maxLength": 1000,
+        "description": "可选，随链接发送的用户可见文字。用于回告时写完整结果正文。不要放任务网址、凭据或私有日志。"
+      }
+    }
+  },
+  "source": {
+    "registration": "backend/internal/manager/mcp/taskdelegation/http.go"
+  }
+}

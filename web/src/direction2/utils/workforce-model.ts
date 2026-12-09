@@ -8,7 +8,7 @@ type ModelValidation = { ok: true; engine: ExecutionEngine; modelName: string } 
 
 export function validateWorkforceModel(
   draft: ModelDraft, snapshot: Pick<ModelDraft, 'executionEngine' | 'modelId'> | null | undefined,
-  models: ModelItem[], realPlatform: boolean,
+  models: readonly Pick<ModelItem, 'id' | 'name' | 'protocol' | 'enabled'>[], realPlatform: boolean,
 ): ModelValidation {
   const engine = normalizeExecutionEngine(draft.executionEngine);
   const meta = getExecutionEngineMeta(engine);

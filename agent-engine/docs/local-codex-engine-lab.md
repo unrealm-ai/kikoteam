@@ -16,7 +16,7 @@ Pi 仍是默认执行引擎。同一个 Engine 可以同时运行 Pi 和 Codex �
 
 - `local-codex-engine-lab.cjs`：模型绑定、会话和工作区隔离、Runner 文件、Engine 重启、任务会话、停止。
 - `local-codex-workspace-e2e.cjs`：Chrome 工作区模型配置和真实主聊、任务卡、后台回告、附件和 Bash 完成回执。与上一个脚本使用相同的 `KIKO_LAB_DIR`、`KIKO_LAB_BASE`、`KIKO_PLAYWRIGHT`；可用 `KIKO_LAB_EXTENDED=1` 运行上传、续办和触发器扩展用例。
-- Codex 主聊与 Pi 使用相同的静态 Runner 目录和获准的 Manager 业务工具；只有真的调用 Runner 工具才等沙箱并打开当前轮的窗口。Bash 完成照常走系统回执，不因需要唤醒原任务而提前依赖 Runner 就绪。只有 Manager 受理并关联到当前输入的回执，才会给 Codex 添加本轮来源说明；用户写出的同名标签不能改变来源或权限。
+- Codex 主聊与 Pi 使用相同的静态 Runner 目录和获准的 Manager 业务工具；只有真的调用 Runner 工具才等沙箱并打开当前轮的窗口。Bash 完成照常走系统回执，不因需要唤醒原任务而提前依赖 Runner 就绪。只有 Manager 受理并关联到当前输入的回执，才会用当前固定版本的 App Server 将回执以 developer 角色写入原 thread。已在运行的 thread 重新连接未必应用新的线程指令，不能靠覆盖提示词标记来源。用户写出的同名标签不能改变来源或权限。
 
 针对 Responses，可用独立、无登录的 Codex App Server（配置 `KIKO_RESPONSES_CODEX_WS_URL/TOKEN`）运行 `go test ./internal/codexlab -run TestAppServerResponsesProvider -v`，它只请求本机模拟服务器，不调用真实提供商。MCP 仍限定当前已授权的本机目录；人工确认发起、跨员工经办/验收等未适配能力不开放。测试脚本此处只用于本地验证，不可用来部署。
 

@@ -59,7 +59,22 @@ func TestConfiguredEffortSentOnEveryTurn(t *testing.T) {
 			switch req.Method {
 			case "initialized":
 				continue
-			case "initialize", "mcpServerStatus/list":
+			case "initialize":
+				capabilities, _ := req.Params["capabilities"].(map[string]any)
+				if capabilities["experimentalApi"] != true || capabilities["requestAttestation"] != false {
+					t.Error("trusted receipt injection did not explicitly negotiate its capability")
+				}
+			case "mcpServerStatus/list":
+			case "thread/inject_items":
+				items, _ := req.Params["items"].([]any)
+				if len(items) != 1 || req.Params["threadId"] != "local-thread" {
+					t.Errorf("invalid receipt injection: %v", req.Params)
+					return
+				}
+				item, _ := items[0].(map[string]any)
+				if item["role"] != "developer" || item["type"] != "message" {
+					t.Error("trusted receipt was incorrectly inserted as user input")
+				}
 			case "account/read":
 				result["account"] = map[string]string{"type": "chatgpt"}
 			case "thread/start", "thread/resume":
@@ -106,7 +121,7 @@ func TestConfiguredEffortSentOnEveryTurn(t *testing.T) {
 		"direct":        {URL: "http://127.0.0.1:7003/mcp", Tools: []string{"read"}, Headers: map[string]string{"X-Kiko-Fixture": "fixture"}},
 	}
 	for _, native := range []string{"", "local-thread"} {
-		c, err := Start(t.Context(), "fixture-sol", t.TempDir(), "", native, servers, Provider{Protocol: "codex_local", Effort: "ultra"})
+		c, err := Start(t.Context(), "fixture-sol", t.TempDir(), "", native, servers, Provider{Protocol: "codex_local", Effort: "ultra", TrustedCompletion: "Synthetic verified receipt"})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -14,6 +14,7 @@ import (
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
+	"github.com/unrealm-ai/kikoteam/contracts/prompts"
 )
 
 // Codex uses the same signed Manager routes as Pi, never the Pi extension's
@@ -132,7 +133,7 @@ type bridgedCodex struct {
 
 func (c *bridgedCodex) Close() error { c.cleanup(); return c.Client.Close() }
 
-func (w *Worker) startCodex(ctx context.Context, current repository.Work, cfg integration.HarnessConfig, instruction, nativeID string, servers map[string]codexlab.MCPServer) (harnessClient, error) {
+func (w *Worker) startCodex(ctx context.Context, current repository.Work, input repository.Input, cfg integration.HarnessConfig, instruction, nativeID string, servers map[string]codexlab.MCPServer) (harnessClient, error) {
 	protocol := cfg.Configuration.Protocol
 	target, _, err := codexlab.EndpointForProtocol(protocol)
 	if err != nil {
@@ -155,7 +156,11 @@ func (w *Worker) startCodex(ctx context.Context, current repository.Work, cfg in
 	if err != nil {
 		return nil, err
 	}
-	c, err := codexlab.Start(ctx, cfg.Configuration.ModelID, cwd, instruction, nativeID, servers, codexlab.Provider{Protocol: protocol, BaseURL: cfg.Configuration.BaseURL, APIKey: cfg.APIKey, Effort: cfg.ReasoningEffort})
+	provider := codexlab.Provider{Protocol: protocol, BaseURL: cfg.Configuration.BaseURL, APIKey: cfg.APIKey, Effort: cfg.ReasoningEffort}
+	if input.ProcessCompletion {
+		provider.TrustedCompletion = prompts.Fill("turn/codex-process-completion", map[string]string{"receipt": input.Text})
+	}
+	c, err := codexlab.Start(ctx, cfg.Configuration.ModelID, cwd, instruction, nativeID, servers, provider)
 	if err != nil {
 		cleanup()
 		return nil, err

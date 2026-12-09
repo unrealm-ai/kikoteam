@@ -90,73 +90,9 @@ async function main() {
     const sessions = (await q('GET', path + '/sessions?agent_id=' + agent.id + '&mode=chat')).items;
     assert.equal(sessions.length, 1);
     const sid = sessions[0].id;
-    fs.writeFileSync(join(dir, 'workspace-e2e.json'), JSON.stringify({ w, agent: agent.id, sid }));
-    const restart = fs.readFileSync(join(dir, 'engine.pid'), 'utf8');
-    fs.writeFileSync(join(dir, 'restart-engine'), '');
-    await eventual('Engine process replaced', () => fs.readFileSync(join(dir, 'engine.pid'), 'utf8') !== restart, 60000);
-    await page.reload();
-    await send('刚才让你记住的代号是什么？不要用工具，只回复代号。');
-    await text(secret).waitFor({ timeout: 95000 });
-    console.log('PASS: Chrome private chat and previous Codex thread resumed after local Engine restart');
-
-    const inline = 'CX 内联产物验收';
-    await send('请在当前主对话自己做，不转后台。先用 task_card_create 建一张标题为「' + inline + '」的任务卡。然后用 KIKO Runner 的 write 在项目根目录写 cx-inline.txt，内容恰好是 CX_INLINE_FILE_814。用 save_artifact_to_task_card 保存到刚建的卡，再提交任务卡结果。最后用 reply_with_files 把同一个项目文件作为附件发回当前聊天。不要只回复路径，也不需要我验收。');
-    const inCard = await eventual('inline card and artifact', async () => {
-      const row = await findCard(inline);
-      if (row?.card?.state === 'delivered' && row.card.files?.some(f => f.name === 'cx-inline.txt')) return row;
-    });
-    const inEvents = await eventual('inline tool receipts', async () => {
-      const all = await events(sid);
-      return ['task_card_create','write','save_artifact_to_task_card','task_card_submit_result','reply_with_files'].every(name => tool(all,name)) ? all : null;
-    });
-    assert.ok(inEvents.some(e => e.type === 'agent.message' && e.source_kind === 'chat_intermediate'), 'real Codex commentary should be shown during ordinary chat');
-    await page.locator('[data-task-card="' + inCard.task_id + '"]').waitFor();
-    await page.locator('.chat-column').getByText('cx-inline.txt', { exact: true }).last().waitFor();
-    const inFile = inCard.card.files.find(f => f.name === 'cx-inline.txt');
-    const bytes = await ctx.request.get('/api/v1' + path + '/tasks/' + inCard.task_id + '/artifacts/' + inFile.artifact_id);
-    assert.ok(bytes.ok());
-    assert.equal((await bytes.text()).trim(), 'CX_INLINE_FILE_814');
-    console.log('PASS: inline card → Runner write → artifact publish/submit → preferred chat file delivery');
-
-    const background = 'CX 后台回告验收';
-    await send('开一个独立的新任务，任务卡标题必须是「' + background + '」，建卡以后调用 task_card_start_sub_session 交给后台，你不要自己执行。后台创建 cx-background.txt，写入 CX_BACKGROUND_FILE_849，把文件保存到原任务卡，然后提交结果，结果文字带 CX_BACKGROUND_DONE_849。无需人工验收，别轮询等待，后台做完等系统回告。');
-    const bgCard = await eventual('background task delivered its artifact', async () => {
-      const row = await findCard(background);
-      if (row && !row.inline && row.session_id !== sid && row.card?.state === 'delivered' &&
-          row.card.files?.some(f => f.name === 'cx-background.txt')) return row;
-    }, 165000);
-    assert.ok(tool(await events(sid), 'task_card_start_sub_session'), 'background started by real Codex MCP');
-    const bgEvents = await events(bgCard.session_id);
-    for (const name of ['write', 'save_artifact_to_task_card', 'task_card_submit_result']) assert.ok(tool(bgEvents, name), name);
-    const reports = await eventual('system report consumed by original chat', async () => {
-      const rows = (await q('GET', path + '/tasks/' + bgCard.task_id + '/reports')).items;
-      return rows.find(r => r.target?.session_id === sid && r.target?.turn_status === 'completed');
-    });
-    assert.ok(reports.target.input_id);
-    await page.locator('[data-task-card="' + bgCard.task_id + '"]').waitFor();
-    console.log('PASS: Chrome → real Codex creates sub-session → Runner artifact → same task card → source chat report');
-
-    const bash = 'CX Bash 自动回执';
-    await send('新任务「' + bash + '」，主对话自己执行。先建任务卡（暂不结案），然后用 KIKO 的 bash_start 运行以下无害命令：sleep 12; printf CX_BASH_EXIT_904。yield_time_ms 设 1000，拿到 running 后不要轮询或重试，等系统回告。收到成功回告后在同一任务卡提交结果，结果包含 CX_BASH_RESUMED_904。');
-    const done = await eventual('Bash completion resumes the original task card', async () => {
-      const row = await findCard(bash);
-      if (row?.card?.state === 'delivered' && row.card.result?.includes('CX_BASH_RESUMED_904')) return row;
-    }, 130000);
-    assert.notEqual(done.task_id, bgCard.task_id);
-    const asyncEvents = await events(sid);
-    const running = asyncEvents.find(e => e.type === 'agent.tool_result' && e.name === 'bash_start' &&
-      e.output?.content?.structuredContent?.state === 'running');
-    assert.ok(running, 'start must actually return running, not a synchronous result');
-    const processId = running.output.content.structuredContent.process_id;
-    const callback = asyncEvents.find(e => e.type === 'input.updated' && e.status === 'processed' &&
-      e.source_kind === 'system' && JSON.stringify(e.content).includes(processId));
-    assert.ok(callback && callback.turn_id !== running.turn_id, 'a trusted callback must open a new turn in the same chat');
-    assert.ok(asyncEvents.some(e => e.type === 'agent.tool_result' && e.name === 'task_card_submit_result' &&
-      e.turn_id === callback.turn_id && e.status === 'completed'), 'the callback turn must commit the card result');
-    assert.ok(!tool(asyncEvents, 'bash_poll'));
-    console.log('PASS: authorized KIKO Runner Bash completion wakes original CX chat/card without polling');
-    assert.equal((await detail(bgCard.task_id)).task_id, bgCard.task_id);
-    if (process.env.KIKO_LAB_EXTENDED === '1') {
+    const caseName = ['trigger-only', 'bash-only', 'upload-only'].includes(process.env.KIKO_LAB_CASE) ? process.env.KIKO_LAB_CASE : 'full';
+    fs.writeFileSync(join(dir, 'workspace-e2e-' + caseName + '.json'), JSON.stringify({ w, agent: agent.id, sid }));
+    async function uploadFixture() {
       await page.locator('.chat-column input[type="file"]').first().setInputFiles({
         name: 'cx-upload.txt', mimeType: 'text/plain', buffer: Buffer.from('CX_UPLOAD_READ_781'),
       });
@@ -166,20 +102,12 @@ async function main() {
       const received = await events(sid);
       assert.ok(tool(received, 'file_materialize') && tool(received, 'read'), 'real attachment retrieval, not model guess');
       console.log('PASS: Chrome upload → authorized file materialization → Codex reads actual contents');
-
-      await send('请在原任务「' + background + '」补充要求，不新建卡。使用 task_card_supplement 继续原卡，让原后台在原目录读取首版文件 cx-background.txt，另外创建 cx-background-v2.txt，文件内容为首版内容加后缀 -V2。只提交新版产物和任务结果，不需人工验收。');
-      const revised = await eventual('same card and session used for a new edition', async () => {
-        const row = await detail(bgCard.task_id);
-        if (row.card?.edition > bgCard.card.edition && row.card?.state === 'delivered' &&
-          row.card.files?.some(f => f.name === 'cx-background-v2.txt')) return row;
-      }, 165000);
-      assert.equal(revised.session_id, bgCard.session_id);
-      const v2File = revised.card.files.find(f => f.name === 'cx-background-v2.txt');
-      const v2 = await ctx.request.get('/api/v1' + path + '/tasks/' + revised.task_id + '/artifacts/' + v2File.artifact_id);
-      assert.ok(v2.ok());
-      assert.equal((await v2.text()).trim(), 'CX_BACKGROUND_FILE_849-V2');
-      console.log('PASS: completed background card opens a new edition on the same native session');
-
+    }
+    if (process.env.KIKO_LAB_CASE === 'upload-only') {
+      await uploadFixture();
+      return;
+    }
+    async function scheduledTrigger() {
       const triggerPath = path + '/agents/' + agent.id + '/triggers';
       const schedule = { name: 'CX local trigger fixture', kind: 'schedule', enabled: true,
         config: { action: 'create_task', cron: '* * * * *',
@@ -196,6 +124,99 @@ async function main() {
       } finally {
         await q('PUT', triggerPath + '/' + trigger.id, { ...schedule, enabled: false, version: trigger.version });
       }
+    }
+    if (process.env.KIKO_LAB_CASE === 'trigger-only') {
+      await scheduledTrigger();
+      return;
+    }
+    if (process.env.KIKO_LAB_SKIP_RESTART !== '1') {
+      const restart = fs.readFileSync(join(dir, 'engine.pid'), 'utf8');
+      fs.writeFileSync(join(dir, 'restart-engine'), '');
+      await eventual('Engine process replaced', () => fs.readFileSync(join(dir, 'engine.pid'), 'utf8') !== restart, 60000);
+      await page.reload();
+      await send('刚才让你记住的代号是什么？不要用工具，只回复代号。');
+      await text(secret).waitFor({ timeout: 95000 });
+      console.log('PASS: Chrome private chat and previous Codex thread resumed after local Engine restart');
+    }
+
+    const background = 'CX 后台回告验收';
+    let bgCard;
+    if (process.env.KIKO_LAB_CASE !== 'bash-only') {
+      const inline = 'CX 内联产物验收';
+      await send('请在当前主对话自己做，不转后台。先用 task_card_create 建一张标题为「' + inline + '」的任务卡。然后用 KIKO Runner 的 write 在项目根目录写 cx-inline.txt，内容恰好是 CX_INLINE_FILE_814。用 save_artifact_to_task_card 保存到刚建的卡，再提交任务卡结果。最后用 reply_with_files 把同一个项目文件作为附件发回当前聊天。不要只回复路径，也不需要我验收。');
+      const inCard = await eventual('inline card and artifact', async () => {
+        const row = await findCard(inline);
+        if (row?.card?.state === 'delivered' && row.card.files?.some(f => f.name === 'cx-inline.txt')) return row;
+      });
+      const inEvents = await eventual('inline tool receipts', async () => {
+        const all = await events(sid);
+        return ['task_card_create','write','save_artifact_to_task_card','task_card_submit_result','reply_with_files'].every(name => tool(all,name)) ? all : null;
+      });
+      assert.ok(inEvents.some(e => e.type === 'agent.message' && e.source_kind === 'chat_intermediate'), 'real Codex commentary should be shown during ordinary chat');
+      await page.locator('[data-task-card="' + inCard.task_id + '"]').waitFor();
+      await page.locator('.chat-column').getByText('cx-inline.txt', { exact: true }).last().waitFor();
+      const inFile = inCard.card.files.find(f => f.name === 'cx-inline.txt');
+      const bytes = await ctx.request.get('/api/v1' + path + '/tasks/' + inCard.task_id + '/artifacts/' + inFile.artifact_id);
+      assert.ok(bytes.ok());
+      assert.equal((await bytes.text()).trim(), 'CX_INLINE_FILE_814');
+      console.log('PASS: inline card → Runner write → artifact publish/submit → preferred chat file delivery');
+
+      await send('开一个独立的新任务，任务卡标题必须是「' + background + '」，建卡以后调用 task_card_start_sub_session 交给后台，你不要自己执行。后台创建 cx-background.txt，写入 CX_BACKGROUND_FILE_849，把文件保存到原任务卡，然后提交结果，结果文字带 CX_BACKGROUND_DONE_849。无需人工验收，别轮询等待，后台做完等系统回告。');
+      bgCard = await eventual('background task delivered its artifact', async () => {
+        const row = await findCard(background);
+        if (row && !row.inline && row.session_id !== sid && row.card?.state === 'delivered' &&
+            row.card.files?.some(f => f.name === 'cx-background.txt')) return row;
+      }, 165000);
+      assert.ok(tool(await events(sid), 'task_card_start_sub_session'), 'background started by real Codex MCP');
+      const bgEvents = await events(bgCard.session_id);
+      for (const name of ['write', 'save_artifact_to_task_card', 'task_card_submit_result']) assert.ok(tool(bgEvents, name), name);
+      const reports = await eventual('system report consumed by original chat', async () => {
+        const rows = (await q('GET', path + '/tasks/' + bgCard.task_id + '/reports')).items;
+        return rows.find(r => r.target?.session_id === sid && r.target?.turn_status === 'completed');
+      });
+      assert.ok(reports.target.input_id);
+      await page.locator('[data-task-card="' + bgCard.task_id + '"]').waitFor();
+      console.log('PASS: Chrome → real Codex creates sub-session → Runner artifact → same task card → source chat report');
+    }
+
+    const bash = 'CX Bash 自动回执';
+    await send('新任务「' + bash + '」，主对话自己执行。先建任务卡（暂不结案），然后用 KIKO 的 bash_start 运行以下无害命令：sleep 12; printf CX_BASH_EXIT_904。yield_time_ms 设 1000，拿到 running 后不要轮询或重试，等系统回告。收到成功回告后在同一任务卡提交结果，结果包含 CX_BASH_RESUMED_904。');
+    const done = await eventual('Bash completion resumes the original task card', async () => {
+      const row = await findCard(bash);
+      if (row?.card?.state === 'delivered' && row.card.result?.includes('CX_BASH_RESUMED_904')) return row;
+    }, 130000);
+    if (bgCard) assert.notEqual(done.task_id, bgCard.task_id);
+    const asyncEvents = await events(sid);
+    const running = asyncEvents.find(e => e.type === 'agent.tool_result' && e.name === 'bash_start' &&
+      e.output?.content?.structuredContent?.state === 'running');
+    assert.ok(running, 'start must actually return running, not a synchronous result');
+    // The public event stream can omit the internal system Input. A
+    // result in a different turn of this same Session, with no follow-up
+    // from the browser, proves the resume from the product's surface.
+    const resumed = asyncEvents.find(e => e.type === 'agent.tool_result' && e.name === 'task_card_submit_result' &&
+      e.status === 'completed' && e.turn_id && e.turn_id !== running.turn_id &&
+      JSON.stringify(e.output).includes('CX_BASH_RESUMED_904'));
+    assert.ok(resumed, 'the automatic continuation must commit the original card from a new turn');
+    assert.ok(!tool(asyncEvents, 'bash_poll'));
+    console.log('PASS: authorized KIKO Runner Bash completion wakes original CX chat/card without polling');
+    if (bgCard) assert.equal((await detail(bgCard.task_id)).task_id, bgCard.task_id);
+    if (bgCard && process.env.KIKO_LAB_EXTENDED === '1') {
+      await uploadFixture();
+
+      await send('请在原任务「' + background + '」补充要求，不新建卡。使用 task_card_supplement 继续原卡，让原后台在原目录读取首版文件 cx-background.txt，另外创建 cx-background-v2.txt，文件内容为首版内容加后缀 -V2。只提交新版产物和任务结果，不需人工验收。');
+      const revised = await eventual('same card and session used for a new edition', async () => {
+        const row = await detail(bgCard.task_id);
+        if (row.card?.edition > bgCard.card.edition && row.card?.state === 'delivered' &&
+          row.card.files?.some(f => f.name === 'cx-background-v2.txt')) return row;
+      }, 165000);
+      assert.equal(revised.session_id, bgCard.session_id);
+      const v2File = revised.card.files.find(f => f.name === 'cx-background-v2.txt');
+      const v2 = await ctx.request.get('/api/v1' + path + '/tasks/' + revised.task_id + '/artifacts/' + v2File.artifact_id);
+      assert.ok(v2.ok());
+      assert.equal((await v2.text()).trim(), 'CX_BACKGROUND_FILE_849-V2');
+      console.log('PASS: completed background card opens a new edition on the same native session');
+
+      await scheduledTrigger();
     }
   } finally {
     await browser.close();

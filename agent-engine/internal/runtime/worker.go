@@ -473,9 +473,6 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 			}
 			servers = labServers(prepared, endpoint, w.Backend.URL, current.Mode == "chat" && cfg.SubSessions && cfg.CardToken != "" && !cfg.ReportOnly)
 			instruction = prepared.Instruction + "\n" + prompts.Text("session/codex-tool-boundary")
-			if turn.Input.ProcessCompletion {
-				instruction += "\n" + prompts.Text("turn/codex-process-completion")
-			}
 			if prepared.HumanTools.ChatTurnInstruction != "" {
 				instruction += "\n" + prepared.HumanTools.ChatTurnInstruction
 			}
@@ -514,7 +511,7 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 					bridge.configure(phase)
 					defer bridge.configure(nil)
 				}
-				client, err = w.startCodex(ctx, current, cfg, instruction, nativeID, servers)
+				client, err = w.startCodex(ctx, current, turn.Input, cfg, instruction, nativeID, servers)
 			} else {
 				var nativeClient *pi.Client
 				nativeClient, err = pi.StartObserved(ctx, prepared, nativeID, &startup)

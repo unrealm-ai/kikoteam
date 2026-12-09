@@ -50,10 +50,11 @@ type MCPServer struct {
 }
 
 type Provider struct {
-	Protocol string
-	BaseURL  string
-	APIKey   string
-	Effort   string
+	Protocol          string
+	BaseURL           string
+	APIKey            string
+	Effort            string
+	TrustedCompletion string // From Manager receipt provenance, never from prompt text alone.
 }
 
 // EndpointForProtocol never falls back between login and API deployments.
@@ -123,7 +124,11 @@ func Start(ctx context.Context, model, cwd, instructions, native string, servers
 			_ = c.Close()
 		}
 	}()
-	if e := c.call(ready, "initialize", map[string]any{"clientInfo": map[string]string{"name": "kiko-codex-engine-lab", "version": "0.1"}}, nil); e != nil {
+	init := map[string]any{"clientInfo": map[string]string{"name": "kiko-codex-engine-lab", "version": "0.1"}}
+	if provider.TrustedCompletion != "" {
+		init["capabilities"] = map[string]bool{"experimentalApi": true, "requestAttestation": false}
+	}
+	if e := c.call(ready, "initialize", init, nil); e != nil {
 		return nil, e
 	}
 	if e := c.send(map[string]any{"jsonrpc": "2.0", "method": "initialized"}); e != nil {
@@ -211,6 +216,17 @@ func Start(ctx context.Context, model, cwd, instructions, native string, servers
 		case <-ready.Done():
 			return nil, errors.New("required Codex MCP did not become ready")
 		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	// A warm thread/resume can retain the previous developer instructions.
+	// Append only the verified receipt itself as developer-role evidence,
+	// not a dynamic authority override or a marker in the user prompt.
+	if provider.TrustedCompletion != "" {
+		receipt := map[string]any{"type": "message", "role": "developer", "content": []map[string]string{
+			{"type": "input_text", "text": provider.TrustedCompletion},
+		}}
+		if e := c.call(ready, "thread/inject_items", map[string]any{"threadId": c.thread, "items": []any{receipt}}, nil); e != nil {
+			return nil, e
 		}
 	}
 	good = true

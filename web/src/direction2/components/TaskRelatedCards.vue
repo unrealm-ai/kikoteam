@@ -4,6 +4,7 @@ import { NButton } from 'naive-ui';
 import { D2ApiError } from '../api/client';
 import { taskApi, type TaskRecord } from '../api/tasks';
 import { triggerCardSpace } from '../utils/session-presentation';
+import { t } from '../i18n';
 
 const props = defineProps<{ workspace: string; spaceId: string; taskId: string }>();
 const items = ref<TaskRecord[]>([]);
@@ -22,7 +23,7 @@ async function load(cursor = '') {
     const page = await taskApi.list(props.workspace, { cards_only: 'true', task_space_id: props.spaceId }, cursor, controller.signal);
     if (controller.signal.aborted) return;
     if (page.next_cursor && (page.next_cursor === cursor || seenCursors.has(page.next_cursor))) {
-      throw new Error('相关任务卡分页异常，请稍后重试。');
+      throw new Error(t('tasks.relatedCards.error.duplicateCursor'));
     }
     if (cursor) seenCursors.add(cursor);
     const existing = new Set(items.value.map(item => item.task_id));
@@ -38,9 +39,9 @@ async function load(cursor = '') {
     if (e instanceof D2ApiError && [401, 403, 404].includes(e.status)) {
       items.value = [];
       next.value = null;
-      error.value = '无法查看相关任务卡。';
+      error.value = t('tasks.relatedCards.error.forbidden');
     } else {
-      error.value = e instanceof Error ? e.message : '相关任务卡暂不可用，请重试。';
+      error.value = e instanceof Error ? e.message : t('tasks.relatedCards.error.unavailable');
     }
   } finally {
     if (!controller.signal.aborted) loading.value = false;
@@ -60,18 +61,18 @@ onUnmounted(() => controller.abort());
 
 <template>
   <details class="related-cards" @toggle="onToggle">
-    <summary>关联任务卡</summary>
-    <p v-if="loading" role="status">正在加载相关任务卡…</p>
+    <summary>{{ t('tasks.relatedCards.summary') }}</summary>
+    <p v-if="loading" role="status">{{ t('tasks.relatedCards.loading') }}</p>
     <div v-if="error" role="alert">
-      {{ error }} <NButton size="tiny" :disabled="loading" @click="load(next || '')">重试</NButton>
+      {{ error }} <NButton size="tiny" :disabled="loading" @click="load(next || '')">{{ t('common.action.retry') }}</NButton>
     </div>
     <ul v-if="items.length">
       <li v-for="item in items" :key="item.task_id">
-        <a :href="taskLink(item.task_id)">{{ item.title || '未命名任务卡' }}</a>
+        <a :href="taskLink(item.task_id)">{{ item.title || t('tasks.relatedCards.untitled') }}</a>
       </li>
     </ul>
-    <p v-else-if="loaded && !next && !error && !loading">没有其他可查看的任务卡。</p>
-    <NButton v-if="next && !error" size="tiny" :disabled="loading" @click="load(next)">加载更多</NButton>
+    <p v-else-if="loaded && !next && !error && !loading">{{ t('tasks.relatedCards.empty') }}</p>
+    <NButton v-if="next && !error" size="tiny" :disabled="loading" @click="load(next)">{{ t('tasks.shared.loadMore') }}</NButton>
   </details>
 </template>
 

@@ -5,7 +5,10 @@ import D2EmployeeAvatar from '../components/D2EmployeeAvatar.vue';
 import D2ChannelLogo from '../components/D2ChannelLogo.vue';
 import EmployeeSingleChatBox from '../components/EmployeeSingleChatBox.vue';
 import { chatApi } from '../api';
+import { useI18n, type MessageKey } from '../i18n';
 import type { DigitalEmployee, EmployeeConversationSession, ChatEmployeeSummaryItem } from '../types';
+
+const { t } = useI18n();
 
 const props = defineProps<{
   selectedEmployeeId?: string | undefined;
@@ -22,11 +25,12 @@ const activeEmployeeId = ref<string>(props.selectedEmployeeId || '');
 const mobileActivePane = ref<'list' | 'chat'>(props.selectedEmployeeId ? 'chat' : 'list');
 const isLoading = ref(false);
 const hasLoadedOnce = ref(false);
-const loadError = ref<string | null>(null);
+const loadErrorState = ref<{ key: MessageKey } | { raw: string } | null>(null);
+const loadError = computed<string | null>(() => !loadErrorState.value ? null : 'key' in loadErrorState.value ? t(loadErrorState.value.key) : loadErrorState.value.raw);
 
 async function loadChatDirectory() {
   isLoading.value = true;
-  loadError.value = null;
+  loadErrorState.value = null;
   try {
     const list = await chatApi.listChatEmployeesSummary();
     chatEntries.value = list;
@@ -38,10 +42,9 @@ async function loadChatDirectory() {
     }
     hasLoadedOnce.value = true;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : '加载工作区对话列表失败';
-    loadError.value = msg;
-    if (hasLoadedOnce.value) {
-      message.error(msg);
+    loadErrorState.value = err instanceof Error ? { raw: err.message } : { key: 'chat.conversations.error.loadDirectoryFailed' };
+    if (hasLoadedOnce.value && loadError.value) {
+      message.error(loadError.value);
     }
   } finally {
     isLoading.value = false;
@@ -85,7 +88,7 @@ function selectEmployee(emp: DigitalEmployee) {
 
 function getLastMessage(empId: string): string {
   const summary = chatEntries.value.find(item => item.employee.id === empId)?.sessionSummary;
-  return summary?.lastMessagePreview || '点击开始工作区协同对话';
+  return summary?.lastMessagePreview || t('chat.conversations.lastMessageFallback');
 }
 
 function getLastTime(empId: string): string {
@@ -116,13 +119,13 @@ function onTurnCompleted(updatedSession: EmployeeConversationSession) {
   <div class="d2-conversations-page">
     <div class="conv-header">
       <div>
-        <h2 class="view-title">工作区对话</h2>
+        <h2 class="view-title">{{ t('chat.conversations.title') }}</h2>
         <p class="view-subtitle">
-          选择 AI 员工下发工作指令或跟进协作进展。
+          {{ t('chat.conversations.subtitle') }}
         </p>
       </div>
       <NButton size="small" secondary @click="emit('navigate', 'employees', 'overview', selectedEmployee?.id)">
-        管理当前员工配置
+        {{ t('chat.conversations.manageCurrentEmployee') }}
       </NButton>
     </div>
 
@@ -158,10 +161,10 @@ function onTurnCompleted(updatedSession: EmployeeConversationSession) {
 
     <!-- 首屏可恢复错误态 -->
     <div v-else-if="loadError && !hasLoadedOnce" class="error-state-card">
-      <div class="error-state-title">无法加载工作区对话列表</div>
+      <div class="error-state-title">{{ t('chat.conversations.error.title') }}</div>
       <div class="error-state-desc">{{ loadError }}</div>
       <NButton type="primary" size="small" :loading="isLoading" @click="loadChatDirectory()">
-        重试加载
+        {{ t('chat.conversations.error.retry') }}
       </NButton>
     </div>
 
@@ -170,13 +173,13 @@ function onTurnCompleted(updatedSession: EmployeeConversationSession) {
       <aside class="chat-employee-sidebar">
         <div class="sidebar-header">
           <div class="sh-top">
-            <strong class="sh-title">可协作 AI 员工</strong>
-            <span class="sidebar-count-pill">{{ filteredEmployees.length }} 位</span>
+            <strong class="sh-title">{{ t('chat.conversations.sidebar.title') }}</strong>
+            <span class="sidebar-count-pill">{{ t('chat.conversations.sidebar.count', { count: filteredEmployees.length }) }}</span>
           </div>
           <NInput
             v-model:value="searchQuery"
             size="small"
-            placeholder="搜索员工名称或岗位..."
+            :placeholder="t('chat.conversations.sidebar.searchPlaceholder')"
             clearable
             style="margin-top: 8px;"
           />
@@ -184,7 +187,7 @@ function onTurnCompleted(updatedSession: EmployeeConversationSession) {
 
         <div class="sidebar-emp-list">
           <div v-if="filteredEmployees.length === 0" class="sidebar-empty">
-            <NEmpty description="暂无匹配的 AI 员工" size="small" />
+            <NEmpty :description="t('chat.conversations.sidebar.empty')" size="small" />
           </div>
           <button
             v-for="emp in filteredEmployees"
@@ -228,10 +231,10 @@ function onTurnCompleted(updatedSession: EmployeeConversationSession) {
           @back-to-list="mobileActivePane = 'list'"
         />
         <div v-else class="conv-empty-slot">
-          <NEmpty description="请选择或新建一位 AI 员工后开始协同对话">
+          <NEmpty :description="t('chat.conversations.emptySlot')">
             <template #extra>
               <NButton type="primary" size="small" @click="emit('navigate', 'employees', 'create')">
-                + 新建 AI 员工
+                {{ t('chat.conversations.createEmployee') }}
               </NButton>
             </template>
           </NEmpty>

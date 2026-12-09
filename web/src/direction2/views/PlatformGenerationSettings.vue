@@ -4,6 +4,7 @@ import { NButton, NCheckbox, NSwitch } from 'naive-ui';
 import { platformRequest, post } from '../api/platform';
 import { D2ApiError } from '../api/client';
 import GenerationRecords from './GenerationRecords.vue';
+import { t } from '../i18n';
 
 const props = defineProps<{ kind: 'image' | 'video' }>();
 const video = props.kind === 'video';
@@ -71,30 +72,30 @@ const pendingTest = computed(() => needsTest.value && !tested.value);
 const pendingEditTest = computed(() => !video && needsEditTest.value && !editTested.value);
 const saveBlocked = computed(() => dirty.value && (pendingTest.value || pendingEditTest.value));
 const savedStatus = computed(() =>
-  !live.value?.credential_configured ? '待配置' : live.value.enabled ? '已启用' : '已停用',
+  !live.value?.credential_configured ? t('settings.generation.statusUnconfigured') : live.value.enabled ? t('common.state.enabled') : t('common.state.disabled'),
 );
 const statusText = computed(() => {
   if (!dirty.value) return notice.value || savedStatus.value;
   if (pendingTest.value && pendingEditTest.value)
-    return '模型连接有更改且已启用图片编辑，请先完成生成测试和图片编辑测试';
-  if (pendingTest.value) return '模型连接有更改，请先完成生成测试';
+    return t('settings.generation.statusNeedBothTests');
+  if (pendingTest.value) return t('settings.generation.statusNeedTest');
   if (pendingEditTest.value)
     return needsTest.value
-      ? '模型连接有更改，请先完成图片编辑测试'
-      : '启用图片编辑前，请先完成右侧「图片编辑测试」';
-  return '有未保存的更改';
+      ? t('settings.generation.statusNeedEditTestChanged')
+      : t('settings.generation.statusNeedEditTestEnable');
+  return t('settings.generation.statusUnsavedChanges');
 });
 const modelOptions = computed(() => [
   ...new Set([live.value?.upstream_model_id, video ? 'MiniMax-H3' : ''].filter((v): v is string => !!v)),
 ]);
 const testLabel = computed(() =>
   action.value === 'testing'
-    ? '生成测试中…'
+    ? t('settings.generation.testing')
     : preview.value
-      ? '重新测试'
+      ? t('settings.generation.retest')
       : video
-        ? '测试视频生成'
-        : '测试出图',
+        ? t('settings.generation.testVideo')
+        : t('settings.generation.testImage'),
 );
 function invalidate() {
   revision++;
@@ -147,7 +148,7 @@ function signal(timeout: number) {
 function changes() {
   const d = draft.value,
     old = live.value;
-  if (!d || !old) throw new Error('请先读取配置');
+  if (!d || !old) throw new Error(t('settings.generation.errorLoadFirst'));
   const fields: (keyof Config)[] = [
     'enabled',
     'base_url',
@@ -188,7 +189,7 @@ async function test(edit = false) {
     const bytes = video ? result.preview_mp4 : result.preview_png;
     const end = Date.parse(result.expires_at);
     if (!bytes || !result.receipt || !Number.isFinite(end) || end <= Date.now())
-      throw new Error('测试未返回有效预览或回执，请重新测试');
+      throw new Error(t('settings.generation.errorInvalidTestResult'));
     if (edit) {
       editReceipt.value = result.receipt;
       editExpires.value = end;
@@ -208,7 +209,7 @@ async function test(edit = false) {
     }, end - Date.now());
   } catch (e) {
     if (candidate === revision && !lifetime.signal.aborted)
-      error.value = e instanceof Error ? e.message : '生成测试失败';
+      error.value = e instanceof Error ? e.message : t('settings.generation.errorTestFailed');
   } finally {
     action.value = '';
   }
@@ -217,15 +218,15 @@ function editPreviewError() {
   editReceipt.value = '';
   editExpires.value = 0;
   editLoaded.value = false;
-  error.value = '编辑样图无法显示，请重新测试。';
+  error.value = t('settings.generation.errorEditPreviewFailed');
 }
 function previewError() {
   receipt.value = '';
   expires.value = 0;
   playable.value = false;
   error.value = video
-    ? '浏览器无法播放测试短片，请检查模型输出后重新测试。'
-    : '浏览器无法显示测试样图，请重新测试。';
+    ? t('settings.generation.errorVideoPreviewFailed')
+    : t('settings.generation.errorImagePreviewFailed');
 }
 async function save() {
   if (action.value || !form.value?.reportValidity()) return false;
@@ -235,7 +236,7 @@ async function save() {
       receipt.value = '';
       expires.value = 0;
     }
-    error.value = '请先测试当前模型连接并加载预览，再保存配置。';
+    error.value = t('settings.generation.errorTestBeforeSave');
     return false;
   }
   if (needsEditTest.value && (!editTested.value || editExpires.value <= Date.now())) {
@@ -243,7 +244,7 @@ async function save() {
       editReceipt.value = '';
       editExpires.value = 0;
     }
-    error.value = '请先测试图片编辑并检查预览。';
+    error.value = t('settings.generation.errorEditTestBeforeSave');
     return false;
   }
   error.value = notice.value = '';
@@ -260,7 +261,7 @@ async function save() {
     });
     if (lifetime.signal.aborted) return false;
     adopt(cfg);
-    notice.value = '配置已保存';
+    notice.value = t('settings.generation.savedNotice');
     return true;
   } catch (e) {
     if (e instanceof D2ApiError) {
@@ -273,7 +274,7 @@ async function save() {
         editExpires.value = 0;
       }
     }
-    if (!lifetime.signal.aborted) error.value = e instanceof Error ? e.message : '保存失败';
+    if (!lifetime.signal.aborted) error.value = e instanceof Error ? e.message : t('settings.shared.saveFailed');
     return false;
   } finally {
     action.value = '';
@@ -310,29 +311,29 @@ defineExpose({ dirty, save, discard });
             <circle cx="9" cy="9" r="1.4" />
             <path d="m4 18 5-5 3 3 3-4 5 6" />
           </template></svg
-        >{{ video ? '官方文生视频' : '官方文生图' }}
+        >{{ video ? t('settings.generation.titleVideo') : t('settings.generation.titleImage') }}
       </h2>
       <span v-if="live" class="status" :class="{ pending: dirty, enabled: !dirty && live.enabled }">{{
-        dirty ? '待保存' : savedStatus
+        dirty ? t('settings.generation.statusPendingSave') : savedStatus
       }}</span>
     </header>
     <div v-if="error" class="error" role="alert">
       {{ error }}
       <button type="button" :disabled="!!action" @click="load">
-        {{ dirty ? '放弃草稿并重新读取' : '重新读取配置' }}
+        {{ dirty ? t('settings.generation.discardAndReload') : t('settings.generation.reloadConfig') }}
       </button>
     </div>
-    <p v-if="action === 'loading'" role="status">正在读取配置…</p>
+    <p v-if="action === 'loading'" role="status">{{ t('settings.generation.loading') }}</p>
     <form v-if="draft" ref="form" @submit.prevent="save">
       <div class="layout">
-        <fieldset class="panel connection" :disabled="!!action" aria-label="生成配置">
-          <h3>模型连接</h3>
+        <fieldset class="panel connection" :disabled="!!action" :aria-label="t('settings.generation.fieldsetAria')">
+          <h3>{{ t('settings.generation.sectionConnection') }}</h3>
           <label
-            >服务{{ video ? '根地址' : '地址'
+            >{{ video ? t('settings.generation.fieldBaseUrlVideo') : t('settings.generation.fieldBaseUrlImage')
             }}<input v-model.trim="draft.base_url" type="url" required :id="kind + '-service-url'"
           /></label>
           <label
-            >API Key<input
+            >{{ t('settings.generation.fieldApiKey') }}<input
               v-model="key"
               :id="kind + '-api-key'"
               type="password"
@@ -340,12 +341,12 @@ defineExpose({ dirty, save, discard });
               :required="!live?.credential_configured || draft.base_url !== live.base_url"
               :placeholder="
                 live?.credential_configured && draft.base_url === live.base_url
-                  ? '已配置，留空保留当前凭据'
-                  : '输入当前服务的 API Key'
+                  ? t('settings.generation.apiKeyKeepPlaceholder')
+                  : t('settings.generation.apiKeyPlaceholder')
               "
           /></label>
           <label
-            >模型 ID<input
+            >{{ t('settings.generation.fieldModelId') }}<input
               v-model="draft.upstream_model_id"
               :id="kind + '-model-id'"
               :list="kind + '-model-options'"
@@ -353,20 +354,20 @@ defineExpose({ dirty, save, discard });
               required
               spellcheck="false"
               autocomplete="off"
-              placeholder="输入模型 ID"
+              :placeholder="t('settings.generation.modelIdPlaceholder')"
           /></label>
           <datalist :id="kind + '-model-options'">
             <option v-for="model in modelOptions" :key="model" :value="model" />
           </datalist>
           <p class="hint">
-            {{ video ? '可选择默认模型，也可输入兼容的视频模型 ID。' : '输入图片服务支持的模型 ID。' }}
+            {{ video ? t('settings.generation.modelHintVideo') : t('settings.generation.modelHintImage') }}
           </p>
           <div v-if="!video" class="protocol">
             <NCheckbox
               :checked="draft.provider === 'openai_images_b64_json'"
               :disabled="!!action"
               @update:checked="(v) => (draft!.provider = v ? 'openai_images_b64_json' : 'openai_images')"
-              >要求网关直接返回图片（Base64）</NCheckbox
+              >{{ t('settings.generation.requireBase64') }}</NCheckbox
             >
           </div>
           <div v-if="!video" class="protocol">
@@ -374,83 +375,83 @@ defineExpose({ dirty, save, discard });
               :checked="!!draft.edit_enabled"
               :disabled="!!action"
               @update:checked="(v) => (draft!.edit_enabled = v)"
-              >启用图片编辑（图生图）</NCheckbox
+              >{{ t('settings.generation.enableEdit') }}</NCheckbox
             >
             <p v-if="pendingEditTest" class="hint">
-              需先完成右侧「图片编辑测试」并确认预览后才能保存。
+              {{ t('settings.generation.editTestRequiredHint') }}
             </p>
           </div>
           <div class="limits">
-            <h3>计费与限额</h3>
+            <h3>{{ t('settings.generation.sectionLimits') }}</h3>
             <div class="numbers">
               <label
-                >{{ video ? '每秒积分' : '每张积分'
+                >{{ video ? t('settings.generation.priceLabelVideo') : t('settings.generation.priceLabelImage')
                 }}<span class="with-unit"
                   ><input
                     v-model="draft[priceField]"
                     :id="kind + '-unit-price'"
                     inputmode="decimal"
                     required
-                  /><span>{{ video ? '积分/秒' : '积分/张' }}</span></span
+                  /><span>{{ video ? t('settings.generation.priceUnitVideo') : t('settings.generation.priceUnitImage') }}</span></span
                 ></label
               >
               <label
-                >工作区每日额度<span class="with-unit"
+                >{{ t('settings.generation.dailyLimitLabel') }}<span class="with-unit"
                   ><input
                     v-model.number="draft[limitField]"
                     type="number"
                     min="1"
                     max="1000000"
                     required
-                  /><span>{{ video ? '秒' : '张' }}</span></span
+                  /><span>{{ video ? t('settings.generation.unitSeconds') : t('settings.generation.unitImages') }}</span></span
                 ></label
               >
               <label
-                >平台并发上限<span class="with-unit"
+                >{{ t('settings.generation.concurrencyLabel') }}<span class="with-unit"
                   ><input
                     v-model.number="draft.max_concurrent_generations"
                     type="number"
                     min="1"
                     max="1000"
                     required
-                  /><span>个</span></span
+                  /><span>{{ t('settings.generation.unitTasks') }}</span></span
                 ></label
               >
             </div>
-            <p class="hint">每日额度在 UTC 00:00 重置</p>
+            <p class="hint">{{ t('settings.generation.dailyLimitResetHint') }}</p>
             <label v-if="!video" class="timeout"
-              >供应商超时<span class="with-unit"
+              >{{ t('settings.generation.timeoutLabel') }}<span class="with-unit"
                 ><input
                   v-model.number="draft.timeout_seconds"
                   type="number"
                   min="1"
                   max="300"
                   required
-                /><span>秒</span></span
+                /><span>{{ t('settings.generation.unitSeconds') }}</span></span
               ></label
             >
           </div>
           <div class="enable">
-            <label :id="kind + '-enable-label'">为全体数字员工启用</label
+            <label :id="kind + '-enable-label'">{{ t('settings.generation.enableAllLabel') }}</label
             ><NSwitch
               v-model:value="draft.enabled"
               :aria-labelledby="kind + '-enable-label'"
               :disabled="!!action"
-            /><span class="hint">保存后生效</span>
+            /><span class="hint">{{ t('settings.generation.effectiveAfterSave') }}</span>
           </div>
         </fieldset>
         <aside>
           <section class="panel test-panel">
             <header>
-              <h3>生成测试</h3>
-              <span v-if="tested" class="verified">✓ 测试通过</span>
-              <span v-else-if="dirty && pendingTest" class="status pending">待测试</span>
+              <h3>{{ t('settings.generation.testPanelTitle') }}</h3>
+              <span v-if="tested" class="verified">{{ t('settings.generation.testPassed') }}</span>
+              <span v-else-if="dirty && pendingTest" class="status pending">{{ t('settings.generation.testPending') }}</span>
             </header>
             <div :class="['media', { filled: preview }]">
               <video
                 v-if="preview && video"
                 :src="preview"
-                aria-label="供应商测试短片"
+                :aria-label="t('settings.generation.videoPreviewAria')"
                 controls
                 playsinline
                 preload="auto"
@@ -460,44 +461,44 @@ defineExpose({ dirty, save, discard });
               <img
                 v-else-if="preview"
                 :src="preview"
-                alt="供应商测试样图"
+                :alt="t('settings.generation.imagePreviewAlt')"
                 @load="playable = true"
                 @error="previewError"
               />
               <span v-else role="status">{{
                 action === 'testing'
-                  ? '正在等待供应商生成…'
+                  ? t('settings.generation.waitingForProvider')
                   : video
-                    ? '测试后在此播放短片'
-                    : '测试后在此预览样图'
+                    ? t('settings.generation.videoPreviewPlaceholder')
+                    : t('settings.generation.imagePreviewPlaceholder')
               }}</span>
             </div>
             <p v-if="preview" class="hint preview-model">
-              {{ draft.upstream_model_id }} · {{ video ? '1 秒 · 768P' : 'PNG'
-              }}<span v-if="!receipt && !error"> · 回执已过期，请重新测试</span>
+              {{ draft.upstream_model_id }} · {{ video ? t('settings.generation.videoSpec') : 'PNG'
+              }}<span v-if="!receipt && !error">{{ t('settings.generation.receiptExpired') }}</span>
             </p>
             <div class="test-actions">
               <NButton :disabled="!!action" @click="test()">{{ testLabel }}</NButton>
-              <p class="hint">{{ video ? '每次生成 1 秒短片' : '每次生成 1 张样图' }}，费用由平台承担。</p>
+              <p class="hint">{{ video ? t('settings.generation.testCostHintVideo') : t('settings.generation.testCostHintImage') }}</p>
             </div>
           </section>
           <section v-if="!video" class="panel test-panel">
             <header>
-              <h3>图片编辑测试</h3>
-              <span v-if="editTested" class="verified">✓ 测试通过</span>
-              <span v-else-if="pendingEditTest" class="status pending">待测试</span>
+              <h3>{{ t('settings.generation.editTestPanelTitle') }}</h3>
+              <span v-if="editTested" class="verified">{{ t('settings.generation.testPassed') }}</span>
+              <span v-else-if="pendingEditTest" class="status pending">{{ t('settings.generation.testPending') }}</span>
             </header>
             <div v-if="editPreview" class="media filled">
-              <img :src="editPreview" alt="商品改色测试结果" @load="editLoaded = true" @error="editPreviewError" />
+              <img :src="editPreview" :alt="t('settings.generation.editPreviewAlt')" @load="editLoaded = true" @error="editPreviewError" />
             </div>
             <p v-if="editPreview" class="hint preview-model">
-              {{ draft.upstream_model_id }} · PNG<span v-if="!editReceipt && !error"> · 回执已过期，请重新测试</span>
+              {{ draft.upstream_model_id }} · PNG<span v-if="!editReceipt && !error">{{ t('settings.generation.receiptExpired') }}</span>
             </p>
             <div class="test-actions">
               <NButton :disabled="!!action" @click="test(true)">
-                {{ action === 'testing-edit' ? '编辑测试中…' : editPreview ? '重新测试图片编辑' : '测试图片编辑' }}
+                {{ action === 'testing-edit' ? t('settings.generation.testingEdit') : editPreview ? t('settings.generation.retestEdit') : t('settings.generation.testEdit') }}
               </NButton>
-              <p class="hint">将红色瓶身改为绿色，保留瓶盖和背景。测试费用由平台承担。</p>
+              <p class="hint">{{ t('settings.generation.editTestHint') }}</p>
             </div>
           </section>
           <GenerationRecords :kind="kind" />
@@ -506,9 +507,9 @@ defineExpose({ dirty, save, discard });
       <footer class="panel actions">
         <span role="status" :class="{ 'save-blocked': saveBlocked }">{{ statusText }}</span>
         <div>
-          <NButton :disabled="!!action || !dirty" @click="discard">放弃更改</NButton>
+          <NButton :disabled="!!action || !dirty" @click="discard">{{ t('settings.generation.discardButton') }}</NButton>
           <NButton attr-type="submit" type="primary" :disabled="!!action || !dirty || saveBlocked"
-            >保存配置</NButton
+            >{{ t('settings.generation.saveButton') }}</NButton
           >
         </div>
       </footer>

@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { platformRequest } from './platform';
 import type { Page } from './manager';
 export interface WorkItem {
@@ -35,15 +36,15 @@ export interface ReceiverPolicy {
   scope: WorkScope;
 }
 export function workStatusLabel(status: string) {
-  return status === 'pending' ? '待处理' : workStatuses[status] || status;
+  return status === 'pending' ? t('api.workItems.pending') : workStatuses[status] || status;
 }
 export const workStatuses: Record<string, string> = {
-  working: '办理中',
-  awaiting_acceptance: '待发起人验收',
-  completed: '已验收',
-  failed: '失败结案',
-  blocked: '待核对',
-  cancelled: '已取消',
+  get working() { return t('api.workItems.working'); },
+  get awaiting_acceptance() { return t('api.workItems.awaitingAcceptance'); },
+  get completed() { return t('api.workItems.completed'); },
+  get failed() { return t('api.workItems.failed'); },
+  get blocked() { return t('api.workItems.blocked'); },
+  get cancelled() { return t('api.workItems.cancelled'); },
 };
 const base = (w: string) => '/workspaces/' + encodeURIComponent(w);
 const receiver = (w: string, a: string) =>

@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import type {
   ChannelDirectoryDepartment,
   ChannelDirectoryUser,
@@ -320,7 +321,9 @@ function unavailablePrincipal(ref?: PrincipalRef): boolean {
   return !!ref && (ref as PrincipalRef & {selectionCandidate?:{selectable:boolean}}).selectionCandidate?.selectable === false;
 }
 function departmentCountLabel(dept: ChannelDirectoryDepartment): string {
-  return dept.principal && 'usageSelector' in dept.principal ? '' : ` (${dept.memberCount}人)`;
+  return dept.principal && 'usageSelector' in dept.principal
+    ? ''
+    : t('workforce.utils.memberCountSuffix', { count: dept.memberCount });
 }
 
 export function buildUnifiedMemberAndDeptOptions(
@@ -337,11 +340,21 @@ export function buildUnifiedMemberAndDeptOptions(
       .map(c => `${c.platform}::${c.connectionId || `conn-${c.platform}`}`)
   );
   const platformNameMap: Record<string, string> = {
-    web: '网页',
-    feishu: '飞书',
-    wecom: '企业微信',
-    dingtalk: '钉钉'
+    web: t('workforce.utils.platformWeb'),
+    feishu: t('common.channel.feishu'),
+    wecom: t('common.channel.wecom'),
+    dingtalk: t('common.channel.dingtalk')
   };
+  const deptTag = t('workforce.utils.deptTag');
+  const unconnectedSuffix = t('workforce.utils.unconnectedSuffix');
+  const getDeptPlatformLabel = (platform: string): string =>
+    platform === 'web'
+      ? t('workforce.utils.platformWeb')
+      : platform === 'feishu'
+        ? t('common.channel.feishu')
+        : platform === 'wecom'
+          ? t('workforce.utils.platformWecomShort')
+          : t('common.channel.dingtalk');
 
   const countConnectionsPerPlatform = new Map<string, Set<string>>();
   for (const item of [...directoryUsers, ...directoryDepartments]) {
@@ -371,10 +384,10 @@ export function buildUnifiedMemberAndDeptOptions(
     if (seenValues.has(value)) continue;
     seenValues.add(value);
     const isChannelConnected = isSourceConnected(dept.platform, dept.connectionId);
-    const platformLabel = dept.platform === 'web' ? '网页' : dept.platform === 'feishu' ? '飞书' : dept.platform === 'wecom' ? '企微' : '钉钉';
+    const platformLabel = getDeptPlatformLabel(dept.platform);
     const connTag = formatConnSuffix(dept.platform, dept.connectionId);
     deptChildren.push({
-      label: `[部门] ${platformLabel}${connTag} · ${dept.name}${departmentCountLabel(dept)}${!isChannelConnected ? ' [未接入该渠道，不可选]' : ''}`,
+      label: `${deptTag} ${platformLabel}${connTag} · ${dept.name}${departmentCountLabel(dept)}${!isChannelConnected ? unconnectedSuffix : ''}`,
       value,
       disabled: !isChannelConnected || unavailablePrincipal(dept.principal)
     });
@@ -389,7 +402,7 @@ export function buildUnifiedMemberAndDeptOptions(
     const platformLabel = platformNameMap[user.platform] || user.platform;
     const connTag = formatConnSuffix(user.platform, user.connectionId);
     userChildren.push({
-      label: `${user.name} (${platformLabel}${connTag} · ${user.department})${!isChannelConnected ? ' [未接入该渠道，不可选]' : ''}`,
+      label: `${user.name} (${platformLabel}${connTag} · ${user.department})${!isChannelConnected ? unconnectedSuffix : ''}`,
       value,
       disabled: !isChannelConnected || unavailablePrincipal(user.principal)
     });
@@ -404,15 +417,15 @@ export function buildUnifiedMemberAndDeptOptions(
     const val = ref.canonicalKey || formatCanonicalPrincipalKey(ref);
     if (seenValues.has(val)) continue;
     const isConnected = isSourceConnected(ref.channel, ref.connectionId);
-    const disabledSuffix = !isConnected ? ' [未接入该渠道，不可选]' : '';
+    const disabledSuffix = !isConnected ? unconnectedSuffix : '';
     const pLabel = platformNameMap[ref.channel] || ref.channel;
     const connTag = ref.connectionId && ref.channel !== 'web' ? ` · ${ref.connectionId}` : '';
     if (ref.targetType === 'department') {
       const matchedDept = findDeptForRef(ref, directoryDepartments);
       deptChildren.push({
         label: (matchedDept
-          ? `[部门] ${pLabel}${connTag} · ${matchedDept.name}${departmentCountLabel(matchedDept)}`
-          : `[部门] ${pLabel}${connTag} · ${ref.displayName || ref.targetId}`) + disabledSuffix,
+          ? `${deptTag} ${pLabel}${connTag} · ${matchedDept.name}${departmentCountLabel(matchedDept)}`
+          : `${deptTag} ${pLabel}${connTag} · ${ref.displayName || ref.targetId}`) + disabledSuffix,
         value: val,
         disabled: !isConnected
       });
@@ -440,12 +453,12 @@ export function buildUnifiedMemberAndDeptOptions(
     const parsed = parseCanonicalPrincipalKey(id);
     if (parsed) {
       const isConnected = isSourceConnected(parsed.channel, parsed.connectionId);
-      const disabledSuffix = !isConnected ? ' [未接入该渠道，不可选]' : '';
+      const disabledSuffix = !isConnected ? unconnectedSuffix : '';
       const pLabel = platformNameMap[parsed.channel] || parsed.channel;
       const connTag = parsed.connectionId && parsed.channel !== 'web' ? ` · ${parsed.connectionId}` : '';
       if (parsed.targetType === 'department') {
         deptChildren.push({
-          label: `[部门] ${pLabel}${connTag} · ${parsed.targetId}${disabledSuffix}`,
+          label: `${deptTag} ${pLabel}${connTag} · ${parsed.targetId}${disabledSuffix}`,
           value: id,
           disabled: !isConnected
         });
@@ -463,17 +476,17 @@ export function buildUnifiedMemberAndDeptOptions(
     const matchedDept = directoryDepartments.find(d => d.id === id || d.refId === id);
     if (matchedDept) {
       const isConnected = isSourceConnected(matchedDept.platform, matchedDept.connectionId);
-      const disabledSuffix = !isConnected ? ' [未接入该渠道，不可选]' : '';
-      const pLabel = matchedDept.platform === 'web' ? '网页' : matchedDept.platform === 'feishu' ? '飞书' : matchedDept.platform === 'wecom' ? '企微' : '钉钉';
+      const disabledSuffix = !isConnected ? unconnectedSuffix : '';
+      const pLabel = getDeptPlatformLabel(matchedDept.platform);
       deptChildren.push({
-        label: `[部门] ${pLabel} · ${matchedDept.name}${departmentCountLabel(matchedDept)}${disabledSuffix}`,
+        label: `${deptTag} ${pLabel} · ${matchedDept.name}${departmentCountLabel(matchedDept)}${disabledSuffix}`,
         value: id,
         disabled: !isConnected
       });
       seenValues.add(id);
     } else if (matchedUser) {
       const isConnected = isSourceConnected(matchedUser.platform, matchedUser.connectionId);
-      const disabledSuffix = !isConnected ? ' [未接入该渠道，不可选]' : '';
+      const disabledSuffix = !isConnected ? unconnectedSuffix : '';
       const pLabel = platformNameMap[matchedUser.platform] || matchedUser.platform;
       userChildren.push({
         label: `${matchedUser.name} (${pLabel} · ${matchedUser.department})${disabledSuffix}`,
@@ -487,13 +500,13 @@ export function buildUnifiedMemberAndDeptOptions(
   return [
     {
       type: 'group' as const,
-      label: '组织部门架构',
+      label: t('workforce.utils.groupDepartments'),
       key: 'grp-depts',
       children: deptChildren
     },
     {
       type: 'group' as const,
-      label: '组织成员',
+      label: t('workforce.utils.groupUsers'),
       key: 'grp-users',
       children: userChildren
     }
@@ -555,17 +568,17 @@ export function buildManualCredPayload(platform: PlatformType, form: ManualCredF
 export function validateManualCredentials(platform: PlatformType, form: ManualCredFormInput): string | null {
   const isMasked = (val: string) => val.includes('•') || /^\*{4,}$/.test(val.trim());
   if (platform === 'wecom') {
-    if (!form.botId.trim()) return '请填写企业微信智能机器人 BotID';
-    if (!form.botSecret.trim()) return '请填写智能机器人 Bot Secret';
-    if (isMasked(form.botSecret)) return '请输入完整的 Bot Secret，请勿提交脱敏占位符';
+    if (!form.botId.trim()) return t('workforce.utils.wecomBotIdRequired');
+    if (!form.botSecret.trim()) return t('workforce.utils.wecomBotSecretRequired');
+    if (isMasked(form.botSecret)) return t('workforce.utils.wecomBotSecretMasked');
   } else if (platform === 'dingtalk') {
-    if (!form.appKey.trim()) return '请填写钉钉开放平台 AppKey';
-    if (!form.appSecret.trim()) return '请填写钉钉应用 AppSecret';
-    if (isMasked(form.appSecret)) return '请输入完整的 AppSecret，请勿提交脱敏占位符';
+    if (!form.appKey.trim()) return t('workforce.utils.dingtalkAppKeyRequired');
+    if (!form.appSecret.trim()) return t('workforce.utils.dingtalkAppSecretRequired');
+    if (isMasked(form.appSecret)) return t('workforce.utils.dingtalkAppSecretMasked');
   } else {
-    if (!form.appId.trim()) return '请填写飞书开放平台 App ID';
-    if (!form.appSecret.trim()) return '请填写飞书应用 App Secret';
-    if (isMasked(form.appSecret)) return '请输入完整的 App Secret，请勿提交脱敏占位符';
+    if (!form.appId.trim()) return t('workforce.utils.feishuAppIdRequired');
+    if (!form.appSecret.trim()) return t('workforce.utils.feishuAppSecretRequired');
+    if (isMasked(form.appSecret)) return t('workforce.utils.feishuAppSecretMasked');
   }
   return null;
 }
@@ -590,7 +603,7 @@ export function normalizeTriggerAllowedActions(
 }
 
 export function computeBusinessKeyPreview(mode?: string, fixed?: string, pattern?: string, dateOverride?: Date): string {
-  if (mode === 'empty') return '（无业务键，每次触发独立）';
+  if (mode === 'empty') return t('workforce.utils.businessKeyEmpty');
   if (mode === 'fixed') return fixed || 'audit-default';
   const pat = pattern || 'audit-${YYYYMMDD}';
   const now = dateOverride || new Date();
@@ -679,63 +692,61 @@ export function patchVerifiedWecomOnEmployee(
   }
 }
 
-export const EMPLOYEE_ROLE_PLACEHOLDER = [
-  '例如',
-  '【服务对象】研发团队',
-  '【负责事项】收集故障线索与日志',
-  '【交付成果】故障摘要和跟进清单'
-].join('\n');
+export function getEmployeeRolePlaceholder(): string {
+  return t('workforce.utils.rolePlaceholder');
+}
+
+export const EMPLOYEE_ROLE_PLACEHOLDER = getEmployeeRolePlaceholder();
 
 export const EMPLOYEE_ROLE_PRESETS = [
   {
     key: 'target',
-    label: '+ 服务对象',
-    tag: '【服务对象】',
-    example: '【服务对象】研发团队'
+    get label() { return t('workforce.utils.rolePresetTargetLabel'); },
+    get tag() { return t('workforce.utils.rolePresetTargetTag'); },
+    get example() { return t('workforce.utils.rolePresetTargetExample'); }
   },
   {
     key: 'duty',
-    label: '+ 负责事项',
-    tag: '【负责事项】',
-    example: '【负责事项】收集故障线索与日志'
+    get label() { return t('workforce.utils.rolePresetDutyLabel'); },
+    get tag() { return t('workforce.utils.rolePresetDutyTag'); },
+    get example() { return t('workforce.utils.rolePresetDutyExample'); }
   },
   {
     key: 'deliverable',
-    label: '+ 交付成果',
-    tag: '【交付成果】',
-    example: '【交付成果】故障摘要和跟进清单'
+    get label() { return t('workforce.utils.rolePresetDeliverableLabel'); },
+    get tag() { return t('workforce.utils.rolePresetDeliverableTag'); },
+    get example() { return t('workforce.utils.rolePresetDeliverableExample'); }
   }
 ] as const;
 
 export const PERSONA_CONSTRAINT_PRESETS = [
   {
     key: 'scope',
-    label: '+ 超范围处理',
-    snippet: '【超范围处理】遇到职责范围外的请求，说明当前可以协助的部分。'
+    get label() { return t('workforce.utils.personaPresetScopeLabel'); },
+    get snippet() { return t('workforce.utils.personaPresetScopeSnippet'); }
   },
   {
     key: 'concise',
-    label: '+ 结论先行',
-    snippet: '【回答风格】语言精炼、结论先行，先给出明确判断与建议，再补充关键依据与步骤。'
+    get label() { return t('workforce.utils.personaPresetConciseLabel'); },
+    get snippet() { return t('workforce.utils.personaPresetConciseSnippet'); }
   },
   {
     key: 'friendly',
-    label: '+ 亲和耐心',
-    snippet: '【沟通语气】保持友好、专业、耐心的服务态度，避免使用生硬或晦涩的技术黑话。'
+    get label() { return t('workforce.utils.personaPresetFriendlyLabel'); },
+    get snippet() { return t('workforce.utils.personaPresetFriendlySnippet'); }
   },
   {
     key: 'confirm',
-    label: '+ 高风险先确认',
-    snippet: '【行为红线】涉及线上变更、数据修改或对外承诺等高风险事项时，必须先向负责人确认后再执行。'
+    get label() { return t('workforce.utils.personaPresetConfirmLabel'); },
+    get snippet() { return t('workforce.utils.personaPresetConfirmSnippet'); }
   }
 ] as const;
 
-export const PERSONA_CONSTRAINT_PLACEHOLDER = [
-  '例如',
-  '【回复方式】先说结论，再列依据和下一步。',
-  '【信息不足】说明缺什么，先问清关键条件。',
-  '【确认前提】修改生产配置前，先请值班负责人确认。'
-].join('\n');
+export function getPersonaConstraintPlaceholder(): string {
+  return t('workforce.utils.personaPlaceholder');
+}
+
+export const PERSONA_CONSTRAINT_PLACEHOLDER = getPersonaConstraintPlaceholder();
 
 function hasTextSnippet(current: string | undefined, snippet: string): boolean {
   return (current || '').includes(snippet);

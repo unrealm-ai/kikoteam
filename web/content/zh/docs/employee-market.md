@@ -7,6 +7,7 @@ category: marketplace
 order: 1
 updatedAt: "2026-12-06"
 publishedAt: "2026-12-06"
+translationKey: employee-market
 tags: ["AI员工市场", "岗位模板", "电商AI员工", "模板规范"]
 keywords: ["AI员工模板", "数字员工岗位", "AI经营数据分析师", "AI研发交付助理", "电商AI员工"]
 related:

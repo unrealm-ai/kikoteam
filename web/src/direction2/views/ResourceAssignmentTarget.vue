@@ -6,6 +6,7 @@ import type {Agent} from '../api/agents';
 import type {Kind} from '../api/resource-catalog';
 import PluginToolList from '../components/PluginToolList.vue';
 import PlatformPluginAccount from './PlatformPluginAccount.vue';
+import { t } from '../i18n';
 
 const props=defineProps<{workspace:string; agents:Agent[]; kind:Kind; plugin:Plugin|undefined; pin:string; locked:boolean}>();
 const emit=defineEmits<{
@@ -32,7 +33,7 @@ async function load() {
     }
     if(current===request){packages.value=rows;selectedDefinition.value=definition;}
   }
-  catch(e) {if(current===request) error.value=e instanceof Error?e.message:'读取失败';}
+  catch(e) {if(current===request) error.value=e instanceof Error?e.message:t('resources.assignment.error.loadFailed');}
   finally {if(current===request) loading.value=false;}
 }
 watch(employee,()=>{account.value=undefined;name.value='';void load();});
@@ -48,24 +49,24 @@ async function create() {
       scope:{mode:'inherit_with_blacklist',allow_member_ids:[],deny_member_ids:[]},conversation_scope:defaultConversationScope(false),
       trigger_scope:{...defaultTriggerScope(),enabled:false},skills:[],plugins:[]});
     packages.value=[...packages.value,pack];selected.value=pack.id;name.value='';
-  } catch(e) {error.value=e instanceof Error?e.message:'创建失败';}
+  } catch(e) {error.value=e instanceof Error?e.message:t('resources.assignment.error.createFailed');}
   finally {creating.value=false;emit('busy',false);}
 }
 const locked=computed(()=>props.locked || creating.value || accountBusy.value || dirty.value);
 </script>
 <template>
-  <label class="resource-form-label">员工
+  <label class="resource-form-label">{{ t('resources.assignment.field.employee') }}
     <NSelect v-model:value="employee" :virtual-scroll="false" filterable :disabled="locked" :options="agents.map(a=>({label:a.name,value:a.id}))"/>
   </label>
   <template v-if="employee">
-    <label class="resource-form-label">能力包
-      <NSelect v-model:value="selected" :virtual-scroll="false" :disabled="locked || loading" :loading="loading" :options="packages.map(p=>({label:p.name+(p.enabled?'':'（已停用）'),value:p.id}))"/>
+    <label class="resource-form-label">{{ t('resources.assignment.field.package') }}
+      <NSelect v-model:value="selected" :virtual-scroll="false" :disabled="locked || loading" :loading="loading" :options="packages.map(p=>({label:p.name+(p.enabled?'':t('resources.assignment.disabledSuffix')),value:p.id}))"/>
     </label>
-    <NButton size="tiny" :disabled="locked || loading" @click="load">刷新能力包版本</NButton>
-    <details><summary>新建能力包</summary>
-      <p>新包默认停用。分配后可在员工的能力配置中设置使用范围并启用。</p>
-      <NInput v-model:value="name" placeholder="能力包名称" :disabled="locked"/>
-      <NButton :disabled="locked || !name.trim()" :loading="creating" @click="create">创建并选中</NButton>
+    <NButton size="tiny" :disabled="locked || loading" @click="load">{{ t('resources.assignment.action.refreshPackages') }}</NButton>
+    <details><summary>{{ t('resources.packages.action.create') }}</summary>
+      <p>{{ t('resources.assignment.newPackageHint') }}</p>
+      <NInput v-model:value="name" :placeholder="t('resources.packages.form.name')" :disabled="locked"/>
+      <NButton :disabled="locked || !name.trim()" :loading="creating" @click="create">{{ t('resources.assignment.action.createAndSelect') }}</NButton>
     </details>
     <PlatformPluginAccount v-if="kind==='plugin' && selectedDefinition" :key="employee+selectedDefinition.version_id" :employee-id="employee" :plugin="selectedDefinition" :version-id="selectedDefinition.version_id" :can-manage="!props.locked"
       @account="value => account=value" @dirty="v=>{dirty=v;emit('dirty',v)}" @busy="v=>{accountBusy=v;emit('busy',v)}"/>

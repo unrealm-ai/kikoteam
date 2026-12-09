@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { allPages, skillsApi, pluginsApi, packagesApi, type Skill, type Plugin, type CapabilityPackage, type Page } from './capabilities';
 import { modelProfilesApi, choiceValue, type ModelChoice } from './models';
 import { platformRequest } from './platform';
@@ -51,7 +52,7 @@ export function pluginResourceForWorkforce(raw:Plugin):WorkforcePluginResource {
  enabled:raw.enabled,protocol:'Streamable HTTP',status:null,tools:null,allowedTools:null,whitelistMatched:null,accountScope:'employee',platformResource:structuredClone(raw)};
 }
 export function invitationResourceForWorkforce(raw:PlatformEmailInvitation):WorkforceInvitationResource {
- if(raw.kind!=='email'||!raw.email)throw new Error('不是邮箱邀请');
+ if(raw.kind!=='email'||!raw.email)throw new Error(t('api.workforce.resources.notEmailInvitation'));
  const states:Record<string,WorkspaceEmailInvitation['status']>={valid:'pending',pending:'pending',accepted:'activated',expired:'expired',revoked:'revoked'};
  return {id:raw.id,email:raw.email,name:null,targetEmployeeIds:null,invitedAt:null,expiresAt:raw.expires_at,
  status:states[raw.status]??null,scope:'workspace',platformResource:structuredClone(raw)};
@@ -63,14 +64,14 @@ async function allModelChoices(w:string,signal?:AbortSignal):Promise<ModelChoice
  const out:ModelChoice[]=[];const seen=new Set<string>();
  for(let page=1;page<=1000;page++){
   const r=await modelProfilesApi.choices(w,page,signal);
-  if(r.page!==page)throw new Error('模型分页响应异常');
-  for(const item of r.items){const key=choiceValue(item);if(seen.has(key))throw new Error('模型分页重复');seen.add(key);out.push(item);}
+  if(r.page!==page)throw new Error(t('api.workforce.resources.modelPaginationInvalid'));
+  for(const item of r.items){const key=choiceValue(item);if(seen.has(key))throw new Error(t('api.workforce.resources.modelPaginationDuplicate'));seen.add(key);out.push(item);}
   if(out.length>=r.total)return out;
-  if(!r.items.length)throw new Error('模型分页提前结束');
+  if(!r.items.length)throw new Error(t('api.workforce.resources.modelPaginationEndedEarly'));
  }
- throw new Error('模型资源过多');
+ throw new Error(t('api.workforce.resources.tooManyModels'));
 }
-function employeeScope(a?:string):string {if(!a)throw new Error('人员和群候选需要先选择 AI 员工，不能读取工作区伪全量目录');return a;}
+function employeeScope(a?:string):string {if(!a)throw new Error(t('api.workforce.resources.selectEmployeeFirst'));return a;}
 function requestSignal(signal?:AbortSignal):AbortSignal{return signal??AbortSignal.timeout(20000);}
 
 export const workforcePlatformResources = {

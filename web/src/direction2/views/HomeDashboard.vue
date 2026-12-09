@@ -7,6 +7,9 @@ import type { DashboardOverview, HumanApproval } from '../types';
 import D2EmployeeAvatar from '../components/D2EmployeeAvatar.vue';
 import D2ChannelLogo from '../components/D2ChannelLogo.vue';
 import { parseTrendPathPoints } from '../utils/presentation';
+import { useI18n } from '../i18n';
+
+const { t } = useI18n();
 
 const emit = defineEmits<{
   navigate: [target: string, param?: string, targetId?: string];
@@ -49,7 +52,7 @@ async function loadOverview(silent = false) {
     hasLoadedOnce.value = true;
   } catch (err) {
     overviewUnavailable.value = err instanceof D2ApiError && err.status === 404 && err.code === 'not_found' && err.message === '接口不存在';
-    loadError.value = err instanceof Error ? err.message : '工作台概览数据加载失败';
+    loadError.value = err instanceof Error ? err.message : t('shell.home.error.loadFailed');
   } finally {
     isLoading.value = false;
   }
@@ -85,27 +88,27 @@ function getApprovalCardMeta(appr: HumanApproval) {
   if (appr.kind === 'risk_command' || appr.riskLevel === 'high') {
     return {
       tone: 'danger' as const,
-      badgeLabel: '高风险指令 · 待人工确认',
+      badgeLabel: t('shell.home.approval.riskBadge'),
       btnType: 'error' as const,
       btnSecondary: true,
-      btnText: '查看指令并人工确认'
+      btnText: t('shell.home.approval.riskBtn')
     };
   }
   if (appr.kind === 'business_decision') {
     return {
       tone: 'warning' as const,
-      badgeLabel: '业务决策 · 待人工确认',
+      badgeLabel: t('shell.home.approval.decisionBadge'),
       btnType: 'default' as const,
       btnSecondary: false,
-      btnText: '前往人工确认'
+      btnText: t('shell.home.approval.decisionBtn')
     };
   }
   return {
     tone: 'info' as const,
-    badgeLabel: '信息补充 · 待人工确认',
+    badgeLabel: t('shell.home.approval.infoBadge'),
     btnType: 'default' as const,
     btnSecondary: false,
-    btnText: '补充信息并人工确认'
+    btnText: t('shell.home.approval.infoBtn')
   };
 }
 
@@ -143,7 +146,7 @@ const chartPlotNodes = computed<ChartPlotNode[]>(() => {
     return {
       xPct: ratio * 100,
       yPct: Math.min(100, Math.max(0, (pt.y / 130) * 100)),
-      date: dates[dateIdx] ?? `节点 ${idx + 1}`
+      date: dates[dateIdx] ?? t('shell.home.trend.nodeFallback', { index: idx + 1 })
     };
   });
 });
@@ -151,12 +154,12 @@ const chartPlotNodes = computed<ChartPlotNode[]>(() => {
 const gatewayStatusMeta = computed(() => {
   const { warningEmployees, errorEmployees } = overview.value.metrics;
   if (errorEmployees > 0) {
-    return { label: `${errorEmployees} 名员工异常`, tone: 'danger' as const };
+    return { label: t('shell.home.gateway.error', { count: errorEmployees }), tone: 'danger' as const };
   }
   if (warningEmployees > 0) {
-    return { label: `${warningEmployees} 名员工告警`, tone: 'warning' as const };
+    return { label: t('shell.home.gateway.warning', { count: warningEmployees }), tone: 'warning' as const };
   }
-  return { label: '运行正常', tone: 'success' as const };
+  return { label: t('shell.home.gateway.healthy'), tone: 'success' as const };
 });
 
 const filteredActivities = computed(() => {
@@ -164,12 +167,12 @@ const filteredActivities = computed(() => {
   return overview.value.activityEvents.filter(a => a.category === activeActivityTab.value);
 });
 
-const activityTabs: Array<{ key: 'all' | 'tasks' | 'policy_changes' | 'alerts'; label: string }> = [
-  { key: 'all', label: '全部' },
-  { key: 'tasks', label: '任务' },
-  { key: 'policy_changes', label: '群策略' },
-  { key: 'alerts', label: '告警' }
-];
+const activityTabs = computed<Array<{ key: 'all' | 'tasks' | 'policy_changes' | 'alerts'; label: string }>>(() => [
+  { key: 'all', label: t('common.state.all') },
+  { key: 'tasks', label: t('shell.home.activity.tab.tasks') },
+  { key: 'policy_changes', label: t('shell.home.activity.tab.policyChanges') },
+  { key: 'alerts', label: t('shell.home.activity.tab.alerts') }
+]);
 </script>
 
 <template>
@@ -177,17 +180,17 @@ const activityTabs: Array<{ key: 'all' | 'tasks' | 'policy_changes' | 'alerts'; 
     <!-- 顶部页面标题栏：极简平铺，保留唯一主操作按钮 -->
     <header class="page-header">
       <div class="page-header-meta">
-        <h1 class="page-title">协同工作台概览</h1>
+        <h1 class="page-title">{{ t('shell.home.title') }}</h1>
         <p class="page-subtitle">
-          实时汇总当前工作区的待人工确认项、在岗 AI 员工与协同任务动态。
+          {{ t('shell.home.subtitle') }}
         </p>
       </div>
       <div class="page-header-actions">
         <NButton size="small" @click="emit('navigate', 'tasks')">
-          事项看板
+          {{ t('shell.home.action.workBoard') }}
         </NButton>
         <NButton type="primary" size="small" @click="emit('navigate', 'employees', 'create')">
-          + 新建 AI 员工
+          {{ t('shell.home.action.newEmployee') }}
         </NButton>
       </div>
     </header>
@@ -245,21 +248,21 @@ const activityTabs: Array<{ key: 'all' | 'tasks' | 'policy_changes' | 'alerts'; 
     <section v-else-if="overviewUnavailable && !hasLoadedOnce" class="error-state-card" role="status">
       <div class="error-state-main">
         <div>
-          <strong class="error-state-title">工作台概览尚未接入</strong>
-          <p class="error-state-desc">当前已支持账号、工作区、模型与员工基础配置；任务统计、渠道及协同动态尚未接入真实后端，这里不展示模拟数据。</p>
+          <strong class="error-state-title">{{ t('shell.home.unavailable.title') }}</strong>
+          <p class="error-state-desc">{{ t('shell.home.unavailable.desc') }}</p>
         </div>
       </div>
-      <NButton size="small" type="primary" @click="emit('navigate', 'employees')">管理 AI 员工</NButton>
+      <NButton size="small" type="primary" @click="emit('navigate', 'employees')">{{ t('shell.home.action.manageEmployees') }}</NButton>
     </section>
     <section v-else-if="loadError && !hasLoadedOnce" class="error-state-card" role="alert">
       <div class="error-state-main">
         <span class="status-dot status-dot--danger" aria-hidden="true"></span>
         <div>
-          <strong class="error-state-title">工作台概览数据加载失败</strong>
+          <strong class="error-state-title">{{ t('shell.home.error.loadFailed') }}</strong>
           <p class="error-state-desc">{{ loadError }}</p>
         </div>
       </div>
-      <NButton size="small" type="primary" @click="loadOverview(false)">重试加载</NButton>
+      <NButton size="small" type="primary" @click="loadOverview(false)">{{ t('shell.home.action.retryLoad') }}</NButton>
     </section>
 
     <!-- 正常数据态 -->
@@ -268,44 +271,44 @@ const activityTabs: Array<{ key: 'all' | 'tasks' | 'policy_changes' | 'alerts'; 
       <div v-if="loadError" class="stale-inline-strip" role="status">
         <span>
           <span class="status-dot status-dot--warning" aria-hidden="true"></span>
-          状态刷新失败（{{ loadError }}），当前显示的可能不是最新数据。
+          {{ t('shell.home.error.staleNotice', { error: loadError }) }}
         </span>
-        <button type="button" class="inline-link-btn" @click="loadOverview(false)">立即重试</button>
+        <button type="button" class="inline-link-btn" @click="loadOverview(false)">{{ t('shell.home.action.retryNow') }}</button>
       </div>
 
       <!-- 1. 全域监控指标条：5 列一体式 1px 细线分段，数值统一深墨色 + tabular-nums -->
-      <section class="kpi-strip" aria-label="全域运行指标">
+      <section class="kpi-strip" :aria-label="t('shell.home.kpi.aria')">
         <button type="button" class="kpi-cell" @click="emit('navigate', 'employees')">
-          <span class="kpi-label">AI 员工总数</span>
+          <span class="kpi-label">{{ t('shell.home.kpi.totalEmployees') }}</span>
           <div class="kpi-value-row">
             <span class="kpi-value">{{ overview.metrics.totalEmployees }}</span>
             <span v-if="overview.metrics.weeklyNewEmployees > 0" class="micro-badge micro-badge--success tabular-num">
-              +{{ overview.metrics.weeklyNewEmployees }} 本周
+              {{ t('shell.home.kpi.weeklyNew', { count: overview.metrics.weeklyNewEmployees }) }}
             </span>
           </div>
         </button>
 
         <button type="button" class="kpi-cell" @click="emit('navigate', 'employees')">
-          <span class="kpi-label">正常履职在岗</span>
+          <span class="kpi-label">{{ t('shell.home.kpi.runningEmployees') }}</span>
           <div class="kpi-value-row">
             <span class="kpi-value">{{ overview.metrics.runningEmployees }}</span>
             <span class="kpi-meta-inline">
               <span class="status-dot status-dot--success" aria-hidden="true"></span>
-              <span>运行中</span>
+              <span>{{ t('common.state.running') }}</span>
             </span>
           </div>
         </button>
 
         <button type="button" class="kpi-cell" @click="emit('navigate', 'employees')">
-          <span class="kpi-label">关联覆盖工作群</span>
+          <span class="kpi-label">{{ t('shell.home.kpi.totalChannels') }}</span>
           <div class="kpi-value-row">
             <span class="kpi-value">{{ overview.metrics.totalChannels }}</span>
-            <span class="kpi-meta-inline">个业务群</span>
+            <span class="kpi-meta-inline">{{ t('shell.home.kpi.channelsUnit') }}</span>
           </div>
         </button>
 
         <button type="button" class="kpi-cell" @click="emit('navigate', 'settings', 'operations')">
-          <span class="kpi-label">平均响应延迟</span>
+          <span class="kpi-label">{{ t('shell.home.kpi.avgLatency') }}</span>
           <div class="kpi-value-row">
             <span class="kpi-value">{{ overview.metrics.avgLatency }}</span>
             <span class="kpi-meta-inline" :class="`is-${gatewayStatusMeta.tone}`">
@@ -316,10 +319,10 @@ const activityTabs: Array<{ key: 'all' | 'tasks' | 'policy_changes' | 'alerts'; 
         </button>
 
         <button type="button" class="kpi-cell" @click="emit('navigate', 'tasks')">
-          <span class="kpi-label">今日执行成功率</span>
+          <span class="kpi-label">{{ t('shell.home.kpi.healthRate') }}</span>
           <div class="kpi-value-row">
             <span class="kpi-value">{{ overview.metrics.healthRate }}%</span>
-            <span class="kpi-meta-inline tabular-num">{{ overview.metrics.todayTasksCount }} 项任务</span>
+            <span class="kpi-meta-inline tabular-num">{{ t('shell.home.kpi.todayTasks', { count: overview.metrics.todayTasksCount }) }}</span>
           </div>
         </button>
       </section>
@@ -328,14 +331,14 @@ const activityTabs: Array<{ key: 'all' | 'tasks' | 'policy_changes' | 'alerts'; 
       <section v-if="hasPriorityItems" class="action-priority-section">
         <div class="section-header-row">
           <div class="section-header-left">
-            <h2 class="section-title">优先关注与待办事项</h2>
+            <h2 class="section-title">{{ t('shell.home.priority.title') }}</h2>
             <span class="section-sub">
-              需管理员人工确认或完善接入的事项
+              {{ t('shell.home.priority.subtitle') }}
               <template v-if="totalPendingApprovals > 2">
-                · 共 <strong class="tabular-num">{{ totalPendingApprovals }}</strong> 项待人工确认
+                {{ t('shell.home.priority.pendingPrefix') }}<strong class="tabular-num">{{ totalPendingApprovals }}</strong>{{ t('shell.home.priority.pendingSuffix') }}
               </template>
               <template v-if="totalUnconfigured > 1">
-                · 另有 <strong class="tabular-num">{{ totalUnconfigured - 1 }}</strong> 名待配置
+                {{ t('shell.home.priority.unconfiguredPrefix') }}<strong class="tabular-num">{{ totalUnconfigured - 1 }}</strong>{{ t('shell.home.priority.unconfiguredSuffix') }}
               </template>
             </span>
           </div>
@@ -345,7 +348,7 @@ const activityTabs: Array<{ key: 'all' | 'tasks' | 'policy_changes' | 'alerts'; 
             class="inline-link-btn"
             @click="emit('navigate', 'tasks', 'approvals')"
           >
-            查看全部待人工确认
+            {{ t('shell.home.priority.viewAllApprovals') }}
           </button>
         </div>
 
@@ -360,7 +363,7 @@ const activityTabs: Array<{ key: 'all' | 'tasks' | 'policy_changes' | 'alerts'; 
             </div>
             <h3 class="pc-title" :title="appr.title">{{ appr.title }}</h3>
             <p class="pc-desc" :title="appr.contextReason">
-              来自 <strong>{{ appr.employeeName }}</strong> ({{ appr.channelGroup }})：{{ appr.contextReason }}
+              {{ t('shell.home.approval.fromPrefix') }}<strong>{{ appr.employeeName }}</strong>{{ t('shell.home.approval.fromChannel', { channel: appr.channelGroup, reason: appr.contextReason }) }}
             </p>
             <div class="pc-actions">
               <NButton
@@ -379,31 +382,31 @@ const activityTabs: Array<{ key: 'all' | 'tasks' | 'policy_changes' | 'alerts'; 
             <div class="pc-top">
               <span class="micro-badge micro-badge--info">
                 <span class="status-dot status-dot--info" aria-hidden="true"></span>
-                入职待配置
+                {{ t('shell.home.unconfigured.badge') }}
               </span>
-              <span class="pc-time truncate" :title="firstUnconfigured.role || '待完成接入'">
-                {{ firstUnconfigured.role || '待完成接入' }}
+              <span class="pc-time truncate" :title="firstUnconfigured.role || t('shell.home.unconfigured.defaultRole')">
+                {{ firstUnconfigured.role || t('shell.home.unconfigured.defaultRole') }}
               </span>
             </div>
             <div class="pc-employee-row">
               <D2EmployeeAvatar :name="firstUnconfigured.name" :preset="firstUnconfigured.avatar" :identity-key="firstUnconfigured.id" size="sm" />
-              <h3 class="pc-title pc-title--inline" :title="`${firstUnconfigured.name} 尚未接入渠道`">
-                {{ firstUnconfigured.name }} 尚未接入渠道
+              <h3 class="pc-title pc-title--inline" :title="t('shell.home.unconfigured.title', { name: firstUnconfigured.name })">
+                {{ t('shell.home.unconfigured.title', { name: firstUnconfigured.name }) }}
               </h3>
             </div>
             <p class="pc-desc pc-desc--channels">
               <template v-if="firstUnconfigured.channels.length > 0">
-                <span>已关联：</span>
+                <span>{{ t('shell.home.unconfigured.linkedPrefix') }}</span>
                 <D2ChannelLogo v-for="ch in firstUnconfigured.channels" :key="ch.platform" :platform="ch.platform" :size="15" />
-                <span>，请完成激活确认</span>
+                <span>{{ t('shell.home.unconfigured.linkedSuffix') }}</span>
               </template>
               <template v-else>
-                <span>尚未绑定飞书、钉钉或企微群聊渠道，配置后即可开启协同通知</span>
+                <span>{{ t('shell.home.unconfigured.noChannels') }}</span>
               </template>
             </p>
             <div class="pc-actions">
               <NButton size="small" @click="emit('navigate', 'employees', 'configure_pending', firstUnconfigured.id)">
-                去完成渠道与群配置
+                {{ t('shell.home.unconfigured.action') }}
               </NButton>
             </div>
           </article>
@@ -415,12 +418,12 @@ const activityTabs: Array<{ key: 'all' | 'tasks' | 'policy_changes' | 'alerts'; 
         <!-- 执行趋势简报 -->
         <section class="panel-surface">
           <div class="panel-header">
-            <h2 class="section-title">任务执行与流转趋势</h2>
-            <span class="panel-meta tabular-num">最近 7 天任务分布</span>
+            <h2 class="section-title">{{ t('shell.home.trend.title') }}</h2>
+            <span class="panel-meta tabular-num">{{ t('shell.home.trend.meta') }}</span>
           </div>
           <div class="panel-body">
             <div v-if="!overview.trendPath" class="panel-empty-box">
-              <NEmpty size="small" description="暂无最近 7 天执行趋势数据" />
+              <NEmpty size="small" :description="t('shell.home.trend.empty')" />
             </div>
             <template v-else>
               <div class="chart-stage">
@@ -457,8 +460,8 @@ const activityTabs: Array<{ key: 'all' | 'tasks' | 'policy_changes' | 'alerts'; 
         <!-- 最近动态：无边框下划线 Tab + 1px divide-y 扁平列表 -->
         <section class="panel-surface">
           <div class="panel-header panel-header--tabs">
-            <h2 class="section-title">最近动态</h2>
-            <div class="underline-tabs" role="tablist" aria-label="业务事件筛选">
+            <h2 class="section-title">{{ t('shell.home.activity.title') }}</h2>
+            <div class="underline-tabs" role="tablist" :aria-label="t('shell.home.activity.filterAria')">
               <button
                 v-for="tab in activityTabs"
                 :key="tab.key"
@@ -475,9 +478,9 @@ const activityTabs: Array<{ key: 'all' | 'tasks' | 'policy_changes' | 'alerts'; 
           </div>
 
           <div v-if="filteredActivities.length === 0" class="panel-empty-box">
-            <NEmpty size="small" description="当前筛选分类下暂无业务事件记录">
+            <NEmpty size="small" :description="t('shell.home.activity.empty')">
               <template v-if="activeActivityTab !== 'all'" #extra>
-                <NButton size="tiny" @click="activeActivityTab = 'all'">查看全部事件</NButton>
+                <NButton size="tiny" @click="activeActivityTab = 'all'">{{ t('shell.home.activity.viewAll') }}</NButton>
               </template>
             </NEmpty>
           </div>

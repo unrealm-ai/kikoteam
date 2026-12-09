@@ -8,7 +8,10 @@ import { authApi } from '../api';
 import { realPlatform, validPlatformPassword, platformAuth, type AuthConfig, type PasswordVerificationReceipt } from '../api/platform';
 import { D2ApiError, setAuthToken } from '../api/client';
 import type { AuthSessionResponse } from '../types';
-import { productDescriptor } from '../product-brand';
+import LanguageSwitcher from '../components/LanguageSwitcher.vue';
+import { useI18n } from '../i18n';
+
+const { t, isZh, docsUrl, blogUrl } = useI18n();
 
 const props = defineProps<{
   initialTab?: 'login' | 'register' | undefined;
@@ -45,10 +48,10 @@ async function loadAuthConfig() {
       activeTab.value = 'register';
     }
     if (loginMethod.value === 'forgot' && !authConfig.value.email_code_enabled) {
-      loginMethod.value = 'password'; authError.value = '平台暂未开放邮件验证，请联系管理员配置邮件服务后再验证邮箱。';
+      loginMethod.value = 'password'; authError.value = t('shell.auth.error.emailCodeDisabled');
     }
   }
-  catch (e) { authError.value = e instanceof Error ? e.message : '无法读取登录配置'; }
+  catch (e) { authError.value = e instanceof Error ? e.message : t('shell.auth.error.configLoadFailed'); }
   finally { configLoading.value = false; }
 }
 const authError = ref('');
@@ -168,129 +171,129 @@ function codeRetryDelay(err: unknown): number {
 }
 
 function sendButtonLabel(countdown: number, hasSent: boolean): string {
-  if (countdown > 0) return `${countdown}s 后重发`;
-  return hasSent ? '重新发送验证码' : '发送验证码';
+  if (countdown > 0) return t('shell.auth.code.resendIn', { seconds: countdown });
+  return hasSent ? t('shell.auth.code.resend') : t('shell.auth.code.send');
 }
 
-const loginPasswordRules: FormRules = {
+const loginPasswordRules = computed<FormRules>(() => ({
   email: [
-    { required: true, message: '请输入邮箱地址', trigger: ['blur', 'input'] },
+    { required: true, message: t('shell.auth.validation.emailRequired'), trigger: ['blur', 'input'] },
     {
       validator: (_rule, val: string) => isValidEmail(val || ''),
-      message: '请输入格式正确的邮箱地址',
+      message: t('shell.auth.validation.emailInvalid'),
       trigger: 'blur'
     }
   ],
   password: [
-    { required: true, message: '请输入登录密码', trigger: ['blur', 'input'] }
+    { required: true, message: t('shell.auth.validation.passwordRequired'), trigger: ['blur', 'input'] }
   ]
-};
+}));
 
-const loginCodeRules: FormRules = {
+const loginCodeRules = computed<FormRules>(() => ({
   email: [
-    { required: true, message: '请输入邮箱地址', trigger: ['blur', 'input'] },
+    { required: true, message: t('shell.auth.validation.emailRequired'), trigger: ['blur', 'input'] },
     {
       validator: (_rule, val: string) => isValidEmail(val || ''),
-      message: '请输入格式正确的邮箱地址',
+      message: t('shell.auth.validation.emailInvalid'),
       trigger: 'blur'
     }
   ],
   code: [
-    { required: true, message: '请输入 6 位邮箱验证码', trigger: ['blur', 'input'] },
+    { required: true, message: t('shell.auth.validation.codeRequired'), trigger: ['blur', 'input'] },
     {
       validator: (_rule, val: string) => /^\d{6}$/.test((val || '').trim()),
-      message: '验证码应为 6 位数字',
+      message: t('shell.auth.validation.codeDigits'),
       trigger: 'blur'
     }
   ]
-};
+}));
 
-const forgotRules: FormRules = {
+const forgotRules = computed<FormRules>(() => ({
   email: [
-    { required: true, message: '请输入注册邮箱地址', trigger: ['blur', 'input'] },
+    { required: true, message: t('shell.auth.validation.registeredEmailRequired'), trigger: ['blur', 'input'] },
     {
       validator: (_rule, val: string) => isValidEmail(val || ''),
-      message: '请输入格式正确的邮箱地址',
+      message: t('shell.auth.validation.emailInvalid'),
       trigger: 'blur'
     }
   ],
   code: [
-    { required: true, message: '请输入 6 位邮箱验证码', trigger: ['blur', 'input'] },
+    { required: true, message: t('shell.auth.validation.codeRequired'), trigger: ['blur', 'input'] },
     {
       validator: (_rule, val: string) => /^\d{6}$/.test((val || '').trim()),
-      message: '请输入 6 位数字验证码',
+      message: t('shell.auth.validation.codeSixDigits'),
       trigger: 'blur'
     }
   ],
   newPassword: [
-    { required: true, message: '请设置新密码', trigger: ['blur', 'input'] },
+    { required: true, message: t('shell.auth.validation.newPasswordRequired'), trigger: ['blur', 'input'] },
     {
       validator: (_rule, val: string) => realPlatform ? validPlatformPassword(val || '') : (val || '').length >= 8,
-      message: realPlatform ? '密码需要 10–72 个 UTF-8 字节（中文通常占 3 字节）' : '新密码长度至少为 8 位',
+      message: realPlatform ? t('shell.auth.validation.passwordBytes') : t('shell.auth.validation.newPasswordMin'),
       trigger: ['blur', 'input']
     }
   ],
   confirmPassword: [
-    { required: true, message: '请再次输入新密码确认', trigger: ['blur', 'input'] },
+    { required: true, message: t('shell.auth.validation.confirmPasswordRequired'), trigger: ['blur', 'input'] },
     {
       validator: (_rule, val: string) => val === forgotModel.newPassword,
-      message: '两次输入的新密码不一致',
-      trigger: ['blur', 'input']
-    }
-  ]
-};
-
-const registerRules = computed<FormRules>(() => ({
-  name: [
-    { required: true, message: '请输入姓名或昵称', trigger: ['blur', 'input'] },
-    {
-      validator: (_rule, val: string) => {
-        const len = (val || '').trim().length;
-        return len >= 1 && len <= 40;
-      },
-      message: '姓名长度需在 1-40 个字符之间',
-      trigger: 'blur'
-    }
-  ],
-  email: [
-    { required: true, message: '请输入邮箱地址', trigger: ['blur', 'input'] },
-    {
-      validator: (_rule, val: string) => isValidEmail(val || ''),
-      message: '请输入格式正确的邮箱地址',
-      trigger: 'blur'
-    }
-  ],
-  code: [
-    { required: true, whitespace: true, message: '注册必须填写邮箱验证码', trigger: 'submit' },
-    {
-      validator: (_rule, val: string) => !val?.trim() || /^\d{6}$/.test(val.trim()),
-      message: '请输入 6 位数字验证码',
-      trigger: 'submit'
-    }
-  ],
-  password: [
-    { required: !realPlatform || !registrationNeedsCode.value, message: '请设置登录密码', trigger: ['blur', 'input'] },
-    {
-      validator: (_rule, val: string) => realPlatform ? ((!val && registrationNeedsCode.value) || validPlatformPassword(val || '')) : (val || '').length >= 8,
-      message: realPlatform ? '密码需要 10–72 个 UTF-8 字节（中文通常占 3 字节）' : '密码长度至少为 8 位',
+      message: t('shell.auth.validation.passwordMismatch'),
       trigger: ['blur', 'input']
     }
   ]
 }));
 
-const mockGoogleRules: FormRules = {
+const registerRules = computed<FormRules>(() => ({
+  name: [
+    { required: true, message: t('shell.auth.validation.nameRequired'), trigger: ['blur', 'input'] },
+    {
+      validator: (_rule, val: string) => {
+        const len = (val || '').trim().length;
+        return len >= 1 && len <= 40;
+      },
+      message: t('shell.auth.validation.nameLength'),
+      trigger: 'blur'
+    }
+  ],
   email: [
-    { required: true, message: '请输入 Google 邮箱', trigger: ['blur', 'input'] },
+    { required: true, message: t('shell.auth.validation.emailRequired'), trigger: ['blur', 'input'] },
     {
       validator: (_rule, val: string) => isValidEmail(val || ''),
-      message: '请输入格式正确的邮箱地址',
+      message: t('shell.auth.validation.emailInvalid'),
+      trigger: 'blur'
+    }
+  ],
+  code: [
+    { required: true, whitespace: true, message: t('shell.auth.validation.registerCodeRequired'), trigger: 'submit' },
+    {
+      validator: (_rule, val: string) => !val?.trim() || /^\d{6}$/.test(val.trim()),
+      message: t('shell.auth.validation.codeSixDigits'),
+      trigger: 'submit'
+    }
+  ],
+  password: [
+    { required: !realPlatform || !registrationNeedsCode.value, message: t('shell.auth.validation.setPasswordRequired'), trigger: ['blur', 'input'] },
+    {
+      validator: (_rule, val: string) => realPlatform ? ((!val && registrationNeedsCode.value) || validPlatformPassword(val || '')) : (val || '').length >= 8,
+      message: realPlatform ? t('shell.auth.validation.passwordBytes') : t('shell.auth.validation.passwordMin'),
+      trigger: ['blur', 'input']
+    }
+  ]
+}));
+
+const mockGoogleRules = computed<FormRules>(() => ({
+  email: [
+    { required: true, message: t('shell.auth.validation.googleEmailRequired'), trigger: ['blur', 'input'] },
+    {
+      validator: (_rule, val: string) => isValidEmail(val || ''),
+      message: t('shell.auth.validation.emailInvalid'),
       trigger: 'blur'
     }
   ],
   name: [
-    { required: true, message: '请输入显示名称', trigger: ['blur', 'input'] }
+    { required: true, message: t('shell.auth.validation.displayNameRequired'), trigger: ['blur', 'input'] }
   ]
-};
+}));
 
 function handleTabChange(val: string | number) {
   if (isSubmitting.value) return;
@@ -332,7 +335,7 @@ async function handleSendVerificationCode(purpose: 'register' | 'login' | 'reset
         : forgotModel.email
   ).trim();
   if (!email || !isValidEmail(email)) {
-    authError.value = '请先输入格式正确的邮箱地址，再发送验证码';
+    authError.value = t('shell.auth.error.emailBeforeCode');
     return;
   }
   const activeCd =
@@ -357,11 +360,11 @@ async function handleSendVerificationCode(purpose: 'register' | 'login' | 'reset
     } else {
       forgotDebugCode.value = res.debugCode || '';
     }
-    if (purpose !== 'register') message.success(`验证码已发送至 ${res.email}，${Math.floor((res.expiresInSeconds || 300) / 60)} 分钟内有效`);
+    if (purpose !== 'register') message.success(t('shell.auth.success.codeSent', { email: res.email, minutes: Math.floor((res.expiresInSeconds || 300) / 60) }));
   } catch (err) {
     const retry = codeRetryDelay(err);
     if (retry > 0) startCountdown(purpose, retry, false);
-    authError.value = err instanceof Error ? err.message : '验证码发送失败，请稍后重试';
+    authError.value = err instanceof Error ? err.message : t('shell.auth.error.sendCodeFailed');
   } finally {
     sendingPurpose.value = null;
   }
@@ -374,7 +377,7 @@ async function handleEmailPasswordLogin(resend = false) {
   const challenge = resend ? null : passwordVerification.value;
   const code = passwordVerificationCode.value.trim();
   if (challenge && !/^\d{6}$/.test(code)) {
-    authError.value = '请输入 6 位数字验证码';
+    authError.value = t('shell.auth.validation.codeSixDigits');
     return;
   }
   isSubmitting.value = true;
@@ -405,7 +408,7 @@ async function handleEmailPasswordLogin(resend = false) {
       session = await authApi.loginWithEmail(credentials) as AuthSessionResponse;
     }
     if (controller.signal.aborted) return;
-    message.success(`欢迎回来，${session.user.name}`);
+    message.success(t('shell.auth.success.welcomeBack', { name: session.user.name }));
     clearPasswordVerification();
     completeSession(session);
   } catch (err) {
@@ -415,7 +418,7 @@ async function handleEmailPasswordLogin(resend = false) {
     }
     const retry = !challenge ? codeRetryDelay(err) : 0;
     if (retry > 0) startCountdown('verify_login', retry, false);
-    authError.value = err instanceof Error ? err.message : '登录失败，请检查邮箱与密码';
+    authError.value = err instanceof Error ? err.message : t('shell.auth.error.loginFailed');
   } finally {
     passwordLoginAbort = undefined;
     isSubmitting.value = false;
@@ -436,10 +439,10 @@ async function handleEmailCodeLogin() {
       email: loginCodeModel.email.trim(),
       code: loginCodeModel.code.trim()
     });
-    message.success(`欢迎回来，${session.user.name}`);
+    message.success(t('shell.auth.success.welcomeBack', { name: session.user.name }));
     completeSession(session);
   } catch (err) {
-    authError.value = err instanceof Error ? err.message : '验证码登录失败';
+    authError.value = err instanceof Error ? err.message : t('shell.auth.error.codeLoginFailed');
   } finally {
     isSubmitting.value = false;
   }
@@ -470,10 +473,10 @@ async function handleResetPassword() {
     forgotCountdown.value = 0;
     hasSentForgotCode.value = false;
     loginMethod.value = 'password';
-    authSuccess.value = '密码重置成功，请使用新密码登录';
-    message.success('密码重置成功，请使用新密码登录');
+    authSuccess.value = t('shell.auth.success.passwordReset');
+    message.success(t('shell.auth.success.passwordReset'));
   } catch (err) {
-    authError.value = err instanceof Error ? err.message : '重置密码失败，请核对验证码或稍后重试';
+    authError.value = err instanceof Error ? err.message : t('shell.auth.error.resetFailed');
   } finally {
     isSubmitting.value = false;
   }
@@ -497,10 +500,10 @@ async function handleRegister() {
       ...(realPlatform ? { method: registrationNeedsCode.value ? 'code' as const : 'password' as const, ...(props.referralCode ? { referral_code: props.referralCode } : {}) } : {}),
       password: registerModel.password
     });
-    message.success(realPlatform && session.user.isPlatformAdmin ? '注册成功，已自动成为平台管理员' : '注册成功，已登录');
+    message.success(realPlatform && session.user.isPlatformAdmin ? t('shell.auth.success.registeredAdmin') : t('shell.auth.success.registered'));
     completeSession(session, 'registration');
   } catch (err) {
-    authError.value = err instanceof Error ? err.message : '注册失败，请检查填写信息';
+    authError.value = err instanceof Error ? err.message : t('shell.auth.error.registerFailed');
   } finally {
     isSubmitting.value = false;
   }
@@ -526,7 +529,7 @@ async function handleGoogleOAuthLogin() {
     }
     window.location.assign(res.authorizeUrl);
   } catch (err) {
-    authError.value = err instanceof Error ? err.message : '无法发起 Google OAuth 登录';
+    authError.value = err instanceof Error ? err.message : t('shell.auth.error.googleStartFailed');
   } finally {
     isStartingGoogleOAuth.value = false;
   }
@@ -552,10 +555,10 @@ async function confirmMockGoogleConsent() {
       }
     });
     showMockGoogleModal.value = false;
-    message.success(`已通过 Google 账号 ${session.user.email} 登录`);
+    message.success(t('shell.auth.success.googleSignedIn', { email: session.user.email }));
     completeSession(session);
   } catch (err) {
-    authError.value = err instanceof Error ? err.message : 'Google 授权登录失败';
+    authError.value = err instanceof Error ? err.message : t('shell.auth.error.googleLoginFailed');
   } finally {
     isConfirmingMockGoogle.value = false;
   }
@@ -592,7 +595,7 @@ async function checkAndConsumeOAuthCallbackOnMount() {
 
   if (oauthError) {
     const desc = params.get('error_description');
-    authError.value = desc ? `Google 授权未完成：${desc}` : '已取消或未完成 Google 账号授权';
+    authError.value = desc ? t('shell.auth.error.googleIncompleteWithDesc', { desc }) : t('shell.auth.error.googleCancelled');
     cleanOAuthParamsFromUrl();
     return;
   }
@@ -607,11 +610,11 @@ async function checkAndConsumeOAuthCallbackOnMount() {
         redirectUri: getOAuthRedirectUri()
       });
       cleanOAuthParamsFromUrl();
-      message.success(`已通过 Google 账号 ${session.user.email} 登录`);
+      message.success(t('shell.auth.success.googleSignedIn', { email: session.user.email }));
       completeSession(session);
     } catch (err) {
       cleanOAuthParamsFromUrl();
-      authError.value = err instanceof Error ? err.message : 'Google OAuth 回调校验失败，请重新登录';
+      authError.value = err instanceof Error ? err.message : t('shell.auth.error.googleCallbackFailed');
     } finally {
       isProcessingOAuthCallback.value = false;
     }
@@ -637,26 +640,29 @@ onUnmounted(() => {
     <div class="auth-card">
       <div class="auth-brand-header">
         <div class="auth-brand-row">
-          <img src="/brand/mark.svg" class="auth-brand-mark" alt="" aria-hidden="true" />
-          <span class="auth-brand-name">KIKO</span>
-          <span class="auth-brand-badge">{{ productDescriptor }}</span>
+          <div class="auth-brand-identity">
+            <img src="/brand/mark.svg" class="auth-brand-mark" alt="" aria-hidden="true" />
+            <span class="auth-brand-name">{{ t('common.brand.short') }}</span>
+            <span class="auth-brand-badge">{{ t('common.brand.descriptor') }}</span>
+          </div>
+          <LanguageSwitcher variant="pill" compact />
         </div>
         <h1 class="auth-title">
-          {{ activeTab === 'register' ? (initialAdminSetup ? '创建首个平台管理员账号' : '创建企业协同账号') : (loginMethod === 'forgot' ? '重置登录密码' : '登录到工作区') }}
+          {{ activeTab === 'register' ? (initialAdminSetup ? t('shell.auth.title.adminSetup') : t('shell.auth.title.register')) : (loginMethod === 'forgot' ? t('shell.auth.title.forgot') : t('shell.auth.title.login')) }}
         </h1>
         <p class="auth-subtitle">
           {{
             activeTab === 'register'
-              ? (initialAdminSetup ? '系统首次部署完成后，首个成功注册的账号将自动成为平台管理员' : '使用企业或个人邮箱创建协同账号')
+              ? (initialAdminSetup ? t('shell.auth.subtitle.adminSetup') : t('shell.auth.subtitle.register'))
               : loginMethod === 'forgot'
-                ? '通过注册邮箱接收验证码并设置新的登录密码'
-                : (realPlatform ? (codeEnabled ? '支持邮箱密码或邮箱验证码登录' : '使用邮箱和密码登录') : '支持邮箱密码、邮箱验证码或 Google 账号快速登录')
+                ? t('shell.auth.subtitle.forgot')
+                : (realPlatform ? (codeEnabled ? t('shell.auth.subtitle.loginCodeOrPassword') : t('shell.auth.subtitle.loginPasswordOnly')) : t('shell.auth.subtitle.loginDemo'))
           }}
         </p>
       </div>
 
       <NAlert v-if="isProcessingOAuthCallback" type="info" :show-icon="true" class="auth-alert">
-        正在完成 Google OAuth 身份校验，请稍候...
+        {{ t('shell.auth.alert.oauthChecking') }}
       </NAlert>
 
       <NAlert v-else-if="authError" type="error" :show-icon="true" closable class="auth-alert" @close="authError = ''">
@@ -667,11 +673,11 @@ onUnmounted(() => {
         {{ authSuccess }}
       </NAlert>
 
-      <NAlert v-if="realPlatform && !configLoading && !authConfig" type="warning"><NButton text @click="loadAuthConfig">重试加载登录配置</NButton></NAlert>
+      <NAlert v-if="realPlatform && !configLoading && !authConfig" type="warning"><NButton text @click="loadAuthConfig">{{ t('shell.auth.alert.retryConfig') }}</NButton></NAlert>
       <NAlert v-if="initialAdminSetup && registrationAvailable" type="info" :show-icon="true" class="auth-alert">
-        首次部署初始化：首个成功注册的账号将自动成为平台管理员。
+        {{ t('shell.auth.alert.adminSetupBanner') }}
       </NAlert>
-      <NAlert v-if="realPlatform && authConfig && activeTab === 'register' && !registrationAvailable" type="warning">当前注册方式暂不可用，请联系管理员配置邮件服务。</NAlert>
+      <NAlert v-if="realPlatform && authConfig && activeTab === 'register' && !registrationAvailable" type="warning">{{ t('shell.auth.alert.registrationUnavailable') }}</NAlert>
       <NTabs
         :value="activeTab"
         type="segment"
@@ -679,7 +685,7 @@ onUnmounted(() => {
         class="auth-mode-tabs"
         @update:value="handleTabChange"
       >
-        <NTabPane name="login" tab="登录">
+        <NTabPane name="login" :tab="t('shell.auth.tab.login')">
           <NForm
             v-if="loginMethod === 'password'"
             ref="loginPasswordFormRef"
@@ -690,7 +696,7 @@ onUnmounted(() => {
             class="auth-form"
             @submit.prevent="handleEmailPasswordLogin()"
           >
-            <NFormItem label="邮箱地址" path="email">
+            <NFormItem :label="t('shell.auth.field.email')" path="email">
               <NInput
                 v-model:value="loginPasswordModel.email"
                 :disabled="isSubmitting || Boolean(passwordVerification)"
@@ -700,23 +706,23 @@ onUnmounted(() => {
               />
             </NFormItem>
 
-            <NFormItem label="登录密码" path="password">
+            <NFormItem :label="t('shell.auth.field.password')" path="password">
               <NInput
                 v-model:value="loginPasswordModel.password"
                 :disabled="isSubmitting || Boolean(passwordVerification)"
                 type="password"
                 show-password-on="click"
-                placeholder="请输入登录密码"
+                :placeholder="t('shell.auth.placeholder.password')"
                 size="large"
                 :input-props="{ autocomplete: 'current-password' }"
               />
             </NFormItem>
 
-            <NFormItem v-if="passwordVerification" label="邮箱验证码">
+            <NFormItem v-if="passwordVerification" :label="t('shell.auth.field.code')">
               <div class="verify-code-row">
                 <NInput
                   v-model:value="passwordVerificationCode"
-                  placeholder="6 位数字验证码"
+                  :placeholder="t('shell.auth.placeholder.codeShort')"
                   size="large"
                   maxlength="6"
                   class="verify-code-input"
@@ -736,13 +742,13 @@ onUnmounted(() => {
 
             <div class="auth-method-row">
               <button v-if="passwordVerification" type="button" class="auth-link-btn" :disabled="isSubmitting" @click="clearPasswordVerification(); authError = ''">
-                修改邮箱或密码
+                {{ t('shell.auth.link.editCredentials') }}
               </button>
               <button v-if="codeEnabled && !passwordVerification" type="button" class="auth-link-btn" @click="switchLoginMethod('code')">
-                使用邮箱验证码登录
+                {{ t('shell.auth.link.useCodeLogin') }}
               </button>
               <button v-if="codeEnabled" type="button" class="auth-link-btn" @click="switchLoginMethod('forgot')">
-                忘记密码？
+                {{ t('shell.auth.link.forgotPassword') }}
               </button>
             </div>
 
@@ -754,7 +760,7 @@ onUnmounted(() => {
               :loading="isSubmitting"
               :disabled="isProcessingOAuthCallback || configLoading || (realPlatform && !authConfig) || (!passwordVerification && passwordVerificationCountdown > 0)"
             >
-              {{ !passwordVerification && passwordVerificationCountdown > 0 ? sendButtonLabel(passwordVerificationCountdown, false) : '登录' }}
+              {{ !passwordVerification && passwordVerificationCountdown > 0 ? sendButtonLabel(passwordVerificationCountdown, false) : t('shell.auth.submit.login') }}
             </NButton>
           </NForm>
 
@@ -768,7 +774,7 @@ onUnmounted(() => {
             class="auth-form"
             @submit.prevent="handleEmailCodeLogin"
           >
-            <NFormItem label="邮箱地址" path="email">
+            <NFormItem :label="t('shell.auth.field.email')" path="email">
               <NInput
                 v-model:value="loginCodeModel.email"
                 placeholder="name@company.com"
@@ -777,11 +783,11 @@ onUnmounted(() => {
               />
             </NFormItem>
 
-            <NFormItem label="邮箱验证码" path="code">
+            <NFormItem :label="t('shell.auth.field.code')" path="code">
               <div class="verify-code-row">
                 <NInput
                   v-model:value="loginCodeModel.code"
-                  placeholder="6 位数字验证码"
+                  :placeholder="t('shell.auth.placeholder.codeShort')"
                   size="large"
                   maxlength="6"
                   class="verify-code-input"
@@ -801,17 +807,17 @@ onUnmounted(() => {
 
             <NAlert v-if="isDevMode && loginDebugCode" type="info" :show-icon="true" class="debug-code-alert">
               <div class="debug-code-row">
-                <span>测试验证码：<strong class="tabular-num mono-code">{{ loginDebugCode }}</strong></span>
-                <button type="button" class="auth-link-btn" @click="loginCodeModel.code = loginDebugCode">一键填入</button>
+                <span>{{ t('shell.auth.code.debugLabel') }}<strong class="tabular-num mono-code">{{ loginDebugCode }}</strong></span>
+                <button type="button" class="auth-link-btn" @click="loginCodeModel.code = loginDebugCode">{{ t('shell.auth.code.debugFill') }}</button>
               </div>
             </NAlert>
 
             <div class="auth-method-row">
               <button type="button" class="auth-link-btn" @click="switchLoginMethod('password')">
-                返回密码登录
+                {{ t('shell.auth.link.backToPassword') }}
               </button>
               <button v-if="codeEnabled" type="button" class="auth-link-btn" @click="switchLoginMethod('forgot')">
-                忘记密码？
+                {{ t('shell.auth.link.forgotPassword') }}
               </button>
             </div>
 
@@ -823,7 +829,7 @@ onUnmounted(() => {
               :loading="isSubmitting"
               :disabled="isProcessingOAuthCallback || configLoading || (realPlatform && !authConfig)"
             >
-              验证并登录
+              {{ t('shell.auth.submit.codeLogin') }}
             </NButton>
           </NForm>
 
@@ -837,7 +843,7 @@ onUnmounted(() => {
             class="auth-form"
             @submit.prevent="handleResetPassword"
           >
-            <NFormItem label="注册邮箱" path="email">
+            <NFormItem :label="t('shell.auth.field.registeredEmail')" path="email">
               <NInput
                 v-model:value="forgotModel.email"
                 placeholder="name@company.com"
@@ -846,11 +852,11 @@ onUnmounted(() => {
               />
             </NFormItem>
 
-            <NFormItem label="邮箱验证码" path="code">
+            <NFormItem :label="t('shell.auth.field.code')" path="code">
               <div class="verify-code-row">
                 <NInput
                   v-model:value="forgotModel.code"
-                  placeholder="请输入 6 位验证码"
+                  :placeholder="t('shell.auth.placeholder.codeInput')"
                   size="large"
                   maxlength="6"
                   class="verify-code-input"
@@ -870,28 +876,28 @@ onUnmounted(() => {
 
             <NAlert v-if="isDevMode && forgotDebugCode" type="info" :show-icon="true" class="debug-code-alert">
               <div class="debug-code-row">
-                <span>测试验证码：<strong class="tabular-num mono-code">{{ forgotDebugCode }}</strong></span>
-                <button type="button" class="auth-link-btn" @click="forgotModel.code = forgotDebugCode">一键填入</button>
+                <span>{{ t('shell.auth.code.debugLabel') }}<strong class="tabular-num mono-code">{{ forgotDebugCode }}</strong></span>
+                <button type="button" class="auth-link-btn" @click="forgotModel.code = forgotDebugCode">{{ t('shell.auth.code.debugFill') }}</button>
               </div>
             </NAlert>
 
-            <NFormItem label="设置新密码" path="newPassword">
+            <NFormItem :label="t('shell.auth.field.newPassword')" path="newPassword">
               <NInput
                 v-model:value="forgotModel.newPassword"
                 type="password"
                 show-password-on="click"
-                :placeholder="realPlatform ? '10–72 个 UTF-8 字节' : '至少 8 位字符'"
+                :placeholder="realPlatform ? t('shell.auth.placeholder.passwordBytes') : t('shell.auth.placeholder.passwordMin')"
                 size="large"
                 :input-props="{ autocomplete: 'new-password' }"
               />
             </NFormItem>
 
-            <NFormItem label="确认新密码" path="confirmPassword">
+            <NFormItem :label="t('shell.auth.field.confirmPassword')" path="confirmPassword">
               <NInput
                 v-model:value="forgotModel.confirmPassword"
                 type="password"
                 show-password-on="click"
-                placeholder="请再次输入新密码"
+                :placeholder="t('shell.auth.placeholder.confirmPassword')"
                 size="large"
                 :input-props="{ autocomplete: 'new-password' }"
               />
@@ -899,10 +905,10 @@ onUnmounted(() => {
 
             <div class="auth-method-row">
               <button type="button" class="auth-link-btn" @click="switchLoginMethod('password')">
-                返回密码登录
+                {{ t('shell.auth.link.backToPassword') }}
               </button>
               <button v-if="codeEnabled" type="button" class="auth-link-btn" @click="switchLoginMethod('code')">
-                改用验证码直接登录
+                {{ t('shell.auth.link.switchToCode') }}
               </button>
             </div>
 
@@ -914,12 +920,12 @@ onUnmounted(() => {
               :loading="isSubmitting"
               :disabled="isProcessingOAuthCallback || configLoading || (realPlatform && !authConfig)"
             >
-              重置密码
+              {{ t('shell.auth.submit.resetPassword') }}
             </NButton>
           </NForm>
         </NTabPane>
 
-        <NTabPane name="register" tab="注册">
+        <NTabPane name="register" :tab="t('shell.auth.tab.register')">
           <NForm
             ref="registerFormRef"
             :model="registerModel"
@@ -929,16 +935,16 @@ onUnmounted(() => {
             class="auth-form"
             @submit.prevent="handleRegister"
           >
-            <NFormItem label="姓名 / 昵称" path="name">
+            <NFormItem :label="t('shell.auth.field.name')" path="name">
               <NInput
                 v-model:value="registerModel.name"
-                placeholder="例如：张明"
+                :placeholder="t('shell.auth.placeholder.name')"
                 size="large"
                 :input-props="{ autocomplete: 'name' }"
               />
             </NFormItem>
 
-            <NFormItem label="邮箱地址" path="email">
+            <NFormItem :label="t('shell.auth.field.email')" path="email">
               <NInput
                 v-model:value="registerModel.email"
                 placeholder="name@company.com"
@@ -947,11 +953,11 @@ onUnmounted(() => {
               />
             </NFormItem>
 
-            <NFormItem v-if="registrationNeedsCode" ref="registerCodeField" label="邮箱验证码" path="code">
+            <NFormItem v-if="registrationNeedsCode" ref="registerCodeField" :label="t('shell.auth.field.code')" path="code">
               <div class="verify-code-row">
                 <NInput
                   v-model:value="registerModel.code"
-                  placeholder="请输入 6 位验证码"
+                  :placeholder="t('shell.auth.placeholder.codeInput')"
                   size="large"
                   maxlength="6"
                   class="verify-code-input"
@@ -972,17 +978,17 @@ onUnmounted(() => {
 
             <NAlert v-if="isDevMode && registerDebugCode" type="info" :show-icon="true" class="debug-code-alert">
               <div class="debug-code-row">
-                <span>测试验证码：<strong class="tabular-num mono-code">{{ registerDebugCode }}</strong></span>
-                <button type="button" class="auth-link-btn" @click="registerModel.code = registerDebugCode">一键填入</button>
+                <span>{{ t('shell.auth.code.debugLabel') }}<strong class="tabular-num mono-code">{{ registerDebugCode }}</strong></span>
+                <button type="button" class="auth-link-btn" @click="registerModel.code = registerDebugCode">{{ t('shell.auth.code.debugFill') }}</button>
               </div>
             </NAlert>
 
-            <NFormItem :label="realPlatform && registrationNeedsCode ? '设置密码（可选）' : '设置密码'" path="password">
+            <NFormItem :label="realPlatform && registrationNeedsCode ? t('shell.auth.field.setPasswordOptional') : t('shell.auth.field.setPassword')" path="password">
               <NInput
                 v-model:value="registerModel.password"
                 type="password"
                 show-password-on="click"
-                :placeholder="realPlatform ? '10–72 个 UTF-8 字节' : '至少 8 位字符'"
+                :placeholder="realPlatform ? t('shell.auth.placeholder.passwordBytes') : t('shell.auth.placeholder.passwordMin')"
                 size="large"
                 :input-props="{ autocomplete: 'new-password' }"
               />
@@ -996,13 +1002,13 @@ onUnmounted(() => {
               :loading="isSubmitting"
               :disabled="isProcessingOAuthCallback || configLoading || (realPlatform && !authConfig) || !registrationAvailable"
             >
-              创建账号并登录
+              {{ t('shell.auth.submit.register') }}
             </NButton>
           </NForm>
         </NTabPane>
       </NTabs>
 
-      <NDivider class="auth-divider">或通过第三方账号继续</NDivider>
+      <NDivider class="auth-divider">{{ t('shell.auth.oauth.divider') }}</NDivider>
 
       <div class="oauth-section">
         <NButton
@@ -1021,20 +1027,20 @@ onUnmounted(() => {
               <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.6l4 3.11C6.23 6.86 8.88 4.75 12 4.75Z" />
             </svg>
           </template>
-          {{ realPlatform ? 'Google 登录暂未开放' : '使用 Google 账号继续' }}
+          {{ realPlatform ? t('shell.auth.oauth.googleUnavailable') : t('shell.auth.oauth.googleContinue') }}
         </NButton>
       </div>
 
       <div class="auth-footer-note">
-        <div>通过邀请链接登录或注册后会自动加入工作区；指定邮箱邀请须使用对应邮箱。</div>
-        <nav class="auth-public-links" aria-label="公开资源">
-          <a href="/docs/">文档中心</a>
+        <div>{{ t('shell.auth.footer.inviteNote') }}</div>
+        <nav class="auth-public-links" :aria-label="t('shell.auth.footer.publicLinksAria')">
+          <a :href="docsUrl()">{{ t('common.links.docs') }}</a>
           <span aria-hidden="true">·</span>
-          <a href="/blog/">博客</a>
+          <a :href="blogUrl()">{{ t('common.links.blog') }}</a>
           <span aria-hidden="true">·</span>
-          <a href="/en/docs/">English</a>
+          <a :href="isZh ? docsUrl('', 'en-US') : docsUrl('', 'zh-CN')">{{ isZh ? t('common.lang.en') : t('common.lang.zh') }}</a>
           <span aria-hidden="true">·</span>
-          <a href="https://github.com/unrealm-ai/kikoteam" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="https://github.com/unrealm-ai/kikoteam" target="_blank" rel="noopener noreferrer">{{ t('common.links.github') }}</a>
         </nav>
       </div>
     </div>
@@ -1043,13 +1049,13 @@ onUnmounted(() => {
     <NModal
       v-model:show="showMockGoogleModal"
       preset="card"
-      title="使用 Google 账号登录 KIKO"
+      :title="t('shell.auth.oauth.mockTitle')"
       style="width: min(440px, 94vw);"
       :mask-closable="true"
     >
       <div class="google-picker-body">
         <p class="google-picker-desc">
-          填写用于本地模拟登录的 Google 邮箱和姓名（不连接 Google）：
+          {{ t('shell.auth.oauth.mockDesc') }}
         </p>
 
         <NForm
@@ -1059,10 +1065,10 @@ onUnmounted(() => {
           label-placement="top"
           :show-require-mark="false"
         >
-          <NFormItem label="Google 邮箱" path="email">
+          <NFormItem :label="t('shell.auth.oauth.mockEmail')" path="email">
             <NInput v-model:value="mockGoogleModel.email" placeholder="user@gmail.com" />
           </NFormItem>
-          <NFormItem label="Google 账户显示名称" path="name">
+          <NFormItem :label="t('shell.auth.oauth.mockName')" path="name">
             <NInput v-model:value="mockGoogleModel.name" placeholder="Alex Chen" />
           </NFormItem>
         </NForm>
@@ -1070,9 +1076,9 @@ onUnmounted(() => {
 
       <template #footer>
         <div class="google-modal-footer">
-          <NButton @click="cancelMockGoogleConsent">取消授权</NButton>
+          <NButton @click="cancelMockGoogleConsent">{{ t('shell.auth.oauth.mockCancel') }}</NButton>
           <NButton type="primary" :loading="isConfirmingMockGoogle" @click="confirmMockGoogleConsent">
-            授权并登录
+            {{ t('shell.auth.oauth.mockConfirm') }}
           </NButton>
         </div>
       </template>
@@ -1112,7 +1118,16 @@ onUnmounted(() => {
 .auth-brand-row {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
+}
+
+.auth-brand-identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
 }
 
 .auth-brand-mark {

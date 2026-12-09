@@ -1,0 +1,33 @@
+name: Prompts CODEOWNERS review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: prompts-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  prompts-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.18.1'
+      - name: Run prompts review gate self-tests
+        run: node --test .github/scripts/check-prompts-review.test.mjs
+      - name: Require manual CODEOWNERS approval for prompt changes
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node .github/scripts/check-prompts-review.mjs

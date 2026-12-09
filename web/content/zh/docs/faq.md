@@ -7,6 +7,7 @@ category: deployment
 order: 2
 updatedAt: "2026-12-06"
 publishedAt: "2026-12-06"
+translationKey: faq
 tags: ["FAQ", "常见问题", "实体消歧", "开源协议"]
 keywords: ["KIKO常见问题", "kikoteam是什么", "AI员工FAQ", "AI数字员工问答"]
 related:

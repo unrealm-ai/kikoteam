@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { platformRequest, post } from './platform';
 import { D2ApiError } from './client';
 
@@ -49,13 +50,13 @@ async function fetchProjectFileContent(w: string, c: string, path: string, signa
   });
   if (!response.ok)
     throw new Error(
-      response.status === 404 ? '文件已移动或删除' : `无法${verb}文件（HTTP ${response.status}）`
+      response.status === 404 ? t('api.files.movedOrDeleted') : t('api.files.cannotAction', { verb, status: response.status })
     );
   return response;
 }
 export class ProjectFilePreviewTooLargeError extends Error {
   constructor(maxBytes: number) {
-    super(`文件超过 ${Math.round(maxBytes / 1024)} KB，请下载后查看完整内容`);
+    super(t('api.files.tooLarge', { kb: Math.round(maxBytes / 1024) }));
   }
 }
 export async function readProjectFileText(
@@ -65,7 +66,7 @@ export async function readProjectFileText(
   signal: AbortSignal,
   maxBytes = 262144
 ) {
-  const response = await fetchProjectFileContent(w, c, path, signal, '预览');
+  const response = await fetchProjectFileContent(w, c, path, signal, t('api.files.verbPreview'));
   const contentLength = Number(response.headers.get('content-length') || '');
   if (Number.isFinite(contentLength) && contentLength > maxBytes) {
     void response.body?.cancel();
@@ -105,11 +106,11 @@ export async function readProjectFileText(
   return new TextDecoder().decode(merged);
 }
 export async function downloadProjectFile(w: string, c: string, path: string, signal: AbortSignal) {
-  const response = await fetchProjectFileContent(w, c, path, signal, '下载');
+  const response = await fetchProjectFileContent(w, c, path, signal, t('api.files.verbDownload'));
   const url = URL.createObjectURL(await response.blob());
   const a = document.createElement('a');
   a.href = url;
-  a.download = path.split('/').pop() || '文件';
+  a.download = path.split('/').pop() || t('api.files.defaultFilename');
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
@@ -138,7 +139,7 @@ export function uploadProjectFile(
     };
     const abort = () => xhr.abort();
     if (signal.aborted) {
-      reject(new DOMException('已取消', 'AbortError'));
+      reject(new DOMException(t('api.files.cancelled'), 'AbortError'));
       return;
     }
     signal.addEventListener('abort', abort, { once: true });
@@ -152,12 +153,12 @@ export function uploadProjectFile(
         new D2ApiError(
           xhr.status,
           xhr.response?.error?.code || 'upload_failed',
-          xhr.response?.error?.message || '上传失败'
+          xhr.response?.error?.message || t('api.files.uploadFailed')
         )
       );
     };
-    xhr.onerror = xhr.ontimeout = () => reject(new Error('上传中断，可以重试'));
-    xhr.onabort = () => reject(new DOMException('已取消', 'AbortError'));
+    xhr.onerror = xhr.ontimeout = () => reject(new Error(t('api.files.uploadInterrupted')));
+    xhr.onabort = () => reject(new DOMException(t('api.files.cancelled'), 'AbortError'));
     const form = new FormData();
     form.append('file', file);
     if (!attachmentId && directory !== undefined) form.append('directory', directory);

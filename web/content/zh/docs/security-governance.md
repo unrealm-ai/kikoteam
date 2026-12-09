@@ -7,6 +7,7 @@ category: governance
 order: 2
 updatedAt: "2026-12-06"
 publishedAt: "2026-12-06"
+translationKey: security-governance
 tags: ["安全", "权限", "RBAC", "治理", "隐私"]
 keywords: ["AI员工安全", "企业AI权限治理", "数字员工合规", "KIKO安全架构", "MCP安全"]
 related:

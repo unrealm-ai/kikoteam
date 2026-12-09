@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { NButton, NInput } from 'naive-ui';
 import { taskApi, type WebCardComment } from '../api/tasks';
 import { D2ApiError } from '../api/client';
+import { formatDateTime, t } from '../i18n';
 
 const props = defineProps<{ workspace: string; taskId: string; version: string; edition: number; waiting?: boolean }>();
 const emit = defineEmits<{ submitted: [] }>();
@@ -21,8 +22,7 @@ let controller = new AbortController();
 let revision = 0;
 let retry: { body: string; key: string; restartEdition: number | undefined } | null = null;
 const text = computed(() => body.value.trim());
-const stamp = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-function timeLabel(value: string) { return stamp.format(new Date(value)); }
+function timeLabel(value: string) { return formatDateTime(value, { dateStyle: 'medium', timeStyle: 'short' }); }
 async function refresh() {
   clearTimeout(poll);
   controller.abort();
@@ -47,7 +47,7 @@ async function refresh() {
       stopPending.value = false;
       items.value = [];
       loaded.value = false;
-    } else error.value = cause instanceof Error ? cause.message : '评论暂时无法加载';
+    } else error.value = cause instanceof Error ? cause.message : t('tasks.comments.error.loadFailed');
   }
 }
 async function send() {
@@ -62,11 +62,11 @@ async function send() {
     const v = await taskApi.comment(props.workspace, props.taskId, retry.key, submitted, edition);
     body.value = '';
     retry = null;
-    notice.value = edition ? '新一轮已受理。' : v.waiting_confirmation ? '评论已记录，任务仍在等待确认。' : '评论已发送。';
+    notice.value = edition ? t('tasks.comments.notice.newRoundAccepted') : v.waiting_confirmation ? t('tasks.comments.notice.waitingConfirmation') : t('tasks.comments.notice.sent');
     await refresh();
     emit('submitted');
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '评论未发送';
+    error.value = cause instanceof Error ? cause.message : t('tasks.comments.error.sendFailed');
     if (cause instanceof D2ApiError && [401, 403, 404].includes(cause.status)) await refresh();
   } finally {
     busy.value = false;
@@ -79,11 +79,11 @@ async function stop() {
   notice.value = '';
   try {
     await taskApi.decide(props.workspace, props.taskId, props.edition, 'stopped');
-    notice.value = '已提交停止请求。';
+    notice.value = t('tasks.comments.notice.stopSubmitted');
     await refresh();
     emit('submitted');
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '停止未提交';
+    error.value = cause instanceof Error ? cause.message : t('tasks.comments.error.stopFailed');
     await refresh();
   } finally { busy.value = false; }
 }
@@ -92,25 +92,25 @@ onBeforeUnmount(() => { revision++; clearTimeout(poll); controller.abort(); });
 </script>
 
 <template>
-  <section v-if="loaded || error" class="card-comments" aria-label="评论">
-    <header class="actions"><h3>评论</h3>
-      <NButton v-if="canStop" size="small" secondary type="error" :disabled="busy" @click="stop">停止任务</NButton>
+  <section v-if="loaded || error" class="card-comments" :aria-label="t('tasks.comments.title')">
+    <header class="actions"><h3>{{ t('tasks.comments.title') }}</h3>
+      <NButton v-if="canStop" size="small" secondary type="error" :disabled="busy" @click="stop">{{ t('tasks.comments.action.stopTask') }}</NButton>
     </header>
-    <ol v-if="items.length" class="thread" aria-label="任务评论">
+    <ol v-if="items.length" class="thread" :aria-label="t('tasks.comments.aria.thread')">
       <li v-for="comment in items" :key="comment.id">
         <div class="attribution"><strong>{{ comment.author }}</strong><time :datetime="comment.created_at">{{ timeLabel(comment.created_at) }}</time></div>
         <p class="message">{{ comment.text }}</p>
-        <small v-if="comment.status === 'waiting_confirmation'">已记录，未推进任务</small>
-        <small v-else-if="comment.status === 'not_delivered'">已记录，未交给经办人处理</small>
+        <small v-if="comment.status === 'waiting_confirmation'">{{ t('tasks.comments.status.waitingConfirmation') }}</small>
+        <small v-else-if="comment.status === 'not_delivered'">{{ t('tasks.comments.status.notDelivered') }}</small>
       </li>
     </ol>
-    <p v-else-if="loaded" class="hint">还没有评论</p>
-    <p v-if="stopPending" class="hint">还不能开始新一轮，请等待停稳或核对执行结果。</p>
+    <p v-else-if="loaded" class="hint">{{ t('tasks.comments.empty') }}</p>
+    <p v-if="stopPending" class="hint">{{ t('tasks.comments.stopPendingHint') }}</p>
     <form v-if="allowed || restartEdition" class="compose" @submit.prevent="send">
-      <NInput v-model:value="body" type="textarea" :aria-label="restartEdition ? '填写新一轮的要求' : '写评论'" :placeholder="restartEdition ? '填写新一轮的要求…' : '写评论…'" :maxlength="16000" :disabled="busy" :autosize="{ minRows: 2, maxRows: 6 }" />
+      <NInput v-model:value="body" type="textarea" :aria-label="restartEdition ? t('tasks.comments.aria.newRound') : t('tasks.comments.aria.write')" :placeholder="restartEdition ? t('tasks.comments.placeholder.newRound') : t('tasks.comments.placeholder.write')" :maxlength="16000" :disabled="busy" :autosize="{ minRows: 2, maxRows: 6 }" />
       <div class="actions">
-        <span class="hint">{{ restartEdition ? '在同一张任务卡上开启新一轮。' : waiting ? '任务正在等待确认，评论只会记录。' : '评论会作为补充信息发给当前经办人。' }}</span>
-        <NButton type="primary" size="small" attr-type="submit" :loading="busy" :disabled="busy || !text">{{ restartEdition ? '开始新一轮' : '发表评论' }}</NButton>
+        <span class="hint">{{ restartEdition ? t('tasks.comments.hint.newRound') : waiting ? t('tasks.comments.hint.waiting') : t('tasks.comments.hint.default') }}</span>
+        <NButton type="primary" size="small" attr-type="submit" :loading="busy" :disabled="busy || !text">{{ restartEdition ? t('tasks.comments.action.startNewRound') : t('tasks.comments.action.post') }}</NButton>
       </div>
     </form>
     <p v-if="error" class="failure" role="alert">{{ error }}</p>

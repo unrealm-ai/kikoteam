@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { NAlert, NButton, NInput, NSelect, NSkeleton } from 'naive-ui';
 import SessionMarkdown from '../components/SessionMarkdown.vue';
 import { D2ApiError } from '../api/client';
+import { formatDateTime, listSeparator, t } from '../i18n';
 import {
   humanRequestsApi,
   type HumanDecision,
@@ -25,33 +26,33 @@ const items = ref<DisplayItem[]>([]);
 const filter = ref<HistoryFilter>('pending');
 const focusId = ref<string>();
 const historyCounts = ref({ pending: 0, resolved: 0, all: 0 });
-const filters = [
-  { key: 'pending', label: '待处理' },
-  { key: 'resolved', label: '已处理' },
-  { key: 'all', label: '全部' },
-] as const;
-const states: Record<string, string> = {
-  preparing: '准备中',
-  pending: '待处理',
-  blocked: '待核对',
-  approved: '已通过',
-  rejected: '已拒绝',
-  revised: '已退回修改',
-  cancelled: '已取消',
-};
-const providers: Record<string, string> = {
-  web: '工作台',
-  feishu: '飞书',
-  dingtalk: '钉钉',
-  wecom: '企业微信',
-};
-const decisionLabels: Record<HumanDecision, string> = {
-  approve: '同意',
-  reject: '拒绝',
-  revise: '退回修改',
-  information: '已补充信息',
-  needs_more: '要求补充',
-};
+const filters = computed(() => [
+  { key: 'pending' as const, label: t('common.state.pending') },
+  { key: 'resolved' as const, label: t('tasks.inbox.filter.resolved') },
+  { key: 'all' as const, label: t('common.state.all') },
+]);
+const states = computed<Record<string, string>>(() => ({
+  preparing: t('tasks.inbox.state.preparing'),
+  pending: t('common.state.pending'),
+  blocked: t('tasks.inbox.state.blocked'),
+  approved: t('tasks.inbox.state.approved'),
+  rejected: t('tasks.inbox.state.rejected'),
+  revised: t('tasks.inbox.state.revised'),
+  cancelled: t('common.state.cancelled'),
+}));
+const providers = computed<Record<string, string>>(() => ({
+  web: t('tasks.inbox.provider.web'),
+  feishu: t('common.channel.feishu'),
+  dingtalk: t('common.channel.dingtalk'),
+  wecom: t('common.channel.wecom'),
+}));
+const decisionLabels = computed<Record<HumanDecision, string>>(() => ({
+  approve: t('tasks.inbox.decision.approve'),
+  reject: t('tasks.inbox.decision.reject'),
+  revise: t('tasks.inbox.decision.revise'),
+  information: t('tasks.inbox.decision.information'),
+  needs_more: t('tasks.inbox.decision.needsMore'),
+}));
 type DisplayItem = Omit<HumanRequest, 'question'> & Partial<HumanHistoryItem>;
 const drafts = ref<Record<string, string>>({});
 const structuredDrafts = ref<Record<string, Record<string, string>>>({});
@@ -144,7 +145,7 @@ async function load(silent = false) {
         if (!current()) return;
         if (authError(cause)) throw cause;
         if (!(cause instanceof D2ApiError && [400, 404].includes(cause.status)))
-          targetError = '无法加载链接指向的确认请求。';
+          targetError = t('tasks.inbox.error.focusLoadFailed');
       }
     }
     if (!current()) return;
@@ -188,7 +189,7 @@ async function load(silent = false) {
       total.value = 0;
       historyCounts.value = { pending: 0, resolved: 0, all: 0 };
     }
-    error.value = cause instanceof Error ? cause.message : '待确认加载失败';
+    error.value = cause instanceof Error ? cause.message : t('tasks.inbox.error.loadFailed');
   } finally {
     if (current()) {
       loading.value = false;
@@ -219,7 +220,7 @@ defineExpose({ refresh: load });
 function showAnswer(item: DisplayItem, answer: HumanAnswerItem): string {
   const options = item.question?.questions?.find((q) => q.id === answer.questionId)?.options;
   const label = (id: string) => options?.find((opt) => opt.id === id)?.label ?? id;
-  return answer.optionIds?.map(label).join('、') ?? (answer.value ? label(answer.value) : '');
+  return answer.optionIds?.map(label).join(listSeparator()) ?? (answer.value ? label(answer.value) : '');
 }
 async function answer(item: DisplayItem, decision: HumanDecision) {
   if (!canAnswer(item) || !item.question || answering.value || loading.value) return;
@@ -249,7 +250,7 @@ async function answer(item: DisplayItem, decision: HumanDecision) {
     );
     if (signal.aborted) return;
     if (result.missingFields?.length) {
-      error.value = '请补齐标为必答的小题。';
+      error.value = t('tasks.inbox.error.missingRequired');
       return;
     }
     if (result.state !== 'pending' && result.state !== 'needs_more') {
@@ -263,14 +264,16 @@ async function answer(item: DisplayItem, decision: HumanDecision) {
     delete multiDrafts.value[item.id];
     if (result.state === 'pending') {
       notice.value = result.remaining?.length
-        ? `已记录，仍需回答小题 ${result.remaining.join('、')}。`
-        : '小题已全部记录，请单独点击「同意」。';
+        ? t('tasks.inbox.notice.remainingQuestions', {
+            remaining: result.remaining.join(listSeparator()),
+          })
+        : t('tasks.inbox.notice.allQuestionsRecorded');
     } else {
       notice.value = {
-        approved: '答复已记录，原任务已排队继续。',
-        rejected: '已拒绝，任务保持停止。',
-        revised: '已退回修改，任务会拟定新方案并重新发起确认。',
-        needs_more: '补问已记录，任务仍在等待确认。',
+        approved: t('tasks.inbox.notice.approved'),
+        rejected: t('tasks.inbox.notice.rejected'),
+        revised: t('tasks.inbox.notice.revised'),
+        needs_more: t('tasks.inbox.notice.needsMore'),
       }[result.state];
     }
   } catch (cause) {
@@ -278,7 +281,7 @@ async function answer(item: DisplayItem, decision: HumanDecision) {
     if (cause instanceof D2ApiError && [403, 404, 409].includes(cause.status))
       await load();
     if (!signal.aborted)
-      error.value = cause instanceof Error ? cause.message : '答复提交失败';
+      error.value = cause instanceof Error ? cause.message : t('tasks.inbox.error.submitFailed');
   } finally {
     if (!signal.aborted) answering.value = '';
   }
@@ -328,17 +331,17 @@ onUnmounted(() => {
 <template>
   <section
     class="approvals-container"
-    :aria-label="readOnly ? '人工确认' : '待我确认'"
+    :aria-label="readOnly ? t('tasks.inbox.title.readOnly') : t('tasks.inbox.title.actionable')"
   >
     <header v-if="!readOnly && !embedded" class="inbox-header">
-      <h2>待我确认</h2>
+      <h2>{{ t('tasks.inbox.title.actionable') }}</h2>
       <NButton :loading="loading" :disabled="!!answering" @click="load()"
-        >刷新</NButton
+        >{{ t('common.action.refresh') }}</NButton
       >
     </header>
     <div v-if="readOnly" class="approvals-intro-card">
       <div class="ai-text">
-        <strong>人工确认</strong><span>查看当前工作区的确认状态。有查看权限时会显示问题与处理记录。</span>
+        <strong>{{ t('tasks.inbox.title.readOnly') }}</strong><span>{{ t('tasks.inbox.intro.readOnly') }}</span>
       </div>
     </div>
     <div v-if="readOnly && !denied" class="approval-filter-bar">
@@ -364,7 +367,7 @@ onUnmounted(() => {
         !items.some((item) => item.id === focusId)
       "
     >
-      此确认请求当前不可查看。
+      {{ t('tasks.inbox.focusUnavailable') }}
     </p>
     <NAlert v-if="notice" type="success" role="status">{{ notice }}</NAlert>
     <NAlert v-if="error" type="error" role="alert">{{ error }}</NAlert>
@@ -372,8 +375,8 @@ onUnmounted(() => {
     <p v-else-if="!items.length && !focused && !error" class="empty">
       {{
         readOnly
-          ? '当前筛选下没有可见的确认记录。'
-          : '目前没有分配给你的待确认任务卡。'
+          ? t('tasks.inbox.empty.readOnly')
+          : t('tasks.inbox.empty.actionable')
       }}
     </p>
     <article
@@ -391,48 +394,51 @@ onUnmounted(() => {
               item.question.answer_type === 'decision' ? 'warning' : 'info'
             "
             ><span class="status-dot" />{{
-              item.question.answer_type === 'decision' ? '决策确认' : '补充信息'
+              item.question.answer_type === 'decision' ? t('tasks.inbox.type.decision') : t('tasks.inbox.type.information')
             }}</span
           >
           <div v-if="readOnly" class="appr-title" role="heading" aria-level="3">
             <SessionMarkdown :text="item.question.question" />
           </div>
           <h3 v-else class="appr-title">{{ item.question.question }}</h3>
-          <small v-if="item.question.task_id" :title="item.question.task_id">任务卡 #{{ item.question.task_id.slice(0, 8) }}</small>
+          <small v-if="item.question.task_id" :title="item.question.task_id">{{ t('tasks.inbox.taskCardRef', { id: item.question.task_id.slice(0, 8) }) }}</small>
         </div>
       </div>
-      <h3 v-else class="appr-title">人工确认</h3>
+      <h3 v-else class="appr-title">{{ t('tasks.inbox.title.readOnly') }}</h3>
       <div v-if="readOnly" class="history-meta">
         <strong>{{ states[item.state] || item.state }}</strong>
         <span v-if="detailVisible(item)"
-          >处理人　{{ item.recipient_name || '名称不可用'
-          }}<template v-if="item.recipient_provider"
-            >（{{
-              providers[item.recipient_provider] || item.recipient_provider
-            }}）</template
-          ></span
+          >{{
+            t('tasks.inbox.meta.recipient', {
+              name: item.recipient_name || t('tasks.inbox.meta.nameUnavailable'),
+            })
+          }}<template v-if="item.recipient_provider">{{
+            t('tasks.inbox.meta.providerParens', {
+              provider: providers[item.recipient_provider] || item.recipient_provider,
+            })
+          }}</template></span
         >
-        <span v-if="detailVisible(item) && item.agent_name">发起员工　{{ item.agent_name }}</span>
-        <time v-if="item.created_at"
-          >发起于 {{ new Date(item.created_at).toLocaleString('zh-CN') }}</time
-        >
-        <time v-if="!detailVisible(item) && item.answered_at"
-          >处理于 {{ new Date(item.answered_at).toLocaleString('zh-CN') }}</time
-        >
+        <span v-if="detailVisible(item) && item.agent_name">{{ t('tasks.inbox.meta.agent', { name: item.agent_name }) }}</span>
+        <time v-if="item.created_at">{{
+          t('tasks.inbox.meta.createdAt', { time: formatDateTime(item.created_at) })
+        }}</time>
+        <time v-if="!detailVisible(item) && item.answered_at">{{
+          t('tasks.inbox.meta.answeredAt', { time: formatDateTime(item.answered_at) })
+        }}</time>
       </div>
-      <p v-if="readOnly && !detailVisible(item)" class="reason-text">仅可查看处理状态。</p>
+      <p v-if="readOnly && !detailVisible(item)" class="reason-text">{{ t('tasks.inbox.statusOnly') }}</p>
       <div v-if="detailVisible(item) && item.question?.background" class="appr-reason-box">
-        <strong class="reason-label">背景与说明</strong>
+        <strong class="reason-label">{{ t('tasks.inbox.section.background') }}</strong>
         <SessionMarkdown v-if="readOnly" :text="item.question.background" />
         <p v-else class="reason-text">{{ item.question.background }}</p>
       </div>
       <div v-if="detailVisible(item) && (item.question?.proposedAction || item.question?.impactScope)" class="appr-reason-box">
-        <p v-if="item.question?.proposedAction">拟执行 {{ item.question.proposedAction }}</p>
-        <p v-if="item.question?.impactScope">影响范围 {{ item.question.impactScope }}</p>
+        <p v-if="item.question?.proposedAction">{{ t('tasks.inbox.field.proposedAction', { value: item.question.proposedAction }) }}</p>
+        <p v-if="item.question?.impactScope">{{ t('tasks.inbox.field.impactScope', { value: item.question.impactScope }) }}</p>
       </div>
       <div v-if="canAnswer(item) && item.question?.questions?.length" class="appr-reason-box">
         <label v-for="question in item.question.questions" :key="question.id">
-          <span>{{ question.text }}<template v-if="question.required">（必答）</template></span>
+          <span>{{ question.text }}<template v-if="question.required">{{ t('tasks.inbox.question.requiredTag') }}</template></span>
           <NSelect
             v-if="question.options?.length && question.answerType === 'multi_choice'"
             multiple
@@ -453,7 +459,7 @@ onUnmounted(() => {
           <NInput
             v-else
             :value="structuredDrafts[item.id]?.[question.id] || ''"
-            :placeholder="question.constraints?.join('、') ?? ''"
+            :placeholder="question.constraints?.join(listSeparator()) ?? ''"
             :input-props="{ 'aria-label': question.text }"
             :disabled="!!answering"
             maxlength="2000"
@@ -464,7 +470,7 @@ onUnmounted(() => {
         </label>
       </div>
       <section v-if="readOnly && detailVisible(item) && item.clarification" class="appr-reason-box">
-        <strong>最近补问</strong><SessionMarkdown :text="item.clarification" />
+        <strong>{{ t('tasks.inbox.section.clarification') }}</strong><SessionMarkdown :text="item.clarification" />
       </section>
       <section
         v-if="
@@ -472,7 +478,7 @@ onUnmounted(() => {
         "
         class="appr-reason-box"
       >
-        <strong>处理结果</strong>
+        <strong>{{ t('tasks.inbox.section.result') }}</strong>
         <p v-if="item.answer">
           {{ decisionLabels[item.answer.decision] || item.answer.decision }}
         </p>
@@ -482,12 +488,12 @@ onUnmounted(() => {
           {{ showAnswer(item, answer) }}
         </p>
         <time v-if="item.answered_at">{{
-          new Date(item.answered_at).toLocaleString('zh-CN')
+          formatDateTime(item.answered_at)
         }}</time>
       </section>
-      <small>确认编号 {{ item.id }}</small>
+      <small>{{ t('tasks.inbox.requestId', { id: item.id }) }}</small>
       <p v-if="!readOnly && item.state === 'cancelled'" class="reason-text" role="status">
-        此确认单已作废，无法答复。如果有新的确认单，请在待我确认中处理。
+        {{ t('tasks.inbox.cancelledNotice') }}
       </p>
       <NInput
         v-if="canAnswer(item) && item.question"
@@ -501,36 +507,36 @@ onUnmounted(() => {
         maxlength="4000"
         :placeholder="
           numbered(item)
-            ? '按小题填写，例如：第一个 500 元；第二个 周五'
+            ? t('tasks.inbox.placeholder.numbered')
             : item.question.answer_type === 'decision'
-              ? '说明（选填）；退回修改或补问时请填写内容'
-              : '填写答复、退回理由或补问内容'
+              ? t('tasks.inbox.placeholder.decision')
+              : t('tasks.inbox.placeholder.information')
         "
-        :input-props="{ 'aria-label': '答复内容' }"
+        :input-props="{ 'aria-label': t('tasks.inbox.aria.answerInput') }"
         :disabled="!!answering"
       />
       <div v-if="canAnswer(item) && item.question" class="answers">
         <NButton
           :disabled="!!answering || loading"
           @click="answer(item, 'reject')"
-          >拒绝</NButton
+          >{{ t('tasks.inbox.decision.reject') }}</NButton
         >
         <NButton
           :disabled="!!answering || loading || !drafts[item.id]?.trim()"
           @click="answer(item, 'needs_more')"
-          >补问</NButton
+          >{{ t('tasks.inbox.action.needsMore') }}</NButton
         >
         <NButton
           :disabled="!!answering || loading || !drafts[item.id]?.trim()"
           @click="answer(item, 'revise')"
-          >退回修改</NButton
+          >{{ t('tasks.inbox.decision.revise') }}</NButton
         >
         <NButton
           v-if="item.question.answer_type === 'decision'"
           type="primary"
           :disabled="!!answering || loading"
           @click="answer(item, 'approve')"
-          >同意</NButton
+          >{{ t('tasks.inbox.decision.approve') }}</NButton
         >
         <NButton
           v-if="item.question.answer_type === 'information' || numbered(item)"
@@ -539,7 +545,7 @@ onUnmounted(() => {
           "
           :disabled="!!answering || loading || (!item.question.questions?.length && !drafts[item.id]?.trim())"
           @click="answer(item, 'information')"
-          >提交答复</NButton
+          >{{ t('tasks.inbox.action.submitAnswer') }}</NButton
         >
       </div>
     </article>
@@ -548,12 +554,12 @@ onUnmounted(() => {
         size="small"
         :disabled="loading || offset === 0"
         @click="turnPage(-100)"
-        >上一页</NButton
+        >{{ t('common.action.prevPage') }}</NButton
       ><NButton
         size="small"
         :disabled="loading || offset + 100 >= total"
         @click="turnPage(100)"
-        >下一页</NButton
+        >{{ t('common.action.nextPage') }}</NButton
       >
     </nav>
   </section>

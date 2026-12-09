@@ -6,10 +6,12 @@ import { platformRequest } from '../api/platform';
 import type { Agent } from '../api/agents';
 import { templatesApi, renderInstruction, type Setup, type Example } from '../api/templates';
 import { pluginsApi, type Plugin } from '../api/capabilities';
+import { useI18n } from '../i18n';
 import PlatformPluginAccount from './PlatformPluginAccount.vue';
 
 const props = defineProps<{ agent: Agent; canManage: boolean; canManageTemplates: boolean }>();
 const emit = defineEmits<{ updated: [value: Agent]; navigate: [target: string, param?: string, targetId?: string]; dirty: [value: boolean]; busy: [value: boolean] }>();
+const { t } = useI18n();
 const message = useMessage(), setup = ref<Setup>(), error = ref(''), busy = ref(false), definitions = ref<{ plugin: Plugin; version: string }[]>([]);
 let epoch = 0;
 const accountDirty = ref<Record<string, boolean>>({});
@@ -33,7 +35,7 @@ async function load() {
     }
     if (current !== epoch) return;
     setup.value = s; definitions.value = defs;
-  } catch (e) { if (current === epoch) error.value = e instanceof Error ? e.message : '接入状态读取失败'; }
+  } catch (e) { if (current === epoch) error.value = e instanceof Error ? e.message : t('market.setup.loadFailed'); }
 }
 async function bindSelf() {
   if (!props.canManage || busy.value) return;
@@ -41,7 +43,7 @@ async function bindSelf() {
   try {
     const updated=await platformRequest<Agent>('/workspaces/'+activeWorkspaceId.value+'/agents/'+props.agent.id+'/payer-binding',{method:'PUT',body:JSON.stringify({confirm_self:true,version:props.agent.version})});
     if(current===epoch) emit('updated',updated);
-  } catch(e){if(current===epoch)error.value=e instanceof Error?e.message:'付款绑定失败';}
+  } catch(e){if(current===epoch)error.value=e instanceof Error?e.message:t('market.setup.payerBindFailed');}
   finally {busy.value=false;}
 }
 async function saveAs() {
@@ -50,19 +52,25 @@ async function saveAs() {
   try {
     await templatesApi.fromAgent(activeWorkspaceId.value, props.agent);
     if (current !== epoch) return;
-    message.success('已另存为工作区模板草稿');
+    message.success(t('market.setup.savedAsDraft'));
     busy.value = false; emit('busy', false); emit('navigate', 'market', 'workspace-drafts');
-  } catch (e) { if (current === epoch) error.value = e instanceof Error ? e.message : '保存失败'; }
+  } catch (e) { if (current === epoch) error.value = e instanceof Error ? e.message : t('market.setup.saveFailed'); }
   finally { if(current === epoch) busy.value = false; }
 }
 const issues = computed(() => setup.value?.issues || []);
-const labels: Record<string, string> = {
-  available:'可用',unconfigured:'等待平台配置',payer_binding_required:'待绑定有效付款账户',needs_connection: '需要连接账号',
-  missing_operation: '缺少预设操作',
-  schema_changed: '工具定义已变化',
-  resource_unavailable: '资源不可用',
-  disabled: '能力已停用'
-};
+const labels = computed<Record<string, string>>(() => ({
+  available: t('market.setup.status.available'),
+  unconfigured: t('market.setup.status.unconfigured'),
+  payer_binding_required: t('market.setup.status.payerBindingRequired'),
+  needs_connection: t('market.setup.status.needsConnection'),
+  missing_operation: t('market.setup.status.missingOperation'),
+  schema_changed: t('market.setup.status.schemaChanged'),
+  resource_unavailable: t('market.setup.status.resourceUnavailable'),
+  disabled: t('market.setup.status.disabled'),
+}));
+function statusLabel(code: string) {
+  return labels.value[code] || code;
+}
 function canTry(ex: Example) { return !!setup.value && setup.value.access_allowed === true && setup.value.conversation_model.available === true && setup.value.task_model.available === true && ex.can_try === true; }
 function tryTask(ex: Example) {
   if (!canTry(ex)) return;
@@ -79,34 +87,34 @@ onUnmounted(() => { ++epoch; emit('dirty', false); emit('busy', false); });
 <template>
   <section class="setup-panel">
     <div class="setup-header">
-      <h3>概览与接入</h3>
+      <h3>{{ t('market.setup.heading') }}</h3>
     </div>
     <NAlert v-if="error" type="error">
       {{ error }}
-      <NButton size="small" style="margin-left: 8px;" @click="load()">重新读取</NButton>
+      <NButton size="small" style="margin-left: 8px;" @click="load()">{{ t('common.action.reload') }}</NButton>
     </NAlert>
     <template v-if="setup">
-      <section v-if="setup.default_plugins?.length"><h4>平台默认能力</h4>
-        <p v-for="p in setup.default_plugins" :key="p.key">{{ p.name }} · 官方预置 · {{ labels[p.status] || p.status }} <span v-if="p.edit_enabled">· 支持图生图</span> <span v-if="p.credits_per_image">· {{ Number(p.credits_per_image) }} 积分/张</span><span v-if="p.credits_per_second">· {{ Number(p.credits_per_second) }} 积分/秒</span></p>
-        <template v-if="canManage"><p v-if="agent.payer">付款账户 · {{agent.payer.name}}</p>
-          <NButton v-else-if="setup.can_bind_payer" size="small" :disabled="busy" @click="bindSelf">确认由我的积分支付</NButton></template>
+      <section v-if="setup.default_plugins?.length"><h4>{{ t('market.setup.defaultPluginsHeading') }}</h4>
+        <p v-for="p in setup.default_plugins" :key="p.key">{{ p.name }} · {{ t('market.setup.officialPreset') }} · {{ statusLabel(p.status) }} <span v-if="p.edit_enabled">· {{ t('market.setup.supportsImageEdit') }}</span> <span v-if="p.credits_per_image">· {{ t('market.setup.creditsPerImage', { credits: Number(p.credits_per_image) }) }}</span><span v-if="p.credits_per_second">· {{ t('market.setup.creditsPerSecond', { credits: Number(p.credits_per_second) }) }}</span></p>
+        <template v-if="canManage"><p v-if="agent.payer">{{ t('market.setup.payerAccount', { name: agent.payer.name }) }}</p>
+          <NButton v-else-if="setup.can_bind_payer" size="small" :disabled="busy" @click="bindSelf">{{ t('market.setup.confirmSelfPay') }}</NButton></template>
       </section>
       <div class="setup-status-bar">
         <span class="wf-status-pill" :class="setup.conversation_model.available ? 'is-success' : 'is-warning'">
           <span class="wf-status-dot" />
-          对话模型：{{ setup.conversation_model.available ? '可用' : '待配置' }}
+          {{ t('market.setup.conversationModel', { status: setup.conversation_model.available ? t('market.setup.status.available') : t('market.setup.status.pendingConfig') }) }}
         </span>
         <span class="wf-status-pill" :class="setup.task_model.available ? 'is-success' : 'is-warning'">
           <span class="wf-status-dot" />
-          任务模型：{{ setup.task_model.available ? '可用' : '待配置' }}
+          {{ t('market.setup.taskModel', { status: setup.task_model.available ? t('market.setup.status.available') : t('market.setup.status.pendingConfig') }) }}
         </span>
         <span class="wf-status-pill" :class="setup.access_allowed ? 'is-info' : ''">
           <span class="wf-status-dot" />
-          当前用户{{ setup.access_allowed ? '有使用权' : '无使用权' }}
+          {{ setup.access_allowed ? t('market.setup.accessAllowed') : t('market.setup.accessDenied') }}
         </span>
       </div>
 
-      <NAlert v-if="agent.template_origin" type="info">此员工从模板创建，配置已完整带入。来源模板更新不会自动覆盖。</NAlert>
+      <NAlert v-if="agent.template_origin" type="info">{{ t('market.setup.templateOriginNote') }}</NAlert>
 
       <div v-if="setup.packages.length" class="setup-list">
         <article v-for="p in setup.packages" :key="p.id" class="setup-card" :class="{ passed: !issues.some(i => i.package_id === p.id) }">
@@ -114,12 +122,12 @@ onUnmounted(() => { ++epoch; emit('dirty', false); emit('busy', false); });
             <strong>{{ p.name }}</strong>
             <span class="wf-status-pill" :class="issues.some(i => i.package_id === p.id) ? 'is-warning' : 'is-success'">
               <span class="wf-status-dot" />
-              {{ issues.some(i => i.package_id === p.id) ? '待完善接入' : '当前接入条件已满足' }}
+              {{ issues.some(i => i.package_id === p.id) ? t('market.setup.packageNeedsSetup') : t('market.setup.packageReady') }}
             </span>
           </div>
           <p v-if="p.description" class="field-note">{{ p.description }}</p>
           <p v-for="issue in issues.filter(i => i.package_id === p.id)" :key="issue.resource_id" class="setup-issue">
-            {{ labels[issue.code] || issue.code }}
+            {{ statusLabel(issue.code) }}
           </p>
         </article>
       </div>
@@ -138,7 +146,7 @@ onUnmounted(() => { ++epoch; emit('dirty', false); emit('busy', false); });
       </article>
 
       <div v-if="setup.examples.length" class="setup-examples">
-        <h3 class="setup-sub-heading">试用示例任务</h3>
+        <h3 class="setup-sub-heading">{{ t('market.setup.examplesHeading') }}</h3>
         <article v-for="ex in setup.examples" :key="ex.key" class="setup-card">
           <div class="setup-card-head">
             <strong>{{ ex.title }}</strong>
@@ -149,7 +157,7 @@ onUnmounted(() => { ++epoch; emit('dirty', false); emit('busy', false); });
               :disabled="!canTry(ex)"
               @click="tryTask(ex)"
             >
-              填写到对话中试用
+              {{ t('market.setup.tryInChat') }}
             </NButton>
           </div>
           <p class="field-note">{{ ex.text }}</p>
@@ -160,10 +168,10 @@ onUnmounted(() => { ++epoch; emit('dirty', false); emit('busy', false); });
     <div v-if="canManageTemplates" class="setup-reuse-box">
       <div class="setup-card-head">
         <div>
-          <h3 class="setup-sub-heading" style="margin: 0 0 4px 0;">团队复用</h3>
-          <p class="field-note">将当前已保存配置另存为工作区模板草稿，不会自动发布；未保存的修改不会带入。</p>
+          <h3 class="setup-sub-heading" style="margin: 0 0 4px 0;">{{ t('market.setup.reuseHeading') }}</h3>
+          <p class="field-note">{{ t('market.setup.reuseNote') }}</p>
         </div>
-        <NButton size="small" secondary :loading="busy" @click="saveAs">另存为工作区模板</NButton>
+        <NButton size="small" secondary :loading="busy" @click="saveAs">{{ t('market.setup.saveAsTemplate') }}</NButton>
       </div>
     </div>
   </section>

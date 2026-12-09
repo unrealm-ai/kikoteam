@@ -175,3 +175,13 @@ Backend 功能迁移（包括对应 Web 页面与接口联调）按以下顺序�
 ### 渠道群生命周期（2026-11-18）
 
 Manager 在迁移 25 中持久化群/成员证据、核验租约和解散墓碑，统一入站/执行/历史及固定消息出站的群门禁。Platform 不写这些状态；Hub 仅提交可信事件和远程核验事实。接口、乱序和退群恢复边界见 [群生命周期](docs/channel-group-lifecycle.md)。
+
+
+### 官方目录多语言展示副本
+
+遵循 [多语言与本地化规则](../docs/rules/i18n.md)，官方内置目录的多语言展示文案作为发行版只读副本维护在服务端内存中（零数据库迁移，不改写已持久化模板/资源版本 JSON）：
+
+- **官方员工模板**：`internal/platform/service/template_cards.go`（`BuiltinTemplateCard`、`MatchingTemplateKeys`），在 `internal/platform/repository/agent_templates.go` 的 `scanTemplate` 挂载并在 `List` 纳入英文检索；新增或修改 `catalog/templates/*.json` 时须同步更新并对齐参数/能力包/样例 key 与 `{{placeholder}}`，同时同步 `web/content/templates.json`。
+- **官方 Skill / MCP**：`internal/platform/service/resource_cards.go` 同步维护 `SummaryZH`/`SummaryEN` 与 `Highlights`/`HighlightsEN` 并纳入 `MatchingCardKeys`。
+- **落地页保留路径**：新增对外静态路径前缀须同步加入 `internal/platform/service/landing_page_settings.go` 的 `reservedLandingPageSegments`（与前端 `PlatformLandingPageSettings.vue` 一致）。
+- **验收命令**：`go test -count=1 ./internal/platform/service/... ./internal/app/...`（含 `template_cards_test.go`、`landing_page_settings_test.go` 与 `landing_page_test.go`）。

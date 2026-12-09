@@ -7,6 +7,7 @@ category: governance
 order: 1
 updatedAt: "2026-12-06"
 publishedAt: "2026-12-06"
+translationKey: human-in-the-loop
 tags: ["人工确认", "HITL", "审批治理", "事项交接", "WorkItem"]
 keywords: ["待人工确认", "Human-in-the-loop", "AI审批机制", "AI员工交接", "企业Agent治理"]
 related:

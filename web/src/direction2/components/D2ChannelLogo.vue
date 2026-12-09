@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { MemberProviderType } from '../types';
+import { t } from '../i18n';
 
 const props = withDefaults(
   defineProps<{
@@ -16,15 +17,15 @@ const props = withDefaults(
   }
 );
 
-const platformNames: Record<string, string> = {
-  feishu: '飞书',
-  dingtalk: '钉钉',
-  wecom: '企业微信',
-  web: 'Web 工作区',
-  automation: '自动触发器'
-};
+const platformNames = computed<Record<string, string>>(() => ({
+  feishu: t('common.channel.feishu'),
+  dingtalk: t('common.channel.dingtalk'),
+  wecom: t('common.channel.wecom'),
+  web: t('channels.logo.webWorkspace'),
+  automation: t('channels.logo.autoTrigger'),
+}));
 
-const resolvedLabel = computed(() => props.labelText || platformNames[props.platform] || props.platform);
+const resolvedLabel = computed(() => props.labelText || platformNames.value[props.platform] || props.platform);
 const logoSrc = computed(() => {
   if (props.platform === 'automation') return '/channel-logos/automation.svg';
   if (props.platform === 'feishu' || props.platform === 'dingtalk' || props.platform === 'wecom') {

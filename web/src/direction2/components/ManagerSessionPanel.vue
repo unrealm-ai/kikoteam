@@ -19,8 +19,10 @@ import TaskStepProgress from './TaskStepProgress.vue';
 import type { TaskRecord, ReportedProgress } from '../api/tasks';
 import SessionTaskReport from './SessionTaskReport.vue';
 import D2EmployeeAvatar from './D2EmployeeAvatar.vue';
+import { useI18n, type MessageKey } from '../i18n';
 import { clockTime, eventText, presentationRows, sessionStatus as status, taskReport, toolFailed, toolTaskTarget, type TaskNavigationTarget } from '../utils/session-presentation';
 import { classifyArtifact, formatArtifactSize } from '../utils/artifact-preview';
+const { t } = useI18n();
 const props = withDefaults(defineProps<{ workspace: string; sessionId: string; dockedTasks?: boolean; attachmentPaths?:string[]; attachmentIds?:string[]; attachmentPending?:boolean; attachmentLookup?:boolean; uploadedAttachments?:Record<string, ProjectAttachment>; title: string; subtitle?: string | undefined; agentAvatar?: string | undefined; assistantAvatar?: boolean | undefined; assistantAvatarBusy?: boolean | undefined; agentId?: string | undefined; task?: boolean; taskCenter?: boolean; stopDisabled?: boolean; hideStop?: boolean; readOnly?: boolean; tasks?: TaskRecord[]; initialProgress?: ReportedProgress | null | undefined; turnId?: string | undefined; embedded?: boolean; publicDetail?: PublicTaskDetailFlow | undefined; artifacts?: TaskArtifact[] | undefined; initialInputText?: string | undefined; initialInputTime?: string | undefined; selectedArtifactId?: string | undefined }>(), { assistantAvatarBusy: undefined });
 const emit = defineEmits<{ openActivity: [task: string]; cardCreated: [id: string]; assistantModelRequired: []; taskTargets: [targets: TaskNavigationTarget[]]; changed: []; sent: []; stopped: []; sending:[busy:boolean]; report:[]; close: []; openTask: [target: TaskNavigationTarget, turn?: string]; selectArtifact: [file: TaskArtifact]; downloadArtifact: [file: TaskArtifact] }>();
 const flow = useSessionEvents(toRef(props, 'workspace'), toRef(props, 'sessionId'), event => {
@@ -88,11 +90,26 @@ const held = computed(() => props.publicDetail
   ? ['waiting_for_action', 'waiting_for_confirmation', 'waiting_for_handoff'].includes(shared.value?.status || '')
   : !!(props.task && session.value?.execution.required_actions?.some(action => ['human_confirmation', 'work_item'].includes(action.type))));
 
-const text = ref(''), submitting = ref(false), actionError = ref(''), notice = ref(''), controlBusy = ref(false);
+type ActionErrorState = { key: MessageKey } | { raw: string } | null;
+type DownloadErrorState =
+  | { key: MessageKey }
+  | { name: string; reason: string }
+  | { name: string; reasonKey: MessageKey }
+  | null;
+const text = ref(''), submitting = ref(false), actionErrorState = ref<ActionErrorState>(null), noticeKey = ref<MessageKey | ''>(''), controlBusy = ref(false);
+const actionError = computed(() => !actionErrorState.value ? '' : 'key' in actionErrorState.value ? t(actionErrorState.value.key) : actionErrorState.value.raw);
+const notice = computed(() => noticeKey.value ? t(noticeKey.value) : '');
 function prefillTrial(){if(typeof sessionStorage==='undefined'||typeof location==='undefined')return;const agent=new URLSearchParams(location.hash.slice(1)).get('emp');if(!agent)return;const key='kiko:template-trial:'+props.workspace+':'+agent;const draft=sessionStorage.getItem(key);if(draft){text.value=draft;sessionStorage.removeItem(key)}}
 if (!props.taskCenter && !props.publicDetail) prefillTrial();
-const stopLabel = computed(() => props.task ? '停止此任务' : '停止主对话');
-const downloadError = ref('');
+const stopLabel = computed(() => props.task ? t('chat.session.stopTask') : t('chat.session.stopChat'));
+const downloadErrorState = ref<DownloadErrorState>(null);
+const downloadError = computed(() => {
+  const err = downloadErrorState.value;
+  if (!err) return '';
+  if ('key' in err) return t(err.key);
+  const reason = 'reasonKey' in err ? t(err.reasonKey) : err.reason;
+  return t('chat.session.error.fileUnavailableWithName', { name: err.name, reason });
+});
 const artifactBusy = ref('');
 const effectiveArtifacts = computed(() => props.artifacts?.length ? props.artifacts : shared.value?.artifacts || []);
 const hasUserMessage = computed(() => messages.value.some(({ event }) => isUser(event)));
@@ -102,9 +119,9 @@ async function triggerArtifactDownload(file: TaskArtifact) {
     return;
   }
   if (artifactBusy.value) return;
-  artifactBusy.value = file.id; downloadError.value = '';
+  artifactBusy.value = file.id; downloadErrorState.value = null;
   try { await props.publicDetail.download(file); }
-  catch { downloadError.value = '文件不可用，请重新加载后重试。'; }
+  catch { downloadErrorState.value = { key: 'chat.session.error.artifactUnavailable' }; }
   finally { artifactBusy.value = ''; }
 }
 const refreshedAttachments = ref<Record<string, SessionAttachment>>({});
@@ -112,7 +129,7 @@ const readingAttachments = ref(new Set<string>());
 let downloads = new AbortController();
 watch(() => [props.workspace, props.sessionId], () => {
   resetScrollState();
-  downloads.abort(); downloads = new AbortController(); downloadError.value = '';
+  downloads.abort(); downloads = new AbortController(); downloadErrorState.value = null;
   refreshedAttachments.value = {}; readingAttachments.value = new Set();
 });
 onUnmounted(() => downloads.abort());
@@ -124,7 +141,7 @@ function liveAttachment(file: SessionAttachment): SessionAttachment {
 async function downloadAttachment(file: SessionAttachment) {
   const conversation = session.value?.conversation_id, signal = downloads.signal;
   if (!conversation || file.id && readingAttachments.value.has(file.id)) return;
-  downloadError.value = '';
+  downloadErrorState.value = null;
   try {
     let current = liveAttachment(file);
     if (!current.path && file.id && props.attachmentLookup && current.status !== 'failed') {
@@ -136,18 +153,24 @@ async function downloadAttachment(file: SessionAttachment) {
     }
     if (current.path && (!current.status || current.status === 'ready')) await downloadProjectFile(props.workspace, conversation, current.path, signal);
   }
-  catch (e) { if (!signal.aborted) downloadError.value = file.name + '：' + (e instanceof Error ? e.message : '文件不可用'); }
+  catch (e) {
+    if (!signal.aborted) {
+      downloadErrorState.value = e instanceof Error
+        ? { name: file.name, reason: e.message }
+        : { name: file.name, reasonKey: 'chat.session.error.fileUnavailable' };
+    }
+  }
   finally { if (!signal.aborted && file.id) readingAttachments.value.delete(file.id); }
 }
 watch(()=>rows.value.filter(e=>e.source_kind==='task_report').at(-1)?.seq,seq=>{if(seq)emit('report');});
-const focus = ref<{title: string; target: CardFocus} | null>(null);
-function selectFocus(title: string, target: CardFocus) {
-  focus.value = {title,target};
+const focus = ref<{title: string | undefined; fallbackKey: MessageKey; target: CardFocus} | null>(null);
+function selectFocus(title: string | undefined, fallbackKey: MessageKey, target: CardFocus) {
+  focus.value = {title, fallbackKey, target};
   pending = null;
   nextTick(() => composer.value?.focus());
 }
 function revise(task: TaskRecord, file?: string) {
-  selectFocus(task.title || '任务',{task_id:task.task_id,...(file ? {artifact_id:file} : {})});
+  selectFocus(task.title || undefined, 'chat.session.defaultTaskTitle', {task_id:task.task_id,...(file ? {artifact_id:file} : {})});
 }
 defineExpose({revise});
 const composer = ref<InstanceType<typeof NInput> | null>(null);
@@ -167,8 +190,8 @@ async function showOrigin(taskID: string) {
   else emit('openTask',{kind:'task',id:taskID});
 }
 let pending: { paths:string[]; ids:string[]; text: string; key: string; focus?: CardFocus } | null = null;
-const sendLabel = computed(() => continuing.value ? '提交并重新开始' : actionError.value && pending ? '重试发送' : '发送');
-watch(() => props.sessionId, () => { text.value = ''; focus.value=null; pending = null; actionError.value = ''; notice.value = ''; });
+const sendLabel = computed(() => continuing.value ? t('chat.session.send.continue') : actionError.value && pending ? t('chat.session.send.retry') : t('common.action.send'));
+watch(() => props.sessionId, () => { text.value = ''; focus.value=null; pending = null; actionErrorState.value = null; noticeKey.value = ''; });
 const cardOperations = new Set(['task_card_supplement', 'revise_task', 'submit_task_result', 'start_sub_session', 'send_to_sub_session', 'stop_sub_session']);
 const cardQueries = new Set(['get_task', 'list_tasks', 'inspect_sub_session']);
 const handoffs = computed(() => {
@@ -237,12 +260,12 @@ async function send() {
   if (props.publicDetail) { await sendShared(); return; }
   const w = props.workspace, id = props.sessionId;
   if (!pending || pending.text !== text.value || JSON.stringify(pending.focus)!==JSON.stringify(focus.value?.target) || JSON.stringify(pending.paths)!==JSON.stringify(props.attachmentPaths||[]) || JSON.stringify(pending.ids)!==JSON.stringify(props.attachmentIds||[])) pending = { ...(focus.value ? {focus:focus.value.target} : {}),paths:[...(props.attachmentPaths||[])],ids:[...(props.attachmentIds||[])],text: text.value, key: crypto.randomUUID() };
-  const request = pending; submitting.value = true; emit('sending',true); actionError.value = ''; notice.value = '';
+  const request = pending; submitting.value = true; emit('sending',true); actionErrorState.value = null; noticeKey.value = '';
   try { await managerApi.input(w, id, request.text, request.key, undefined, 'steer',request.paths,request.ids,request.focus); if (id !== props.sessionId || w !== props.workspace) return; text.value = ''; focus.value=null; pending = null; emit('sent'); await flow.refresh(); }
   catch (e) {
     if (id === props.sessionId && w === props.workspace) {
       if (e instanceof D2ApiError && e.code === 'assistant_model_required') emit('assistantModelRequired');
-      else actionError.value = e instanceof Error ? e.message : '发送失败，可原样重试';
+      else actionErrorState.value = e instanceof Error ? { raw: e.message } : { key: 'chat.session.error.sendFailed' };
     }
   }
   finally { submitting.value = false;emit('sending',false); }
@@ -252,13 +275,19 @@ async function sendShared() {
   if (!adapter || !snapshot) return;
   const restart = continuing.value, content = text.value.trim();
   if (!content || restart && snapshot.stop_version == null) return;
-  submitting.value = true; actionError.value = ''; notice.value = '';
+  submitting.value = true; actionErrorState.value = null; noticeKey.value = '';
   try {
     const state = await adapter.mutate(restart ? 'continue' : 'append',
       restart ? { text: content, stop_version: snapshot.stop_version } : { text: content, delivery_mode: 'steer' });
     text.value = '';
-    notice.value = restart ? '已受理，等待开始新一轮' : state === 'admitted' ? '当前轮已接收补充' : state === 'queued' ? '已记录，排队处理' : '补充已提交';
-  } catch (e) { actionError.value = e instanceof Error ? e.message : '提交失败，可原样重试'; }
+    noticeKey.value = restart
+      ? 'chat.session.notice.restartAccepted'
+      : state === 'admitted'
+        ? 'chat.session.notice.admitted'
+        : state === 'queued'
+          ? 'chat.session.notice.queued'
+          : 'chat.session.notice.submitted';
+  } catch (e) { actionErrorState.value = e instanceof Error ? { raw: e.message } : { key: 'chat.session.error.submitFailed' }; }
   finally { submitting.value = false; }
 }
 
@@ -267,12 +296,12 @@ async function confirm(requestID: string, confirmed: boolean) {
   const id = props.sessionId, w = props.workspace;
   if (answering.value || props.readOnly || props.taskCenter) return;
   answering.value = requestID;
-  actionError.value = '';
+  actionErrorState.value = null;
   try {
     await managerApi.confirm(w, id, requestID, confirmed);
-    if (id === props.sessionId && w === props.workspace) notice.value = '已回答';
+    if (id === props.sessionId && w === props.workspace) noticeKey.value = 'chat.session.notice.answered';
   } catch (e) {
-    if (id === props.sessionId && w === props.workspace) actionError.value = e instanceof Error ? e.message : '答复未提交';
+    if (id === props.sessionId && w === props.workspace) actionErrorState.value = e instanceof Error ? { raw: e.message } : { key: 'chat.session.error.answerFailed' };
   } finally {
     answering.value = '';
     if (id === props.sessionId && w === props.workspace) await flow.refresh();
@@ -284,11 +313,11 @@ const assistantWorking = computed(() => props.assistantAvatarBusy === undefined 
   props.assistantAvatarBusy || ['running', 'stopping'].includes(session.value?.execution.state || ''));
 async function stop() {
   if (stopUnavailable.value) return;
-  const id = props.sessionId, w = props.workspace; controlBusy.value = true; actionError.value = ''; notice.value = '';
+  const id = props.sessionId, w = props.workspace; controlBusy.value = true; actionErrorState.value = null; noticeKey.value = '';
   try {
-    if (props.publicDetail) { await props.publicDetail.mutate('stop', {}); notice.value = '停止请求已受理，请等待状态确认'; return; }
-    await managerApi.stop(w, id); if (id === props.sessionId && w === props.workspace) { notice.value = '停止请求已受理，请等待状态确认'; emit('stopped'); await flow.refresh(); } }
-  catch (e) { if (id === props.sessionId && w === props.workspace) actionError.value = e instanceof Error ? e.message : '停止失败'; }
+    if (props.publicDetail) { await props.publicDetail.mutate('stop', {}); noticeKey.value = 'chat.session.notice.stopAccepted'; return; }
+    await managerApi.stop(w, id); if (id === props.sessionId && w === props.workspace) { noticeKey.value = 'chat.session.notice.stopAccepted'; emit('stopped'); await flow.refresh(); } }
+  catch (e) { if (id === props.sessionId && w === props.workspace) actionErrorState.value = e instanceof Error ? { raw: e.message } : { key: 'chat.session.error.stopFailed' }; }
   finally { controlBusy.value = false; }
 }
 function onMessagesScroll() {
@@ -366,62 +395,62 @@ watch(scrollSignature, async () => {
       <div class="session-heading">
         <div class="session-heading-top">
           <strong>{{ title }}</strong>
-          <span class="connection muted"><i :class="{ connected: connection === '已连接' }" aria-hidden="true" />{{ connection || '正在连接' }} · {{ status(session?.execution.state) }}</span>
+          <span class="connection muted"><i :class="{ connected: connection === t('common.state.connected') }" aria-hidden="true" />{{ connection || t('chat.session.connecting') }} · {{ status(session?.execution.state) }}</span>
         </div>
-        <span class="eyebrow">{{ subtitle || (task ? '任务执行过程' : '与你的 AI 员工协作') }}</span>
+        <span class="eyebrow">{{ subtitle || (task ? t('chat.session.subtitle.task') : t('chat.session.subtitle.chat')) }}</span>
       </div>
       <div class="header-actions">
         <slot name="header-actions" />
-        <NButton v-if="task" size="small" @click="emit('close')">关闭任务详情</NButton>
+        <NButton v-if="task" size="small" @click="emit('close')">{{ t('chat.session.closeTaskDetail') }}</NButton>
       </div>
     </header>
     <p v-if="session?.execution.block_reason" class="warning">{{ status(session.execution.block_reason) }}</p>
-    <div v-if="error" class="error" role="alert">{{ error }} <NButton size="small" @click="reload">重新加载</NButton></div>
+    <div v-if="error" class="error" role="alert">{{ error }} <NButton size="small" @click="reload">{{ t('chat.session.reload') }}</NButton></div>
     <TaskStepProgress v-if="currentProgress" :progress="currentProgress" />
     <div class="session-content"><div ref="scroll" class="messages" @scroll="onMessagesScroll">
       <NSkeleton v-if="loading" text :repeat="4" />
-      <NButton v-if="olderCursor" size="small" :loading="loadingOlder" @click="older">加载更早历史消息</NButton>
+      <NButton v-if="olderCursor" size="small" :loading="loadingOlder" @click="older">{{ t('chat.session.loadOlder') }}</NButton>
 
       <article v-if="task && initialInputText && !hasUserMessage && !turnId" class="event user initial-prompt">
-        <div class="message-meta"><strong>{{ publicDetail ? '任务输入' : '你' }}</strong><time v-if="initialInputTime" :datetime="initialInputTime">{{ clockTime(initialInputTime) }}</time></div>
+        <div class="message-meta"><strong>{{ publicDetail ? t('chat.session.sender.taskInput') : t('chat.session.sender.you') }}</strong><time v-if="initialInputTime" :datetime="initialInputTime">{{ clockTime(initialInputTime) }}</time></div>
         <p class="body">{{ initialInputText }}</p>
       </article>
-      <p v-if="!loading && !rows.length && !initialInputText" class="empty muted">{{ taskCenter || task ? '暂无执行记录。' : '暂无消息，发送工作需求开始协作。' }}</p>
+      <p v-if="!loading && !rows.length && !initialInputText" class="empty muted">{{ taskCenter || task ? t('chat.session.empty.task') : t('chat.session.empty.chat') }}</p>
       <article v-for="{ event: row, replies, handoff } in messages" :key="messageKey(row)" :data-history-key="messageKey(row)" :class="['event', { user: isUser(row), tool: !!row.tool_use_id, thinking: row.type === 'agent.thinking', report: row.source_kind === 'task_report', 'turn-event': row.type === 'turn.updated', 'error-event': row.type === 'session.error' }]">
         <template v-if="row.action"><strong>{{ row.action.title }}</strong><p class="body">{{ row.action.message }}</p></template>
         <template v-else-if="handoff">
           <div class="handoff-receipt">
             <span aria-hidden="true">↳</span>
-            <div><strong>已启动子会话</strong><small>{{ tasks?.find(item => item.task_id === handoff.task)?.title }}</small></div>
-            <button type="button" class="card-link" @click="emit('openActivity',handoff.task)">查看实况 ↗</button>
+            <div><strong>{{ t('chat.session.handoff.started') }}</strong><small>{{ tasks?.find(item => item.task_id === handoff.task)?.title }}</small></div>
+            <button type="button" class="card-link" @click="emit('openActivity',handoff.task)">{{ t('chat.session.handoff.viewLive') }}</button>
           </div>
           <SubSessionActivity :key="workspace + handoff.session" :workspace="workspace" :session="handoff.session" compact />
         </template>
         <template v-else-if="row.type==='task.card_created' && row.task_id">
-          <button v-if="dockedTasks" class="card-link" @click="showOrigin(row.task_id)">查看任务 · {{ row.title || linkedTask(row)?.title }}</button>
+          <button v-if="dockedTasks" class="card-link" @click="showOrigin(row.task_id)">{{ t('chat.session.card.viewWithTitle', { title: String(row.title || linkedTask(row)?.title || '') }) }}</button>
           <TaskCard v-else-if="linkedTask(row)?.card" :task="linkedTask(row)!" :workspace="workspace" :can-revise="canCompose" @revise="revise(linkedTask(row)!, $event)" @changed="emit('changed')" @details="emit('openTask',{kind:'task',id:$event || row.task_id!})" />
-          <button v-else class="card-link" @click="showOrigin(row.task_id)">{{ row.title || '查看任务' }}</button>
+          <button v-else class="card-link" @click="showOrigin(row.task_id)">{{ row.title || t('chat.tool.viewTask') }}</button>
         </template>
-        <button v-else-if="linkedTask(row)?.card && (row.source_kind==='task_report' || row.name==='task_delegation_create_session' || row.source_kind==='video_generation')" class="card-link" @click="showOrigin(linkedTask(row)!.task_id)">{{ row.source_kind==='task_report' ? '收到后台回报' : row.source_kind==='video_generation' ? '视频生成结果已更新' : '后台已接手' }} · 查看任务</button>
-        <button v-else-if="row.source_kind==='task_report' && legacyAnchors.has(linkedTask(row)?.task_id)" class="card-link" @click="showOrigin(linkedTask(row)!.task_id)">收到后台回报 · 查看任务</button>
+        <button v-else-if="linkedTask(row)?.card && (row.source_kind==='task_report' || row.name==='task_delegation_create_session' || row.source_kind==='video_generation')" class="card-link" @click="showOrigin(linkedTask(row)!.task_id)">{{ t('chat.session.card.linkWithAction', { label: row.source_kind==='task_report' ? t('chat.session.card.link.report') : row.source_kind==='video_generation' ? t('chat.session.card.link.video') : t('chat.session.card.link.delegated') }) }}</button>
+        <button v-else-if="row.source_kind==='task_report' && legacyAnchors.has(linkedTask(row)?.task_id)" class="card-link" @click="showOrigin(linkedTask(row)!.task_id)">{{ t('chat.session.card.linkWithAction', { label: t('chat.session.card.link.report') }) }}</button>
         <SessionToolCall v-else-if="row.tool_use_id" :data-task-card="row.name==='task_delegation_create_session' ? linkedTask(row)?.task_id : undefined" :event="row" :task="linkedTask(row) || undefined" :reports="reportedResults" :workspace="publicDetail ? undefined : workspace" :task-title="linkedTask(row)?.title || undefined" :can-open-task="!publicDetail && !!toolTaskTarget(row)" @open-task="emit('openTask', $event)" />
         <SessionTaskReport v-else-if="row.source_kind === 'task_report'" :workspace="publicDetail ? undefined : workspace" :event="row" :reply="replies" :title="linkedTask(row)?.title || undefined" :can-open-task="!publicDetail && !!taskReport(row)?.task" @open-task="emit('openTask', $event, taskReport(row)?.turnID)" />
         <template v-else-if="row.type === 'turn.updated'"><div class="turn-divider"><span class="muted">{{ status(row.status) }}</span></div><p v-if="row.error" class="error">{{ row.error.message }}</p></template>
         <template v-else>
-          <div class="message-meta"><strong>{{ row.source_kind === 'work_item_amendment' ? '事项要求更新' : row.source_kind === 'work_item_notice' || row.source_kind === 'work_item_assignment' || row.source_kind === 'work_item_result' ? '事项交接' : isUser(row) ? (publicDetail ? '任务输入' : '你') : row.type === 'session.error' ? '会话提示' : title }}</strong><time v-if="row.occurred_at" :datetime="row.occurred_at">{{ clockTime(row.occurred_at) }}</time><span v-if="row.type === 'agent.thinking'" class="thinking-badge">思考过程</span></div>
-          <p v-if="isUser(row)" class="body">{{ eventText(row) }}</p><details v-else-if="row.type === 'agent.thinking'" class="thinking-box"><summary>查看思考过程</summary><SessionMarkdown :text="eventText(row)" /></details><SessionMarkdown v-else :text="eventText(row)" />
+          <div class="message-meta"><strong>{{ row.source_kind === 'work_item_amendment' ? t('chat.session.sender.workItemAmendment') : row.source_kind === 'work_item_notice' || row.source_kind === 'work_item_assignment' || row.source_kind === 'work_item_result' ? t('chat.session.sender.workItemHandoff') : isUser(row) ? (publicDetail ? t('chat.session.sender.taskInput') : t('chat.session.sender.you')) : row.type === 'session.error' ? t('chat.session.sender.notice') : title }}</strong><time v-if="row.occurred_at" :datetime="row.occurred_at">{{ clockTime(row.occurred_at) }}</time><span v-if="row.type === 'agent.thinking'" class="thinking-badge">{{ t('chat.session.thinking.badge') }}</span></div>
+          <p v-if="isUser(row)" class="body">{{ eventText(row) }}</p><details v-else-if="row.type === 'agent.thinking'" class="thinking-box"><summary>{{ t('chat.session.thinking.summary') }}</summary><SessionMarkdown :text="eventText(row)" /></details><SessionMarkdown v-else :text="eventText(row)" />
           <template v-for="(file, index) in row.attachments" :key="file.id || file.path || index">
-            <button v-if="!publicDetail && liveAttachment(file).status !== 'failed' && (liveAttachment(file).path || file.id && attachmentLookup)" class="attachment-link" :title="liveAttachment(file).path" :disabled="!!file.id && readingAttachments.has(file.id)" @click="downloadAttachment(file)">▤ {{ liveAttachment(file).name }} · {{ liveAttachment(file).path || liveAttachment(file).status === 'ready' ? (file.size_bytes/1024).toFixed(1) + ' KB ↓' : '准备中，点击查看状态' }}</button>
-            <span v-else class="attachment-link" role="status">▤ {{ liveAttachment(file).name }} · {{ liveAttachment(file).status === 'failed' ? '附件不可用' : liveAttachment(file).status === 'ready' ? '已就绪' : '正在准备附件' }}</span>
+            <button v-if="!publicDetail && liveAttachment(file).status !== 'failed' && (liveAttachment(file).path || file.id && attachmentLookup)" class="attachment-link" :title="liveAttachment(file).path" :disabled="!!file.id && readingAttachments.has(file.id)" @click="downloadAttachment(file)">▤ {{ liveAttachment(file).name }} · {{ liveAttachment(file).path || liveAttachment(file).status === 'ready' ? (file.size_bytes/1024).toFixed(1) + ' KB ↓' : t('chat.session.attachment.preparingClick') }}</button>
+            <span v-else class="attachment-link" role="status">▤ {{ liveAttachment(file).name }} · {{ liveAttachment(file).status === 'failed' ? t('chat.session.attachment.unavailable') : liveAttachment(file).status === 'ready' ? t('chat.session.attachment.ready') : t('chat.draft.preparing') }}</span>
           </template>
         </template>
         <template v-if="row.source_kind==='task_report' && (linkedTask(row)?.card || legacyAnchors.has(linkedTask(row)?.task_id))">
           <SessionMarkdown v-for="reply in replies" :key="reply.seq" :text="eventText(reply)" />
         </template>
-        <PublishedArtifacts v-if="!publicDetail && row.published_artifacts?.length" :workspace="workspace" :files="row.published_artifacts" :can-revise="canCompose" @revise="id=>selectFocus(row.published_artifacts?.find(f=>f.artifact_id===id)?.name || '文件',{artifact_id:id})" />
+        <PublishedArtifacts v-if="!publicDetail && row.published_artifacts?.length" :workspace="workspace" :files="row.published_artifacts" :can-revise="canCompose" @revise="id=>selectFocus(row.published_artifacts?.find(f=>f.artifact_id===id)?.name || undefined,'chat.artifact.defaultFile',{artifact_id:id})" />
       </article>
-      <section v-if="effectiveArtifacts.length" class="event inline-artifacts" aria-label="本任务产物">
-        <div class="inline-artifacts-head"><span>任务产物 ({{ effectiveArtifacts.length }})</span><small>点击在右侧画布预览或下载</small></div>
+      <section v-if="effectiveArtifacts.length" class="event inline-artifacts" :aria-label="t('chat.session.artifacts.aria')">
+        <div class="inline-artifacts-head"><span>{{ t('chat.session.artifacts.heading', { count: effectiveArtifacts.length }) }}</span><small>{{ t('chat.session.artifacts.hint') }}</small></div>
         <div class="inline-artifacts-grid">
           <div v-for="file in effectiveArtifacts" :key="file.id" :class="['artifact-surface-card', { selected: selectedArtifactId === file.id }]">
             <button type="button" class="artifact-card-main" @click="emit('selectArtifact', file)">
@@ -430,9 +459,9 @@ watch(scrollSignature, async () => {
                 <strong>{{ file.name }}</strong>
                 <small>{{ classifyArtifact(file).label }}<template v-if="file.size != null"> · {{ formatArtifactSize(file.size) }}</template></small>
               </span>
-              <span class="artifact-preview-cue">{{ classifyArtifact(file).previewable ? '预览 →' : '仅下载' }}</span>
+              <span class="artifact-preview-cue">{{ classifyArtifact(file).previewable ? t('chat.session.artifacts.previewCue') : t('chat.session.artifacts.downloadOnlyCue') }}</span>
             </button>
-            <NButton size="tiny" secondary :disabled="Boolean(artifactBusy)" @click="triggerArtifactDownload(file)">下载</NButton>
+            <NButton size="tiny" secondary :disabled="Boolean(artifactBusy)" @click="triggerArtifactDownload(file)">{{ t('common.action.download') }}</NButton>
           </div>
         </div>
       </section>
@@ -441,18 +470,18 @@ watch(scrollSignature, async () => {
     <footer v-if="!turnId && writable">
       <section v-for="action in session?.execution.required_actions" :key="action.request_id" class="confirmation">
         <strong>{{ action.title }}</strong><p>{{ action.message }}</p>
-        <div v-if="!taskCenter && action.type === 'confirmation'" class="actions"><NButton size="small" :disabled="!!answering || readOnly || !session?.accepts_input" @click="confirm(action.request_id, false)">否</NButton><NButton size="small" type="primary" :disabled="!!answering || readOnly || !session?.accepts_input" @click="confirm(action.request_id, true)">是</NButton></div>
+        <div v-if="!taskCenter && action.type === 'confirmation'" class="actions"><NButton size="small" :disabled="!!answering || readOnly || !session?.accepts_input" @click="confirm(action.request_id, false)">{{ t('chat.session.confirm.no') }}</NButton><NButton size="small" type="primary" :disabled="!!answering || readOnly || !session?.accepts_input" @click="confirm(action.request_id, true)">{{ t('chat.session.confirm.yes') }}</NButton></div>
       </section>
       <p v-if="actionError" class="error" role="alert">{{ actionError }}</p><p v-if="notice" class="muted" role="status">{{ notice }}</p>
-      <p v-if="session && !session.accepts_input" class="warning">{{ session.lifecycle === 'archived' ? '此会话已归档，历史仍可查看，不能继续发送。' : `暂不能输入：${session.input_block_reason || session.lifecycle}` }}</p>
-      <p v-if="held" class="warning">当前任务在等待确认或交接。补充会先排队，暂不能停止。</p>
+      <p v-if="session && !session.accepts_input" class="warning">{{ session.lifecycle === 'archived' ? t('chat.session.archivedNotice') : t('chat.session.inputBlocked', { reason: session.input_block_reason || session.lifecycle }) }}</p>
+      <p v-if="held" class="warning">{{ t('chat.session.heldWarning') }}</p>
       <div class="composer-card" :class="{ disabled: !canCompose, 'is-active': isActiveExecution }">
-        <div v-if="focus" class="card-focus">正在补充「{{ focus.title }}」{{ focus.target.artifact_id ? ' · 已选定文件版本' : '' }} <button type="button" aria-label="取消引用" @click="focus=null">×</button></div>
-        <NInput ref="composer" v-model:value="text" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" :disabled="!canCompose || submitting || controlBusy" :placeholder="continuing ? '填写新一轮的要求' : task ? '给此任务补充要求，按顺序接续执行...' : '发送消息，任务执行期间仍可继续对话'" @keydown.enter.exact="onEnter" />
+        <div v-if="focus" class="card-focus">{{ t('chat.session.focus.banner', { title: focus.title || t(focus.fallbackKey) }) }}{{ focus.target.artifact_id ? t('chat.session.focus.withArtifact') : '' }} <button type="button" :aria-label="t('chat.session.focus.cancelAria')" @click="focus=null">×</button></div>
+        <NInput ref="composer" v-model:value="text" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" :disabled="!canCompose || submitting || controlBusy" :placeholder="continuing ? t('chat.session.placeholder.continue') : task ? t('chat.session.placeholder.task') : t('chat.session.placeholder.chat')" @keydown.enter.exact="onEnter" />
         <div class="actions">
           <div v-if="$slots.attachments" class="composer-attachments"><slot name="attachments" /></div>
           <div class="composer-right-controls">
-            <span class="composer-hint">Enter 发送 · Shift + Enter 换行</span>
+            <span class="composer-hint">{{ t('chat.session.composerHint') }}</span>
             <NButton v-if="!hideStop && (!publicDetail || shared?.can_stop)" size="small" circle :secondary="!isActiveExecution" :type="isActiveExecution ? 'error' : 'default'" class="stop-exec-btn" :class="{ quiet: !isActiveExecution }" :loading="controlBusy" :disabled="stopUnavailable" :title="stopLabel" :aria-label="stopLabel" @click="stop">
               <template #icon><ConversationControlIcon kind="stop" /></template>
             </NButton>

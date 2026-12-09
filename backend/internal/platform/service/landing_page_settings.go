@@ -128,6 +128,7 @@ var reservedLandingPageSegments = map[string]struct{}{
 	"register":         {},
 	"status":           {},
 	"tasks":            {},
+	"templates":        {},
 	"webhooks":         {},
 }
 

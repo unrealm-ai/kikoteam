@@ -1,4 +1,5 @@
 import type { ExecutionEngine, ModelItem, ModelProtocol } from '../types';
+import { t, type MessageKey } from '../i18n';
 
 export interface ExecutionEngineMeta {
   value: ExecutionEngine;
@@ -9,37 +10,46 @@ export interface ExecutionEngineMeta {
   protocolHint: string;
 }
 
-const EXECUTION_ENGINE_META_MAP: Record<ExecutionEngine, ExecutionEngineMeta> = {
+interface ExecutionEngineSpec {
+  value: ExecutionEngine;
+  labelKey: MessageKey;
+  shortLabel: string;
+  supportedProtocols: ModelProtocol[];
+  requiredProtocolLabel: string;
+  protocolHintKey: MessageKey;
+}
+
+const EXECUTION_ENGINE_SPECS: Record<ExecutionEngine, ExecutionEngineSpec> = {
   pi: {
     value: 'pi',
-    label: 'PI 原生引擎 (默认 · 全协议兼容)',
+    labelKey: 'tasks.presentation.engine.pi.label',
     shortLabel: 'PI',
     supportedProtocols: ['chat_completions', 'openai_responses', 'anthropic_messages'],
     requiredProtocolLabel: 'Chat Completions / Responses / Anthropic Messages',
-    protocolHint: 'PI 原生引擎支持全部三种模型协议（Chat Completions、OpenAI Responses、Anthropic Messages）。'
+    protocolHintKey: 'tasks.presentation.engine.pi.protocolHint',
   },
   claudecode: {
     value: 'claudecode',
-    label: 'Claude Code (Anthropic Messages 协议)',
+    labelKey: 'tasks.presentation.engine.claudecode.label',
     shortLabel: 'Claude Code',
     supportedProtocols: ['anthropic_messages'],
     requiredProtocolLabel: 'Anthropic Messages (/v1/messages)',
-    protocolHint: 'Claude Code 引擎仅支持 Anthropic Messages (/v1/messages) 协议模型，已自动筛选兼容模型。'
+    protocolHintKey: 'tasks.presentation.engine.claudecode.protocolHint',
   },
   codex: {
     value: 'codex',
-    label: 'Codex (OpenAI Responses 协议)',
+    labelKey: 'tasks.presentation.engine.codex.label',
     shortLabel: 'Codex',
     supportedProtocols: ['openai_responses'],
     requiredProtocolLabel: 'OpenAI Responses (/v1/responses)',
-    protocolHint: 'Codex 引擎仅支持 OpenAI Responses (/v1/responses) 协议模型，已自动筛选兼容模型。'
-  }
+    protocolHintKey: 'tasks.presentation.engine.codex.protocolHint',
+  },
 };
 
 export const EXECUTION_ENGINE_OPTIONS: Array<{ label: string; value: ExecutionEngine }> = [
-  { label: EXECUTION_ENGINE_META_MAP.pi.label, value: 'pi' },
-  { label: EXECUTION_ENGINE_META_MAP.claudecode.label, value: 'claudecode' },
-  { label: EXECUTION_ENGINE_META_MAP.codex.label, value: 'codex' }
+  { get label() { return t(EXECUTION_ENGINE_SPECS.pi.labelKey); }, value: 'pi' },
+  { get label() { return t(EXECUTION_ENGINE_SPECS.claudecode.labelKey); }, value: 'claudecode' },
+  { get label() { return t(EXECUTION_ENGINE_SPECS.codex.labelKey); }, value: 'codex' },
 ];
 
 export function normalizeExecutionEngine(engine?: string | null): ExecutionEngine {
@@ -50,7 +60,15 @@ export function normalizeExecutionEngine(engine?: string | null): ExecutionEngin
 }
 
 export function getExecutionEngineMeta(engine?: ExecutionEngine | string | null): ExecutionEngineMeta {
-  return EXECUTION_ENGINE_META_MAP[normalizeExecutionEngine(engine)];
+  const spec = EXECUTION_ENGINE_SPECS[normalizeExecutionEngine(engine)];
+  return {
+    value: spec.value,
+    label: t(spec.labelKey),
+    shortLabel: spec.shortLabel,
+    supportedProtocols: spec.supportedProtocols,
+    requiredProtocolLabel: spec.requiredProtocolLabel,
+    protocolHint: t(spec.protocolHintKey),
+  };
 }
 
 export function isModelCompatibleWithEngine(
@@ -89,51 +107,51 @@ export interface StatusMeta {
 export function getEmployeeStatusMeta(status?: string): StatusMeta {
   switch (status) {
     case 'active':
-      return { label: '运行中', tagType: 'success', dotColor: '#10B981' };
+      return { label: t('common.state.running'), tagType: 'success', dotColor: '#10B981' };
     case 'pending_setup':
-      return { label: '待配置渠道', tagType: 'info', dotColor: '#3B82F6' };
+      return { label: t('tasks.presentation.employeeStatus.pendingSetup'), tagType: 'info', dotColor: '#3B82F6' };
     case 'warning':
-      return { label: '告警异常', tagType: 'warning', dotColor: '#F59E0B' };
+      return { label: t('tasks.presentation.employeeStatus.warning'), tagType: 'warning', dotColor: '#F59E0B' };
     case 'disabled':
     default:
-      return { label: '已停用', tagType: 'default', dotColor: '#94A3B8' };
+      return { label: t('common.state.disabled'), tagType: 'default', dotColor: '#94A3B8' };
   }
 }
 
 export function getTaskStatusMeta(status?: string): StatusMeta {
   switch (status) {
     case 'succeeded':
-      return { label: '已完成', tagType: 'success' };
+      return { label: t('common.state.completed'), tagType: 'success' };
     case 'running':
-      return { label: '运行中', tagType: 'info' };
+      return { label: t('common.state.running'), tagType: 'info' };
     case 'waiting_approval':
-      return { label: '待人工确认', tagType: 'warning' };
+      return { label: t('tasks.presentation.taskStatus.waitingApproval'), tagType: 'warning' };
     case 'waiting_input':
-      return { label: '待补充信息', tagType: 'warning' };
+      return { label: t('tasks.presentation.taskStatus.waitingInput'), tagType: 'warning' };
     case 'canceling':
-      return { label: '取消中', tagType: 'warning' };
+      return { label: t('tasks.presentation.taskStatus.canceling'), tagType: 'warning' };
     case 'canceled':
-      return { label: '已取消', tagType: 'default' };
+      return { label: t('common.state.cancelled'), tagType: 'default' };
     case 'failed':
-      return { label: '执行失败', tagType: 'error' };
+      return { label: t('tasks.presentation.taskStatus.failed'), tagType: 'error' };
     case 'rejected':
-      return { label: '已拦截拒绝', tagType: 'error' };
+      return { label: t('tasks.presentation.taskStatus.rejected'), tagType: 'error' };
     case 'unknown':
     default:
-      return { label: '结果待核对', tagType: 'warning' };
+      return { label: t('tasks.presentation.taskStatus.unknown'), tagType: 'warning' };
   }
 }
 
 export function getGatewayChannelStatusMeta(status?: string): StatusMeta {
   switch (status) {
     case 'online':
-      return { label: '在线', tagType: 'success' };
+      return { label: t('tasks.presentation.gatewayStatus.online'), tagType: 'success' };
     case 'degraded':
-      return { label: '延迟波动', tagType: 'warning' };
+      return { label: t('tasks.presentation.gatewayStatus.degraded'), tagType: 'warning' };
     case 'offline':
-      return { label: '离线断开', tagType: 'error' };
+      return { label: t('tasks.presentation.gatewayStatus.offline'), tagType: 'error' };
     default:
-      return { label: '状态未知', tagType: 'default' };
+      return { label: t('tasks.presentation.gatewayStatus.unknown'), tagType: 'default' };
   }
 }
 
@@ -175,7 +193,7 @@ export function parseTrendPathPoints(trendPath: string, trendDates: string[] = [
   return matches.map((m, idx) => ({
     x: Number(m[1]),
     y: Number(m[2]),
-    date: trendDates[idx] ?? `节点 ${idx + 1}`
+    date: trendDates[idx] ?? t('tasks.presentation.trend.point', { index: idx + 1 })
   }));
 }
 
@@ -207,14 +225,14 @@ export function parseSkillMarkdown(rawMarkdown: string): ParsedSkillMarkdown {
   }
 
   const headingMatch = /^#\s+(.+)$/m.exec(body);
-  const title = meta['name'] || meta['title'] || (headingMatch?.[1]?.trim() || '自定义导入技能');
+  const title = meta['name'] || meta['title'] || (headingMatch?.[1]?.trim() || t('tasks.presentation.skill.defaultTitle'));
   const codeBase = meta['code'] || meta['slug'] || title
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '');
   const code = codeBase || `custom_skill_${Date.now().toString(36)}`;
   const version = meta['version'] || 'v1.0.0';
-  const description = meta['description'] || meta['desc'] || `从 Markdown 文档导入：${title}`;
+  const description = meta['description'] || meta['desc'] || t('tasks.presentation.skill.defaultDescription', { title });
   const rawTools = meta['tools'] || meta['requiredtooltags'] || meta['required_tools'] || '';
   const requiredToolTagsStr = rawTools.replace(/^\[|\]$/g, '').split(',').map(s => s.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean).join(', ');
 

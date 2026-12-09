@@ -5,6 +5,7 @@ import { NButton, NTab, NTabs } from 'naive-ui';
 import PlatformTraceReplay from './PlatformTraceReplay.vue';
 import PlatformTasksView from './PlatformTasksView.vue';
 import PlatformHumanInbox from './PlatformHumanInbox.vue';
+import { t } from '../i18n';
 const props = defineProps<{
   workspace: string;
   canTrace?: boolean;
@@ -34,9 +35,9 @@ function handleModuleTabChange(tab: string) {
 <template>
   <div class="d2-tasks-collab">
     <div class="collab-header">
-      <D2PageHeader title="任务卡">
+      <D2PageHeader :title="t('tasks.center.title')">
         <template #actions>
-          <NButton size="small" secondary @click="page?.refresh()">刷新</NButton>
+          <NButton size="small" secondary @click="page?.refresh()">{{ t('common.action.refresh') }}</NButton>
         </template>
       </D2PageHeader>
 
@@ -47,8 +48,8 @@ function handleModuleTabChange(tab: string) {
         class="module-tabs"
         @update:value="handleModuleTabChange"
       >
-        <NTab name="tasks">任务卡列表</NTab>
-        <NTab name="approvals">待我确认</NTab>
+        <NTab name="tasks">{{ t('tasks.center.tab.tasks') }}</NTab>
+        <NTab name="approvals">{{ t('tasks.center.tab.approvals') }}</NTab>
       </NTabs>
     </div>
 

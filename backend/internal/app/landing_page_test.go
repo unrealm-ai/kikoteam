@@ -440,3 +440,82 @@ func TestWebFilesServesStaticDocsAndBlogPages(t *testing.T) {
 		t.Fatalf("static/reserved paths unexpectedly queried ResolvePublic: %v", resolver.calls)
 	}
 }
+
+func TestWebFilesServesEnglishLandingAndPublicTemplates(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"index.html":                               "<!doctype html><title>SPA</title>",
+		"en/index.html":                            "<!doctype html><html lang=\"en\"><h1>KIKO English</h1>",
+		"templates/index.html":                     "<!doctype html><h1>AI 员工模板市场</h1>",
+		"templates/index.md":                       "# AI 员工模板市场\n",
+		"templates/business-analyst/index.html":    "<!doctype html><h1>经营数据分析师</h1>",
+		"templates/business-analyst.md":            "# 经营数据分析师\n",
+		"en/templates/index.html":                  "<!doctype html><html lang=\"en\"><h1>AI Employee Templates</h1>",
+		"en/templates/index.md":                    "# AI Employee Templates\n",
+		"en/templates/business-analyst/index.html": "<!doctype html><html lang=\"en\"><h1>Business Data Analyst</h1>",
+		"en/templates/business-analyst.md":         "# Business Data Analyst\n",
+	}
+	for rel, body := range files {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	resolver := &stubLandingResolver{}
+	handler := webFilesWithLanding(dir, resolver, nil, nil)
+
+	for _, tc := range []struct {
+		req  string
+		want string
+	}{
+		{"/en", "/en/"},
+		{"/en/index.html", "/en/"},
+		{"/templates", "/templates/"},
+		{"/templates/business-analyst", "/templates/business-analyst/"},
+		{"/en/templates", "/en/templates/"},
+		{"/en/templates/business-analyst", "/en/templates/business-analyst/"},
+	} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.req, nil))
+		if w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != tc.want {
+			t.Fatalf("GET %s = %d Location=%q, want 301 %q", tc.req, w.Code, w.Header().Get("Location"), tc.want)
+		}
+	}
+
+	for _, tc := range []struct {
+		path   string
+		wantCT string
+		substr string
+	}{
+		{"/en/", "text/html; charset=utf-8", "KIKO English"},
+		{"/templates/", "text/html; charset=utf-8", "AI 员工模板市场"},
+		{"/templates/index.md", "text/markdown; charset=utf-8", "# AI 员工模板市场"},
+		{"/templates/business-analyst/", "text/html; charset=utf-8", "经营数据分析师"},
+		{"/templates/business-analyst.md", "text/markdown; charset=utf-8", "# 经营数据分析师"},
+		{"/en/templates/", "text/html; charset=utf-8", "AI Employee Templates"},
+		{"/en/templates/index.md", "text/markdown; charset=utf-8", "# AI Employee Templates"},
+		{"/en/templates/business-analyst/", "text/html; charset=utf-8", "Business Data Analyst"},
+		{"/en/templates/business-analyst.md", "text/markdown; charset=utf-8", "# Business Data Analyst"},
+	} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if w.Code != http.StatusOK || w.Header().Get("Content-Type") != tc.wantCT || !strings.Contains(w.Body.String(), tc.substr) {
+			t.Fatalf("GET %s = %d ct=%q body=%q", tc.path, w.Code, w.Header().Get("Content-Type"), w.Body.String())
+		}
+	}
+
+	for _, missing := range []string{"/templates/missing/", "/en/templates/missing/"} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, missing, nil))
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("GET %s = %d, want 404", missing, w.Code)
+		}
+	}
+	if len(resolver.calls) != 0 {
+		t.Fatalf("reserved /en and /templates paths unexpectedly queried ResolvePublic: %v", resolver.calls)
+	}
+}

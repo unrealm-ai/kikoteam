@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { platformRequest, post } from '../api/platform';
+import { formatDateTime, t } from '../i18n';
 
 const props = defineProps<{ kind: 'image' | 'video' }>();
 interface Entry {
@@ -23,16 +24,16 @@ const records = ref<Entry[]>([]),
 const busy = ref(false),
   error = ref('');
 const lifetime = new AbortController();
-const labels: Record<string, string> = {
-  admitted: '已受理',
-  dispatched: '生成中',
-  ready: '已保存',
-  failed: '失败',
-  pending_review: '待核对',
-  settled: '已扣分',
-  pending: '待结算',
-  no_charge: '零收费',
-};
+const labels = computed<Record<string, string>>(() => ({
+  admitted: t('settings.genRecords.status.admitted'),
+  dispatched: t('settings.genRecords.status.dispatched'),
+  ready: t('common.state.saved'),
+  failed: t('common.state.failed'),
+  pending_review: t('settings.genRecords.status.pendingReview'),
+  settled: t('settings.genRecords.status.settled'),
+  pending: t('settings.genRecords.status.pending'),
+  no_charge: t('settings.genRecords.status.noCharge'),
+}));
 async function refresh(more = false) {
   if (busy.value) return;
   busy.value = true;
@@ -48,7 +49,7 @@ async function refresh(more = false) {
     });
     if (lifetime.signal.aborted) return;
     if (more && result.next_cursor && result.next_cursor === cursor.value)
-      throw new Error('出图记录游标未更新，请刷新');
+      throw new Error(t('settings.genRecords.cursorStuck'));
     records.value = more ? [...records.value, ...result.items] : result.items;
     cursor.value = result.next_cursor || '';
     loaded.value = true;
@@ -89,25 +90,28 @@ onUnmounted(() => lifetime.abort());
 <template>
   <section class="records">
     <header>
-      <h3>{{ video ? '待核对的视频' : '全平台出图记录' }}</h3>
+      <h3>{{ video ? t('settings.genRecords.titleVideo') : t('settings.genRecords.titleImage') }}</h3>
       <span v-if="video && loaded && !error" class="count">{{
         records.length === 100 ? '100+' : records.length
       }}</span>
-      <button type="button" class="refresh" :disabled="busy" aria-label="刷新记录" @click="refresh()">
-        刷新
+      <button type="button" class="refresh" :disabled="busy" :aria-label="t('settings.genRecords.refreshAria')" @click="refresh()">
+        {{ t('common.action.refresh') }}
       </button>
     </header>
     <p v-if="error" role="alert">{{ error }}</p>
-    <p v-else-if="!loaded" class="empty">正在读取记录…</p>
-    <p v-else-if="!records.length" class="empty">{{ video ? '暂无待核对记录' : '暂无出图记录' }}</p>
+    <p v-else-if="!loaded" class="empty">{{ t('settings.shared.loadingRecords') }}</p>
+    <p v-else-if="!records.length" class="empty">{{ video ? t('settings.genRecords.emptyVideo') : t('settings.genRecords.emptyImage') }}</p>
     <div v-if="records.length" class="list">
       <article v-for="item in records" :key="item.generation_id">
         <template v-if="!video"
-          ><strong>{{ item.agent_name }}</strong> · {{ item.operation === 'edit' ? '图生图' : '文生图' }} · {{ labels[item.status || ''] }} ·
+          ><strong>{{ item.agent_name }}</strong> · {{ item.operation === 'edit' ? t('settings.shared.imageToImage') : t('settings.shared.textToImage') }} · {{ labels[item.status || ''] }} ·
           {{ labels[item.billing_status || ''] }}
           <p>
-            {{ item.started_at && new Date(item.started_at).toLocaleString() }} · 单价
-            {{ item.credits_per_image }} · 实扣 {{ item.charged_credits ?? '待确认' }}
+            {{ t('settings.genRecords.imageMeta', {
+              time: formatDateTime(item.started_at),
+              unitPrice: item.credits_per_image ?? '',
+              charged: item.charged_credits ?? t('settings.genRecords.pendingCharge'),
+            }) }}
           </p></template
         >
         <code>{{ item.generation_id }}</code>
@@ -121,19 +125,19 @@ onUnmounted(() => lifetime.abort());
             reason = '';
           "
         >
-          处理核对
+          {{ t('settings.genRecords.resolveButton') }}
         </button>
         <div v-if="selected === item.generation_id" class="resolve">
-          <input v-model="reason" aria-label="核对依据" placeholder="填写核对依据" maxlength="1024" />
+          <input v-model="reason" :aria-label="t('settings.genRecords.reasonAria')" :placeholder="t('settings.genRecords.reasonPlaceholder')" maxlength="1024" />
           <button type="button" :disabled="busy || !reason.trim()" @click="resolve('reconcile')">
-            {{ video ? '恢复原生成记录' : '核对原图' }}
+            {{ video ? t('settings.genRecords.reconcileVideo') : t('settings.genRecords.reconcileImage') }}
           </button>
           <button type="button" :disabled="busy || !reason.trim()" @click="resolve('close_no_charge')">
-            确认无产物，零收费关闭
+            {{ t('settings.genRecords.closeNoCharge') }}
           </button>
         </div>
       </article>
-      <button v-if="cursor" type="button" :disabled="busy" @click="refresh(true)">加载更多</button>
+      <button v-if="cursor" type="button" :disabled="busy" @click="refresh(true)">{{ t('settings.shared.loadMore') }}</button>
     </div>
   </section>
 </template>

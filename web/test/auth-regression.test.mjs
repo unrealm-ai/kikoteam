@@ -352,14 +352,18 @@ test('Auth 3: Google OAuth flow validates state, handles cancellation, and suppo
 
 test('Auth 4: AuthView and Direction2App wire email login, registration verification code, forgot/reset password, Google OAuth, and logout', () => {
   const authView = readRel('src/direction2/views/AuthView.vue');
+  const shellZh = readRel('src/direction2/i18n/locales/zh-CN/shell.ts');
   assert.match(authView, /handleRegister/);
   assert.match(authView, /handleSendVerificationCode\('register'\)/);
   assert.match(authView, /handleSendVerificationCode\('reset_password'\)/);
   assert.match(authView, /handleResetPassword/);
-  assert.match(authView, /重新发送验证码/);
-  assert.match(authView, /忘记密码？/);
+  assert.match(authView, /t\('shell\.auth\.code\.resend'\)/);
+  assert.match(shellZh, /'auth\.code\.resend':\s*'重新发送验证码'/);
+  assert.match(authView, /t\('shell\.auth\.link\.forgotPassword'\)/);
+  assert.match(shellZh, /'auth\.link\.forgotPassword':\s*'忘记密码？'/);
   assert.match(authView, /handleGoogleOAuthLogin/);
-  assert.match(authView, /使用 Google 账号继续/);
+  assert.match(authView, /t\('shell\.auth\.oauth\.googleContinue'\)/);
+  assert.match(shellZh, /'auth\.oauth\.googleContinue':\s*'使用 Google 账号继续'/);
   assert.ok(
     authView.indexOf('</NTabs>') < authView.indexOf('class="oauth-section"'),
     'Google OAuth section must be placed below the email login/register tabs'
@@ -369,5 +373,6 @@ test('Auth 4: AuthView and Direction2App wire email login, registration verifica
   assert.match(appShell, /<AuthView/);
   assert.match(appShell, /shellStatus === 'unauthenticated'/);
   assert.match(appShell, /requestLogout/);
-  assert.match(appShell, /退出登录/);
+  assert.match(appShell, /t\('shell\.account\.logout'\)/);
+  assert.match(shellZh, /'account\.logout':\s*'退出登录'/);
 });

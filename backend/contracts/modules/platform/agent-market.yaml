@@ -163,6 +163,8 @@ schemas:
       builtin_key:
         type: string
         description: Stable release-managed catalog key, present only for built-in official templates.
+      card:
+        $ref: '#/schemas/TemplateCard'
       recommended_rank:
         type: integer
       has_unpublished_changes: *id003
@@ -186,6 +188,75 @@ schemas:
     - content
     - is_listed
     - status
+  TemplateCard:
+    type: object
+    additionalProperties: false
+    description: Release-owned localized display copy for built-in official templates, independent of immutable template versions.
+    required:
+    - locales
+    properties:
+      locales:
+        type: object
+        additionalProperties:
+          type: object
+          additionalProperties: false
+          required:
+          - name
+          - role
+          properties:
+            name:
+              type: string
+            role:
+              type: string
+            tags:
+              type: array
+              items:
+                type: string
+            audience:
+              type: string
+            deliverables:
+              type: string
+            model_requirements:
+              type: string
+            instruction_template:
+              type: string
+            parameters:
+              type: object
+              additionalProperties:
+                type: object
+                additionalProperties: false
+                properties:
+                  label:
+                    type: string
+                  description:
+                    type: string
+                  default: {}
+                  options:
+                    type: array
+                    items:
+                      type: string
+            packages:
+              type: object
+              additionalProperties:
+                type: object
+                additionalProperties: false
+                properties:
+                  name:
+                    type: string
+                  description:
+                    type: string
+            examples:
+              type: object
+              additionalProperties:
+                type: object
+                additionalProperties: false
+                properties:
+                  title:
+                    type: string
+                  text:
+                    type: string
+                  output:
+                    type: string
   TemplateVersion:
     type: object
     additionalProperties: false

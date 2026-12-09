@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import type { useProjectDraft } from '../composables/useProjectDraft';
+import { useI18n } from '../i18n';
+const { t } = useI18n();
 defineProps<{ draft: ReturnType<typeof useProjectDraft>; disabled: boolean; directory?: string }>();
 const picker = ref<HTMLInputElement>();
 </script>
@@ -9,12 +11,12 @@ const picker = ref<HTMLInputElement>();
     <button
       type="button"
       class="pick"
-      :aria-label="directory === undefined ? '添加附件' : '上传文件'"
-      :title="directory === undefined ? '添加附件' : '上传到 project/' + directory"
+      :aria-label="directory === undefined ? t('chat.draft.addAttachmentAria') : t('chat.draft.uploadFileAria')"
+      :title="directory === undefined ? t('chat.draft.addAttachmentAria') : t('chat.draft.uploadToDirTitle', { dir: directory })"
       :disabled="disabled || (directory !== undefined && draft.pending.value)"
       @click="picker?.click()"
     >
-      {{ directory === undefined ? '＋ 附件' : '↑ 上传文件' }}
+      {{ directory === undefined ? t('chat.draft.addAttachmentButton') : t('chat.draft.uploadFileButton') }}
     </button>
     <input
       ref="picker"
@@ -28,17 +30,17 @@ const picker = ref<HTMLInputElement>();
     />
     <div v-for="f in [...draft.items.value, ...draft.uploads.value]" :key="f.key" class="chip" :title="f.path || f.name">
       <span>{{ f.name }}</span>
-      <span v-if="f.status === 'reserving'" role="status">正在准备附件</span>
+      <span v-if="f.status === 'reserving'" role="status">{{ t('chat.draft.preparing') }}</span>
       <span v-if="f.status === 'uploading'" role="status">{{ f.percent }}%</span>
       <template v-if="f.status === 'failed'">
-        <span role="alert">{{ f.error }}</span>
-        <button v-if="!f.terminal" type="button" :disabled="disabled" @click="draft.retry(f)">重试</button>
+        <span role="alert">{{ f.errorKey ? t(f.errorKey) : f.error }}</span>
+        <button v-if="!f.terminal" type="button" :disabled="disabled" @click="draft.retry(f)">{{ t('common.action.retry') }}</button>
       </template>
       <button
         v-if="draft.items.value.some((item) => item.key === f.key)"
         type="button"
         :disabled="disabled"
-        :aria-label="'移除 ' + f.name"
+        :aria-label="t('chat.draft.removeAria', { name: f.name })"
         @click="draft.remove(f.key)"
       >
         ×

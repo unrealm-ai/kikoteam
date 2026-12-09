@@ -1,5 +1,14 @@
 import { computed, ref, reactive, onScopeDispose } from 'vue';
 import { getChatAttachment, reserveChatAttachment, uploadProjectFile, type ProjectAttachment, type ProjectEntry } from '../api/project-files';
+import { t, type MessageKey } from '../i18n';
+
+class LocalizedDraftError extends Error {
+  readonly key: MessageKey;
+  constructor(key: MessageKey) {
+    super(t(key));
+    this.key = key;
+  }
+}
 
 interface UploadScope { workspace: string; conversation: string }
 interface DraftFile {
@@ -11,6 +20,7 @@ interface DraftFile {
   status: 'reserving' | 'uploading' | 'ready' | 'failed';
   percent: number;
   error: string;
+  errorKey?: MessageKey | undefined;
   source?: File;
   directory?: string | undefined;
   scope?: UploadScope;
@@ -74,6 +84,7 @@ export function useProjectDraft(
     attempts.set(item.key, controller);
     item.status = asyncAttachments && !item.attachmentId ? 'reserving' : 'uploading';
     item.error = '';
+    item.errorKey = undefined;
     item.percent = 0;
     const ready = (path: string, name: string) => {
       item.path = path;
@@ -94,7 +105,7 @@ export function useProjectDraft(
       if (asyncAttachments && !item.attachmentId) {
         const reservation = await reserveChatAttachment(target.workspace, target.conversation, source, item.key, signal);
         if (signal.aborted) return;
-        if (typeof reservation.id !== 'string' || !reservation.id) throw new Error('无法预留附件，请重试');
+        if (typeof reservation.id !== 'string' || !reservation.id) throw new LocalizedDraftError('chat.draft.error.reserveFailed');
         item.attachmentId = reservation.id;
       }
       item.status = 'uploading';
@@ -122,14 +133,24 @@ export function useProjectDraft(
         if (state?.status === 'failed') {
           item.status = 'failed';
           item.terminal = true;
-          item.error = '附件上传失败，请重新添加文件';
+          item.errorKey = 'chat.draft.error.uploadTerminal';
+          item.error = t('chat.draft.error.uploadTerminal');
           delete item.source;
           return;
         }
       }
       if (!signal.aborted) {
         item.status = 'failed';
-        item.error = e instanceof Error ? e.message : '上传失败';
+        if (e instanceof LocalizedDraftError) {
+          item.errorKey = e.key;
+          item.error = t(e.key);
+        } else if (e instanceof Error) {
+          item.errorKey = undefined;
+          item.error = e.message;
+        } else {
+          item.errorKey = 'chat.draft.error.uploadFailed';
+          item.error = t('chat.draft.error.uploadFailed');
+        }
       }
     } finally {
       attempts.delete(item.key);

@@ -1,30 +1,41 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { SessionEvent } from '../api/manager';
+import { useI18n } from '../i18n';
 import { eventText, sessionStatus, taskReport, type TaskNavigationTarget } from '../utils/session-presentation';
 import PublishedTaskVideos from './PublishedTaskVideos.vue';
 import PublishedArtifacts from './PublishedArtifacts.vue';
 import PublishedTaskImages from './PublishedTaskImages.vue';
 import SessionMarkdown from './SessionMarkdown.vue';
+const { isZh, t } = useI18n();
 const props = defineProps<{ event: SessionEvent; workspace?: string | undefined; title?: string | undefined; canOpenTask?: boolean | undefined; reply?: SessionEvent[] | undefined }>();
 const emit = defineEmits<{ openTask: [target: TaskNavigationTarget] }>();
 const report = computed(() => taskReport(props.event));
 const successful = computed(() => report.value?.outcome === 'completed' && !report.value.unknown);
+const pendingWarning = computed(() => {
+  const current = report.value;
+  if (!current) return '';
+  const parts: string[] = [];
+  if (current.background === null) parts.push(t('chat.report.backgroundUnknown'));
+  else if (current.background > 0) parts.push(t('chat.report.backgroundRemaining', { count: current.background }));
+  if (current.queued > 0) parts.push(t('chat.report.queuedRemaining', { count: current.queued }));
+  return parts.join(isZh.value ? '' : ' ');
+});
 </script>
 <template>
   <section :class="['report-card', { successful, failed: report?.outcome === 'failed' || report?.outcome === 'rejected' }]">
-    <header><span class="report-symbol" aria-hidden="true">{{ successful ? '✓' : '↳' }}</span><div><span class="report-label">任务回报</span><h3>{{ title || '任务执行结果' }}</h3></div><span class="report-outcome">{{ report ? sessionStatus(report.outcome) : '结果待核对' }}</span></header>
-    <p v-if="!report" class="report-warning">回报格式暂不可识别，请通过会话任务查看实际结果。</p>
+    <header><span class="report-symbol" aria-hidden="true">{{ successful ? '✓' : '↳' }}</span><div><span class="report-label">{{ t('chat.report.label') }}</span><h3>{{ title || t('chat.report.defaultTitle') }}</h3></div><span class="report-outcome">{{ report ? sessionStatus(report.outcome) : t('chat.report.outcomePending') }}</span></header>
+    <p v-if="!report" class="report-warning">{{ t('chat.report.invalidFormat') }}</p>
     <template v-else>
-      <div class="report-facts"><span>本轮结果已返回</span><span v-if="event.status === 'queued'">等待主对话处理</span><span v-else-if="event.status === 'started'">正在整理回报</span><span v-else>{{ sessionStatus(event.status) }}</span></div>
-      <p v-if="report.unknown" class="report-warning">存在结果未知的工具调用，不能确认任务全部成功。</p>
-      <p v-if="report.background === null || report.background > 0 || report.queued > 0" class="report-warning">{{ report.background === null ? '后台进程状态待确认。' : report.background > 0 ? `仍有 ${report.background} 个后台进程。` : '' }}{{ report.queued > 0 ? `仍有 ${report.queued} 条排队输入。` : '' }}</p>
+      <div class="report-facts"><span>{{ t('chat.report.factReturned') }}</span><span v-if="event.status === 'queued'">{{ t('chat.report.factQueued') }}</span><span v-else-if="event.status === 'started'">{{ t('chat.report.factStarted') }}</span><span v-else>{{ sessionStatus(event.status) }}</span></div>
+      <p v-if="report.unknown" class="report-warning">{{ t('chat.report.unknownWarning') }}</p>
+      <p v-if="pendingWarning" class="report-warning">{{ pendingWarning }}</p>
       <PublishedTaskImages v-if="workspace && report.task.kind === 'task' && report.images.length" :workspace="workspace" :task="report.task.id" :images="report.images" />
       <PublishedTaskVideos v-if="workspace && report.task.kind === 'task' && report.videos.length" :workspace="workspace" :task="report.task.id" :videos="report.videos" />
       <PublishedArtifacts v-if="workspace && report.files.length" :workspace="workspace" :task-id="report.task.id" :files="report.files" />
       <div v-if="reply?.length" class="report-answer"><SessionMarkdown v-for="message in reply" :key="message.message_id || message.seq" :text="eventText(message)" /></div>
-      <details class="report-original" :open="!reply?.length"><summary>{{ reply?.length ? '查看原始任务回报' : '查看本轮结果' }}</summary><SessionMarkdown :text="report.result || '本轮没有返回文本结果。'" /></details>
-      <footer><span>本轮结束不代表整个任务已完成</span><button v-if="canOpenTask" type="button" @click="emit('openTask', report.task)">查看任务与执行过程 ↗</button></footer>
+      <details class="report-original" :open="!reply?.length"><summary>{{ reply?.length ? t('chat.report.viewOriginal') : t('chat.report.viewTurnResult') }}</summary><SessionMarkdown :text="report.result || t('chat.report.emptyResult')" /></details>
+      <footer><span>{{ t('chat.report.footerNote') }}</span><button v-if="canOpenTask" type="button" @click="emit('openTask', report.task)">{{ t('chat.report.openTaskButton') }}</button></footer>
     </template>
   </section>
 </template>

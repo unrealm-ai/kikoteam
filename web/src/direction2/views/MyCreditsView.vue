@@ -2,6 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { NAlert, NButton, NEmpty, NForm, NFormItem, NInput, NModal, NSelect, NTable } from 'naive-ui';
 import { creditsApi, type Ledger, type Usage, type UsageTokens } from '../api/credits';
+import { formatDateTime, t } from '../i18n';
 
 const props = defineProps<{accountId: string; admin?: boolean; name?: string}>();
 const emit = defineEmits<{changed: []}>();
@@ -14,8 +15,27 @@ const kind = ref<string|null>(null);
 const from = ref(''), to = ref('');
 const employees = ref(new Map<string,string>()), models = ref(new Map<string,string>());
 let request: AbortController | undefined;
-const statuses = {running:'进行中',usage_recorded:'待结算',settled:'已结算',pending_review:'待核对',no_charge:'不收费'};
-const kinds = {signup_bonus:'注册赠送',referral_bonus:'邀请奖励',admin_grant:'管理员赠送',model_charge:'对话模型消耗',image_charge:'文生图消耗',video_charge:'文生视频消耗'};
+const statuses = computed<Record<Usage['status'], string>>(() => ({
+  running: t('settings.credits.status.running'),
+  usage_recorded: t('settings.credits.status.usageRecorded'),
+  settled: t('settings.credits.status.settled'),
+  pending_review: t('settings.credits.status.pendingReview'),
+  no_charge: t('settings.credits.status.noCharge'),
+}));
+const kinds = computed<Record<Ledger['kind'], string>>(() => ({
+  signup_bonus: t('settings.credits.kind.signupBonus'),
+  referral_bonus: t('settings.credits.kind.referralBonus'),
+  admin_grant: t('settings.credits.kind.adminGrant'),
+  model_charge: t('settings.credits.kind.modelCharge'),
+  image_charge: t('settings.credits.kind.imageCharge'),
+  video_charge: t('settings.credits.kind.videoCharge'),
+}));
+const kindOptions = computed(() => Object.entries(kinds.value).map(([value, label]) => ({ value, label })));
+const statusFilterOptions = computed(() => Object.entries(statuses.value).map(([value, label]) => ({ value, label })));
+const resolveModeOptions = computed(() => [
+  { value: 'no_charge', label: t('settings.credits.resolveNoCharge') },
+  { value: 'settle', label: t('settings.credits.resolveSettle') },
+]);
 const statusTone = (value: Usage['status']) => {
   if (value === 'settled') return 'success';
   if (value === 'pending_review') return 'warning';
@@ -26,7 +46,7 @@ const kindTone = (value: Ledger['kind']) => {
   if (value === 'signup_bonus' || value === 'referral_bonus' || value === 'admin_grant') return 'success';
   return 'muted';
 };
-const formatter = new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'});
+const formatTimestamp = (value: string) => formatDateTime(value, { dateStyle: 'medium', timeStyle: 'short' }, value);
 const rows = computed(() => tab.value==='usage' ? calls.value : entries.value);
 
 function monthQuery() {
@@ -87,15 +107,18 @@ async function load(cursor = '') {
       spent.value = month.summary?.spent ?? '0';
     }
   } catch (e) {
-    if (!signal.aborted) error.value = e instanceof Error ? e.message : '读取积分失败';
+    if (!signal.aborted) error.value = e instanceof Error ? e.message : t('settings.credits.loadFailed');
   } finally { if (!signal.aborted) loading.value = false; }
 }
 
 const resolving = ref<Usage>(), resolveMode = ref('no_charge'), reason = ref(''), busy = ref(false), resolveError=ref('');
-const tokenFields = [
-  {key:'input_tokens',label:'输入 Token'}, {key:'output_tokens',label:'输出 Token'},
-  {key:'cache_read_tokens',label:'缓存读取 Token'}, {key:'cache_write_tokens',label:'缓存写入 Token'}
-] as const;
+const tokenKeys = ['input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens'] as const;
+const tokenFields = computed(() => [
+  { key: 'input_tokens', label: t('settings.credits.token.input') },
+  { key: 'output_tokens', label: t('settings.credits.token.output') },
+  { key: 'cache_read_tokens', label: t('settings.credits.token.cacheRead') },
+  { key: 'cache_write_tokens', label: t('settings.credits.token.cacheWrite') },
+] as const);
 function blankTokens() {return {input_tokens:'',output_tokens:'',cache_read_tokens:'0',cache_write_tokens:'0'};}
 const tokenValues = ref(blankTokens());
 function openResolve(usage: Usage) {
@@ -104,19 +127,18 @@ function openResolve(usage: Usage) {
 async function resolve() {
   const call = resolving.value;
   if (!call || busy.value) return;
-  if (!reason.value.trim()) {resolveError.value='请填写核对原因。';return;}
-  const keys = tokenFields.map(f=>f.key);
-  const provided = keys.map(k=>tokenValues.value[k]);
+  if (!reason.value.trim()) {resolveError.value=t('settings.credits.resolveReasonRequired');return;}
+  const provided = tokenKeys.map(k=>tokenValues.value[k]);
   if (resolveMode.value==='settle' && provided.some(v=>!/^\d+$/.test(v) || !Number.isSafeInteger(Number(v)))) {
-    resolveError.value='请输入实际的非负整数用量。';return;
+    resolveError.value=t('settings.credits.resolveTokensInvalid');return;
   }
-  const usage = resolveMode.value==='settle' ? Object.fromEntries(keys.map((k,i)=>[k,Number(provided[i])])) as unknown as UsageTokens : undefined;
+  const usage = resolveMode.value==='settle' ? Object.fromEntries(tokenKeys.map((k,i)=>[k,Number(provided[i])])) as unknown as UsageTokens : undefined;
   busy.value=true;resolveError.value='';
   try {
     await creditsApi.resolve(call.id,reason.value.trim(),usage);
     if (resolving.value?.id!==call.id) return;
-    resolving.value=undefined;notice.value='调用已核对';emit('changed');await load();
-  } catch(e) { if (resolving.value?.id===call.id) resolveError.value=e instanceof Error?e.message:'处理失败'; }
+    resolving.value=undefined;notice.value=t('settings.credits.resolvedNotice');emit('changed');await load();
+  } catch(e) { if (resolving.value?.id===call.id) resolveError.value=e instanceof Error?e.message:t('settings.credits.resolveFailed'); }
   finally {busy.value=false;}
 }
 watch(()=>props.accountId,()=>{
@@ -133,72 +155,72 @@ onUnmounted(()=>{request?.abort();resolving.value=undefined;});
   <section class="credits">
     <header class="credits-header">
       <div class="credits-title-copy">
-        <h2 class="credits-title">{{ name ? name + ' · 积分' : '我的积分' }}</h2>
-        <p class="sub-desc">查看官方模型调用消耗、积分变动流水与当月消费统计。</p>
+        <h2 class="credits-title">{{ name ? t('settings.credits.titleForAccount', { name }) : t('settings.credits.title') }}</h2>
+        <p class="sub-desc">{{ t('settings.credits.desc') }}</p>
       </div>
-      <NButton size="small" secondary :loading="loading" @click="load()">刷新</NButton>
+      <NButton size="small" secondary :loading="loading" @click="load()">{{ t('common.action.refresh') }}</NButton>
     </header>
 
     <div class="balances" v-if="balance">
       <div class="balance-stat-card balance-stat-card--primary">
-        <span class="balance-label">当前余额</span>
-        <strong class="balance-value tabular-num">{{balance}} 积分</strong>
+        <span class="balance-label">{{ t('settings.credits.currentBalance') }}</span>
+        <strong class="balance-value tabular-num">{{ t('settings.shared.creditsAmount', { amount: balance }) }}</strong>
       </div>
       <div class="balance-stat-card">
-        <span class="balance-label">本月消耗</span>
-        <strong class="balance-value tabular-num">{{spent}} 积分</strong>
+        <span class="balance-label">{{ t('settings.credits.monthlySpent') }}</span>
+        <strong class="balance-value tabular-num">{{ t('settings.shared.creditsAmount', { amount: spent }) }}</strong>
       </div>
     </div>
 
-    <NAlert v-if="balance && Number(balance)<=0" type="warning">积分不足，新的官方模型请求暂不可用。请联系平台管理员补充积分。</NAlert>
+    <NAlert v-if="balance && Number(balance)<=0" type="warning">{{ t('settings.credits.lowBalanceWarn') }}</NAlert>
     <NAlert v-if="error" type="error">{{error}}</NAlert>
     <NAlert v-if="notice" type="success">{{notice}}</NAlert>
 
     <div class="settings-card credits-toolbar-card">
       <div class="tabs-bar">
         <div class="tabs">
-          <NButton size="small" :quaternary="tab !== 'ledger'" :type="tab==='ledger'?'primary':'default'" @click="tab='ledger'">积分流水</NButton>
-          <NButton size="small" :quaternary="tab !== 'usage'" :type="tab==='usage'?'primary':'default'" @click="tab='usage'">模型调用</NButton>
+          <NButton size="small" :quaternary="tab !== 'ledger'" :type="tab==='ledger'?'primary':'default'" @click="tab='ledger'">{{ t('settings.credits.tabLedger') }}</NButton>
+          <NButton size="small" :quaternary="tab !== 'usage'" :type="tab==='usage'?'primary':'default'" @click="tab='usage'">{{ t('settings.credits.tabUsage') }}</NButton>
         </div>
       </div>
 
       <div class="filters">
-        <NSelect v-model:value="employee" size="small" clearable placeholder="全部员工" :options="Array.from(employees, ([value,label])=>({value,label}))" />
-        <NSelect v-model:value="model" size="small" clearable placeholder="全部模型" :options="Array.from(models, ([value,label])=>({value,label}))" />
-        <NSelect v-if="tab==='ledger'" v-model:value="kind" size="small" clearable placeholder="全部流水类型" :options="Object.entries(kinds).map(([value,label])=>({value,label}))" />
-        <NSelect v-if="tab==='usage'" v-model:value="status" size="small" clearable placeholder="全部状态" :options="Object.entries(statuses).map(([value,label])=>({value,label}))" />
+        <NSelect v-model:value="employee" size="small" clearable :placeholder="t('settings.credits.filterAllEmployees')" :options="Array.from(employees, ([value,label])=>({value,label}))" />
+        <NSelect v-model:value="model" size="small" clearable :placeholder="t('settings.credits.filterAllModels')" :options="Array.from(models, ([value,label])=>({value,label}))" />
+        <NSelect v-if="tab==='ledger'" v-model:value="kind" size="small" clearable :placeholder="t('settings.credits.filterAllKinds')" :options="kindOptions" />
+        <NSelect v-if="tab==='usage'" v-model:value="status" size="small" clearable :placeholder="t('settings.credits.filterAllStatuses')" :options="statusFilterOptions" />
         <label class="date-filter-field">
-          <span>开始日期</span>
+          <span>{{ t('settings.credits.filterStartDate') }}</span>
           <input v-model="from" type="date" class="date-input">
         </label>
         <label class="date-filter-field">
-          <span>结束日期</span>
+          <span>{{ t('settings.credits.filterEndDate') }}</span>
           <input v-model="to" type="date" class="date-input">
         </label>
-        <NButton size="small" secondary @click="load()">筛选</NButton>
+        <NButton size="small" secondary @click="load()">{{ t('settings.credits.filterApply') }}</NButton>
       </div>
     </div>
 
     <div v-if="loading && !rows.length" class="settings-card credits-empty-card">
-      <p class="sub-desc">正在读取记录…</p>
+      <p class="sub-desc">{{ t('settings.shared.loadingRecords') }}</p>
     </div>
     <div v-else-if="!rows.length && !error" class="settings-card credits-empty-card">
-      <NEmpty description="暂无符合条件的记录。" />
+      <NEmpty :description="t('settings.credits.empty')" />
     </div>
     <div v-else-if="rows.length" class="members-table-card table-wrap">
       <NTable v-if="tab==='ledger'" :bordered="false" :single-line="false">
         <thead>
           <tr>
-            <th>时间</th>
-            <th>变动</th>
-            <th>积分</th>
-            <th>变动后余额</th>
-            <th>详情</th>
+            <th>{{ t('settings.credits.colTime') }}</th>
+            <th>{{ t('settings.credits.colChange') }}</th>
+            <th>{{ t('settings.credits.colCredits') }}</th>
+            <th>{{ t('settings.credits.colBalanceAfter') }}</th>
+            <th>{{ t('settings.credits.colDetails') }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="e in entries" :key="e.id">
-            <td><span class="mono-text tabular-num muted-text">{{formatter.format(new Date(e.created_at))}}</span></td>
+            <td><span class="mono-text tabular-num muted-text">{{ formatTimestamp(e.created_at) }}</span></td>
             <td>
               <span class="status-pill" :class="'status-pill--' + kindTone(e.kind)">
                 <span class="status-dot" :class="'dot--' + kindTone(e.kind)"></span>
@@ -225,13 +247,17 @@ onUnmounted(()=>{request?.abort();resolving.value=undefined;});
                 </div>
               </details>
               <details v-else-if="e.image" class="usage-details">
-                <summary>{{e.image.agent_name}} · {{e.image.image_count}} 张图</summary>
-                <p>{{e.image.operation === 'edit' ? '图生图' : '文生图'}} · 受理时间 {{formatter.format(new Date(e.image.started_at))}} · 每张 {{e.image.credits_per_image}} 积分</p>
+                <summary>{{ t('settings.credits.imageSummary', { agent: e.image.agent_name, count: e.image.image_count }) }}</summary>
+                <p>{{ t('settings.credits.imageMeta', {
+                  op: e.image.operation === 'edit' ? t('settings.shared.imageToImage') : t('settings.shared.textToImage'),
+                  time: formatTimestamp(e.image.started_at),
+                  price: e.image.credits_per_image,
+                }) }}</p>
                 <code>{{e.image.generation_id}}</code>
               </details>
               <details v-else-if="e.video" class="usage-details">
-                <summary>{{e.video.agent_name}} · {{e.video.seconds}} 秒</summary>
-                <p>每秒 {{e.video.credits_per_second}} 积分</p><code>{{e.video.generation_id}}</code>
+                <summary>{{ t('settings.credits.videoSummary', { agent: e.video.agent_name, seconds: e.video.seconds }) }}</summary>
+                <p>{{ t('settings.credits.videoMeta', { price: e.video.credits_per_second }) }}</p><code>{{e.video.generation_id}}</code>
               </details>
               <span v-else class="sub-desc">{{e.reason || '—'}}</span>
             </td>
@@ -241,16 +267,16 @@ onUnmounted(()=>{request?.abort();resolving.value=undefined;});
       <NTable v-else :bordered="false" :single-line="false">
         <thead>
           <tr>
-            <th>时间</th>
-            <th>员工 / 模型</th>
-            <th>消耗积分</th>
-            <th>状态</th>
-            <th>详情</th>
+            <th>{{ t('settings.credits.colTime') }}</th>
+            <th>{{ t('settings.credits.colEmployeeModel') }}</th>
+            <th>{{ t('settings.credits.colCharge') }}</th>
+            <th>{{ t('settings.shared.colStatus') }}</th>
+            <th>{{ t('settings.credits.colDetails') }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="u in calls" :key="u.id">
-            <td><span class="mono-text tabular-num muted-text">{{formatter.format(new Date(u.started_at))}}</span></td>
+            <td><span class="mono-text tabular-num muted-text">{{ formatTimestamp(u.started_at) }}</span></td>
             <td><span class="usage-model-title">{{u.agent_name}} · {{u.price_snapshot.model_name}}</span></td>
             <td><span class="mono-text tabular-num amount-cell">{{u.charge ?? '—'}}</span></td>
             <td>
@@ -262,7 +288,7 @@ onUnmounted(()=>{request?.abort();resolving.value=undefined;});
             <td>
               <div class="usage-action-cell">
                 <details class="usage-details">
-                  <summary class="usage-summary">用量明细</summary>
+                  <summary class="usage-summary">{{ t('settings.credits.usageDetails') }}</summary>
                   <div class="usage-detail-panel">
                     <div class="usage-token-grid">
                       <div v-for="field in tokenFields" :key="field.key" class="usage-token-item">
@@ -271,10 +297,10 @@ onUnmounted(()=>{request?.abort();resolving.value=undefined;});
                       </div>
                     </div>
                     <code class="mono-text usage-id-code">{{u.id}}</code>
-                    <p v-if="u.upstream_request_id" class="mono-text muted-text" style="margin: 4px 0 0 0;">上游 {{u.upstream_request_id}}</p>
+                    <p v-if="u.upstream_request_id" class="mono-text muted-text" style="margin: 4px 0 0 0;">{{ t('settings.credits.upstreamId', { id: u.upstream_request_id }) }}</p>
                   </div>
                 </details>
-                <NButton v-if="admin && u.status==='pending_review'" size="small" secondary @click="openResolve(u)">核对</NButton>
+                <NButton v-if="admin && u.status==='pending_review'" size="small" secondary @click="openResolve(u)">{{ t('settings.credits.actionResolve') }}</NButton>
               </div>
             </td>
           </tr>
@@ -283,15 +309,15 @@ onUnmounted(()=>{request?.abort();resolving.value=undefined;});
     </div>
 
     <div v-if="next" class="credits-load-more">
-      <NButton secondary :loading="loading" @click="load(next)">加载更多</NButton>
+      <NButton secondary :loading="loading" @click="load(next)">{{ t('settings.shared.loadMore') }}</NButton>
     </div>
 
-    <NModal :show="!!resolving" preset="card" title="核对模型调用" style="width:min(480px, 95vw)"
+    <NModal :show="!!resolving" preset="card" :title="t('settings.credits.resolveModalTitle')" style="width:min(480px, 95vw)"
       :closable="!busy" :mask-closable="!busy" :close-on-esc="!busy" @update:show="show=>{if(!show) resolving=undefined}">
       <div class="modal-body-stack">
         <NAlert v-if="resolveError" type="error">{{resolveError}}</NAlert>
         <NForm label-placement="top" :disabled="busy">
-          <NFormItem label="处理结果"><NSelect v-model:value="resolveMode" :options="[{value:'no_charge',label:'确认不收费'},{value:'settle',label:'补录实际用量'}]"/></NFormItem>
+          <NFormItem :label="t('settings.credits.resolveResultLabel')"><NSelect v-model:value="resolveMode" :options="resolveModeOptions"/></NFormItem>
           <template v-if="resolveMode==='settle'">
             <div class="resolve-tokens-grid">
               <NFormItem v-for="field in tokenFields" :key="field.key" :label="field.label">
@@ -299,13 +325,13 @@ onUnmounted(()=>{request?.abort();resolving.value=undefined;});
               </NFormItem>
             </div>
           </template>
-          <NFormItem label="核对原因"><NInput v-model:value="reason" maxlength="300" placeholder="填写核对处理说明" /></NFormItem>
+          <NFormItem :label="t('settings.credits.resolveReasonLabel')"><NInput v-model:value="reason" maxlength="300" :placeholder="t('settings.credits.resolveReasonPlaceholder')" /></NFormItem>
         </NForm>
       </div>
       <template #footer>
         <div class="modal-footer-actions">
-          <NButton :disabled="busy" @click="resolving = undefined">取消</NButton>
-          <NButton type="primary" :loading="busy" @click="resolve">确认处理</NButton>
+          <NButton :disabled="busy" @click="resolving = undefined">{{ t('common.action.cancel') }}</NButton>
+          <NButton type="primary" :loading="busy" @click="resolve">{{ t('settings.credits.resolveConfirm') }}</NButton>
         </div>
       </template>
     </NModal>

@@ -10,6 +10,7 @@ import {
   buildUnifiedMemberAndDeptOptions,
   resolveMemberKeyToCanonicalKey
 } from '../../utils/workforce';
+import { t } from '../../i18n';
 import type {
   CapabilityPackageBinding, ChannelDirectoryDepartment, ChannelDirectoryUser,
   DigitalEmployee, McpServerEndpoint, WorkspaceSkill
@@ -92,7 +93,7 @@ async function copyPackageFromTemplate(catalogPkg: CapabilityPackageBinding) {
   newBinding.isBound = true;
   newBinding.enabled = true;
   const nextPkgs = [...props.employee.capabilityPackages, newBinding];
-  const ok = await persistPackages(nextPkgs, `已绑定能力包「${catalogPkg.name}」`);
+  const ok = await persistPackages(nextPkgs, t('workforce.packages.boundSuccess', { name: catalogPkg.name }));
   if (ok) {
     showBindCatalogModal.value = false;
   }
@@ -185,7 +186,9 @@ async function togglePackageBinding(pkg: CapabilityPackageBinding) {
   target.isBound = !target.isBound;
   await persistPackages(
     nextPkgs,
-    `已${target.isBound ? '重新绑定' : '解绑'}能力包「${target.name}」`
+    target.isBound
+      ? t('workforce.packages.reboundSuccess', { name: target.name })
+      : t('workforce.packages.unboundSuccess', { name: target.name })
   );
 }
 
@@ -223,7 +226,7 @@ function onPkgScopeMemberIdsChange(field: 'whitelist' | 'blacklist', ids: string
 async function savePackageConfig() {
   if (!editingPackage.value) return;
   if (!editingPackage.value.name.trim()) {
-    message.warning('请输入能力包名称');
+    message.warning(t('workforce.packages.nameRequired'));
     return;
   }
   const clonedPkg = JSON.parse(JSON.stringify(editingPackage.value)) as CapabilityPackageBinding;
@@ -235,7 +238,7 @@ async function savePackageConfig() {
   } else {
     nextPkgs.push(clonedPkg);
   }
-  const ok = await persistPackages(nextPkgs, `能力包「${clonedPkg.name}」配置已保存`);
+  const ok = await persistPackages(nextPkgs, t('workforce.packages.savedSuccess', { name: clonedPkg.name }));
   if (ok) {
     showPackageEditorDrawer.value = false;
   }
@@ -245,10 +248,10 @@ async function savePackageConfig() {
 <template>
   <div class="tab-panel-inner">
     <div class="panel-desc-bar">
-      <span><strong>能力包</strong> 包含技能、MCP 工具授权及人员、渠道、会话类型、触发器与交接使用范围。</span>
+      <span><strong>{{ t('workforce.packages.bannerTitle') }}</strong>{{ t('workforce.packages.bannerDesc') }}</span>
       <div class="btn-group">
-        <NButton size="small" secondary @click="openBindCatalogModal">+ 绑定工作区已有能力包</NButton>
-        <NButton size="small" type="primary" @click="openCreateAndBindPackage">+ 创建新能力包</NButton>
+        <NButton size="small" secondary @click="openBindCatalogModal">{{ t('workforce.packages.bindExistingAction') }}</NButton>
+        <NButton size="small" type="primary" @click="openCreateAndBindPackage">{{ t('workforce.packages.createNewAction') }}</NButton>
       </div>
     </div>
 
@@ -263,12 +266,12 @@ async function savePackageConfig() {
           <div class="pkg-title-row">
             <h4 class="pkg-name">{{ pkg.name }}</h4>
             <NTag size="tiny" :type="pkg.enabled ? 'success' : 'default'">
-              {{ pkg.enabled ? '已启用' : '已停用' }}
+              {{ pkg.enabled ? t('common.state.enabled') : t('common.state.disabled') }}
             </NTag>
           </div>
           <div class="pkg-actions">
             <NButton size="tiny" secondary @click="openEditPackage(pkg)">
-              编辑配置与 5 维授权范围
+              {{ t('workforce.packages.editConfigAction') }}
             </NButton>
             <NButton
               size="tiny"
@@ -277,26 +280,26 @@ async function savePackageConfig() {
               :disabled="isSavingPackages"
               @click="togglePackageBinding(pkg)"
             >
-              {{ pkg.isBound ? '从该员工解绑' : '重新绑定' }}
+              {{ pkg.isBound ? t('workforce.packages.unbindAction') : t('workforce.packages.rebindAction') }}
             </NButton>
           </div>
         </div>
         <p class="pkg-desc">{{ pkg.description }}</p>
         <div class="pkg-chips">
-          <span class="chip">技能: {{ pkg.resources.skills.length }} 个</span>
-          <span class="chip">MCP 服务: {{ pkg.resources.mcp.length }} 个 (授权工具: {{ pkg.resources.mcpTools.length }})</span>
-          <span class="chip" :class="{ 'chip-active': pkg.resources.bash }">终端命令: {{ pkg.resources.bash ? '已开启' : '关闭' }}</span>
+          <span class="chip">{{ t('workforce.packages.chipSkills', { count: pkg.resources.skills.length }) }}</span>
+          <span class="chip">{{ t('workforce.packages.chipMcp', { count: pkg.resources.mcp.length, tools: pkg.resources.mcpTools.length }) }}</span>
+          <span class="chip" :class="{ 'chip-active': pkg.resources.bash }">{{ t('workforce.packages.chipBash', { state: pkg.resources.bash ? t('workforce.packages.bashOn') : t('workforce.packages.bashOff') }) }}</span>
         </div>
       </div>
 
       <div v-if="!employee.capabilityPackages.length" class="empty-channel-box">
-        <p>员工尚未绑定任何能力包，暂无法调用技能、MCP 工具或执行终端指令。</p>
-        <NButton type="primary" size="small" @click="openBindCatalogModal">+ 浏览工作区能力包目录并绑定</NButton>
+        <p>{{ t('workforce.packages.emptyDesc') }}</p>
+        <NButton type="primary" size="small" @click="openBindCatalogModal">{{ t('workforce.packages.emptyAction') }}</NButton>
       </div>
     </div>
 
     <!-- 工作区能力包目录绑定弹窗 -->
-    <NModal v-model:show="showBindCatalogModal" preset="card" title="绑定工作区能力包" style="width: min(600px, 94vw);">
+    <NModal v-model:show="showBindCatalogModal" preset="card" :title="t('workforce.packages.catalogModalTitle')" style="width: min(600px, 94vw);">
       <div class="catalog-modal-list">
         <div
           v-for="catPkg in catalogPackages"
@@ -307,9 +310,9 @@ async function savePackageConfig() {
             <h4 class="cat-name">{{ catPkg.name }}</h4>
             <p class="cat-desc">{{ catPkg.description }}</p>
             <div class="cat-tags">
-              <span>技能: {{ catPkg.resources.skills.length }}</span>
-              <span>MCP 服务: {{ catPkg.resources.mcp.length }}</span>
-              <span v-if="catPkg.resources.bash" class="bash-tag">终端命令</span>
+              <span>{{ t('workforce.packages.catalogSkills', { count: catPkg.resources.skills.length }) }}</span>
+              <span>{{ t('workforce.packages.catalogMcp', { count: catPkg.resources.mcp.length }) }}</span>
+              <span v-if="catPkg.resources.bash" class="bash-tag">{{ t('workforce.packages.catalogBash') }}</span>
             </div>
           </div>
           <div class="cat-right">
@@ -320,9 +323,9 @@ async function savePackageConfig() {
               :loading="isSavingPackages"
               @click="copyPackageFromTemplate(catPkg)"
             >
-              + 绑定为员工专属能力包
+              {{ t('workforce.packages.catalogBindAction') }}
             </NButton>
-            <NTag v-else size="small" type="success">已绑定该员工</NTag>
+            <NTag v-else size="small" type="success">{{ t('workforce.packages.catalogBoundTag') }}</NTag>
           </div>
         </div>
       </div>
@@ -330,27 +333,27 @@ async function savePackageConfig() {
 
     <!-- 能力包配置与 5 维授权范围抽屉 -->
     <NDrawer v-model:show="showPackageEditorDrawer" :width="'min(640px, 95vw)'" placement="right">
-      <NDrawerContent v-if="editingPackage" :title="`配置能力包 · ${editingPackage.name || '新建能力包'}`" closable>
+      <NDrawerContent v-if="editingPackage" :title="t('workforce.packages.drawerTitle', { name: editingPackage.name || t('workforce.packages.drawerNewName') })" closable>
         <div class="drawer-inner-flow">
           <div class="flow-section">
-            <h4 class="fs-title">1. 基本信息</h4>
+            <h4 class="fs-title">{{ t('workforce.packages.sectionBasic') }}</h4>
             <NForm label-placement="top">
-              <NFormItem label="能力包名称">
-                <NInput v-model:value="editingPackage.name" placeholder="例如：GitLab 代码审查包" />
+              <NFormItem :label="t('workforce.packages.nameLabel')">
+                <NInput v-model:value="editingPackage.name" :placeholder="t('workforce.packages.namePlaceholder')" />
               </NFormItem>
-              <NFormItem label="描述说明">
-                <NInput v-model:value="editingPackage.description" placeholder="说明该能力包封装的业务场景" />
+              <NFormItem :label="t('workforce.packages.descLabel')">
+                <NInput v-model:value="editingPackage.description" :placeholder="t('workforce.packages.descPlaceholder')" />
               </NFormItem>
             </NForm>
           </div>
 
           <div class="flow-section">
-            <h4 class="fs-title">2. 资源组合</h4>
+            <h4 class="fs-title">{{ t('workforce.packages.sectionResources') }}</h4>
 
             <!-- A. Skill 技能与版本锁定 -->
             <div style="margin-bottom: 14px;">
               <label style="font-weight: 600; font-size: 13px; color: var(--id-text-primary); display: block; margin-bottom: 6px;">
-                ① 关联 Prompt 技能 (从技能资源库选择，支持固定历史版本或跟随最新)
+                {{ t('workforce.packages.skillsHeading') }}
               </label>
               <div style="display: flex; flex-direction: column; gap: 8px;">
                 <div
@@ -374,20 +377,20 @@ async function savePackageConfig() {
                       <strong style="color: var(--id-text-primary);">{{ skill.name }}</strong>
                       <code style="margin-left: 6px; font-size: 12px; font-family: var(--id-font-mono);">{{ skill.code }}</code>
                       <NTag size="tiny" :type="skill.source === 'git_synced' ? 'info' : skill.source === 'zip_archive' ? 'warning' : 'default'" style="margin-left: 6px;">
-                        {{ skill.source === 'git_synced' ? 'Git同步' : skill.source === 'zip_archive' ? 'ZIP导入' : '系统内置' }}
+                        {{ skill.source === 'git_synced' ? t('workforce.packages.skillSourceGit') : skill.source === 'zip_archive' ? t('workforce.packages.skillSourceZip') : t('workforce.packages.skillSourceBuiltin') }}
                       </NTag>
                     </NCheckbox>
 
                     <div v-if="editingPackage.resources.skills.includes(skill.id)" style="display: flex; align-items: center; gap: 6px; margin-left: auto; flex-shrink: 0; flex-wrap: wrap;">
-                      <span style="font-size: 12px; color: var(--id-text-secondary); white-space: nowrap; flex-shrink: 0;">版本策略:</span>
+                      <span style="font-size: 12px; color: var(--id-text-secondary); white-space: nowrap; flex-shrink: 0;">{{ t('workforce.packages.versionPolicyLabel') }}</span>
                       <NSelect
                         size="tiny"
                         style="width: min(220px, 70vw);"
                         :value="editingPackage.resources.skillVersionPins?.[skill.id] || 'latest'"
                         :options="[
-                          { label: `跟随最新版本 (${skill.version})`, value: 'latest' },
+                          { label: t('workforce.packages.versionLatest', { version: skill.version }), value: 'latest' },
                           ...(skill.historyVersions || []).map(hv => ({
-                            label: `锁定版本: ${hv.version} (${hv.commitHash ? 'commit ' + hv.commitHash.slice(0, 7) : hv.sourceType})`,
+                            label: t('workforce.packages.versionPinned', { version: hv.version, source: hv.commitHash ? 'commit ' + hv.commitHash.slice(0, 7) : hv.sourceType }),
                             value: hv.version
                           }))
                         ]"
@@ -408,7 +411,7 @@ async function savePackageConfig() {
             <!-- B. MCP 端点与细粒度工具函数授权 -->
             <div style="margin-bottom: 14px;">
               <label style="font-weight: 600; font-size: 13px; color: var(--id-text-primary); display: block; margin-bottom: 6px;">
-                ② MCP 服务与工具授权
+                {{ t('workforce.packages.mcpHeading') }}
               </label>
               <div style="display: flex; flex-direction: column; gap: 8px;">
                 <div
@@ -436,13 +439,13 @@ async function savePackageConfig() {
                       <span style="font-size: 12px; color: var(--id-text-secondary); margin-left: 6px;">({{ mcp.endpoint }})</span>
                     </NCheckbox>
                     <NTag size="tiny" :type="mcp.status === 'connected' ? 'success' : 'warning'">
-                      {{ mcp.status === 'connected' ? '已联通' : '待测试' }}
+                      {{ mcp.status === 'connected' ? t('workforce.packages.mcpConnected') : t('workforce.packages.mcpPending') }}
                     </NTag>
                   </div>
 
                   <div v-if="editingPackage.resources.mcp.includes(mcp.id)" style="margin-top: 8px; margin-left: 24px; padding: 8px 10px; background: var(--id-bg-surface); border: 1px dashed var(--id-border-strong); border-radius: var(--id-radius-sm);">
                     <span style="font-size: 12px; color: var(--id-text-secondary); font-weight: 600; display: block; margin-bottom: 6px;">
-                      授权调用的工具：
+                      {{ t('workforce.packages.mcpAuthorizedTools') }}
                     </span>
                     <div style="display: flex; flex-wrap: wrap; gap: 10px;">
                       <NCheckbox
@@ -470,29 +473,29 @@ async function savePackageConfig() {
             <div style="border: 1px solid var(--id-border-subtle); border-radius: var(--id-radius-md); padding: 10px 12px; background: var(--id-bg-subtle);">
               <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
                 <NCheckbox v-model:checked="editingPackage.resources.bash">
-                  <strong style="color: var(--id-text-primary);">本地终端命令执行</strong>
+                  <strong style="color: var(--id-text-primary);">{{ t('workforce.packages.bashTitle') }}</strong>
                 </NCheckbox>
-                <NTag size="tiny" type="info">隔离运行</NTag>
+                <NTag size="tiny" type="info">{{ t('workforce.packages.bashIsolatedTag') }}</NTag>
               </div>
               <div v-if="editingPackage.resources.bash" style="margin-top: 8px; margin-left: 24px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap;">
                 <div style="display: flex; align-items: center; gap: 6px;">
-                  <span style="font-size: 12px; color: var(--id-text-secondary);">外网连接权限:</span>
+                  <span style="font-size: 12px; color: var(--id-text-secondary);">{{ t('workforce.packages.sandboxNetworkLabel') }}</span>
                   <NSwitch
                     size="small"
                     :value="editingPackage.resources.sandboxNetwork ?? false"
                     @update:value="v => editingPackage!.resources.sandboxNetwork = v"
                   />
-                  <span style="font-size: 12px; color: var(--id-text-secondary);">{{ editingPackage.resources.sandboxNetwork ? '允许受控外网' : '仅内网/离线' }}</span>
+                  <span style="font-size: 12px; color: var(--id-text-secondary);">{{ editingPackage.resources.sandboxNetwork ? t('workforce.packages.sandboxNetworkOn') : t('workforce.packages.sandboxNetworkOff') }}</span>
                 </div>
                 <div style="display: flex; align-items: center; gap: 6px;">
-                  <span style="font-size: 12px; color: var(--id-text-secondary);">文件访问权限:</span>
+                  <span style="font-size: 12px; color: var(--id-text-secondary);">{{ t('workforce.packages.sandboxFsLabel') }}</span>
                   <NSelect
                     size="tiny"
                     style="width: 140px;"
                     :value="editingPackage.resources.sandboxFilesystem || 'readonly'"
                     :options="[
-                      { label: '仅只读', value: 'readonly' },
-                      { label: '允许读写', value: 'readwrite' }
+                      { label: t('workforce.packages.sandboxFsReadonly'), value: 'readonly' },
+                      { label: t('workforce.packages.sandboxFsReadwrite'), value: 'readwrite' }
                     ]"
                     @update:value="v => editingPackage!.resources.sandboxFilesystem = v"
                   />
@@ -502,155 +505,155 @@ async function savePackageConfig() {
           </div>
 
           <div class="flow-section">
-            <h4 class="fs-title">3. 使用范围授权</h4>
+            <h4 class="fs-title">{{ t('workforce.packages.sectionScope') }}</h4>
             <div class="scope-fields">
               <div class="scope-block">
-                <label style="font-weight: 600; font-size: 13px; color: var(--id-text-primary);">① 人员使用范围</label>
+                <label style="font-weight: 600; font-size: 13px; color: var(--id-text-primary);">{{ t('workforce.packages.scopeUsersHeading') }}</label>
                 <div style="margin-top: 6px;">
                   <NRadioGroup v-model:value="editingPackage.scope.userScope.mode">
                     <NSpace vertical>
                       <NRadio value="inherit_with_blacklist">
-                        <strong>沿用员工使用范围 + 黑名单</strong>
+                        <strong>{{ t('workforce.packages.scopeUsersInherit') }}</strong>
                       </NRadio>
                       <NRadio value="whitelist_with_blacklist">
-                        <strong>白名单 + 黑名单</strong>
-                        <span style="font-size: 12px; color: var(--id-text-secondary);">（仅员工可用范围与本白名单的交集人员可用）</span>
+                        <strong>{{ t('workforce.packages.scopeUsersWhitelist') }}</strong>
+                        <span style="font-size: 12px; color: var(--id-text-secondary);">{{ t('workforce.packages.scopeUsersWhitelistHint') }}</span>
                       </NRadio>
                     </NSpace>
                   </NRadioGroup>
                 </div>
 
                 <div v-if="editingPackage.scope.userScope.mode === 'inherit_with_blacklist'" style="margin-top: 10px; background: var(--id-bg-subtle); border: 1px solid var(--id-border-subtle); border-radius: var(--id-radius-md); padding: 10px 12px;">
-                  <label style="font-size: 12px; color: var(--id-text-secondary); display: block; margin-bottom: 4px;">禁用人员/部门黑名单（可选）</label>
+                  <label style="font-size: 12px; color: var(--id-text-secondary); display: block; margin-bottom: 4px;">{{ t('workforce.packages.scopeUsersDenyLabel') }}</label>
                   <NSelect
                     :value="editingPackage.scope.userScope.blacklistMemberIds"
                     multiple
                     filterable
                     :options="unifiedMemberAndDeptOptions"
-                    placeholder="选择禁止使用此能力包的人员或部门 (黑名单)"
+                    :placeholder="t('workforce.packages.scopeUsersDenyPlaceholder')"
                     @update:value="ids => onPkgScopeMemberIdsChange('blacklist', ids)"
                   />
                 </div>
 
                 <div v-else style="margin-top: 10px; background: var(--id-bg-subtle); border: 1px solid var(--id-border-subtle); border-radius: var(--id-radius-md); padding: 10px 12px;">
-                  <label style="font-size: 12px; color: var(--id-text-secondary); display: block; margin-bottom: 4px;">① 允许使用的人员/部门白名单</label>
+                  <label style="font-size: 12px; color: var(--id-text-secondary); display: block; margin-bottom: 4px;">{{ t('workforce.packages.scopeUsersAllowLabel') }}</label>
                   <NSelect
                     :value="editingPackage.scope.userScope.whitelistMemberIds"
                     multiple
                     filterable
                     :options="unifiedMemberAndDeptOptions"
-                    placeholder="选择允许使用此能力包的人员或部门 (白名单)"
+                    :placeholder="t('workforce.packages.scopeUsersAllowPlaceholder')"
                     @update:value="ids => onPkgScopeMemberIdsChange('whitelist', ids)"
                   />
-                  <label style="font-size: 12px; color: var(--id-text-secondary); display: block; margin: 8px 0 4px 0;">② 额外排除的人员/部门黑名单（可选）</label>
+                  <label style="font-size: 12px; color: var(--id-text-secondary); display: block; margin: 8px 0 4px 0;">{{ t('workforce.packages.scopeUsersExcludeLabel') }}</label>
                   <NSelect
                     :value="editingPackage.scope.userScope.blacklistMemberIds"
                     multiple
                     filterable
                     :options="unifiedMemberAndDeptOptions"
-                    placeholder="从白名单中额外排除的人员或部门 (黑名单，无需排除可留空)"
+                    :placeholder="t('workforce.packages.scopeUsersExcludePlaceholder')"
                     @update:value="ids => onPkgScopeMemberIdsChange('blacklist', ids)"
                   />
                 </div>
               </div>
 
               <div style="margin-top: 14px;">
-                <label style="font-weight: 600; font-size: 13px; color: var(--id-text-primary);">② 渠道范围与私聊/群聊权限</label>
+                <label style="font-weight: 600; font-size: 13px; color: var(--id-text-primary);">{{ t('workforce.packages.scopeChannelsHeading') }}</label>
                 <div class="channel-policies-matrix" style="margin-top: 6px;">
                   <div v-for="cp in editingPackage.scope.channelPolicies" :key="cp.platform" class="cpm-row">
                     <span class="cpm-plat"><D2ChannelLogo :platform="cp.platform" :size="16" show-label /></span>
                     <NSwitch v-model:value="cp.enabled" size="small" />
-                    <NCheckbox v-model:checked="cp.allowPrivate" :disabled="!cp.enabled">允许私聊</NCheckbox>
-                    <NCheckbox v-model:checked="cp.allowGroup" :disabled="!cp.enabled">允许群聊</NCheckbox>
+                    <NCheckbox v-model:checked="cp.allowPrivate" :disabled="!cp.enabled">{{ t('workforce.packages.allowPrivate') }}</NCheckbox>
+                    <NCheckbox v-model:checked="cp.allowGroup" :disabled="!cp.enabled">{{ t('workforce.packages.allowGroup') }}</NCheckbox>
                   </div>
                 </div>
               </div>
 
               <div style="margin-top: 14px;">
-                <label style="font-weight: 600; font-size: 13px; color: var(--id-text-primary);">③ 会话形态限制</label>
+                <label style="font-weight: 600; font-size: 13px; color: var(--id-text-primary);">{{ t('workforce.packages.scopeConversationHeading') }}</label>
                 <div style="margin-top: 6px;">
                   <NCheckboxGroup v-model:value="editingPackage.scope.conversationKinds">
                     <NSpace>
-                      <NCheckbox value="private">私聊会话</NCheckbox>
-                      <NCheckbox value="group">群聊会话</NCheckbox>
+                      <NCheckbox value="private">{{ t('workforce.packages.conversationPrivate') }}</NCheckbox>
+                      <NCheckbox value="group">{{ t('workforce.packages.conversationGroup') }}</NCheckbox>
                     </NSpace>
                   </NCheckboxGroup>
                 </div>
               </div>
 
               <div style="margin-top: 14px;">
-                <label style="font-weight: 600; font-size: 13px; color: var(--id-text-primary);">④ 自动触发器调用策略</label>
+                <label style="font-weight: 600; font-size: 13px; color: var(--id-text-primary);">{{ t('workforce.packages.scopeTriggerHeading') }}</label>
                 <div style="margin-top: 6px;">
                   <NRadioGroup :value="editingPackage.scope.triggerUsageScope.mode" @update:value="mode => { if (editingPackage && (mode === 'all' || mode === 'allowlist')) editingPackage.scope.triggerUsageScope = { mode, allowTriggerIds: [], denyTriggerIds: [] }; }">
                     <NSpace wrap>
-                      <NRadio value="all">全部触发器 + 黑名单</NRadio>
-                      <NRadio value="allowlist">白名单</NRadio>
+                      <NRadio value="all">{{ t('workforce.packages.scopeTriggerAll') }}</NRadio>
+                      <NRadio value="allowlist">{{ t('workforce.packages.scopeTriggerAllowlist') }}</NRadio>
                     </NSpace>
                   </NRadioGroup>
                 </div>
                 <div v-if="editingPackage.scope.triggerUsageScope.mode === 'allowlist'" style="margin-top: 8px;">
-                  <label style="font-size: 12px; color: var(--id-text-secondary); display: block; margin-bottom: 4px;">允许调用此能力包的触发器白名单</label>
+                  <label style="font-size: 12px; color: var(--id-text-secondary); display: block; margin-bottom: 4px;">{{ t('workforce.packages.scopeTriggerAllowLabel') }}</label>
                   <NSelect
                     v-model:value="editingPackage.scope.triggerUsageScope.allowTriggerIds"
                     multiple
                     :options="employee.triggers.map(t => ({ label: `${t.name} (${t.type === 'schedule' ? 'Cron' : t.type === 'github_issue' ? 'GitHub' : 'Webhook'})`, value: t.id }))"
-                    placeholder="选择允许调用该能力包的触发器"
+                    :placeholder="t('workforce.packages.scopeTriggerAllowPlaceholder')"
                   />
                 </div>
                 <div v-else style="margin-top: 8px;">
-                  <label style="font-size: 12px; color: var(--id-text-secondary); display: block; margin-bottom: 4px;">排除触发器黑名单 (此触发器不得调用本包)</label>
+                  <label style="font-size: 12px; color: var(--id-text-secondary); display: block; margin-bottom: 4px;">{{ t('workforce.packages.scopeTriggerDenyLabel') }}</label>
                   <NSelect
                     v-model:value="editingPackage.scope.triggerUsageScope.denyTriggerIds"
                     multiple
                     :options="employee.triggers.map(t => ({ label: `${t.name} (${t.type === 'schedule' ? 'Cron' : t.type === 'github_issue' ? 'GitHub' : 'Webhook'})`, value: t.id }))"
-                    placeholder="选择禁止调用该能力包的触发器 (留空表示不排除)"
+                    :placeholder="t('workforce.packages.scopeTriggerDenyPlaceholder')"
                   />
                 </div>
               </div>
 
               <div style="margin-top: 14px;">
-                <label style="font-weight: 600; font-size: 13px; color: var(--id-text-primary);">⑤ AI 员工交接使用限制</label>
+                <label style="font-weight: 600; font-size: 13px; color: var(--id-text-primary);">{{ t('workforce.packages.scopeHandoffHeading') }}</label>
                 <div style="margin-top: 6px;">
                   <NRadioGroup v-model:value="editingPackage.scope.handoffUsageScope.mode">
                     <NSpace vertical>
                       <NRadio value="inherit_with_blacklist">
-                        <strong>继承员工交接策略 + 黑名单</strong>
-                        <span style="font-size: 12px; color: var(--id-text-secondary);">（继承员工交接范围，可配置包专属黑名单排除指定员工）</span>
+                        <strong>{{ t('workforce.packages.scopeHandoffInherit') }}</strong>
+                        <span style="font-size: 12px; color: var(--id-text-secondary);">{{ t('workforce.packages.scopeHandoffInheritHint') }}</span>
                       </NRadio>
                       <NRadio value="whitelist">
-                        <strong>指定白名单</strong>
-                        <span style="font-size: 12px; color: var(--id-text-secondary);">（白名单内的员工可在交接时使用此能力包）</span>
+                        <strong>{{ t('workforce.packages.scopeHandoffWhitelist') }}</strong>
+                        <span style="font-size: 12px; color: var(--id-text-secondary);">{{ t('workforce.packages.scopeHandoffWhitelistHint') }}</span>
                       </NRadio>
                     </NSpace>
                   </NRadioGroup>
                 </div>
 
                 <div v-if="editingPackage.scope.handoffUsageScope.mode === 'inherit_with_blacklist'" style="margin-top: 8px; background: var(--id-bg-subtle); border: 1px solid var(--id-border-subtle); border-radius: var(--id-radius-md); padding: 10px 12px;">
-                  <label style="font-size: 12px; color: var(--id-text-secondary); display: block; margin-bottom: 4px;">禁止在交接中使用此包的员工黑名单（可选）</label>
+                  <label style="font-size: 12px; color: var(--id-text-secondary); display: block; margin-bottom: 4px;">{{ t('workforce.packages.scopeHandoffDenyLabel') }}</label>
                   <NSelect
                     v-model:value="editingPackage.scope.handoffUsageScope.denyEmployeeIds"
                     multiple
                     :options="employees.filter(e => e.id !== employee.id).map(e => ({ label: `${e.avatar} ${e.name} (${e.code})`, value: e.id }))"
-                    placeholder="选择禁止在交接中使用该包的员工"
+                    :placeholder="t('workforce.packages.scopeHandoffDenyPlaceholder')"
                   />
                 </div>
                 <div v-else style="margin-top: 8px; background: var(--id-bg-subtle); border: 1px solid var(--id-border-subtle); border-radius: var(--id-radius-md); padding: 10px 12px;">
-                  <label style="font-size: 12px; color: var(--id-text-secondary); display: block; margin-bottom: 4px;">允许在交接中使用此包的员工白名单 (必须同时具备员工交接权限)</label>
+                  <label style="font-size: 12px; color: var(--id-text-secondary); display: block; margin-bottom: 4px;">{{ t('workforce.packages.scopeHandoffAllowLabel') }}</label>
                   <NSelect
                     v-model:value="editingPackage.scope.handoffUsageScope.allowEmployeeIds"
                     multiple
                     :options="employees.filter(e => e.id !== employee.id).map(e => ({ label: `${e.avatar} ${e.name} (${e.code})`, value: e.id }))"
-                    placeholder="选择允许在交接中使用该包的员工"
+                    :placeholder="t('workforce.packages.scopeHandoffAllowPlaceholder')"
                   />
-                  <p style="margin: 4px 0 0 0; font-size: 12px; color: var(--id-text-secondary);">仅指定的交接员工可在事项交接中调用此包，且不可超出员工基础交接权限。</p>
+                  <p style="margin: 4px 0 0 0; font-size: 12px; color: var(--id-text-secondary);">{{ t('workforce.packages.scopeHandoffAllowNote') }}</p>
                 </div>
               </div>
             </div>
           </div>
 
           <div class="drawer-actions">
-            <NButton :disabled="isSavingPackages" @click="showPackageEditorDrawer = false">取消</NButton>
-            <NButton type="primary" :loading="isSavingPackages" @click="savePackageConfig">保存并生效</NButton>
+            <NButton :disabled="isSavingPackages" @click="showPackageEditorDrawer = false">{{ t('common.action.cancel') }}</NButton>
+            <NButton type="primary" :loading="isSavingPackages" @click="savePackageConfig">{{ t('workforce.packages.saveAndApply') }}</NButton>
           </div>
         </div>
       </NDrawerContent>

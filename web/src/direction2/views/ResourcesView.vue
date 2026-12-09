@@ -5,10 +5,11 @@ import { NTabs, NTabPane } from 'naive-ui';
 import PlatformModelsPanel from './PlatformModelsPanel.vue';
 import PlatformSkillsPanel from './PlatformSkillsPanel.vue';
 import PlatformPluginsPanel from './PlatformPluginsPanel.vue';
-import type { SummaryLanguage } from '../api/resource-display';
+import { useSummaryLanguage } from '../composables/useResourcePanel';
+import { t } from '../i18n';
 import ResourceDirectory from './ResourceDirectory.vue';
 
-const language = ref<SummaryLanguage>('zh');
+const language = useSummaryLanguage();
 
 const props = defineProps<{ platformAdmin?:boolean; initialTab?: string | undefined; targetId?: string | undefined }>();
 defineEmits<{ navigate: [view: string, tab: string, employeeId: string] }>();
@@ -24,13 +25,13 @@ watch(() => [props.initialTab, props.targetId], () => { activeTab.value = normal
 
 <template>
   <div class="d2-resources">
-    <D2PageHeader title="资源库" />
+    <D2PageHeader :title="t('resources.page.title')" />
 
     <NTabs v-model:value="activeTab" type="line" class="resources-main-tabs">
-      <NTabPane name="models" tab="共享模型池"><PlatformModelsPanel /></NTabPane>
-      <NTabPane name="skills" tab="技能"><PlatformSkillsPanel v-model:language="language" :platform-admin="!!platformAdmin" :target-id="initialTab === 'skills' ? targetId : undefined" /></NTabPane>
-      <NTabPane name="mcp" tab="插件"><PlatformPluginsPanel v-model:language="language" :platform-admin="!!platformAdmin" :target-id="initialTab === 'mcp' ? targetId : undefined" /></NTabPane>
-      <NTabPane name="directory" tab="渠道通讯录与身份核验"><ResourceDirectory /></NTabPane>
+      <NTabPane name="models" :tab="t('resources.tabs.models')"><PlatformModelsPanel /></NTabPane>
+      <NTabPane name="skills" :tab="t('resources.tabs.skills')"><PlatformSkillsPanel v-model:language="language" :platform-admin="!!platformAdmin" :target-id="initialTab === 'skills' ? targetId : undefined" /></NTabPane>
+      <NTabPane name="mcp" :tab="t('resources.tabs.plugins')"><PlatformPluginsPanel v-model:language="language" :platform-admin="!!platformAdmin" :target-id="initialTab === 'mcp' ? targetId : undefined" /></NTabPane>
+      <NTabPane name="directory" :tab="t('resources.tabs.directory')"><ResourceDirectory /></NTabPane>
     </NTabs>
   </div>
 </template>

@@ -3,6 +3,7 @@ import { computed, inject, onUnmounted, ref, watch } from 'vue';
 import { agentsApi } from '../api/agents';
 import { allPages } from '../api/capabilities';
 import { workApi, type ReceiverPolicy, type WorkScope } from '../api/work-items';
+import { t } from '../i18n';
 
 const props = defineProps<{ workspace: string; employee: string }>();
 const policy = ref<ReceiverPolicy>();
@@ -39,7 +40,7 @@ async function run(save = false): Promise<boolean> {
     saved.value = save;
     return true;
   } catch (e) {
-    if (!signal.aborted) error.value = e instanceof Error ? e.message : save ? '保存接手规则失败' : '读取接手规则失败';
+    if (!signal.aborted) error.value = e instanceof Error ? e.message : save ? t('tasks.receiverPolicy.error.saveFailed') : t('tasks.receiverPolicy.error.loadFailed');
     return false;
   } finally {
     if (!signal.aborted) busy.value = false;
@@ -55,7 +56,7 @@ async function loadOptions() {
     const list = await allPages(page => agentsApi.list(props.workspace, page, signal));
     if (!signal.aborted) options.value = list.filter(a => a.id !== props.employee).map(a => ({ label: a.name, value: a.id }));
   } catch (e) {
-    if (!signal.aborted) optionsError.value = e instanceof Error ? e.message : '读取来源员工失败';
+    if (!signal.aborted) optionsError.value = e instanceof Error ? e.message : t('tasks.receiverPolicy.error.loadOptionsFailed');
   } finally {
     if (!signal.aborted) optionsBusy.value = false;
   }
@@ -78,7 +79,7 @@ function discard() {
   error.value = '';
   saved.value = false;
 }
-const guard = { hasUnsaved: () => dirty.value, save: () => run(true), discard, getLabel: () => 'AI 员工交接范围' };
+const guard = { hasUnsaved: () => dirty.value, save: () => run(true), discard, getLabel: () => t('tasks.receiverPolicy.draftLabel') };
 const draftGuard = inject<{ register: (item: typeof guard) => void; unregister: (item: typeof guard) => void }>('d2DraftGuard');
 draftGuard?.register(guard);
 watch(() => [props.workspace, props.employee], () => {

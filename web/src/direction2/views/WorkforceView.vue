@@ -39,18 +39,19 @@ import {
   resolveCompatibleModelId
 } from '../utils/presentation';
 import {
-  EMPLOYEE_ROLE_PLACEHOLDER,
   EMPLOYEE_ROLE_PRESETS,
-  PERSONA_CONSTRAINT_PLACEHOLDER,
   PERSONA_CONSTRAINT_PRESETS,
   appendEmployeeRolePreset,
   appendPersonaConstraint,
   buildPrincipalRefsFromIds,
+  getEmployeeRolePlaceholder,
+  getPersonaConstraintPlaceholder,
   isEmployeeRolePresetApplied,
   isPersonaConstraintApplied,
   normalizeEmployeeAccessSelections,
   patchVerifiedWecomOnEmployee
 } from '../utils/workforce';
+import { listSeparator, t } from '../i18n';
 import {
   ALL_AVATAR_PRESETS,
   PORTRAIT_AVATAR_PRESETS,
@@ -91,13 +92,16 @@ const hasChildDrafts=()=>[...childDrafts].some(child=>child.hasUnsaved());
 function discardChildDrafts(){discardingChildren=true;try{for(const child of childDrafts)child.discard();}finally{discardingChildren=false;}}
 provide('d2DraftGuard',{register:(child:ChildDraft)=>childDrafts.add(child),unregister:(child:ChildDraft)=>childDrafts.delete(child)});
 const realPackagesRef=ref<InstanceType<typeof PlatformPackagesPanel>>();
+const rolePlaceholder = computed(() => getEmployeeRolePlaceholder());
+const personaPlaceholder = computed(() => getPersonaConstraintPlaceholder());
+
 function beforeDetailTabLeave(){
   if(!realPlatform)return true;
-  if(realPackagesRef.value?.hasOpenEditor()){message.warning('请先保存或关闭能力包编辑窗口');return false;}
+  if(realPackagesRef.value?.hasOpenEditor()){message.warning(t('workforce.view.closePackageEditorFirst'));return false;}
   if(!hasChildDrafts())return true;
-  const dirtyLabels=Array.from(new Set([...childDrafts].filter(c=>c.hasUnsaved()).map(c=>c.getLabel?.()||'当前模块配置')));
-  const content=dirtyLabels.length?`当前页签的「${dirtyLabels.join('、')}」存在未保存的修改。请分项保存；切换将放弃当前模块未保存的修改。`:'请分项保存；切换将放弃当前模块未保存的修改。';
-  return new Promise<boolean>(resolve=>dialog.warning({title:'存在未保存的配置草稿',content,positiveText:'放弃修改并切换',negativeText:'继续编辑',onPositiveClick:()=>{discardChildDrafts();resolve(true);},onNegativeClick:()=>resolve(false),onClose:()=>resolve(false)}));
+  const dirtyLabels=Array.from(new Set([...childDrafts].filter(c=>c.hasUnsaved()).map(c=>c.getLabel?.()||t('workforce.view.defaultModuleLabel'))));
+  const content=dirtyLabels.length?t('workforce.view.unsavedTabWithLabels',{labels:dirtyLabels.join(listSeparator())}):t('workforce.view.unsavedTabGeneric');
+  return new Promise<boolean>(resolve=>dialog.warning({title:t('workforce.employees.unsavedTitle'),content,positiveText:t('workforce.view.discardAndSwitch'),negativeText:t('common.confirm.stay'),onPositiveClick:()=>{discardChildDrafts();resolve(true);},onNegativeClick:()=>resolve(false),onClose:()=>resolve(false)}));
 }
 function closeFromChild(){if(!discardingChildren)handleBackToList();}
 const isDevMode = import.meta.env.DEV;
@@ -114,7 +118,7 @@ let detailSequence=0;
 async function loadCreateModels(){
  if(!realPlatform)return;const w=activeWorkspaceId.value;
  try{const rows=await workforcePlatformResources.listModels(w);if(w===activeWorkspaceId.value)modelsCatalog.value=rows.map(m=>({...m,enabled:m.selectable}));}
- catch(e){if(w===activeWorkspaceId.value)message.warning(e instanceof Error?e.message:'模型选项加载失败，请重试');}
+ catch(e){if(w===activeWorkspaceId.value)message.warning(e instanceof Error?e.message:t('workforce.view.modelsLoadFailed'));}
 }
 function changeEmployeePage(page:number){employeePage.value=page;void loadWorkforceData(false);}
 const directoryUsers = ref<ChannelDirectoryUser[]>([]);
@@ -300,9 +304,9 @@ async function reloadLatestEditingEmployee() {
     isDirty.value = false;
     versionConflictAlert.value = null;
     if (canManage.value) startChannelStatusPolling();
-    message.success('已同步最新配置');
+    message.success(t('workforce.view.syncedLatest'));
   } catch (err) {
-    if (isCurrent()) message.error(err instanceof Error ? err.message : '拉取最新配置失败');
+    if (isCurrent()) message.error(err instanceof Error ? err.message : t('workforce.view.reloadLatestFailed'));
   } finally {
     reloadingEmployee.value = false;
   }
@@ -315,10 +319,10 @@ function confirmReloadLatestEditingEmployee() {
   };
   if (realPlatform && (channelConfigurationChanged.value || hasUnsavedChanges.value || hasChildDrafts())) {
     dialog.warning({
-      title: '重新加载员工配置',
-      content: '重新加载成功后会放弃当前员工的未保存修改。',
-      positiveText: '重新加载',
-      negativeText: '保留草稿',
+      title: t('workforce.view.reloadConfirmTitle'),
+      content: t('workforce.view.reloadConfirmContent'),
+      positiveText: t('workforce.employees.reloadListBtn'),
+      negativeText: t('workforce.view.keepDraft'),
       onPositiveClick: reload
     });
     return;
@@ -351,7 +355,7 @@ async function syncModuleField<K extends keyof DigitalEmployee>(field: K, value:
     return false;
   } catch (err) {
     if (!handleOptimisticConflictError(err)) {
-      message.error(err instanceof Error ? err.message : '配置保存失败');
+      message.error(err instanceof Error ? err.message : t('workforce.view.configSaveFailed'));
     }
     return false;
   }
@@ -391,14 +395,14 @@ async function patchBasicsSection<K extends keyof DigitalEmployee>(
 
 async function selectAvatar(av: string) {
   if (!canChangeAvatar.value) return;
-  if(!canManage.value){message.warning('你没有此员工的管理权限');return;}
+  if(!canManage.value){message.warning(t('workforce.view.noManagePermission'));return;}
   const emp = currentEditingEmp.value;
   if (!emp) return;
   if (emp.avatar === av) {
     showAvatarPickerModal.value = false;
     return;
   }
-  const ok = await patchBasicsSection('avatar', { avatar: av }, ['avatar'], '员工头像已更新', '更新员工头像失败');
+  const ok = await patchBasicsSection('avatar', { avatar: av }, ['avatar'], t('workforce.view.avatarUpdated'), t('workforce.view.avatarUpdateFailed'));
   if (ok) showAvatarPickerModal.value = false;
 }
 
@@ -418,7 +422,7 @@ const personaCompatibleModels = computed(() =>
 
 const personaModelSelectOptions = computed(() =>
   personaCompatibleModels.value.map(m => ({
-    label: m.isDefault ? `${m.name} (工作区默认)` : m.name,
+    label: m.isDefault ? t('workforce.create.modelDefaultLabel', { name: m.name }) : m.name,
     value: m.id
   }))
 );
@@ -446,13 +450,19 @@ function handlePersonaEngineChange(nextEngineRaw: ExecutionEngine) {
       currentEditingEmp.value.modelName = nextModel.name;
     }
     message.info(
-      `已切换至「${getExecutionEngineMeta(nextEngine).shortLabel}」引擎，并自动切换为兼容模型「${nextModel?.name || nextModelId}」`
+      t('workforce.view.engineSwitchedWithModel', {
+        engine: getExecutionEngineMeta(nextEngine).shortLabel,
+        model: nextModel?.name || nextModelId
+      })
     );
   } else {
     currentEditingEmp.value.modelId = '';
     currentEditingEmp.value.modelName = '';
     message.warning(
-      `「${getExecutionEngineMeta(nextEngine).shortLabel}」引擎仅支持 ${getExecutionEngineMeta(nextEngine).requiredProtocolLabel} 协议，当前工作区暂无兼容可用模型`
+      t('workforce.view.engineNoCompatibleModel', {
+        engine: getExecutionEngineMeta(nextEngine).shortLabel,
+        protocol: getExecutionEngineMeta(nextEngine).requiredProtocolLabel
+      })
     );
   }
 }
@@ -469,12 +479,16 @@ function validatePersonaEngineAndModel(draft: DigitalEmployee): { ok: true; engi
   }
   const selectedModel = modelsCatalog.value.find(m => m.id === draft.modelId && m.enabled);
   if (!draft.modelId || !selectedModel) {
-    message.warning(`当前「${engineMeta.shortLabel}」引擎下尚未选择有效的已启用基座模型，请先选择兼容模型`);
+    message.warning(t('workforce.view.modelNotSelected', { engine: engineMeta.shortLabel }));
     return { ok: false };
   }
   if (realPlatform ? !supportsEmployeeHarness(selectedModel.protocol,engine) || selectedModel.protocol === 'codex_local' : !isModelCompatibleWithEngine(selectedModel.protocol, engine)) {
     message.warning(
-      `所选模型「${selectedModel.name}」与「${engineMeta.shortLabel}」引擎不兼容，请选择 ${engineMeta.requiredProtocolLabel} 协议模型`
+      t('workforce.view.modelIncompatible', {
+        model: selectedModel.name,
+        engine: engineMeta.shortLabel,
+        protocol: engineMeta.requiredProtocolLabel
+      })
     );
     return { ok: false };
   }
@@ -501,16 +515,16 @@ const accessDirty = computed(() => {
 });
 const unsavedCardLabels = computed(() => {
   const labels: string[] = [];
-  if (personaDirty.value.basic) labels.push('员工档案基本信息');
-  if (personaDirty.value.prompt) labels.push('岗位行为规范与人设约束');
-  if (personaDirty.value.model) labels.push('底层执行引擎与基座模型');
-  if (accessDirty.value) labels.push('AI 员工使用范围');
+  if (personaDirty.value.basic) labels.push(t('workforce.view.cardLabelBasic'));
+  if (personaDirty.value.prompt) labels.push(t('workforce.view.cardLabelPrompt'));
+  if (personaDirty.value.model) labels.push(t('workforce.view.cardLabelModel'));
+  if (accessDirty.value) labels.push(t('workforce.view.cardLabelAccess'));
   if (!realPlatform && currentEditingEmp.value && parsedSnapshot.value) {
-    if (JSON.stringify(currentEditingEmp.value.channels) !== JSON.stringify(parsedSnapshot.value.channels)) labels.push('渠道与群策略');
-    if (JSON.stringify(currentEditingEmp.value.handoffPolicy) !== JSON.stringify(parsedSnapshot.value.handoffPolicy)) labels.push('AI 员工接手范围');
+    if (JSON.stringify(currentEditingEmp.value.channels) !== JSON.stringify(parsedSnapshot.value.channels)) labels.push(t('workforce.view.cardLabelChannels'));
+    if (JSON.stringify(currentEditingEmp.value.handoffPolicy) !== JSON.stringify(parsedSnapshot.value.handoffPolicy)) labels.push(t('workforce.view.cardLabelHandoff'));
   }
   for (const child of childDrafts) {
-    if (child.hasUnsaved()) { const lbl = child.getLabel?.() || '子模块配置'; if (!labels.includes(lbl)) labels.push(lbl); }
+    if (child.hasUnsaved()) { const lbl = child.getLabel?.() || t('workforce.view.cardLabelSubmodule'); if (!labels.includes(lbl)) labels.push(lbl); }
   }
   return labels;
 });
@@ -531,24 +545,24 @@ function cancelPersonaSection(section: PersonaSectionKey) {
 }
 
 async function savePersonaSection(section: PersonaSectionKey) {
-  if(!canManage.value){message.warning('你没有此员工的管理权限');return;}
+  if(!canManage.value){message.warning(t('workforce.view.noManagePermission'));return;}
   const draft = currentEditingEmp.value;
   if (!draft) return;
   if (section === 'basic') {
     if (!draft.name.trim()) {
-      message.warning('请输入员工显示名称');
+      message.warning(t('workforce.view.displayNameRequired'));
       return;
     }
-    await patchBasicsSection('basic', { name: draft.name.trim(), role: draft.role.trim() }, ['name', 'role'], '员工基本信息已保存', '保存基本信息失败');
+    await patchBasicsSection('basic', { name: draft.name.trim(), role: draft.role.trim() }, ['name', 'role'], t('workforce.view.basicSaved'), t('workforce.view.basicSaveFailed'));
     return;
   }
   if (section === 'model') {
     const validated = validatePersonaEngineAndModel(draft);
     if (!validated.ok) return;
-    await patchBasicsSection('model', { executionEngine: validated.engine, modelId: draft.modelId, thinkingLevel: draft.thinkingLevel, ...(confirmPlatformBilling.value ? {confirm_platform_billing:true} : {}) }, ['executionEngine', 'modelId', 'modelName', 'thinkingLevel'], '执行引擎与基座模型配置已保存', '保存模型配置失败');
+    await patchBasicsSection('model', { executionEngine: validated.engine, modelId: draft.modelId, thinkingLevel: draft.thinkingLevel, ...(confirmPlatformBilling.value ? {confirm_platform_billing:true} : {}) }, ['executionEngine', 'modelId', 'modelName', 'thinkingLevel'], t('workforce.view.modelSaved'), t('workforce.view.modelSaveFailed'));
     return;
   }
-  await patchBasicsSection('prompt', { prompt: draft.prompt }, ['prompt'], '岗位行为规范与人设约束已保存', '保存岗位行为规范失败');
+  await patchBasicsSection('prompt', { prompt: draft.prompt }, ['prompt'], t('workforce.view.promptSaved'), t('workforce.view.promptSaveFailed'));
 }
 
 function appendEmployeeTextPreset(
@@ -572,12 +586,12 @@ function handleAppendPersonaPreset(snippet: string) {
 }
 
 async function activateEmployeeOnboarding() {
-  if(currentEditingEmp.value?.modelAvailable===false){message.warning('模型当前不可用，无法启用员工');return;}
-  if(!canManage.value){message.warning('你没有此员工的管理权限');return;}
+  if(currentEditingEmp.value?.modelAvailable===false){message.warning(t('workforce.view.modelUnavailableCannotEnable'));return;}
+  if(!canManage.value){message.warning(t('workforce.view.noManagePermission'));return;}
   if (!currentEditingEmp.value) return;
   const ok = await syncModuleField('status', 'active');
   if (ok && currentEditingEmp.value) {
-    message.success(`员工「${currentEditingEmp.value.name}」已正式启用上岗履职！`);
+    message.success(t('workforce.view.onboardedSuccess', { name: currentEditingEmp.value.name }));
   }
 }
 
@@ -585,7 +599,7 @@ const showDisableEmpModal = ref(false);
 const isTogglingEmpStatus = ref(false);
 
 function handleToggleEmployeeStatusClick() {
-  if(!canManage.value){message.warning('你没有此员工的管理权限');return;}
+  if(!canManage.value){message.warning(t('workforce.view.noManagePermission'));return;}
   if (!currentEditingEmp.value) return;
   if (currentEditingEmp.value.status === 'disabled') {
     void executeToggleEmployeeStatus('active');
@@ -596,16 +610,16 @@ function handleToggleEmployeeStatusClick() {
 
 async function executeToggleEmployeeStatus(newStatus: 'active' | 'disabled') {
   if (!currentEditingEmp.value || isTogglingEmpStatus.value) return;
-  if(newStatus==='active'&&currentEditingEmp.value.modelAvailable===false){message.warning('模型当前不可用，无法启用员工');return;}
+  if(newStatus==='active'&&currentEditingEmp.value.modelAvailable===false){message.warning(t('workforce.view.modelUnavailableCannotEnable'));return;}
   isTogglingEmpStatus.value = true;
   try {
     const ok = await syncModuleField('status', newStatus);
     if (!ok || !currentEditingEmp.value) return;
     showDisableEmpModal.value = false;
     if (newStatus === 'active') {
-      message.success(`已恢复员工「${currentEditingEmp.value.name}」在岗履职状态`);
+      message.success(t('workforce.view.restoredSuccess', { name: currentEditingEmp.value.name }));
     } else {
-      message.warning(`已停用员工「${currentEditingEmp.value.name}」，已下线无法对话与处理任务`);
+      message.warning(t('workforce.view.disabledSuccess', { name: currentEditingEmp.value.name }));
     }
   } finally {
     isTogglingEmpStatus.value = false;
@@ -698,7 +712,7 @@ async function loadWorkforceData(openInitial=true) {
     hasLoadedOnce.value = true;
   } catch (err) {
     if(!current())return;
-    const msg = err instanceof Error ? err.message : '加载 AI 员工配置数据失败';
+    const msg = err instanceof Error ? err.message : t('workforce.view.loadDataFailed');
     loadError.value = msg;
     message.error(msg);
   } finally {
@@ -723,7 +737,7 @@ const d2DraftGuard = inject<{
 
 const draftGuardHandler = {
   hasUnsaved: () => hasUnsavedChanges.value || hasChildDrafts(),
-  save: async () => {if(realPlatform){const hint=unsavedCardLabels.value.length?`（${unsavedCardLabels.value.join('、')}）`:'';message.warning(`请返回各配置卡片右上角分别保存${hint}，再离开页面`);return false;}return saveEmployeeChanges();},
+  save: async () => {if(realPlatform){message.warning(unsavedCardLabels.value.length?t('workforce.view.saveCardsSeparatelyWithHint',{labels:unsavedCardLabels.value.join(listSeparator())}):t('workforce.view.saveCardsSeparately'));return false;}return saveEmployeeChanges();},
   discard: () => {
     discardChildDrafts();
     showUnsavedDraftModal.value = false;
@@ -734,7 +748,7 @@ const draftGuardHandler = {
     originalEmpSnapshot.value = '';
     isDirty.value = false;
   },
-  getLabel: () => {const name=currentEditingEmp.value?.name||'AI 员工配置';return unsavedCardLabels.value.length?`${name}（未保存：${unsavedCardLabels.value.join('、')}）`:name;}
+  getLabel: () => {const name=currentEditingEmp.value?.name||t('workforce.view.defaultEmployeeConfigLabel');return unsavedCardLabels.value.length?t('workforce.view.guardLabelWithUnsaved',{name,labels:unsavedCardLabels.value.join(listSeparator())}):name;}
 };
 
 const { startChannelStatusPolling, stopChannelStatusPolling, retryChannel, retryingChannel } = useWorkforceChannelStatuses({
@@ -818,7 +832,7 @@ async function openEmployeeDetail(emp: DigitalEmployee, tab = 'overview') {
   if(realPlatform){
     detailLoading.value=true;
     try{emp=await workforceApi.getEmployee(emp.id);if(seq!==detailSequence||w!==activeWorkspaceId.value||workforceDisposed)return;}
-    catch(e){if(seq===detailSequence&&w===activeWorkspaceId.value){detailError.value=e instanceof Error?e.message:'员工配置加载失败';}return;}
+    catch(e){if(seq===detailSequence&&w===activeWorkspaceId.value){detailError.value=e instanceof Error?e.message:t('workforce.view.detailLoadFailed');}return;}
     finally{if(seq===detailSequence)detailLoading.value=false;}
     if (emp.canManage !== false) void loadCreateModels();
   }
@@ -861,7 +875,7 @@ function confirmDiscardDraft() {
   currentEditingEmp.value = null;
   originalEmpSnapshot.value = '';
   isDirty.value = false;
-  message.info('已放弃草稿修改，员工列表保持原配置生效状态。');
+  message.info(t('workforce.view.draftDiscarded'));
 }
 
 async function saveAndClose() {
@@ -874,7 +888,7 @@ async function saveAndClose() {
 }
 
 async function saveEmployeeChanges(): Promise<boolean> {
-  if(!canManage.value){message.warning('你没有此员工的管理权限');return false;}
+  if(!canManage.value){message.warning(t('workforce.view.noManagePermission'));return false;}
   if (!currentEditingEmp.value) return false;
   const draft = JSON.parse(JSON.stringify(currentEditingEmp.value)) as DigitalEmployee;
   const validated = validatePersonaEngineAndModel(draft);
@@ -924,11 +938,11 @@ async function saveEmployeeChanges(): Promise<boolean> {
     originalEmpSnapshot.value = JSON.stringify(synced);
     isDirty.value = false;
     versionConflictAlert.value = null;
-    message.success(`员工「${synced.name}」配置已保存！`);
+    message.success(t('workforce.view.employeeSaved', { name: synced.name }));
     return true;
   } catch (err) {
     if (!handleOptimisticConflictError(err)) {
-      message.error(err instanceof Error ? err.message : '保存员工配置失败，草稿已保留');
+      message.error(err instanceof Error ? err.message : t('workforce.view.employeeSaveFailed'));
     }
     return false;
   }
@@ -965,13 +979,13 @@ const pickerConfirmationTargets = ref<PrincipalRef[]>([]);
 
 const unifiedDirectoryPickerSources = computed<DirectorySourceOption[]>(() => {
   const list: DirectorySourceOption[] = [
-    { sourceType: 'web', connectionId: 'ws-web-directory', label: '工作区网页', connected: true }
+    { sourceType: 'web', connectionId: 'ws-web-directory', label: t('workforce.rules.platformWebWorkspace'), connected: true }
   ];
   const channels = currentEditingEmp.value?.channels || [];
   const labelMap: Record<PlatformType, string> = {
-    feishu: '飞书',
-    wecom: '企业微信',
-    dingtalk: '钉钉'
+    feishu: t('common.channel.feishu'),
+    wecom: t('common.channel.wecom'),
+    dingtalk: t('common.channel.dingtalk')
   };
   const addedConn = new Set<string>(['web::ws-web-directory']);
   for (const ch of channels) {
@@ -1067,14 +1081,14 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
   if (unifiedPickerPurpose.value === 'confirmation_rule' && item.kind === 'user') {
     rulesTabRef.value?.applyPickedConfirmationTarget(item);
     showUnifiedPickerModal.value = false;
-    message.success(`已选中确认人：${item.name}`);
+    message.success(t('workforce.view.confirmerPicked', { name: item.name }));
   }
 }
 </script>
 
 <template>
   <div class="d2-workforce">
-    <div v-if="isLoading && !hasLoadedOnce" class="wf-skeleton-wrap" aria-label="正在加载 AI 员工">
+    <div v-if="isLoading && !hasLoadedOnce" class="wf-skeleton-wrap" :aria-label="t('workforce.view.skeletonAria')">
       <div class="wf-skeleton-bar">
         <NSkeleton text style="width: 240px; height: 22px;" />
         <NSkeleton text style="width: 112px; height: 28px;" />
@@ -1089,19 +1103,19 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
     </div>
 
     <div v-else-if="loadError && !hasLoadedOnce" class="wf-error-card" role="alert">
-      <p class="wf-error-title">无法加载 AI 员工配置</p>
+      <p class="wf-error-title">{{ t('workforce.view.errorCardTitle') }}</p>
       <p class="wf-error-desc">{{ loadError }}</p>
-      <NButton type="primary" size="small" @click="loadWorkforceData()">重试加载</NButton>
+      <NButton type="primary" size="small" @click="loadWorkforceData()">{{ t('workforce.view.retryLoad') }}</NButton>
     </div>
 
     <template v-else>
       <div v-if="loadError" class="wf-inline-error" role="alert">
-        <span>刷新数据失败：{{ loadError }}（当前显示的可能不是最新数据）</span>
-        <NButton size="tiny" secondary @click="loadWorkforceData()">重试</NButton>
+        <span>{{ t('workforce.view.inlineRefreshError', { error: loadError }) }}</span>
+        <NButton size="tiny" secondary @click="loadWorkforceData()">{{ t('common.action.retry') }}</NButton>
       </div>
 
-      <NAlert v-if="detailError" type="warning">员工配置读取失败：{{ detailError }}。员工列表仍可使用，请重新点击员工重试。</NAlert>
-      <p v-if="detailLoading" role="status">正在加载所选员工配置…</p>
+      <NAlert v-if="detailError" type="warning">{{ t('workforce.view.detailErrorBanner', { error: detailError }) }}</NAlert>
+      <p v-if="detailLoading" role="status">{{ t('workforce.view.detailLoading') }}</p>
       <!-- 1. 员工列表列表视图 -->
       <WorkforceDirectoryList
         :can-manage="canCreate"
@@ -1123,38 +1137,38 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
     <div v-else class="employee-detail-container" :inert="reloadingEmployee">
       <NAlert v-if="channelConfigurationChanged" type="warning" class="status-alert-banner" style="margin-bottom: 10px;">
         <div class="alert-flex-row">
-          <span>渠道配置已变更，请重新加载。未保存的草稿仍在当前页面。</span>
+          <span>{{ t('workforce.view.channelChangedBanner') }}</span>
           <NButton size="tiny" type="primary" secondary :loading="reloadingEmployee" @click="confirmReloadLatestEditingEmployee">
-            重新加载配置
+            {{ t('workforce.view.reloadConfigAction') }}
           </NButton>
         </div>
       </NAlert>
       <NAlert v-if="versionConflictAlert" type="error" :show-icon="true" class="status-alert-banner" style="margin-bottom: 10px;">
         <div class="alert-flex-row">
-          <span><strong>配置已更新：</strong>{{ versionConflictAlert }}</span>
+          <span><strong>{{ t('workforce.view.versionConflictLabel') }}</strong>{{ versionConflictAlert }}</span>
           <NButton size="tiny" type="primary" secondary @click="confirmReloadLatestEditingEmployee">
-            刷新最新配置
+            {{ t('workforce.view.refreshLatestConfig') }}
           </NButton>
         </div>
       </NAlert>
 
       <NAlert v-if="currentEditingEmp.status === 'disabled'" type="warning" class="status-alert-banner">
-        <strong>该 AI 员工已被管理员停用</strong>。停用期间无法在网页对话、群聊或自动触发器中响应。<template v-if="canManage">点击右上角「恢复在岗」可重新启用。</template>
+        <strong>{{ t('workforce.view.disabledAlertStrong') }}</strong>{{ t('workforce.view.disabledAlertBody') }}<template v-if="canManage">{{ t('workforce.view.disabledAlertRestoreHint') }}</template>
       </NAlert>
 
       <div class="detail-top-bar">
         <div class="detail-hero-left">
-          <button class="back-link-btn" @click="handleBackToList">← 返回员工列表</button>
+          <button class="back-link-btn" @click="handleBackToList">{{ t('workforce.employees.backToList') }}</button>
           <div class="emp-profile-summary">
-            <div class="profile-avatar-wrap" :class="{ 'avatar-clickable': canChangeAvatar }" :title="canChangeAvatar ? '点击更换员工头像' : undefined" @click="canChangeAvatar && (showAvatarPickerModal = true)">
+            <div class="profile-avatar-wrap" :class="{ 'avatar-clickable': canChangeAvatar }" :title="canChangeAvatar ? t('workforce.view.changeAvatarTitle') : undefined" @click="canChangeAvatar && (showAvatarPickerModal = true)">
               <D2EmployeeAvatar :name="currentEditingEmp.name" :preset="currentEditingEmp.avatar" :identity-key="currentEditingEmp.id" :assistant="currentEditingEmp.isAssistant" size="lg" />
-              <span v-if="canChangeAvatar" class="avatar-edit-badge">更换</span>
+              <span v-if="canChangeAvatar" class="avatar-edit-badge">{{ t('workforce.view.changeAvatarBadge') }}</span>
             </div>
             <div class="profile-titles">
               <div class="pt-row">
                 <h2 class="pt-name">{{ currentEditingEmp.name }}</h2>
                 <span class="ai-label">AI</span>
-                <span v-if="canManage" class="engine-pill" :title="`底层执行引擎：${personaEngineMeta.label}`">
+                <span v-if="canManage" class="engine-pill" :title="t('workforce.directory.engineTooltip', { engine: personaEngineMeta.label })">
                   {{ personaEngineMeta.shortLabel }}
                 </span>
                 <code v-if="canManage" class="pt-code">{{ currentEditingEmp.code }}</code>
@@ -1187,7 +1201,7 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
 
         <div class="detail-top-actions">
           <NTag v-if="hasUnsavedChanges || hasChildDrafts()" type="warning" size="small" round :bordered="false">
-            存在未保存修改{{ unsavedCardLabels.length ? `：${unsavedCardLabels.join('、')}` : '' }}
+            {{ unsavedCardLabels.length ? t('workforce.view.unsavedBadgeWithLabels', { labels: unsavedCardLabels.join(listSeparator()) }) : t('workforce.view.unsavedBadge') }}
           </NTag>
           <NButton
             size="small"
@@ -1201,7 +1215,7 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
                 <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
               </svg>
             </template>
-            {{ currentEditingEmp.status === 'disabled' ? '查看历史对话' : '开始对话' }}
+            {{ currentEditingEmp.status === 'disabled' ? t('workforce.directory.viewHistoryChat') : t('workforce.directory.startChat') }}
           </NButton>
           <NButton
             size="small"
@@ -1212,7 +1226,7 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
             :disabled="!canManage || (currentEditingEmp.status === 'disabled' && currentEditingEmp.modelAvailable === false)"
             @click="handleToggleEmployeeStatusClick"
           >
-            {{ currentEditingEmp.status === 'disabled' ? '恢复在岗' : '停用员工' }}
+            {{ currentEditingEmp.status === 'disabled' ? t('workforce.employees.restoreEmployeeAction') : t('workforce.employees.disableEmployeeAction') }}
           </NButton>
         </div>
       </div>
@@ -1221,9 +1235,9 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
       <!-- 6 大深度配置 Tab -->
       <NTabs v-model:value="activeDetailTab" :on-before-leave="beforeDetailTabLeave" type="line" class="detail-tabs">
         <!-- Tab 1: 就绪检查概览 -->
-        <NTabPane name="overview" :tab="canManage ? '概览与就绪检查' : '概览'">
+        <NTabPane name="overview" :tab="canManage ? t('workforce.employees.tabOverview') : t('workforce.view.tabOverviewShort')">
           <div v-if="!canManage" class="tab-panel-inner">
-            <NAlert type="info">仅员工管理者可查看或修改详细配置。</NAlert>
+            <NAlert type="info">{{ t('workforce.view.managerOnlyNotice') }}</NAlert>
           </div>
           <div v-else class="tab-panel-inner">
             <NAlert
@@ -1232,33 +1246,33 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
               style="margin-bottom: 16px;"
             >
               <div class="alert-flex-row">
-                <span><strong>新员工尚未接入任何通讯渠道</strong>：员工目前无法接收飞书、企业微信或钉钉的群聊与私聊消息。建议优先完成渠道接入。</span>
-                <NButton size="tiny" type="warning" @click="activeDetailTab = 'channels'">立即接入渠道</NButton>
+                <span><strong>{{ t('workforce.view.noChannelAlertStrong') }}</strong>{{ t('workforce.view.noChannelAlertBody') }}</span>
+                <NButton size="tiny" type="warning" @click="activeDetailTab = 'channels'">{{ t('workforce.view.connectChannelNow') }}</NButton>
               </div>
             </NAlert>
 
             <div class="readiness-checklist-card">
               <div class="alert-flex-row" style="margin-bottom: 12px;">
-                <h4 class="card-inner-title" style="margin: 0;">AI 员工上岗就绪检查清单</h4>
+                <h4 class="card-inner-title" style="margin: 0;">{{ t('workforce.view.readinessTitle') }}</h4>
                 <NButton v-if="currentEditingEmp.status !== 'active'" size="tiny" type="primary" :disabled="!canManage || currentEditingEmp.modelAvailable === false" @click="activateEmployeeOnboarding">
-                  一键完成入职并上岗
+                  {{ t('workforce.view.quickOnboardAction') }}
                 </NButton>
               </div>
               <div class="checklist-items">
                 <div class="cl-item" :class="{ passed: Boolean(currentEditingEmp.modelId && currentEditingEmp.prompt?.trim()) }">
                   <span class="cl-icon">{{ currentEditingEmp.modelId && currentEditingEmp.prompt?.trim() ? '✓' : '!' }}</span>
                   <div class="cl-info">
-                    <strong>人设、执行引擎与基座模型配置</strong>
-                    <span>{{ currentEditingEmp.modelId && currentEditingEmp.prompt?.trim() ? `已配置 ${personaEngineMeta.shortLabel} 引擎 · 绑定 ${currentEditingEmp.modelName} 且已配置岗位行为规范` : '请完善执行引擎、基座模型绑定与岗位行为规范' }}</span>
+                    <strong>{{ t('workforce.view.checkPersonaTitle') }}</strong>
+                    <span>{{ currentEditingEmp.modelId && currentEditingEmp.prompt?.trim() ? t('workforce.view.checkPersonaDone', { engine: personaEngineMeta.shortLabel, model: currentEditingEmp.modelName }) : t('workforce.view.checkPersonaPending') }}</span>
                   </div>
                 </div>
                 <div class="cl-item" :class="{ passed: currentEditingEmp.channels.length > 0 }">
                   <span class="cl-icon">{{ currentEditingEmp.channels.length > 0 ? '✓' : '!' }}</span>
                   <div class="cl-info">
-                    <strong>飞书 / 钉钉 / 企微渠道接入</strong>
-                    <span v-if="currentEditingEmp.channels.length">已接入 {{ currentEditingEmp.channels.length }} 个平台</span>
-                    <span v-if="channelReadIncomplete">部分渠道配置读取失败，请前往渠道接入重试。</span>
-                    <span v-else-if="!currentEditingEmp.channels.length">尚未接入任何渠道，无法在群聊中使用</span>
+                    <strong>{{ t('workforce.view.checkChannelsTitle') }}</strong>
+                    <span v-if="currentEditingEmp.channels.length">{{ t('workforce.view.checkChannelsConnected', { count: currentEditingEmp.channels.length }) }}</span>
+                    <span v-if="channelReadIncomplete">{{ t('workforce.view.checkChannelsPartialError') }}</span>
+                    <span v-else-if="!currentEditingEmp.channels.length">{{ t('workforce.view.checkChannelsEmpty') }}</span>
                   </div>
                   <div v-if="currentEditingEmp.channels.length" class="cl-channels">
                     <D2ChannelLogo
@@ -1273,45 +1287,45 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
                 <div v-if="!realPlatform" class="cl-item" :class="{ passed: currentEditingEmp.humanConfirmationRules.length > 0 }">
                   <span class="cl-icon">{{ currentEditingEmp.humanConfirmationRules.length > 0 ? '✓' : '' }}</span>
                   <div class="cl-info">
-                    <strong>安全拦截与待人工确认策略</strong>
-                    <span>{{ realPlatform ? '人工确认尚未接入，当前不提供自动暂停与通知承诺。' : currentEditingEmp.humanConfirmationRules.length > 0 ? `已配置 ${currentEditingEmp.humanConfirmationRules.length} 条待人工确认规则` : '未指定确认人时，高风险指令将暂停并通知管理员' }}</span>
+                    <strong>{{ t('workforce.view.checkSafetyTitle') }}</strong>
+                    <span>{{ realPlatform ? t('workforce.view.checkSafetyNotConnected') : currentEditingEmp.humanConfirmationRules.length > 0 ? t('workforce.view.checkSafetyConfigured', { count: currentEditingEmp.humanConfirmationRules.length }) : t('workforce.view.checkSafetyFallback') }}</span>
                   </div>
                 </div>
                 <div v-if="realPlatform && canManage" class="cl-item">
                   <span class="cl-icon">i</span>
                   <div class="cl-info">
-                    <strong>人工确认规则与兜底确认人</strong>
-                    <span>配置跨渠道确认人与默认确认人，处理任务中的关键确认请求</span>
+                    <strong>{{ t('workforce.view.checkHumanTitle') }}</strong>
+                    <span>{{ t('workforce.view.checkHumanDesc') }}</span>
                   </div>
-                  <NButton text type="primary" @click="activeDetailTab = 'persona'">设置人工确认规则</NButton>
+                  <NButton text type="primary" @click="activeDetailTab = 'persona'">{{ t('workforce.view.checkHumanAction') }}</NButton>
                 </div>
               </div>
             </div>
 
             <div class="overview-stats-grid">
               <div class="stat-box">
-                <span class="s-label">今日执行任务</span>
-                <strong class="s-val">{{ currentEditingEmp.stats.todayTasks ?? '暂无数据' }}</strong>
+                <span class="s-label">{{ t('workforce.view.statTodayTasks') }}</span>
+                <strong class="s-val">{{ currentEditingEmp.stats.todayTasks ?? t('common.state.empty') }}</strong>
               </div>
               <div class="stat-box">
-                <span class="s-label">今日交互对话</span>
-                <strong class="s-val">{{ currentEditingEmp.stats.todayConversations ?? '暂无数据' }}</strong>
+                <span class="s-label">{{ t('workforce.view.statTodayConversations') }}</span>
+                <strong class="s-val">{{ currentEditingEmp.stats.todayConversations ?? t('common.state.empty') }}</strong>
               </div>
               <div class="stat-box">
-                <span class="s-label">任务成功率</span>
-                <strong class="s-val" :class="{ 'text-success': currentEditingEmp.stats.successRate != null }">{{ currentEditingEmp.stats.successRate ?? '暂无数据' }}</strong>
+                <span class="s-label">{{ t('workforce.view.statSuccessRate') }}</span>
+                <strong class="s-val" :class="{ 'text-success': currentEditingEmp.stats.successRate != null }">{{ currentEditingEmp.stats.successRate ?? t('common.state.empty') }}</strong>
               </div>
             </div>
 
             <div class="overview-quick-links">
               <NButton secondary size="small" @click="startExternalChat(currentEditingEmp)">
-                {{ currentEditingEmp.status === 'disabled' ? '查看历史对话' : '前往工作区对话' }}
+                {{ currentEditingEmp.status === 'disabled' ? t('workforce.directory.viewHistoryChat') : t('workforce.view.goWorkspaceChat') }}
               </NButton>
               <NButton secondary size="small" @click="activeDetailTab = 'channels'">
-                渠道与群策略配置
+                {{ t('workforce.view.goChannelsConfig') }}
               </NButton>
               <NButton secondary size="small" @click="jumpToEmployeeTasks">
-                查看该员工的历史任务流水
+                {{ t('workforce.view.viewTaskHistory') }}
               </NButton>
             </div>
             <WorkforceEmployeeReuse v-if="realPlatform" :workspace="activeWorkspaceId" :employee-id="currentEditingEmp.id" :revision="currentEditingEmp.version" :can-manage="canManage" :can-manage-templates="['owner','admin'].includes(currentRole)" @navigate="(t,p,id)=>emit('navigate',t,p,id)" />
@@ -1319,35 +1333,35 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
         </NTabPane>
 
         <!-- Tab 2: 设定与模型 -->
-        <NTabPane v-if="canManage" name="persona" tab="设定与模型">
+        <NTabPane v-if="canManage" name="persona" :tab="t('workforce.employees.tabPersona')">
           <div class="tab-panel-inner">
             <div class="form-block" :class="{ 'is-dirty-card': personaDirty.basic }">
               <div class="card-edit-header">
-                <h4 class="fb-title">1. 员工档案基本信息</h4>
+                <h4 class="fb-title">{{ t('workforce.view.sectionBasicTitle') }}</h4>
                 <div v-if="personaDirty.basic" class="card-edit-actions">
-                  <span class="card-dirty-pill">未保存</span>
-                  <NButton size="tiny" :disabled="savingBasicsSection !== null" @click="cancelPersonaSection('basic')">取消</NButton>
-                  <NButton size="tiny" type="primary" :loading="savingBasicsSection === 'basic'" :disabled="!canManage || (savingBasicsSection !== null && savingBasicsSection !== 'basic')" @click="savePersonaSection('basic')">保存</NButton>
+                  <span class="card-dirty-pill">{{ t('workforce.common.unsaved') }}</span>
+                  <NButton size="tiny" :disabled="savingBasicsSection !== null" @click="cancelPersonaSection('basic')">{{ t('common.action.cancel') }}</NButton>
+                  <NButton size="tiny" type="primary" :loading="savingBasicsSection === 'basic'" :disabled="!canManage || (savingBasicsSection !== null && savingBasicsSection !== 'basic')" @click="savePersonaSection('basic')">{{ t('common.action.save') }}</NButton>
                 </div>
               </div>
               <div class="persona-basic-stack">
                 <div class="fb-item persona-name-item">
-                  <label>员工显示名称</label>
+                  <label>{{ t('workforce.view.displayNameLabel') }}</label>
                   <NInput
                     v-model:value="currentEditingEmp.name"
                     :disabled="!canManage"
-                    placeholder="输入 AI 员工名称，例如：研发效能助手 AI"
+                    :placeholder="t('workforce.view.displayNamePlaceholder')"
                     class="emp-name-input"
                     @update:value="recomputeDirty"
                   />
                 </div>
                 <div class="fb-item">
                   <div class="fb-field-head">
-                    <label>岗位职责</label>
-                    <span class="fb-sub">明确该员工的服务对象、日常负责事项与预期交付成果。</span>
+                    <label>{{ t('workforce.create.roleLabel') }}</label>
+                    <span class="fb-sub">{{ t('workforce.view.roleSubHint') }}</span>
                   </div>
                   <div class="persona-preset-bar">
-                    <span class="persona-preset-label">常用维度：</span>
+                    <span class="persona-preset-label">{{ t('workforce.view.rolePresetsLabel') }}</span>
                     <button
                       v-for="preset in EMPLOYEE_ROLE_PRESETS"
                       :key="preset.key"
@@ -1355,7 +1369,7 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
                       class="persona-preset-chip"
                       :class="{ applied: isEmployeeRolePresetApplied(currentEditingEmp.role, preset.tag) }"
                       :disabled="!canManage || isEmployeeRolePresetApplied(currentEditingEmp.role, preset.tag)"
-                      :title="`点击插入 ${preset.tag}（例如：${preset.example}）`"
+                      :title="t('workforce.view.rolePresetTooltip', { tag: preset.tag, example: preset.example })"
                       @click="handleAppendRolePreset(preset.tag)"
                     >
                       {{ isEmployeeRolePresetApplied(currentEditingEmp.role, preset.tag) ? preset.label.replace(/^\+\s*/, '✓ ') : preset.label }}
@@ -1367,24 +1381,24 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
                     type="textarea"
                     :autosize="{ minRows: 4, maxRows: 10 }"
                     :maxlength="2000"
-                    :placeholder="EMPLOYEE_ROLE_PLACEHOLDER"
-                    :input-props="{ 'aria-label': '岗位职责' }"
+                    :placeholder="rolePlaceholder"
+                    :input-props="{ 'aria-label': t('workforce.create.roleLabel') }"
                     @update:value="recomputeDirty"
                   />
                 </div>
               </div>
               <div class="persona-profile-guidance" :class="{ 'is-dirty-card': personaDirty.prompt }">
                 <div class="card-edit-header">
-                  <h5 class="fb-title">岗位行为规范与人设约束</h5>
+                  <h5 class="fb-title">{{ t('workforce.view.cardLabelPrompt') }}</h5>
                   <div v-if="personaDirty.prompt" class="card-edit-actions">
-                    <span class="card-dirty-pill">未保存</span>
-                    <NButton size="tiny" :disabled="savingBasicsSection !== null" @click="cancelPersonaSection('prompt')">取消</NButton>
-                    <NButton size="tiny" type="primary" :loading="savingBasicsSection === 'prompt'" :disabled="!canManage || (savingBasicsSection !== null && savingBasicsSection !== 'prompt')" @click="savePersonaSection('prompt')">保存</NButton>
+                    <span class="card-dirty-pill">{{ t('workforce.common.unsaved') }}</span>
+                    <NButton size="tiny" :disabled="savingBasicsSection !== null" @click="cancelPersonaSection('prompt')">{{ t('common.action.cancel') }}</NButton>
+                    <NButton size="tiny" type="primary" :loading="savingBasicsSection === 'prompt'" :disabled="!canManage || (savingBasicsSection !== null && savingBasicsSection !== 'prompt')" @click="savePersonaSection('prompt')">{{ t('common.action.save') }}</NButton>
                   </div>
                 </div>
-                <p class="fb-sub">约定员工如何回复、信息不足时如何处理，以及哪些操作需要先确认。</p>
+                <p class="fb-sub">{{ t('workforce.view.promptSubHint') }}</p>
                 <div class="persona-preset-bar">
-                  <span class="persona-preset-label">常用约束：</span>
+                  <span class="persona-preset-label">{{ t('workforce.view.promptPresetsLabel') }}</span>
                   <button
                     v-for="preset in PERSONA_CONSTRAINT_PRESETS"
                     :key="preset.key"
@@ -1403,8 +1417,8 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
                   :disabled="!canManage"
                   type="textarea"
                   :autosize="{ minRows: 5, maxRows: 12 }"
-                  :placeholder="PERSONA_CONSTRAINT_PLACEHOLDER"
-                  :input-props="{ 'aria-label': '岗位行为规范与人设约束' }"
+                  :placeholder="personaPlaceholder"
+                  :input-props="{ 'aria-label': t('workforce.view.cardLabelPrompt') }"
                   @update:value="recomputeDirty"
                 />
               </div>
@@ -1416,21 +1430,21 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
             </WorkforceHumanRecipients>
             <div class="form-block" :class="{ 'is-dirty-card': personaDirty.model }">
               <div class="card-edit-header">
-                <h4 class="fb-title">{{ realPlatform && canManage ? '3.' : '2.' }} 底层执行引擎与基座模型</h4>
+                <h4 class="fb-title">{{ t('workforce.view.sectionModelTitle', { num: realPlatform && canManage ? '3' : '2' }) }}</h4>
                 <div v-if="personaDirty.model" class="card-edit-actions">
-                  <span class="card-dirty-pill">未保存</span>
-                  <NButton size="tiny" :disabled="savingBasicsSection !== null" @click="cancelPersonaSection('model')">取消</NButton>
-                  <NButton size="tiny" type="primary" :loading="savingBasicsSection === 'model'" :disabled="!canManage || needsBillingConfirm || (savingBasicsSection !== null && savingBasicsSection !== 'model')" @click="savePersonaSection('model')">保存</NButton>
+                  <span class="card-dirty-pill">{{ t('workforce.common.unsaved') }}</span>
+                  <NButton size="tiny" :disabled="savingBasicsSection !== null" @click="cancelPersonaSection('model')">{{ t('common.action.cancel') }}</NButton>
+                  <NButton size="tiny" type="primary" :loading="savingBasicsSection === 'model'" :disabled="!canManage || needsBillingConfirm || (savingBasicsSection !== null && savingBasicsSection !== 'model')" @click="savePersonaSection('model')">{{ t('common.action.save') }}</NButton>
                 </div>
               </div>
               <p class="fb-sub">{{ personaEngineMeta.protocolHint }}</p>
               <NAlert v-if="realPlatform && currentEditingEmp.modelId.startsWith('platform:') && currentEditingEmp.modelId !== parsedSnapshot?.modelId" type="warning" style="margin-bottom:12px">
-                <NCheckbox v-model:checked="confirmPlatformBilling" :disabled="!canManage">确认切换到官方计费模型，由工作区所有者的积分账户支付后续模型费用。</NCheckbox>
+                <NCheckbox v-model:checked="confirmPlatformBilling" :disabled="!canManage">{{ t('workforce.view.confirmSwitchOfficialBilling') }}</NCheckbox>
               </NAlert>
               <div class="fb-grid fb-grid-3">
                 <div class="fb-item">
-                  <label>底层执行引擎</label>
-                  <span v-if="realPlatform">{{ personaEngineMeta.shortLabel }}（创建后不可更换）</span>
+                  <label>{{ t('workforce.create.engineLabel') }}</label>
+                  <span v-if="realPlatform">{{ t('workforce.employees.engineLockedValue', { name: personaEngineMeta.shortLabel }) }}</span>
                   <NSelect
                     v-else
                     :value="personaExecutionEngine"
@@ -1440,33 +1454,33 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
                   />
                 </div>
                 <div class="fb-item">
-                  <label>绑定基座大模型</label>
-                  <span v-if="realPlatform && currentEditingEmp.modelLocked">{{ currentEditingEmp.modelName }}（本地登录，创建后不可更换）</span>
+                  <label>{{ t('workforce.view.bindBaseModelLabel') }}</label>
+                  <span v-if="realPlatform && currentEditingEmp.modelLocked">{{ t('workforce.employees.localModelLocked', { name: currentEditingEmp.modelName }) }}</span>
                   <NSelect
                     v-else
                     :value="currentEditingEmp.modelId || null"
                     :disabled="!canManage || !personaModelSelectOptions.length"
                     :options="personaModelSelectOptions"
-                    :placeholder="personaModelSelectOptions.length ? '请选择兼容的已启用模型' : `暂无兼容 ${personaEngineMeta.shortLabel} 的可用模型`"
+                    :placeholder="personaModelSelectOptions.length ? t('workforce.view.selectCompatibleModelPlaceholder') : t('workforce.create.modelUnavailablePlaceholder', { engine: personaEngineMeta.shortLabel })"
                     @update:value="v => { if (currentEditingEmp) { currentEditingEmp.modelId = v || ''; const m = modelsCatalog.find(item => item.id === v); if (m) currentEditingEmp.modelName = m.name; recomputeDirty(); } }"
                   />
-                  <p v-if="realPlatform" class="field-note">员工对话和任务执行都使用所选模型，不会回退到工作区默认模型。</p>
+                  <p v-if="realPlatform" class="field-note">{{ t('workforce.employees.modelNoFallbackHint') }}</p>
                 </div>
                 <div v-if="realPlatform && currentEditingEmp.codexReasoning" class="fb-item">
                   <WorkforceCodexReasoning :reasoning="currentEditingEmp.codexReasoning" :value="currentEditingEmp.thinkingLevel"
                     :disabled="!canManage" @update:value="v => { if (currentEditingEmp) { currentEditingEmp.thinkingLevel = v; recomputeDirty(); } }" />
                 </div>
                 <div v-else class="fb-item">
-                  <label>深度思考等级</label>
+                  <label>{{ t('workforce.view.thinkingLevelLabel') }}</label>
                   <NSelect
                     v-model:value="currentEditingEmp.thinkingLevel"
                     :disabled="realPlatform"
-                    :placeholder="realPlatform ? '暂无数据' : '请选择思考等级'"
+                    :placeholder="realPlatform ? t('common.state.empty') : t('workforce.view.thinkingLevelPlaceholder')"
                     :options="[
-                      { label: '不开启思考 (极速响应)', value: 'none' },
-                      { label: '低度思考 (基础上下文归纳)', value: 'low' },
-                      { label: '中度思考 (逻辑多步推理)', value: 'medium' },
-                      { label: '深度思考 (复杂代码审计与深度排障)', value: 'high' }
+                      { label: t('workforce.view.thinkingNone'), value: 'none' },
+                      { label: t('workforce.view.thinkingLow'), value: 'low' },
+                      { label: t('workforce.view.thinkingMedium'), value: 'medium' },
+                      { label: t('workforce.view.thinkingHigh'), value: 'high' }
                     ]"
                     @update:value="recomputeDirty"
                   />
@@ -1478,14 +1492,14 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
                 :bordered="false"
                 style="margin-top: 4px;"
               >
-                当前「{{ personaEngineMeta.shortLabel }}」引擎仅支持 {{ personaEngineMeta.requiredProtocolLabel }} 协议模型，工作区暂无可用兼容模型。请切换其他引擎，或前往「资源中心 -&gt; 模型管理」添加并启用对应协议模型。
+                {{ t('workforce.view.noCompatibleModelAlert', { engine: personaEngineMeta.shortLabel, protocol: personaEngineMeta.requiredProtocolLabel }) }}
               </NAlert>
             </div>
           </div>
         </NTabPane>
 
         <!-- Tab 4: 能力包与授权 -->
-        <NTabPane v-if="canManage" name="packages" tab="能力包与授权">
+        <NTabPane v-if="canManage" name="packages" :tab="t('workforce.employees.tabPackages')">
           <PlatformPackagesPanel v-if="realPlatform && activeDetailTab === 'packages'" ref="realPackagesRef" :employee-id="currentEditingEmp.id" :employee-can-manage="canManage" />
           <WorkforcePackagesTab v-else-if="!realPlatform"
             :employee="currentEditingEmp"
@@ -1500,7 +1514,7 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
         </NTabPane>
 
         <!-- Tab 5: 渠道接入与群策略 -->
-        <NTabPane v-if="canManage" name="channels" tab="渠道接入与群策略">
+        <NTabPane v-if="canManage" name="channels" :tab="t('workforce.employees.tabChannels')">
           <WorkforceChannelsTab
             :key="channelEditorVersion"
             ref="channelsTabRef"
@@ -1524,7 +1538,7 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
         </NTabPane>
 
         <!-- Tab 6: 自动触发器 -->
-        <NTabPane v-if="canManage" name="triggers" tab="自动触发器">
+        <NTabPane v-if="canManage" name="triggers" :tab="t('workforce.employees.tabTriggers')">
           <PlatformTriggersPanel v-if="realPlatform && activeDetailTab === 'triggers'" :workspace="activeWorkspaceId" :employee-id="currentEditingEmp.id" :can-manage="canManage" :can-trace="['owner', 'admin'].includes(currentRole)" hide-back-button @close="closeFromChild" />
           <WorkforceTriggersTab v-else-if="!realPlatform"
             :employee="currentEditingEmp"
@@ -1535,12 +1549,12 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
           />
         </NTabPane>
 
-        <NTabPane v-if="realPlatform && canManage" name="debug" tab="调试">
+        <NTabPane v-if="realPlatform && canManage" name="debug" :tab="t('workforce.view.tabDebug')">
           <WorkforceDebugTab v-if="activeDetailTab === 'debug'" :key="currentEditingEmp.id" :workspace="activeWorkspaceId" :employee="currentEditingEmp.id" :enabled="currentEditingEmp.status !== 'disabled'" />
         </NTabPane>
 
         <!-- 权限和共享 -->
-        <NTabPane v-if="canManage" name="rules" :tab="realPlatform ? '权限和共享' : '权限与确认规则'">
+        <NTabPane v-if="canManage" name="rules" :tab="realPlatform ? t('workforce.view.tabRulesReal') : t('workforce.employees.tabRules')">
           <WorkforceRulesTab
             :key="channelEditorVersion"
             ref="rulesTabRef"
@@ -1567,14 +1581,14 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
     </template>
 
     <!-- 更换头像弹窗 -->
-    <NModal v-if="canChangeAvatar" v-model:show="showAvatarPickerModal" preset="card" title="选择员工头像" style="width: min(520px, 94vw);">
+    <NModal v-if="canChangeAvatar" v-model:show="showAvatarPickerModal" preset="card" :title="t('workforce.view.avatarModalTitle')" style="width: min(520px, 94vw);">
       <div class="avatar-picker-header">
         <div class="avatar-picker-intro">
           <D2EmployeeAvatar :name="currentEditingEmp?.name || ''" :preset="currentEditingEmp?.avatar" :identity-key="currentEditingEmp?.id" size="lg" />
-          <span class="avatar-picker-hint">从平台内置 AI 员工人像库中选择</span>
+          <span class="avatar-picker-hint">{{ t('workforce.view.avatarModalHint') }}</span>
         </div>
         <NButton size="small" secondary :loading="savingBasicsSection === 'avatar'" @click="selectAvatar(PORTRAIT_AVATAR_PRESETS[Math.floor(Math.random() * PORTRAIT_AVATAR_PRESETS.length)]!)">
-          换一个
+          {{ t('workforce.view.avatarRandomAction') }}
         </NButton>
       </div>
       <div class="avatar-presets-grid">
@@ -1584,7 +1598,7 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
           class="avatar-preset-btn"
           :class="{ selected: currentEditingEmp?.avatar === av }"
           :disabled="savingBasicsSection === 'avatar'"
-          :title="`头像方案 #${idx + 1}`"
+          :title="t('workforce.view.avatarOptionTitle', { index: idx + 1 })"
           @click="selectAvatar(av)"
         >
           <D2EmployeeAvatar :name="currentEditingEmp?.name || 'AI'" :preset="av" size="md" />
@@ -1593,49 +1607,49 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
     </NModal>
 
     <!-- 停用员工二次确认弹窗 -->
-    <NModal v-model:show="showDisableEmpModal" preset="card" title="确认停用 AI 员工" style="width: min(460px, 94vw);">
+    <NModal v-model:show="showDisableEmpModal" preset="card" :title="t('workforce.view.disableModalTitle')" style="width: min(460px, 94vw);">
       <div class="draft-modal-body">
         <p class="draft-modal-lead">
-          确定要停用 AI 员工「<strong>{{ currentEditingEmp?.name }}</strong>」吗？
+          {{ t('workforce.view.disableModalLeadBefore') }}<strong>{{ currentEditingEmp?.name }}</strong>{{ t('workforce.view.disableModalLeadAfter') }}
         </p>
         <NAlert type="warning" :show-icon="true" class="draft-modal-alert">
-          停用后，该员工将立即下线，无法在工作区对话、已绑定的 {{ currentEditingEmp?.channels.length || 0 }} 个渠道工作群及 {{ currentEditingEmp?.triggers.length || 0 }} 个自动触发器中响应任务。
+          {{ t('workforce.view.disableModalWarning', { channels: currentEditingEmp?.channels.length || 0, triggers: currentEditingEmp?.triggers.length || 0 }) }}
         </NAlert>
       </div>
       <template #footer>
         <div class="modal-footer-actions">
-          <NButton @click="showDisableEmpModal = false">取消</NButton>
-          <NButton type="error" :loading="isTogglingEmpStatus" @click="executeToggleEmployeeStatus('disabled')">确认停用</NButton>
+          <NButton @click="showDisableEmpModal = false">{{ t('common.action.cancel') }}</NButton>
+          <NButton type="error" :loading="isTogglingEmpStatus" @click="executeToggleEmployeeStatus('disabled')">{{ t('workforce.view.confirmDisableAction') }}</NButton>
         </div>
       </template>
     </NModal>
 
     <!-- 未保存草稿确认弹窗 -->
-    <NModal v-model:show="showUnsavedDraftModal" preset="card" title="存在未保存的配置草稿" style="width: min(480px, 94vw);">
+    <NModal v-model:show="showUnsavedDraftModal" preset="card" :title="t('workforce.employees.unsavedTitle')" style="width: min(480px, 94vw);">
       <div class="draft-modal-body">
         <p class="draft-modal-lead">
-          您对 AI 员工「<strong>{{ currentEditingEmp?.name }}</strong>」的以下配置进行了修改，尚未保存：
+          {{ t('workforce.view.unsavedModalLeadBefore') }}<strong>{{ currentEditingEmp?.name }}</strong>{{ t('workforce.view.unsavedModalLeadAfter') }}
         </p>
         <NAlert type="warning" :show-icon="true" class="draft-modal-alert">
           <div v-if="unsavedCardLabels.length" style="margin-bottom: 4px;">
-            <strong>未保存卡片：</strong>{{ unsavedCardLabels.join('、') }}
+            <strong>{{ t('workforce.view.unsavedCardsLabel') }}</strong>{{ unsavedCardLabels.join(listSeparator()) }}
           </div>
-          {{ realPlatform ? '不同卡片独立保存，请返回对应卡片右上角分项保存；直接退出将放弃未保存修改。' : '如果直接退出，未保存的修改将会丢失。' }}
+          {{ realPlatform ? t('workforce.view.unsavedRealHint') : t('workforce.view.unsavedMockHint') }}
         </NAlert>
       </div>
       <template #footer>
         <div class="modal-footer-actions">
-          <NButton @click="showUnsavedDraftModal = false">继续编辑</NButton>
-          <NButton type="error" secondary @click="confirmDiscardDraft">放弃修改并退出</NButton>
-          <NButton v-if="realPlatform" type="primary" @click="showUnsavedDraftModal = false">返回分项保存</NButton>
-          <NButton v-else type="primary" @click="saveAndClose">保存并退出</NButton>
+          <NButton @click="showUnsavedDraftModal = false">{{ t('common.confirm.stay') }}</NButton>
+          <NButton type="error" secondary @click="confirmDiscardDraft">{{ t('workforce.view.discardAndExit') }}</NButton>
+          <NButton v-if="realPlatform" type="primary" @click="showUnsavedDraftModal = false">{{ t('workforce.view.returnToSaveSeparately') }}</NButton>
+          <NButton v-else type="primary" @click="saveAndClose">{{ t('workforce.view.saveAndExit') }}</NButton>
         </div>
       </template>
     </NModal>
 
     <!-- 统一分源通讯录选择器 -->
     <NDrawer v-model:show="showUnifiedPickerModal" :width="'min(680px, 95vw)'" placement="right">
-      <NDrawerContent title="选择通讯录成员与部门" closable>
+      <NDrawerContent :title="t('workforce.view.pickerDrawerTitle')" closable>
         <UnifiedDirectoryPicker
       v-bind="realPlatform && currentEditingEmp ? {realContext:{workspace:activeWorkspaceId,employeeId:currentEditingEmp.id,purpose:'usage' as const}} : {}"
           :sources="unifiedDirectoryPickerSources"
@@ -1651,7 +1665,7 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
         />
         <template #footer>
           <div class="drawer-actions" style="padding-top: 0;">
-            <NButton type="primary" size="small" @click="showUnifiedPickerModal = false">确认选择</NButton>
+            <NButton type="primary" size="small" @click="showUnifiedPickerModal = false">{{ t('workforce.view.confirmSelection') }}</NButton>
           </div>
         </template>
       </NDrawerContent>

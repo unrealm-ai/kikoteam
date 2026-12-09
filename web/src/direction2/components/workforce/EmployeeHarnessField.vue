@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { t } from '../../i18n';
 import { NSelect } from 'naive-ui';
 import { employeeHarnessOptions, harnessLabel, type EmployeeHarness } from '../../api/models';
 import type { ModelProtocol } from '../../types';
@@ -12,9 +13,9 @@ const options = computed(() => employeeHarnessOptions(props.protocol));
 <template>
   <div style="width: 100%;">
     <NSelect v-if="options.length > 1" :value="value" :options="options"
-      :input-props="{ 'aria-label': '执行引擎' }"
+      :input-props="{ 'aria-label': t('workforce.employees.engineLabel') }"
       @update:value="v => emit('update:value', v)" />
-    <span v-else>{{ harnessLabel(options[0]?.value) }}（{{ protocol === 'codex_local' ? '本地 Codex 固定' : '该协议仅支持 Pi' }}）</span>
-    <p>员工创建后不可更换引擎。</p>
+    <span v-else>{{ harnessLabel(options[0]?.value) }}（{{ protocol === 'codex_local' ? t('workforce.employees.codexLocalOnly') : t('workforce.employees.piProtocolOnly') }}）</span>
+    <p>{{ t('workforce.employees.engineLockedHint') }}</p>
   </div>
 </template>

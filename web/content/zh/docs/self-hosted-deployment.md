@@ -7,6 +7,7 @@ category: deployment
 order: 1
 updatedAt: "2026-12-06"
 publishedAt: "2026-12-06"
+translationKey: self-hosted-deployment
 tags: ["开源部署", "自托管", "Docker", "Nginx", "PostgreSQL"]
 keywords: ["KIKO部署", "开源AI员工自托管", "企业私有化部署数字员工", "Kikoteam Docker"]
 related:

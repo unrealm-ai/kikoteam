@@ -71,6 +71,7 @@ func scanTemplate(row scanner) (service.AgentTemplate, error) {
 	if e != nil {
 		return v, workspaceDBError(e)
 	}
+	v.Card = service.BuiltinTemplateCard(v.BuiltinKey)
 	e = json.Unmarshal(raw, &v.Content)
 	v.HasUnpublishedChanges = v.LatestVersionID != v.PublishedVersionID
 	v.Status = "draft"
@@ -127,8 +128,9 @@ func (t *templateTx) List(ctx context.Context, q service.TemplateQuery) (service
 			lowerTags = append(lowerTags, strings.ToLower(trimmed))
 		}
 	}
-	clause := ` FROM platform_agent_templates t JOIN platform_agent_template_versions v ON v.id=t.` + pointer + ` WHERE t.scope=$1 AND t.owner_workspace_id IS NOT DISTINCT FROM $2::uuid AND ($3 OR t.is_listed) AND ($4='' OR (v.content->>'name'||' '||COALESCE(v.content->>'role','')||' '||COALESCE(v.content->>'deliverables','')) ILIKE $5 ESCAPE '') AND ($6='' OR v.content->>'category'=$6) AND ($7='' OR CASE WHEN t.published_version_id IS NULL THEN 'draft' WHEN t.is_listed THEN 'published' ELSE 'unlisted' END=$7) AND ($8='' OR COALESCE(v.content->>'industry','')=$8) AND (cardinality($9::text[])=0 OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(v.content->'tags')='array' THEN v.content->'tags' ELSE '[]'::jsonb END) AS elem(tag) WHERE lower(elem.tag)=ANY($9::text[])))`
-	args := []any{scope, w, t.manage, q.Q, "%" + escapeLike(q.Q) + "%", q.Category, q.Status, q.Industry, lowerTags}
+	matchingKeys := service.MatchingTemplateKeys(q.Q)
+	clause := ` FROM platform_agent_templates t JOIN platform_agent_template_versions v ON v.id=t.` + pointer + ` WHERE t.scope=$1 AND t.owner_workspace_id IS NOT DISTINCT FROM $2::uuid AND ($3 OR t.is_listed) AND ($4='' OR (v.content->>'name'||' '||COALESCE(v.content->>'role','')||' '||COALESCE(v.content->>'deliverables','')) ILIKE $5 ESCAPE '' OR t.builtin_key=ANY($10::text[])) AND ($6='' OR v.content->>'category'=$6) AND ($7='' OR CASE WHEN t.published_version_id IS NULL THEN 'draft' WHEN t.is_listed THEN 'published' ELSE 'unlisted' END=$7) AND ($8='' OR COALESCE(v.content->>'industry','')=$8) AND (cardinality($9::text[])=0 OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(v.content->'tags')='array' THEN v.content->'tags' ELSE '[]'::jsonb END) AS elem(tag) WHERE lower(elem.tag)=ANY($9::text[])))`
+	args := []any{scope, w, t.manage, q.Q, "%" + escapeLike(q.Q) + "%", q.Category, q.Status, q.Industry, lowerTags, matchingKeys}
 	if e := t.model.tx.QueryRowContext(ctx, `SELECT count(*)`+clause, args...).Scan(&out.Total); e != nil {
 		return out, e
 	}
@@ -150,7 +152,7 @@ func (t *templateTx) List(ctx context.Context, q service.TemplateQuery) (service
 		order = "t.updated_at DESC,t.id DESC"
 	}
 	args = append(args, q.PageSize, (q.Page-1)*q.PageSize)
-	rows, e := t.model.tx.QueryContext(ctx, `SELECT `+templateCols+clause+` ORDER BY `+order+` LIMIT $10 OFFSET $11`, args...)
+	rows, e := t.model.tx.QueryContext(ctx, `SELECT `+templateCols+clause+` ORDER BY `+order+` LIMIT $11 OFFSET $12`, args...)
 	if e != nil {
 		return out, e
 	}

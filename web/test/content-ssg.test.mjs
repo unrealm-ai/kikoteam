@@ -46,10 +46,12 @@ test('buildContent emits complete HTML, .md mirrors, valid JSON-LD, hreflang, RS
   const tmpOut = await fs.mkdtemp(path.join(os.tmpdir(), 'kiko-ssg-test-'));
   try {
     const res = await buildContent({ webRoot, outDir: tmpOut });
-    assert.ok(res.counts.zhDocs >= 10, `expected >=10 zh docs, got ${res.counts.zhDocs}`);
-    assert.ok(res.counts.zhPosts >= 6, `expected >=6 zh blog posts, got ${res.counts.zhPosts}`);
-    assert.ok(res.counts.enDocs >= 2, `expected >=2 en docs, got ${res.counts.enDocs}`);
-    assert.ok(res.counts.enPosts >= 1, `expected >=1 en blog post, got ${res.counts.enPosts}`);
+    assert.ok(res.counts.zhDocs >= 12, `expected >=12 zh docs, got ${res.counts.zhDocs}`);
+    assert.ok(res.counts.zhPosts >= 8, `expected >=8 zh blog posts, got ${res.counts.zhPosts}`);
+    assert.equal(res.counts.enDocs, res.counts.zhDocs, `expected enDocs (${res.counts.enDocs}) === zhDocs (${res.counts.zhDocs})`);
+    assert.equal(res.counts.enPosts, res.counts.zhPosts, `expected enPosts (${res.counts.enPosts}) === zhPosts (${res.counts.zhPosts})`);
+    assert.equal(res.counts.templates, 7, `expected 7 official templates, got ${res.counts.templates}`);
+    assert.equal(res.counts.hasEnLanding, true, 'expected web/content/en/landing.html to be emitted');
 
     // Verify essential files exist.
     const requiredFiles = [
@@ -70,15 +72,27 @@ test('buildContent emits complete HTML, .md mirrors, valid JSON-LD, hreflang, RS
       'blog/rss.xml',
       'blog/ai-digital-employee-guide-2026/index.html',
       'blog/ai-digital-employee-guide-2026.md',
+      'en/index.html',
       'en/docs/index.html',
       'en/docs/index.md',
       'en/docs/overview/index.html',
       'en/docs/overview.md',
       'en/docs/quickstart/index.html',
+      'en/docs/skills-and-mcp/index.html',
+      'en/docs/self-hosted-deployment/index.html',
       'en/blog/index.html',
       'en/blog/index.md',
       'en/blog/rss.xml',
       'en/blog/enterprise-ai-employee-platform-guide/index.html',
+      'en/blog/coze-dify-betteryeah-vs-kiko/index.html',
+      'templates/index.html',
+      'templates/index.md',
+      'templates/business-analyst/index.html',
+      'templates/business-analyst.md',
+      'en/templates/index.html',
+      'en/templates/index.md',
+      'en/templates/business-analyst/index.html',
+      'en/templates/business-analyst.md',
       'sitemap.xml',
       'llms.txt',
       'llms-full.txt',
@@ -98,22 +112,58 @@ test('buildContent emits complete HTML, .md mirrors, valid JSON-LD, hreflang, RS
       }
     }
     await walk(tmpOut);
-    assert.equal(htmlFiles.length, res.pagesCount + 4);
+    // 4 docs/blog indexes + 2 template indexes + 2*templates detail pages + en/index.html + all articles
+    const expectedHtmlCount = res.pagesCount + 4 + 2 + res.counts.templates * 2 + 1;
+    assert.equal(htmlFiles.length, expectedHtmlCount);
 
+    const enLandingPath = path.join(tmpOut, 'en', 'index.html');
     for (const file of htmlFiles) {
       const html = await fs.readFile(file, 'utf8');
-      assert.match(html, /<link rel="canonical" href="https:\/\/www\.kikoteam\.com\/[^"]*\/" \/>/, file);
-      assert.match(html, /<meta name="description" content="[^"]+" \/>/, file);
-      assert.match(html, /<link rel="alternate" type="text\/markdown"/, file);
-      assert.match(html, /<meta name="robots" content="index, follow[^"]*" \/>/, file);
+      assert.match(html, /<link rel="canonical" href="https:\/\/www\.kikoteam\.com\/[^"]*\/"\s*\/?>/, file);
+      assert.match(html, /<meta name="description" content="[^"]+"\s*\/?>/, file);
+      assert.match(html, /<meta name="robots" content="index, follow[^"]*"\s*\/?>/, file);
       assert.equal(/<meta name="robots"[^>]*noindex/i.test(html), false, `unexpected noindex meta in ${file}`);
       assert.match(html, /<h1>[\s\S]+?<\/h1>/, file);
-      assert.match(html, /class="k-lang-switch"[^>]*>(?:EN|中文)<\/a>/, `missing language switcher label in ${file}`);
       const jsonLdMatch = /<script type="application\/ld\+json">\s*([\s\S]*?)\s*<\/script>/.exec(html);
       assert.ok(jsonLdMatch, `missing JSON-LD in ${file}`);
       const parsed = JSON.parse(jsonLdMatch[1]);
       assert.equal(parsed['@context'], 'https://schema.org', file);
       assert.ok(Array.isArray(parsed['@graph']) && parsed['@graph'].length >= 3, file);
+      if (file === enLandingPath) {
+        assert.match(html, /<html lang="en">/, file);
+        assert.match(html, /hreflang="zh-CN" href="https:\/\/www\.kikoteam\.com\/"/, file);
+        assert.match(html, /hreflang="en" href="https:\/\/www\.kikoteam\.com\/en\/"/, file);
+        assert.match(html, /href="\/login\?lang=en"/, file);
+      } else {
+        assert.match(html, /<link rel="alternate" type="text\/markdown"/, file);
+        assert.match(html, /class="k-lang-switch"[^>]*>(?:EN|中文)<\/a>/, `missing language switcher label in ${file}`);
+      }
+    }
+
+    // Verify EN pages route auth CTAs with ?lang=en and localize inline SVG blog diagrams.
+    const enComparePost = await fs.readFile(path.join(tmpOut, 'en/blog/coze-dify-betteryeah-vs-kiko/index.html'), 'utf8');
+    assert.match(enComparePost, /href="\/login\?lang=en"/);
+    assert.match(enComparePost, /href="\/register\?lang=en"/);
+    assert.match(enComparePost, /KIKO · Role AI Employees/);
+    assert.equal(enComparePost.includes('岗位型 AI 员工'), false);
+
+    // Verify bidirectional hreflang on public template marketplace pages.
+    const zhTplDetail = await fs.readFile(path.join(tmpOut, 'templates/business-analyst/index.html'), 'utf8');
+    assert.match(zhTplDetail, /hreflang="zh-CN" href="https:\/\/www\.kikoteam\.com\/templates\/business-analyst\/"/);
+    assert.match(zhTplDetail, /hreflang="en" href="https:\/\/www\.kikoteam\.com\/en\/templates\/business-analyst\/"/);
+    assert.match(zhTplDetail, /"@type": "SoftwareApplication"/);
+    const enTplDetail = await fs.readFile(path.join(tmpOut, 'en/templates/business-analyst/index.html'), 'utf8');
+    assert.match(enTplDetail, /Business Data Analyst/);
+    assert.match(enTplDetail, /href="\/login\?lang=en"/);
+
+    // If running inside full repo checkout (not Docker web-only build), verify landing.en.html matches web/content/en/landing.html.
+    const repoEnLanding = path.resolve(webRoot, '..', 'landing.en.html');
+    try {
+      const rootCopy = await fs.readFile(repoEnLanding, 'utf8');
+      const webCopy = await fs.readFile(path.join(webRoot, 'content', 'en', 'landing.html'), 'utf8');
+      assert.equal(webCopy, rootCopy, 'web/content/en/landing.html is out of sync with landing.en.html');
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') throw err;
     }
 
     // Verify bidirectional hreflang on paired zh/en quickstart pages & HowTo + FAQPage schemas.
@@ -133,8 +183,11 @@ test('buildContent emits complete HTML, .md mirrors, valid JSON-LD, hreflang, RS
     // Verify sitemap.xml contains expected count & xhtml:link alternates.
     const sitemap = await fs.readFile(path.join(tmpOut, 'sitemap.xml'), 'utf8');
     const locCount = (sitemap.match(/<loc>/g) || []).length;
-    assert.equal(locCount, res.pagesCount + 5); // root / + 4 indexes + all articles
+    assert.equal(locCount, res.pagesCount + 6 + 2 + res.counts.templates * 2); // /, /en/, 4 docs/blog indexes, 2 template indexes, 14 template details, all articles
     assert.match(sitemap, /xmlns:xhtml="http:\/\/www\.w3\.org\/1999\/xhtml"/);
+    assert.match(sitemap, /https:\/\/www\.kikoteam\.com\/en\//);
+    assert.match(sitemap, /https:\/\/www\.kikoteam\.com\/templates\/business-analyst\//);
+    assert.match(sitemap, /https:\/\/www\.kikoteam\.com\/en\/templates\/business-analyst\//);
     assert.match(sitemap, /https:\/\/www\.kikoteam\.com\/en\/blog\/enterprise-ai-employee-platform-guide\//);
 
     // Verify RSS feeds list posts.
@@ -145,6 +198,9 @@ test('buildContent emits complete HTML, .md mirrors, valid JSON-LD, hreflang, RS
 
     // Verify llms.txt references docs, blog, en pages, and .md mirrors.
     const llms = await fs.readFile(path.join(tmpOut, 'llms.txt'), 'utf8');
+    assert.match(llms, /https:\/\/www\.kikoteam\.com\/en\//);
+    assert.match(llms, /https:\/\/www\.kikoteam\.com\/templates\//);
+    assert.match(llms, /https:\/\/www\.kikoteam\.com\/en\/templates\//);
     assert.match(llms, /https:\/\/www\.kikoteam\.com\/docs\//);
     assert.match(llms, /https:\/\/www\.kikoteam\.com\/blog\//);
     assert.match(llms, /https:\/\/www\.kikoteam\.com\/en\/docs\//);

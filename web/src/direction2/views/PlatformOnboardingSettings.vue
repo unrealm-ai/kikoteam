@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { NAlert, NButton, NPopconfirm } from 'naive-ui';
 import { D2ApiError } from '../api/client';
 import { platformSettings, type MarketOnboardingSettings } from '../api/platform-settings';
+import { intlLocale, t } from '../i18n';
 
 const snapshot = ref<MarketOnboardingSettings>();
 const busy = ref<'read' | 'write'>();
@@ -17,17 +18,17 @@ const formattedResetAt = computed(() => {
   if (!raw) return '';
   const date = new Date(raw);
   if (Number.isNaN(date.getTime())) return raw;
-  return date.toLocaleString('zh-CN', { hour12: false });
+  return date.toLocaleString(intlLocale(), { hour12: false });
 });
 
 function formatError(e: unknown, fallback: string): string {
   if (!(e instanceof D2ApiError)) return fallback;
   if (e.status === 401 || e.status === 403) {
-    return '当前账号没有管理平台设置的权限，请重新登录或联系管理员。';
+    return t('settings.shared.errorNoPermission');
   }
   if (e.status === 409) {
     conflict.value = true;
-    return '首页体验引导状态已被其他管理员更新。请先读取最新版本，再决定是否再次重置。';
+    return t('settings.onboarding.errorConflict');
   }
   return e.message || fallback;
 }
@@ -43,7 +44,7 @@ async function load() {
     snapshot.value = latest;
     conflict.value = false;
   } catch (e) {
-    if (!signal.aborted) error.value = formatError(e, '读取失败，请稍后重试。');
+    if (!signal.aborted) error.value = formatError(e, t('settings.shared.errorReadFailed'));
   } finally {
     if (!signal.aborted) busy.value = undefined;
   }
@@ -60,10 +61,10 @@ async function resetAll() {
     if (signal.aborted) return;
     snapshot.value = updated;
     conflict.value = false;
-    notice.value = `已全局重置首页体验引导（版本 v${updated.reset_version}）。已收起引导的用户下次进入 AI 员工市场时将重新默认展开。`;
+    notice.value = t('settings.onboarding.resetSuccessNotice', { version: updated.reset_version });
   } catch (e) {
     if (!signal.aborted) {
-      error.value = formatError(e, '未确认重置结果。请先读取最新版本，再决定是否重试。');
+      error.value = formatError(e, t('settings.onboarding.errorResetUnconfirmed'));
     }
   } finally {
     if (!signal.aborted) busy.value = undefined;
@@ -75,19 +76,19 @@ onUnmounted(() => controller.abort());
 </script>
 
 <template>
-  <section class="platform-settings-editor onboarding-settings-editor" aria-label="首页体验引导设置">
+  <section class="platform-settings-editor onboarding-settings-editor" :aria-label="t('settings.onboarding.ariaLabel')">
     <header class="editor-card-head">
       <div class="editor-title-block">
-        <h2>首页体验引导</h2>
+        <h2>{{ t('settings.onboarding.title') }}</h2>
         <p class="editor-desc">
-          用户手动收起 AI 员工市场顶部的「体验 AI 员工」引导后，不会再主动展开。平台更新体验场景或需要重新触达全员时，可执行一次全局重置。
+          {{ t('settings.onboarding.desc') }}
         </p>
       </div>
       <div v-if="snapshot" class="editor-meta-pills">
-        <span class="mono-pill tabular-num">版本 v{{ snapshot.reset_version }}</span>
+        <span class="mono-pill tabular-num">{{ t('settings.shared.versionVLabel', { version: snapshot.reset_version }) }}</span>
         <span class="status-pill" :class="snapshot.reset_version > 0 ? 'status-pill--info' : 'status-pill--muted'">
           <span class="status-dot" :class="snapshot.reset_version > 0 ? 'dot--info' : 'dot--muted'"></span>
-          <span>{{ snapshot.reset_version > 0 ? '已执行过重置' : '初始状态' }}</span>
+          <span>{{ snapshot.reset_version > 0 ? t('settings.onboarding.statusReset') : t('settings.onboarding.statusInitial') }}</span>
         </span>
       </div>
     </header>
@@ -96,38 +97,38 @@ onUnmounted(() => controller.abort());
     <NAlert v-if="notice" type="success" role="status">{{ notice }}</NAlert>
 
     <div v-if="!snapshot && busy === 'read'" class="editor-loading-state">
-      <span>正在读取体验引导状态…</span>
+      <span>{{ t('settings.onboarding.loading') }}</span>
     </div>
     <div v-else-if="!snapshot" class="editor-loading-state">
-      <span>尚未加载体验引导状态</span>
-      <NButton size="small" @click="load()">重新读取</NButton>
+      <span>{{ t('settings.onboarding.notLoaded') }}</span>
+      <NButton size="small" @click="load()">{{ t('common.action.reload') }}</NButton>
     </div>
 
     <div v-else class="editor-form-stack">
       <div class="setting-toggle-box">
         <p class="onboarding-reset-status">
           <template v-if="snapshot.reset_version > 0 && formattedResetAt">
-            最近一次全局重置时间：<span class="tabular-num">{{ formattedResetAt }}</span>
+            {{ t('settings.onboarding.lastResetAt') }}<span class="tabular-num">{{ formattedResetAt }}</span>
           </template>
           <template v-else>
-            尚未执行过全局重置。当前已收起引导的账号将保持收起状态，直到触发全局重置。
+            {{ t('settings.onboarding.neverReset') }}
           </template>
         </p>
         <p class="setting-toggle-help">
-          全局重置仅影响「体验 AI 员工」的默认展开状态，不会修改任何 AI 员工配置、对话历史或任务记录；重置后用户仍可随时再次手动收起。
+          {{ t('settings.onboarding.resetHelp') }}
         </p>
       </div>
 
       <footer class="editor-footer">
-        <NButton size="small" secondary :loading="busy === 'read'" :disabled="busy === 'write'" @click="load()">读取最新版本</NButton>
+        <NButton size="small" secondary :loading="busy === 'read'" :disabled="busy === 'write'" @click="load()">{{ t('settings.shared.reloadLatest') }}</NButton>
         <div class="editor-footer-primary">
           <NPopconfirm @positive-click="resetAll">
             <template #trigger>
               <NButton size="small" type="warning" secondary :disabled="Boolean(busy) || conflict" :loading="busy === 'write'">
-                全局重置引导状态
+                {{ t('settings.onboarding.resetButton') }}
               </NButton>
             </template>
-            确定全局重置所有用户的首页体验引导吗？已收起「体验 AI 员工」的用户下次进入 AI 员工市场时将重新默认展开。
+            {{ t('settings.onboarding.resetConfirm') }}
           </NPopconfirm>
         </div>
       </footer>

@@ -1,20 +1,26 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { ReportedProgress } from '../api/tasks';
+import { t } from '../i18n';
 import { clockTime } from '../utils/session-presentation';
 
 const props = defineProps<{ progress: ReportedProgress; previous?: boolean; inCard?: boolean; hasResultPreview?: boolean; submitted?: boolean }>();
-const labels = { pending: '待开始', in_progress: '进行中', done: '已完成', skipped: '已跳过' };
+const labels = computed(() => ({
+  pending: t('tasks.steps.status.pending'),
+  in_progress: t('tasks.steps.status.inProgress'),
+  done: t('common.state.completed'),
+  skipped: t('tasks.steps.status.skipped'),
+}));
 const completed = computed(() => props.progress.steps.filter(step => step.status === 'done').length);
 const activeSteps = computed(() => props.progress.steps.filter(step => step.status === 'in_progress'));
 const summaryStep = computed(() => activeSteps.value.length === 1 ? activeSteps.value[0]?.id : null);
 </script>
 
 <template>
-  <section class="step-progress" :class="{submitted}" :aria-label="submitted ? '提交时的步骤' : previous ? '上一轮进展' : '当前进展'">
+  <section class="step-progress" :class="{submitted}" :aria-label="submitted ? t('tasks.steps.heading.submitted') : previous ? t('tasks.steps.heading.previous') : t('tasks.shared.currentProgress')">
     <header class="step-heading">
-      <strong>{{ submitted ? '提交时的步骤' : progress.steps.length ? '执行步骤' : previous ? '上一轮进展' : '当前进展' }}</strong>
-      <span v-if="progress.steps.length">{{ completed }} / {{ progress.steps.length }} {{ submitted ? '已记录完成' : '已完成' }}</span>
+      <strong>{{ submitted ? t('tasks.steps.heading.submitted') : progress.steps.length ? t('tasks.steps.heading.steps') : previous ? t('tasks.steps.heading.previous') : t('tasks.shared.currentProgress') }}</strong>
+      <span v-if="progress.steps.length">{{ t(submitted ? 'tasks.steps.count.submitted' : 'tasks.steps.count.default', { completed, total: progress.steps.length }) }}</span>
     </header>
     <p v-if="progress.summary && (!submitted || completed === progress.steps.length) && !summaryStep && !(hasResultPreview && progress.steps.length)" class="summary">{{ progress.summary }}</p>
     <ol v-if="progress.steps.length" class="timeline">
@@ -22,16 +28,16 @@ const summaryStep = computed(() => activeSteps.value.length === 1 ? activeSteps.
         <span class="marker" aria-hidden="true">{{ step.status === 'done' ? '✓' : step.status === 'skipped' ? '−' : '' }}</span>
         <div class="step-copy">
           <span class="step-label">{{ step.label }}</span>
-          <small :class="{ 'visually-hidden': step.status !== 'skipped' && !(submitted && step.status !== 'done') }">{{ submitted && (step.status === 'pending' || step.status === 'in_progress') ? '未回报完成' : labels[step.status] }}</small>
+          <small :class="{ 'visually-hidden': step.status !== 'skipped' && !(submitted && step.status !== 'done') }">{{ submitted && (step.status === 'pending' || step.status === 'in_progress') ? t('tasks.steps.status.unreported') : labels[step.status] }}</small>
           <p v-if="!submitted && summaryStep === step.id && progress.summary && progress.summary !== step.label">{{ progress.summary }}</p>
           <div v-if="progress.metric?.step_id === step.id" class="metric">
-            <progress :value="progress.metric.done" :max="progress.metric.total" :aria-label="step.label + '进度'" />
+            <progress :value="progress.metric.done" :max="progress.metric.total" :aria-label="t('tasks.steps.metricAria', { label: step.label })" />
             <span>{{ progress.metric.done }} / {{ progress.metric.total }} {{ progress.metric.unit }}</span>
           </div>
         </div>
       </li>
     </ol>
-    <time v-if="!inCard" :datetime="progress.occurred_at">更新于 {{ clockTime(progress.occurred_at) }}</time>
+    <time v-if="!inCard" :datetime="progress.occurred_at">{{ t('tasks.steps.updatedAt', { time: clockTime(progress.occurred_at) }) }}</time>
   </section>
 </template>
 

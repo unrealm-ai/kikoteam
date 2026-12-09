@@ -8,6 +8,7 @@ order: 6
 diagram: cross-im
 publishedAt: "2026-12-06"
 updatedAt: "2026-12-06"
+translationKey: cross-im-wecom-feishu-dingtalk
 tags: ["跨IM协同", "企业微信", "飞书", "钉钉", "场景实战"]
 keywords: ["企微飞书打通", "跨平台AI员工", "同时接入飞书钉钉企业微信", "企业微信AI助手", "KIKO", "Kikoteam"]
 related:

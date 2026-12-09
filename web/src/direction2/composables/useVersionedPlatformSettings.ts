@@ -1,5 +1,6 @@
 import { computed, onUnmounted, ref, shallowRef } from 'vue';
 import { D2ApiError } from '../api/client';
+import { t } from '../i18n';
 
 type EditorOperation = 'read' | 'write' | 'test';
 type SettingsWriter<S, D> = (draft: D, baseline: S, signal: AbortSignal) => Promise<S>;
@@ -8,7 +9,7 @@ interface EditorOptions<S, D> {
   write: SettingsWriter<S, D>;
   toDraft: (snapshot: S) => D;
   validate: (draft: D, baseline: S, operation: 'write' | 'test') => string | undefined;
-  errors: Record<string, string>;
+  errors: Record<string, string> | (() => Record<string, string>);
   sameField?: (key: keyof D, before: D, after: D) => boolean;
   reviewRebase?: (previousDraft: D, mergedDraft: D) => { draft: D; notice?: string };
 }
@@ -41,12 +42,13 @@ export function useVersionedPlatformSettings<S, D extends object>(options: Edito
   }
   function errorMessage(e: unknown, fallback: string) {
     if (!(e instanceof D2ApiError)) return fallback;
-    if (e.status === 401 || e.status === 403) return '当前账号没有管理平台设置的权限，请重新登录或联系管理员。';
-    const message = options.errors[e.code];
+    if (e.status === 401 || e.status === 403) return t('settings.shared.errorNoPermission');
+    const errorMap = typeof options.errors === 'function' ? options.errors() : options.errors;
+    const message = errorMap[e.code];
     if (message) return message;
     if (e.status === 409) {
       conflict.value = true;
-      return '配置已被其他管理员更新。请读取最新版本并核对草稿后，再手动提交。';
+      return t('settings.shared.errorConflict');
     }
     return fallback;
   }
@@ -69,12 +71,12 @@ export function useVersionedPlatformSettings<S, D extends object>(options: Edito
         const merged = rebase(options.toDraft(previous), current, next, options.sameField);
         const reviewed = options.reviewRebase?.(current, merged);
         draft.value = reviewed?.draft ?? merged;
-        notice.value = reviewed?.notice || '已读取最新版本并保留修改，请核对后提交。';
+        notice.value = reviewed?.notice || t('settings.shared.noticeRebased');
       } else draft.value = next;
       snapshot.value = latest;
       conflict.value = false;
     } catch (e) {
-      if (!signal.aborted) error.value = errorMessage(e, '读取失败，请稍后重试。');
+      if (!signal.aborted) error.value = errorMessage(e, t('settings.shared.errorReadFailed'));
     } finally { busy.value = undefined; }
   }
   async function perform(kind: 'write' | 'test', action: (draft: D, snapshot: S) => Promise<void>) {
@@ -88,8 +90,8 @@ export function useVersionedPlatformSettings<S, D extends object>(options: Edito
       return !signal.aborted;
     } catch (e) {
       if (!signal.aborted) error.value = errorMessage(e, kind === 'write'
-        ? '未确认保存结果。请先读取最新配置，再决定是否重试。'
-        : '未确认测试结果。请检查配置或收件箱，再决定是否重试。');
+        ? t('settings.shared.errorWriteUnconfirmed')
+        : t('settings.shared.errorTestUnconfirmed'));
       return false;
     } finally { busy.value = undefined; }
   }
@@ -100,7 +102,7 @@ export function useVersionedPlatformSettings<S, D extends object>(options: Edito
       if (signal.aborted) return;
       snapshot.value = result;
       draft.value = options.toDraft(result);
-      notice.value = '已保存并生效。';
+      notice.value = t('settings.shared.noticeSaved');
     });
   }
   function test(action: (draft: D, snapshot: S, signal: AbortSignal) => Promise<unknown>, message: string) {

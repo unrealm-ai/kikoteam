@@ -1,4 +1,5 @@
 import type { TaskArtifact } from '../api/public-task';
+import { t } from '../i18n';
 
 export type ArtifactKind = 'markdown' | 'csv' | 'code' | 'image' | 'binary';
 
@@ -25,14 +26,14 @@ export function fileExtension(name: string): string {
 
 export function classifyArtifact(file: Pick<TaskArtifact, 'name' | 'size'>): ArtifactMeta {
   const ext = fileExtension(file.name);
-  if (markdownExt.has(ext)) return { kind: 'markdown', badge: 'MD', label: 'Markdown 文档', previewable: true };
-  if (csvExt.has(ext)) return { kind: 'csv', badge: ext.toUpperCase(), label: '表格数据', previewable: true };
-  if (imageExt.has(ext)) return { kind: 'image', badge: 'IMG', label: '图像文件', previewable: true };
+  if (markdownExt.has(ext)) return { kind: 'markdown', badge: 'MD', label: t('chat.artifact.type.markdown'), previewable: true };
+  if (csvExt.has(ext)) return { kind: 'csv', badge: ext.toUpperCase(), label: t('chat.artifact.type.csv'), previewable: true };
+  if (imageExt.has(ext)) return { kind: 'image', badge: 'IMG', label: t('chat.artifact.type.image'), previewable: true };
   if (codeExt.has(ext)) {
     const badge = ext === 'json' ? 'JSON' : ext === 'txt' || ext === 'log' ? 'TXT' : 'CODE';
-    return { kind: 'code', badge, label: ext === 'json' ? 'JSON 数据' : ext === 'txt' ? '纯文本' : '代码 / 文本', previewable: true };
+    return { kind: 'code', badge, label: ext === 'json' ? t('chat.artifact.type.json') : ext === 'txt' ? t('chat.artifact.type.plainText') : t('chat.artifact.type.codeText'), previewable: true };
   }
-  return { kind: 'binary', badge: (ext || 'FILE').toUpperCase().slice(0, 4), label: '附件文件', previewable: false };
+  return { kind: 'binary', badge: (ext || 'FILE').toUpperCase().slice(0, 4), label: t('chat.artifact.type.binary'), previewable: false };
 }
 
 export function formatArtifactSize(bytes?: number | null): string {

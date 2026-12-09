@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { NTag } from 'naive-ui';
+import { t } from '../../i18n';
 const props = defineProps<{ connected: boolean; errorCode?: string | undefined; realBackend: boolean; statusText?: string | undefined }>();
 const hovered = ref(false), focused = ref(false);
 const code = computed(() => !props.connected && props.realBackend && /^[a-z][a-z0-9_]{0,95}$/.test(props.errorCode || '') ? props.errorCode : undefined);
-const label = computed(() => props.realBackend && props.statusText || (props.connected ? '已连接' : '未连接'));
+const label = computed(() => props.realBackend && props.statusText || (props.connected ? t('common.state.connected') : t('common.state.disconnected')));
 watch(() => [props.connected, props.errorCode, props.realBackend], () => { hovered.value = false; focused.value = false; });
 </script>
 <template>
-  <span class="connection-status" :tabindex="code ? 0 : undefined" :aria-label="code ? `${label}，错误码：${code}` : undefined" @mouseenter="hovered = true" @mouseleave="hovered = false" @focus="focused = true" @blur="focused = false" @keydown.esc="hovered = false; focused = false">
+  <span class="connection-status" :tabindex="code ? 0 : undefined" :aria-label="code ? t('workforce.connection.ariaError', { label, code }) : undefined" @mouseenter="hovered = true" @mouseleave="hovered = false" @focus="focused = true" @blur="focused = false" @keydown.esc="hovered = false; focused = false">
     <NTag size="small" :type="connected ? 'success' : code ? 'warning' : 'default'">{{ label }}</NTag>
-    <span v-if="code && (hovered || focused)" role="tooltip" class="connection-tooltip">错误码：{{ code }}</span>
+    <span v-if="code && (hovered || focused)" role="tooltip" class="connection-tooltip">{{ t('workforce.connection.errorCode', { code }) }}</span>
   </span>
 </template>
 <style scoped>

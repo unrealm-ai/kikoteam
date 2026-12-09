@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { platformRequest, post } from './platform';
 import type { ModelProtocol } from '../types';
 
@@ -8,7 +9,7 @@ export const harnessLabel = (h?: EmployeeHarness) => h === "codex" ? "Codex" : "
 export interface CodexReasoning {options: string[]; default: string; configured_default?: string}
 export const effectiveCodexDefault = (catalog: CodexReasoning) => catalog.configured_default || catalog.default;
 export const codexEffortOptions = (catalog: CodexReasoning) => [
-  {label: `模型默认（${effectiveCodexDefault(catalog)}）`, value:''},
+  {label: t('api.models.codexDefaultEffort', { name: effectiveCodexDefault(catalog) }), value:''},
   ...catalog.options.map(value => ({label:value,value}))
 ];
 
@@ -29,7 +30,7 @@ export const modelProtocols = [
   { label: 'Chat Completions', value: 'chat_completions' },
   { label: 'OpenAI Responses', value: 'openai_responses' },
   { label: 'Anthropic Messages', value: 'anthropic_messages' },
-  { label: '本地 Codex', value: 'codex_local' }
+  { get label() { return t('api.models.localCodex'); }, value: 'codex_local' }
 ] satisfies {label:string;value:ModelProtocol}[];
 export const modelProtocolLabel = (protocol: ModelProtocol) => modelProtocols.find(p => p.value === protocol)?.label ?? protocol;
 export const defaultEmployeeHarness = (protocol?: ModelProtocol): EmployeeHarness => protocol === 'codex_local' ? 'codex' : 'pi';
@@ -52,10 +53,10 @@ export function modelSelection(value: string) {
 export function modelOptions(models: ModelChoice[], harness?: EmployeeHarness) {
   return (['platform', 'workspace'] as const).flatMap(source => {
     const children = models.filter(m => (m.source ?? 'workspace') === source && (!harness || supportsEmployeeHarness(m.protocol,harness))).map(m => ({
-      label: `${m.name}${m.protocol === 'codex_local' ? '（本机登录）' : ''}${m.is_default ? '（默认）' : ''}${m.prices && m.protocol !== 'codex_local' ? ` · 输入 ${m.prices.input} / 输出 ${m.prices.output} 积分 / 百万 Token` : ''}`,
+      label: `${m.name}${m.protocol === 'codex_local' ? t('api.models.localCodexSuffix') : ''}${m.is_default ? t('api.models.defaultSuffix') : ''}${m.prices && m.protocol !== 'codex_local' ? t('api.models.priceSuffix', { input: m.prices.input, output: m.prices.output }) : ''}`,
       value: choiceValue(m), disabled: !canRunModel(m)
     }));
-    return children.length ? [{ type: 'group' as const, key: source, label: source === 'platform' ? '官方模型' : '自备模型', children }] : [];
+    return children.length ? [{ type: 'group' as const, key: source, label: source === 'platform' ? t('api.models.groupPlatform') : t('api.models.groupWorkspace'), children }] : [];
   });
 }
 export interface ModelConfiguration {

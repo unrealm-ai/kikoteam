@@ -6,7 +6,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestMCPBridgeIsScopedAndClosed(t *testing.T) {
@@ -45,6 +47,78 @@ func TestMCPBridgeIsScopedAndClosed(t *testing.T) {
 	}
 	if _, _, err := bridge.Register(map[string]MCPServer{"outside": {URL: "http://internal.invalid/mcp", Tools: []string{"read"}}}, false); err == nil {
 		t.Fatal("untrusted MCP destination accepted")
+	}
+}
+
+func TestMCPBridgeBusinessBudgetAppliesOnlyToToolCalls(t *testing.T) {
+	const toolBudget = 465 * time.Second
+	type testCase struct {
+		wire string
+		want time.Duration
+	}
+	for _, tc := range []testCase{
+		{`{"method":"tools/list"}`, mcpHeaderBudget},
+		{`{"method":"tools/call","params":{"name":"publish_note"}}`, toolBudget},
+	} {
+		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			deadline, ok := r.Context().Deadline()
+			if remaining := time.Until(deadline); !ok || remaining < tc.want-time.Second || remaining > tc.want {
+				t.Errorf("%s: wrong deadline %v", tc.wire, remaining)
+			}
+			w.WriteHeader(http.StatusOK)
+		})
+		h := limitMCPTools(next, []string{"publish_note"}, &TurnGate{}, "xiaohongshu", toolBudget)
+		out := httptest.NewRecorder()
+		h.ServeHTTP(out, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tc.wire)))
+		if out.Code != http.StatusOK {
+			t.Fatalf("%s: unexpected response %d", tc.wire, out.Code)
+		}
+	}
+}
+
+func TestMCPBridgeDoesNotReplayTimedOutBusinessWrite(t *testing.T) {
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Header.Get("Authorization") != "Bearer scoped-xhs" {
+			t.Error("missing signed business grant")
+		}
+		if _, err := io.Copy(io.Discard, r.Body); err != nil {
+			t.Error(err)
+		}
+		select {
+		case <-r.Context().Done():
+		case <-time.After(4 * time.Second):
+			t.Error("timed-out request was not cancelled upstream")
+		}
+	}))
+	defer upstream.Close()
+	bridge, err := NewMCPBridge("http://127.0.0.1:4188", "", upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes, cleanup, err := bridge.Register(map[string]MCPServer{
+		"xiaohongshu": {URL: upstream.URL + "/mcp/platform-plugins/xiaohongshu",
+			Headers: map[string]string{"Authorization": "Bearer scoped-xhs"},
+			Tools:   []string{"publish_note"}, ToolTimeoutSeconds: 1},
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	server := routes["xiaohongshu"]
+	if server.ToolTimeoutSeconds != 1 || len(server.Headers) != 0 {
+		t.Fatal("App Server budget was lost or route exposed Manager credentials")
+	}
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := httptest.NewRecorder()
+	in := httptest.NewRequest(http.MethodPost, u.Path, strings.NewReader(`{"method":"tools/call","params":{"name":"publish_note","arguments":{"proposal_id":"fixture"}}}`))
+	bridge.ServeHTTP(out, in)
+	if out.Code != http.StatusBadGateway || calls.Load() != 1 {
+		t.Fatalf("expected an unknown write result with no replay, got status %d, %d calls", out.Code, calls.Load())
 	}
 }
 

@@ -31,7 +31,6 @@ func labServers(c pi.Config, endpoint integration.Endpoint, backend string, allo
 		"task_card_confirmation_list", "task_card_confirmation_answer", "task_card_confirmation_receipt",
 		"task_card_todo_create", "task_card_todo_list", "task_card_todo_start", "task_card_todo_update", "task_card_todo_cancel",
 		"task_card_schedule_create", "task_card_schedule_list", "task_card_schedule_update", "task_card_schedule_cancel",
-		"group_history_list_contexts", "group_history_get_query", "group_history_read_messages",
 		"task_space_history_list_tasks", "task_space_history_get_task", "task_space_history_save_summary",
 		"generate_image", "edit_image", "generate_video",
 	} {
@@ -40,10 +39,10 @@ func labServers(c pi.Config, endpoint integration.Endpoint, backend string, allo
 	if allowStart {
 		permit["task_card_start_sub_session"] = true
 	}
-	add := func(name, endpoint string, headers map[string]string, tools []string) {
+	add := func(name, endpoint string, headers map[string]string, tools []string, timeout int) {
 		switch name {
 		case "task_cards", "task_progress", "task_delegation", "artifacts", humanMCPServer,
-			attachmentMCPServer, "group_history", "task_space_history", "image_generation", "video_generation":
+			attachmentMCPServer, "task_space_history", "image_generation", "video_generation", "xiaohongshu":
 		default:
 			return // A plugin's same-named tool is not a platform tool.
 		}
@@ -51,10 +50,21 @@ func labServers(c pi.Config, endpoint integration.Endpoint, backend string, allo
 		if e != nil || u.Scheme != "http" || (u.Hostname() != "localhost" && !net.ParseIP(u.Hostname()).IsLoopback() && (base == nil || u.Host != base.Host || u.Scheme != base.Scheme)) || u.User != nil || u.Fragment != "" {
 			return
 		}
+		toolTimeout := 0
+		if name == "xiaohongshu" {
+			if endpoint != backend+"/mcp/platform-plugins/xiaohongshu" || timeout <= 0 {
+				return
+			}
+			toolTimeout = timeout
+		}
 		set := map[string]bool{}
 		var selected []string
 		for _, t := range tools {
-			if permit[t] && !set[t] {
+			allowed := permit[t]
+			if name == "xiaohongshu" {
+				allowed = t == "list_accounts" || t == "post_comment" || t == "publish_note"
+			}
+			if allowed && !set[t] {
 				selected = append(selected, t)
 				set[t] = true
 			}
@@ -71,7 +81,7 @@ func labServers(c pi.Config, endpoint integration.Endpoint, backend string, allo
 				break
 			}
 		}
-		out[name] = codexlab.MCPServer{URL: endpoint, Headers: headers, Tools: selected, RequiredTool: required}
+		out[name] = codexlab.MCPServer{URL: endpoint, Headers: headers, Tools: selected, RequiredTool: required, ToolTimeoutSeconds: toolTimeout}
 	}
 	if endpoint.URL != "" && endpoint.Token != "" {
 		out["kiko_runner"] = codexlab.MCPServer{URL: endpoint.URL, Headers: map[string]string{"Authorization": "Bearer " + endpoint.Token}, Tools: chatBuiltinNames, RequiredTool: "read"}
@@ -93,22 +103,18 @@ func labServers(c pi.Config, endpoint integration.Endpoint, backend string, allo
 				}
 			}
 		}
-		add(name, entry.URL, entry.Headers, tools)
+		add(name, entry.URL, entry.Headers, tools, entry.Timeout)
 	}
-	// Some task-only tools use legacy stateless MCP registrations rather
-	// than the shared relay. Only known signed context endpoints qualify.
-	for _, item := range []struct{ server, tool string }{
-		{attachmentMCPServer, "file_materialize"}, {"group_history", "group_history_list_contexts"},
-	} {
-		entry, _ := c.MCP[item.server].(map[string]any)
+	// Task attachments use a signed stateless context endpoint.
+	if entry, ok := c.MCP[attachmentMCPServer].(map[string]any); ok {
 		address, _ := entry["url"].(string)
 		headers, _ := entry["headers"].(map[string]string)
-		add(item.server, address, headers, []string{item.tool})
+		add(attachmentMCPServer, address, headers, []string{"file_materialize"}, 0)
 	}
 	if cfg := c.HumanTools; cfg.TaskSpaceHistoryToken != "" {
 		add("task_space_history", cfg.TaskSpaceHistoryURL, map[string]string{
 			"Authorization": "Bearer " + cfg.TaskSpaceHistoryToken, "X-Kiko-Task-Space-Input": cfg.Input,
-		}, []string{"task_space_history_list_tasks", "task_space_history_get_task", "task_space_history_save_summary"})
+		}, []string{"task_space_history_list_tasks", "task_space_history_get_task", "task_space_history_save_summary"}, 0)
 	}
 	for name, entry := range c.RelayServers {
 		var tools []string
@@ -117,9 +123,39 @@ func labServers(c pi.Config, endpoint integration.Endpoint, backend string, allo
 				tools = append(tools, name)
 			}
 		}
-		add(name, entry.URL, c.RelayHeaders[name], tools)
+		add(name, entry.URL, c.RelayHeaders[name], tools, entry.Timeout)
 	}
+	projectCodexGroupHistory(out, c, backend)
 	return out
+}
+
+func projectCodexGroupHistory(out map[string]codexlab.MCPServer, c pi.Config, backend string) {
+	const name = "group_history"
+	managerURL := backend + "/mcp/group-history"
+	var address string
+	var headers, exposure map[string]string
+	if c.Chat {
+		entry := c.ChatMCP[name]
+		address, headers, exposure = entry.URL, entry.Headers, entry.ToolExposure
+	} else {
+		entry, _ := c.MCP[name].(map[string]any)
+		address, _ = entry["url"].(string)
+		headers, _ = entry["headers"].(map[string]string)
+	}
+	if address != managerURL || headers["Authorization"] == "" {
+		return
+	}
+	// Pi discovers the rest of this signed catalogue itself. Its chat
+	// readiness probe lists only list_contexts, not the whole tool set.
+	var tools []string
+	for _, tool := range []string{"group_history_get_query", "group_history_list_contexts", "group_history_read_messages"} {
+		if exposure[tool] != "hidden" && exposure[tool] != "deferred" {
+			tools = append(tools, tool)
+		}
+	}
+	if len(tools) != 0 {
+		out[name] = codexlab.MCPServer{URL: address, Headers: headers, Tools: tools}
+	}
 }
 
 func requireCodexHandoffCardTools(servers map[string]codexlab.MCPServer) error {

@@ -150,8 +150,8 @@ func (s *Store) cardHandoffTool(ctx context.Context, hs service.HumanRuntimeScop
 			return nil, service.Fail("invalid_argument", 400, "员工查询过长")
 		}
 		rows, e := tx.QueryContext(ctx, `SELECT a.id,a.name,a.role FROM platform_agents a
- WHERE a.workspace_id=$1 AND a.id<>$2 AND manager_work_receiver_allows(a.id,$2) AND `+cardHandoffReceiverReady("$4", "$5", "$6")+`
- AND ($3='' OR strpos(lower(a.name||' '||a.role),lower($3))>0) ORDER BY a.name,a.id LIMIT 50`, src.workspace, src.agent, strings.TrimSpace(args.Query), platform.HarnessProtocols("pi"), src.session, platform.HarnessProtocols("codex"))
+ WHERE a.workspace_id=$1 AND a.id<>$2 AND manager_work_receiver_allows(a.id,$2) AND `+cardHandoffReceiverReady("$4", "$5")+`
+ AND ($3='' OR strpos(lower(a.name||' '||a.role),lower($3))>0) ORDER BY a.name,a.id LIMIT 50`, src.workspace, src.agent, strings.TrimSpace(args.Query), platform.HarnessProtocols("pi"), platform.HarnessProtocols("codex"))
 		if e != nil {
 			return nil, e
 		}
@@ -171,7 +171,7 @@ func (s *Store) cardHandoffTool(ctx context.Context, hs service.HumanRuntimeScop
 	}
 	var epoch int64
 	err = tx.QueryRowContext(ctx, `SELECT a.admission_epoch FROM platform_agents a WHERE a.id=$1 AND a.workspace_id=$2
- AND a.id<>$3 AND manager_work_receiver_allows(a.id,$3) AND `+cardHandoffReceiverReady("$4", "$5", "$6")+` FOR SHARE OF a`, args.TargetEmployeeID, src.workspace, src.agent, platform.HarnessProtocols("pi"), src.session, platform.HarnessProtocols("codex")).Scan(&epoch)
+ AND a.id<>$3 AND manager_work_receiver_allows(a.id,$3) AND `+cardHandoffReceiverReady("$4", "$5")+` FOR SHARE OF a`, args.TargetEmployeeID, src.workspace, src.agent, platform.HarnessProtocols("pi"), platform.HarnessProtocols("codex")).Scan(&epoch)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, cardHandoffConflict()
 	}
@@ -207,18 +207,15 @@ func (s *Store) cardHandoffTool(ctx context.Context, hs service.HumanRuntimeScop
 	return map[string]string{"id": id, "task_id": card.ID, "state": "preparing"}, tx.Commit()
 }
 
-// A configured local Codex employee is an eligible recipient regardless of
-// the sender's harness. Handoff does not probe the recipient's App Server:
-// if execution cannot start afterwards the same card stays with that owner.
-// Keep the existing API Codex rollout rule and the legacy work-item rule.
-func cardHandoffReceiverReady(piProtocols, source, codexProtocols string) string {
+// Receiver readiness follows the recipient's engine and model, not the sender's
+// engine. There is no App Server probe here: a startup failure after dispatch
+// leaves the same card with the new owner. Legacy work items keep their own rule.
+func cardHandoffReceiverReady(piProtocols, codexProtocols string) string {
 	return `((` + workReceiverReady(piProtocols) + `) OR
  (a.enabled AND a.harness='codex' AND (
- EXISTS(SELECT FROM platform_model_profiles p WHERE p.id=a.model_profile_id AND p.workspace_id=a.workspace_id AND p.enabled AND p.validated AND p.protocol='codex_local')
- OR (EXISTS(SELECT FROM manager_sessions origin WHERE origin.id=` + source + ` AND origin.configuration->>'harness'='codex') AND (
  EXISTS(SELECT FROM platform_model_profiles p WHERE p.id=a.model_profile_id AND p.workspace_id=a.workspace_id AND p.enabled AND p.validated AND p.protocol=ANY(` + codexProtocols + `::text[]))
- OR EXISTS(SELECT FROM platform_proxy_models p JOIN platform_agent_model_keys k ON k.agent_id=a.id WHERE p.id=a.platform_model_id AND p.enabled AND p.validated AND p.protocol='openai_responses')
- )))))`
+ OR EXISTS(SELECT FROM platform_proxy_models p JOIN platform_agent_model_keys k ON k.agent_id=a.id WHERE p.id=a.platform_model_id AND p.enabled AND p.validated AND p.protocol<>'codex_local' AND p.protocol=ANY(` + codexProtocols + `::text[]))
+ )))`
 }
 
 func (s *Store) ReconcileCardHandoffs(ctx context.Context) error {
@@ -279,7 +276,7 @@ func (s *Store) dispatchCardHandoff(ctx context.Context, tx *sql.Tx, h cardHando
  AND s.background_process_count=0 AND s.block_reason IS NULL AND t.status='interrupted' AND t.error->>'code'='awaiting_work_commit'
  AND NOT t.has_unknown_tool_results AND e.state IN ('working','awaiting_files') AND a.admission_epoch=$6
  AND NOT EXISTS(SELECT FROM manager_capability_calls active WHERE active.turn_id=t.id AND active.status='authorized')
- AND manager_input_actor_allowed(authority_input.id) AND manager_work_receiver_allows(a.id,s.agent_id) AND `+cardHandoffReceiverReady("$9", "$1", "$10")+`
+ AND manager_input_actor_allowed(authority_input.id) AND manager_work_receiver_allows(a.id,s.agent_id) AND `+cardHandoffReceiverReady("$9", "$10")+`
  FROM manager_sessions s JOIN manager_turns t ON t.id=$2 AND t.session_id=s.id
  JOIN manager_inputs authority_input ON authority_input.id=$3 AND authority_input.session_id=s.id
  JOIN manager_tasks k ON k.id=$4 AND k.card_title IS NOT NULL JOIN manager_task_card_editions e ON (e.task_id,e.edition)=(k.id,k.card_edition)

@@ -93,7 +93,7 @@ func (b *MCPBridge) RegisterTurn(servers map[string]MCPServer, onHost bool) (map
 		}
 		path := "/kiko-codex-mcp/" + hex.EncodeToString(entropy[:])
 		b.mu.Lock()
-		b.routes[path] = limitMCPTools(handler, server.Tools, gate, name)
+		b.routes[path] = limitMCPTools(handler, server.Tools, gate, name, time.Duration(server.ToolTimeoutSeconds)*time.Second)
 		b.mu.Unlock()
 		paths = append(paths, path)
 		server.URL, server.Headers, server.LocalHandler = origin+path, nil, nil
@@ -109,6 +109,12 @@ func (b *MCPBridge) proxy(name string, server MCPServer) (http.Handler, error) {
 	}
 	if name == "kiko_card_boundary" && (target.Host != b.backend.Host || target.Scheme != b.backend.Scheme || !strings.HasPrefix(target.Path, "/mcp/human-confirmations/boundary/") || server.Headers["Authorization"] == "") {
 		return nil, errors.New("untrusted task-card boundary MCP")
+	}
+	transport := mcpTransport
+	if server.ToolTimeoutSeconds > 0 {
+		// The scoped request context supplies the call deadline for slow
+		// business tools; discovery keeps the usual header budget.
+		transport = mcpLongCallTransport
 	}
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
@@ -130,7 +136,7 @@ func (b *MCPBridge) proxy(name string, server MCPServer) (http.Handler, error) {
 				r.Out.Header.Set(key, value)
 			}
 		},
-		Transport: mcpTransport,
+		Transport: transport,
 		ErrorLog:  log.New(io.Discard, "", 0),
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
 			http.Error(w, "MCP unavailable", http.StatusBadGateway)
@@ -143,7 +149,16 @@ func (b *MCPBridge) proxy(name string, server MCPServer) (http.Handler, error) {
 	return proxy, nil
 }
 
-var mcpTransport = &http.Transport{DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext, ResponseHeaderTimeout: 45 * time.Second, IdleConnTimeout: 30 * time.Second}
+const mcpHeaderBudget = 45 * time.Second
+
+var (
+	mcpTransport         = newMCPTransport(mcpHeaderBudget)
+	mcpLongCallTransport = newMCPTransport(0)
+)
+
+func newMCPTransport(headerBudget time.Duration) *http.Transport {
+	return &http.Transport{DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext, ResponseHeaderTimeout: headerBudget, IdleConnTimeout: 30 * time.Second}
+}
 
 func (b *MCPBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.RawQuery != "" || r.URL.RawPath != "" || !strings.HasPrefix(r.URL.Path, "/kiko-codex-mcp/") {
@@ -165,8 +180,9 @@ func (b *MCPBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // Preserve the narrowed catalogue even if a client sends tools/call directly.
-func limitMCPTools(next http.Handler, allowed []string, gate *TurnGate, server string) http.Handler {
+func limitMCPTools(next http.Handler, allowed []string, gate *TurnGate, server string, callBudget time.Duration) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		budget := mcpHeaderBudget
 		if r.Method == http.MethodPost {
 			raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<20))
 			if err != nil {
@@ -184,6 +200,7 @@ func limitMCPTools(next http.Handler, allowed []string, gate *TurnGate, server s
 			switch call.Method {
 			case "initialize", "notifications/initialized", "notifications/cancelled", "ping", "tools/list":
 			case "tools/call":
+				budget = callBudget
 				permitted := false
 				for _, name := range allowed {
 					if call.Params.Name == name {
@@ -209,6 +226,11 @@ func limitMCPTools(next http.Handler, allowed []string, gate *TurnGate, server s
 				return
 			}
 			r.Body = io.NopCloser(bytes.NewReader(raw))
+		}
+		if callBudget > 0 {
+			ctx, cancel := context.WithTimeout(r.Context(), budget)
+			defer cancel()
+			r = r.WithContext(ctx)
 		}
 		next.ServeHTTP(w, r)
 	})

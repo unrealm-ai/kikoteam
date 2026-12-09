@@ -90,6 +90,12 @@ func TestConfiguredEffortSentOnEveryTurn(t *testing.T) {
 						t.Errorf("%s: absent headers must be omitted, got %v", name, headers)
 					}
 				}
+				if toolTimeout := servers["bridged"].(map[string]any)["tool_timeout_sec"]; toolTimeout != float64(465) {
+					t.Errorf("business tool timeout not applied: %v", toolTimeout)
+				}
+				if _, ok := servers["empty_headers"].(map[string]any)["tool_timeout_sec"]; ok {
+					t.Error("default MCP server unexpectedly changed its timeout")
+				}
 				direct := servers["direct"].(map[string]any)
 				headers, _ := direct["http_headers"].(map[string]any)
 				if headers["X-Kiko-Fixture"] != "fixture" {
@@ -121,7 +127,7 @@ func TestConfiguredEffortSentOnEveryTurn(t *testing.T) {
 	t.Setenv("KIKO_LOCAL_CODEX_WS_URL", "ws"+strings.TrimPrefix(server.URL, "http"))
 	t.Setenv("KIKO_LOCAL_CODEX_WS_TOKEN", "fixture-token")
 	servers := map[string]MCPServer{
-		"bridged":       {URL: "http://127.0.0.1:7001/mcp", Tools: []string{"read"}},
+		"bridged":       {URL: "http://127.0.0.1:7001/mcp", Tools: []string{"read"}, ToolTimeoutSeconds: 465},
 		"empty_headers": {URL: "http://127.0.0.1:7002/mcp", Tools: []string{"read"}, Headers: map[string]string{}},
 		"direct":        {URL: "http://127.0.0.1:7003/mcp", Tools: []string{"read"}, Headers: map[string]string{"X-Kiko-Fixture": "fixture"}},
 	}

@@ -49,13 +49,14 @@ var ErrTaskCardMCPUnavailable = errors.New("required task-card tools are unavail
 
 // MCPServer configs are assembled by the Engine from a current KIKO scope.
 type MCPServer struct {
-	URL           string
-	Headers       map[string]string
-	Tools         []string
-	RequiredTool  string
-	RequiredTools []string     // Additional tools that must be ready before submitting the model turn.
-	AwaitTool     string       // A bounded best-effort wait, not a native readiness prerequisite.
-	LocalHandler  http.Handler `json:"-"`
+	URL                string
+	Headers            map[string]string
+	Tools              []string
+	RequiredTool       string
+	RequiredTools      []string     // Additional tools that must be ready before submitting the model turn.
+	AwaitTool          string       // A bounded best-effort wait, not a native readiness prerequisite.
+	LocalHandler       http.Handler `json:"-"`
+	ToolTimeoutSeconds int          // Optional business call budget; never supplied by the model.
 }
 
 type Provider struct {
@@ -177,6 +178,9 @@ func (e Endpoint) Start(ctx context.Context, model, cwd, instructions, native st
 			return nil, errors.New("invalid loopback MCP in Codex lab")
 		}
 		entry := map[string]any{"url": server.URL, "enabled_tools": server.Tools, "required": server.RequiredTool != "" || len(server.RequiredTools) != 0, "default_tools_approval_mode": "approve"}
+		if server.ToolTimeoutSeconds > 0 {
+			entry["tool_timeout_sec"] = server.ToolTimeoutSeconds
+		}
 		if len(server.Headers) != 0 {
 			entry["http_headers"] = server.Headers
 		}

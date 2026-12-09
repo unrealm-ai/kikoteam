@@ -14,11 +14,12 @@ import (
 	managerrepo "github.com/unrealm-ai/kikoteam/backend/internal/manager/repository"
 	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/integration/skillasset"
+	modelproxy "github.com/unrealm-ai/kikoteam/backend/internal/platform/modelproxy/service"
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 )
 
 func TestTaskCardCrossEmployeeHandoff(t *testing.T) {
-	for _, source := range []string{"chat", "codex", "pi-to-local-codex", "pi-handoff-blocked", "local-codex-handoff-blocked", "channel", "background", "trigger", "trigger-control", "chat-control", "attachment-control", "awaiting-files", "migration-137"} {
+	for _, source := range []string{"chat", "codex", "pi-to-local-codex", "pi-to-workspace-codex", "pi-to-official-codex", "api-codex-handoff-blocked", "pi-handoff-blocked", "local-codex-handoff-blocked", "channel", "background", "trigger", "trigger-control", "chat-control", "attachment-control", "awaiting-files", "migration-137"} {
 		t.Run(source, func(t *testing.T) { testTaskCardCrossEmployeeHandoff(t, source) })
 	}
 }
@@ -61,7 +62,27 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 	var profile string
 	check(db.QueryRow(`SELECT model_profile_id FROM platform_agents WHERE id=$1`, first).Scan(&profile))
 	agents := &service.AgentService{Store: NewAgentStore(db)}
-	receiverProfile := profile
+	receiver := service.AgentCreate{Name: "复核员工 B", ModelProfileID: profile}
+	workspaceAPI := source == "pi-to-workspace-codex" || source == "api-codex-handoff-blocked"
+	officialAPI := source == "pi-to-official-codex"
+	if workspaceAPI {
+		models := &service.ModelService{Store: NewModelStore(db), Secret: []byte(strings.Repeat("x", 40)), Prober: modelProbeStub{},
+			NormalizeEndpoint: func(_, endpoint string) (string, error) { return endpoint, nil }}
+		cfg := configForTest()
+		cfg.Name, cfg.Protocol = "Workspace CX handoff", "openai_responses"
+		receipt, err := models.Test(ctx, workspace, owner, service.ModelTestRequest{ModelConfig: cfg})
+		check(err)
+		saved, err := models.Save(ctx, workspace, owner, "", service.ModelSaveRequest{ModelConfig: cfg, TestReceipt: receipt.Receipt})
+		check(err)
+		receiver.ModelProfileID, receiver.Harness = saved.ID, "codex"
+	}
+	if officialAPI {
+		receiver.Harness, receiver.PlatformModelID, receiver.ModelProfileID = "codex", service.NewID(), ""
+		secrets := modelproxy.Secrets{Root: []byte(strings.Repeat("m", 40))}
+		agents.Store = &AgentStore{DB: db, EnsureKey: secrets.EnsureKey}
+		reviewExec(t, db, `INSERT INTO platform_proxy_models(id,name,protocol,base_url,upstream_model_id,input_price_units,output_price_units,enabled,validated,updated_by)
+ VALUES($1,'Official CX handoff','openai_responses','https://models.example.test/v1','mock',1,1,true,true,$2)`, receiver.PlatformModelID, owner)
+	}
 	if source == "codex" || source == "pi-to-local-codex" || source == "local-codex-handoff-blocked" {
 		models := &service.ModelService{Store: NewModelStore(db), Secret: []byte(strings.Repeat("x", 40)), LocalCodex: localCodexFixture{}}
 		cfg := service.ModelConfig{Protocol: service.LocalCodexProtocol, ModelID: "gpt-test-sol", Name: "CX handoff model"}
@@ -69,14 +90,14 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		check(err)
 		saved, err := models.Save(ctx, workspace, owner, "", service.ModelSaveRequest{ModelConfig: cfg, TestReceipt: receipt.Receipt})
 		check(err)
-		receiverProfile = saved.ID
+		receiver.ModelProfileID = saved.ID
 		if source == "codex" {
 			a, err := agents.Create(ctx, workspace, owner, service.AgentCreate{Name: "发起员工 CX A", ModelProfileID: saved.ID})
 			check(err)
 			first = a.ID
 		}
 	}
-	b, err := agents.Create(ctx, workspace, owner, service.AgentCreate{Name: "复核员工 B", ModelProfileID: receiverProfile})
+	b, err := agents.Create(ctx, workspace, owner, receiver)
 	check(err)
 	c, err := agents.Create(ctx, workspace, owner, service.AgentCreate{Name: "交付员工 C", ModelProfileID: profile})
 	check(err)
@@ -321,12 +342,60 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		}
 		return session, next, fileID
 	}
-	second, next, toB := handoff(manager.HumanRuntimeScope{Identity: id.DelegationIdentity, InputID: input}, turn, b.ID, "A 已核对三个原始字段", selected)
+	sourceScope := manager.HumanRuntimeScope{Identity: id.DelegationIdentity, InputID: input}
+	if workspaceAPI || officialAPI {
+		var originHarness string
+		check(db.QueryRow(`SELECT configuration->>'harness' FROM manager_sessions WHERE id=$1`, originSession).Scan(&originHarness))
+		if originHarness != "pi" {
+			t.Fatalf("expected Pi as sender, got %q", originHarness)
+		}
+		setAvailable := func(enabled bool) {
+			if workspaceAPI {
+				reviewExec(t, db, `UPDATE platform_model_profiles SET enabled=$2 WHERE id=$1`, receiver.ModelProfileID, enabled)
+			} else {
+				reviewExec(t, db, `UPDATE platform_proxy_models SET enabled=$2 WHERE id=$1`, receiver.PlatformModelID, enabled)
+			}
+		}
+		setAvailable(false)
+		out, err := store.CardHandoffTool(ctx, sourceScope, "card_handoff_candidates", manager.WorkArguments{TaskID: card.ID})
+		check(err)
+		for _, item := range out.(map[string]any)["items"].([]map[string]string) {
+			if item["id"] == b.ID {
+				t.Fatal("recipient with disabled Responses configuration was listed")
+			}
+		}
+		_, err = store.CardHandoffTool(ctx, sourceScope, "card_handoff_prepare", manager.WorkArguments{
+			TaskID: card.ID, TargetEmployeeID: b.ID, Summary: "Receiver unavailable", OperationID: "disabled-model",
+		})
+		var denied *manager.Error
+		if !errors.As(err, &denied) || denied.Code != "card_handoff_unavailable" {
+			t.Fatalf("disabled Responses receiver was not rejected: %v", err)
+		}
+		setAvailable(true)
+	}
+	second, next, toB := handoff(sourceScope, turn, b.ID, "A 已核对三个原始字段", selected)
+	if workspaceAPI || officialAPI {
+		var actual struct {
+			Agent, Task string
+			Config      manager.Configuration
+		}
+		var raw []byte
+		check(db.QueryRow(`SELECT agent_id,task_id,configuration FROM manager_sessions WHERE id=$1`, second).Scan(&actual.Agent, &actual.Task, &raw))
+		check(json.Unmarshal(raw, &actual.Config))
+		if actual.Agent != b.ID || actual.Task != card.ID || actual.Config.Harness != "codex" ||
+			actual.Config.Protocol != "openai_responses" || actual.Config.PlatformModelID != receiver.PlatformModelID ||
+			actual.Config.ModelProfileID != receiver.ModelProfileID {
+			t.Fatalf("recipient did not keep the same card and configured API CX engine: %+v", actual)
+		}
+	}
 	if strings.HasSuffix(source, "-handoff-blocked") {
 		// Complete the assignee's failed attempt through the same durable
 		// turn facts the worker records. Do not change the delivery edition.
 		_, failed := startHistoryTestTask(t, store, workspace, second, next)
 		code, reason := "execution_failed", "handoff_execution_failed"
+		if source == "api-codex-handoff-blocked" {
+			code, reason = "configuration_unusable", "handoff_runtime_unavailable"
+		}
 		if source == "local-codex-handoff-blocked" {
 			code, reason = "task_card_mcp_unavailable", "handoff_task_cards_unavailable"
 			reviewExec(t, db, `UPDATE manager_task_card_editions SET state='awaiting_files' WHERE task_id=$1`, card.ID)

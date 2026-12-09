@@ -20,7 +20,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
-	"github.com/unrealm-ai/kikoteam/contracts/harness/localcodex"
+	"github.com/unrealm-ai/kikoteam/shared/localcodex"
 )
 
 type message struct {

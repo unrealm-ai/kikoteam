@@ -4193,6 +4193,21 @@ CREATE TABLE public.platform_default_plugin_settings (
 
 
 --
+-- Name: platform_developer_mode_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_developer_mode_settings (
+    singleton boolean DEFAULT true NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT platform_developer_mode_settings_singleton_check CHECK (singleton),
+    CONSTRAINT platform_developer_mode_settings_version_check CHECK ((version >= 0))
+);
+
+
+--
 -- Name: platform_dingtalk_registrations; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -7105,6 +7120,14 @@ ALTER TABLE ONLY public.platform_credit_wallets
 
 ALTER TABLE ONLY public.platform_default_plugin_settings
     ADD CONSTRAINT platform_default_plugin_settings_pkey PRIMARY KEY (plugin_id);
+
+
+--
+-- Name: platform_developer_mode_settings platform_developer_mode_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_developer_mode_settings
+    ADD CONSTRAINT platform_developer_mode_settings_pkey PRIMARY KEY (singleton);
 
 
 --
@@ -11616,6 +11639,14 @@ ALTER TABLE ONLY public.platform_default_plugin_settings
 
 ALTER TABLE ONLY public.platform_default_plugin_settings
     ADD CONSTRAINT platform_default_plugin_settings_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.platform_accounts(id);
+
+
+--
+-- Name: platform_developer_mode_settings platform_developer_mode_settings_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_developer_mode_settings
+    ADD CONSTRAINT platform_developer_mode_settings_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.platform_accounts(id) ON DELETE SET NULL;
 
 
 --

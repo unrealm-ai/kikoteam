@@ -3,6 +3,7 @@ on:
   pull_request:
     paths: &paths
       - 'contracts/**'
+      - 'shared/localcodex/**'
       - 'start.sh'
       - 'compose.yaml'
       - '.env.example'

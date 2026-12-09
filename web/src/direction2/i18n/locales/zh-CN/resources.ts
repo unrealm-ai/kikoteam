@@ -512,6 +512,8 @@ const resources = {
   'models.codex.caseTitle': "本地 Codex 连通性",
   'models.codex.hintLead': "支持 API 模型和本地 Codex",
   'models.codex.hintBody': "。API 模型验证文字和图片；本地 Codex 验证指定模型能否完成实际请求。",
+  'models.codex.developerModeOff': "平台未开启开发者模式，不能配置本地 Codex 或发起新请求。",
+  'models.codex.developerModeOffBadge': "开发者模式已关闭",
   'models.codex.verified': "已验证 · 本机登录",
   'models.codex.idPlaceholder': "例如：gpt-6-sol",
   'models.codex.localNote': "使用部署环境中已连接的 Codex，无需填写 API 地址和密钥。可供 Codex 员工使用，不扣平台模型积分。",

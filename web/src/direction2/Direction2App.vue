@@ -669,7 +669,7 @@ function syncUrlHash(replace = false) {
   }
 }
 
-const platformAdminSections = new Set(['registration', 'models', 'sharing', 'integrations', 'images', 'scheduling', 'landing', 'onboarding']);
+const platformAdminSections = new Set(['registration', 'models', 'sharing', 'integrations', 'images', 'scheduling', 'landing', 'onboarding', 'developer']);
 
 function resolveNavigationTarget(view: string, param?: string): { view: string; param?: string | undefined } {
   if (view === 'settings' && param === 'platform-admin') {

@@ -78,10 +78,11 @@ type ModelProfile struct {
 	CredentialRevision int64           `json:"-"`
 }
 type ModelPage struct {
-	Items    []ModelProfile `json:"items"`
-	Total    int            `json:"total"`
-	Page     int            `json:"page"`
-	PageSize int            `json:"page_size"`
+	DeveloperModeEnabled *bool          `json:"developer_mode_enabled,omitempty"`
+	Items                []ModelProfile `json:"items"`
+	Total                int            `json:"total"`
+	Page                 int            `json:"page"`
+	PageSize             int            `json:"page_size"`
 }
 type ModelTestReceipt struct {
 	ProbeResult
@@ -101,6 +102,7 @@ type ModelReceiptRecord struct {
 
 // ModelTx holds the workspace lock, also taken by membership changes. No external I/O occurs inside it.
 type ModelTx interface {
+	DeveloperModeEnabled(context.Context, bool) (bool, error)
 	ClaimProbe(context.Context, string, string, time.Duration) error
 	ReleaseProbe(context.Context, string, string) error
 	Member(context.Context, string) (Member, error)

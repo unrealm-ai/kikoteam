@@ -45,10 +45,16 @@ require (
 
 require (
 	github.com/gorilla/websocket v1.5.3
-	github.com/unrealm-ai/kikoteam/contracts v0.0.0
+	github.com/unrealm-ai/kikoteam/contracts/mcp v0.0.0
+	github.com/unrealm-ai/kikoteam/contracts/prompts v0.0.0
+	github.com/unrealm-ai/kikoteam/shared/localcodex v0.0.0
 	github.com/unrealm-ai/kikoteam/shared/trigger v0.0.0
 )
 
 replace github.com/unrealm-ai/kikoteam/shared/trigger => ../shared/trigger
 
-replace github.com/unrealm-ai/kikoteam/contracts => ../contracts
+replace (
+	github.com/unrealm-ai/kikoteam/contracts/mcp => ../contracts/mcp
+	github.com/unrealm-ai/kikoteam/contracts/prompts => ../contracts/prompts
+	github.com/unrealm-ai/kikoteam/shared/localcodex => ../shared/localcodex
+)

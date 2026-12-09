@@ -76,6 +76,9 @@ ModelPage:
   type: object
   additionalProperties: false
   properties:
+    developer_mode_enabled:
+      type: boolean
+      description: Effective instance developer mode; returned by the workspace model management list.
     items:
       type: array
       items:

@@ -202,6 +202,9 @@ func (s *Store) queueInlineWebCardComment(ctx context.Context, tx *sql.Tx, w, id
 	if err = t.refresh(); err != nil {
 		return "", err
 	}
+	if err := t.checkDeveloperMode(t.state.Session.Configuration.Protocol); err != nil {
+		return "", err
+	}
 	if t.state.Session.Execution.QueuedInputCount >= 100 {
 		return "", service.Fail("session_queue_full", 429, "待执行输入达到上限")
 	}

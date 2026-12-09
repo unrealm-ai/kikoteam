@@ -63,7 +63,11 @@ func (s *ModelService) List(ctx context.Context, workspace, actor string, page, 
 		if e := modelAuthorize(ctx, t, actor, false); e != nil {
 			return e
 		}
-		var e error
+		enabled, e := t.DeveloperModeEnabled(ctx, false)
+		if e != nil {
+			return e
+		}
+		out.DeveloperModeEnabled = &enabled
 		out.Items, out.Total, e = t.List(ctx, page, size)
 		return e
 	})
@@ -229,6 +233,9 @@ func (s *ModelService) Test(ctx context.Context, workspace, actor string, req Mo
 		if e != nil {
 			return e
 		}
+		if e := requireModelDeveloperMode(ctx, t, c.Protocol); e != nil {
+			return e
+		}
 		return t.ClaimProbe(ctx, actor, claim, 50*time.Second)
 	})
 	if e != nil {
@@ -285,6 +292,9 @@ func (s *ModelService) Test(ctx context.Context, workspace, actor string, req Mo
 				return e
 			}
 		}
+		if e := requireModelDeveloperMode(ctx, t, c.Protocol); e != nil {
+			return e
+		}
 		return t.InsertReceipt(ctx, record)
 	})
 	return out, e
@@ -300,6 +310,9 @@ func (s *ModelService) Save(ctx context.Context, workspace, actor, id string, re
 	}
 	e = s.Store.WithWorkspace(ctx, workspace, func(t ModelTx) error {
 		if e := modelAuthorize(ctx, t, actor, true); e != nil {
+			return e
+		}
+		if e := requireModelDeveloperMode(ctx, t, c.Protocol); e != nil {
 			return e
 		}
 		rec, e := t.Receipt(ctx, HashToken(req.TestReceipt))
@@ -411,6 +424,11 @@ func (s *ModelService) Change(ctx context.Context, workspace, actor, id, action 
 		}
 		switch action {
 		case "status":
+			if enabled {
+				if e := requireModelDeveloperMode(ctx, t, p.Protocol); e != nil {
+					return e
+				}
+			}
 			if enabled && !p.Validated {
 				return Fail("model_test_required", 409, "凭据已撤销，请重新测试后保存")
 			}

@@ -514,6 +514,8 @@ const resources: Record<keyof typeof zh, string> = {
   'models.codex.caseTitle': "Local Codex connectivity",
   'models.codex.hintLead': "API models and local Codex are supported.",
   'models.codex.hintBody': " API checks cover text and images; local Codex checks whether the selected model can complete a request.",
+  'models.codex.developerModeOff': "Developer mode is off. You cannot configure local Codex or start new requests.",
+  'models.codex.developerModeOffBadge': "Developer mode off",
   'models.codex.verified': "Verified · Local sign-in",
   'models.codex.idPlaceholder': "For example, gpt-6-sol",
   'models.codex.localNote': "Use the Codex instance connected to this deployment. No API URL or key is needed, and no platform model credits are charged.",

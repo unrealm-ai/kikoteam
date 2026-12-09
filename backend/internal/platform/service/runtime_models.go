@@ -26,8 +26,10 @@ func (s *ModelService) RuntimeModelKey(ctx context.Context, w, actor, id, protoc
 			return Fail("configuration_unusable", 422, "原会话模型目标已变更、停用或撤销")
 		}
 		if v.Protocol == LocalCodexProtocol {
-			return nil
-		} // App Server owns its credential.
+			// The App Server owns its credential. This is also the final
+			// admission check for input already queued before a policy change.
+			return requireModelDeveloperMode(ctx, tx, v.Protocol)
+		}
 		key, err = s.decrypt(w, v)
 		return err
 	})

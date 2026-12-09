@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/gorilla/websocket"
-	"github.com/unrealm-ai/kikoteam/contracts/harness/localcodex"
+	"github.com/unrealm-ai/kikoteam/shared/localcodex"
 )
 
 func TestLocalCodexAuthenticatedEphemeralTurn(t *testing.T) {

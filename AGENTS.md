@@ -8,6 +8,6 @@
 
 当前仓库包含设计与开发约定。构建、测试、格式化及 CI 入口在工具接入后记录到相应组件 README。规则中的路径示例用于讨论，实际布局以组件确定的方案为准。
 
-平台模型提示词（固定文案和动态输入包装）统一维护在 [contracts/prompts](contracts/prompts/README.md)，新增文案按注入场景归档。
+仓库根目录 [contracts/](docs/architecture/model-context-contracts.md) 仅存放模型可见契约：`prompts/` 为提示词，`mcp/` 为模型侧工具描述和输入 Schema，不新增其他目录。运行策略、连接和凭证处理、内部接口及业务实现按职责留在所属组件或 `shared/`。
 
 新增或变更用户可见界面、官方内置目录（模板 / Skill / MCP）与对外文档/落地页须在同一改动内同步交付中英文双语及生成物，规范见 [多语言与本地化](docs/rules/i18n.md)。

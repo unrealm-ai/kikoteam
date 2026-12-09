@@ -14,13 +14,13 @@ const pause=async()=>{await new Promise(r=>setTimeout(r,40));await nextTick()};
 const profile={id:'p',name:'Existing',description:'',protocol:'chat_completions',base_url:'https://model.example/v1',model_id:'m',version:3,has_key:true,vision_status:'unknown',enabled:true,is_default:false};
 const result=(text='passed',image='unknown')=>({receipt:text==='passed'?'receipt':'',expires_at:new Date(Date.now()+60000).toISOString(),text:{status:text,output:'ACTUAL TEXT OUTPUT',duration_ms:4},image:{status:image,output:'ACTUAL IMAGE OUTPUT',issue:image==='unknown'?'timeout':'',duration_ms:8}});
 const button=(text)=>[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===text);
-async function mount({role='owner',items=[profile],testResponse=result(),testHandler,saveHandler}={}){
+async function mount({role='owner',items=[profile],testResponse=result(),testHandler,saveHandler,developerMode=true}={}){
  const calls=[];
  globalThis.fetch=async(url,init={})=>{
   calls.push({url,init,body:init.body?JSON.parse(init.body):null});
   if(url.endsWith('/test'))return testHandler?testHandler():Response.json(testResponse);
   if(init.method==='PATCH'||init.method==='POST')return saveHandler?saveHandler():Response.json(profile);
-  if(url.includes('/model-profiles'))return Response.json({items,total:items.length,page:1,page_size:20});
+  if(url.includes('/model-profiles'))return Response.json({items,total:items.length,page:1,page_size:20,developer_mode_enabled:developerMode});
   return Response.json({role});
  };
  activeWorkspaceId.value='w';
@@ -181,4 +181,19 @@ test('Official models offer API protocols only and keep usage receipt and prices
   assert.equal(save.body.prices.input,'120');
   assert.equal(save.body.prices.output,'450');
  } finally { app.unmount(); host.remove(); await pause(); }
+});
+
+
+test('Switch off hides local Codex for new models and leaves saved profiles visible', async () => {
+ const stored={...profile,id:'local',name:'Saved local profile',protocol:'codex_local',base_url:'',has_key:false,validated:true};
+ const m=await mount({items:[profile,stored],developerMode:false});
+ try {
+  assert.match(document.body.textContent,/Saved local profile/);
+  assert.match(document.body.textContent,/开发者模式已关闭/);
+  button('+ 添加模型配置').click(); await pause();
+  document.querySelector('.n-base-selection').dispatchEvent(new window.MouseEvent('click',{bubbles:true})); await pause();
+  const options=[...document.querySelectorAll('.n-base-select-option')].map(n=>n.textContent.trim());
+  assert.ok(options.includes('OpenAI Responses'));
+  assert.ok(!options.includes('本地 Codex'));
+ } finally { await m.cleanup(); }
 });

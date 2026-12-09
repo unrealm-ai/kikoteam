@@ -302,7 +302,21 @@ func (t *sessionTx) modelConfiguration(mode string) (service.Configuration, erro
 	if err != nil {
 		return v, err
 	}
-	return v, nil
+	return v, t.checkDeveloperMode(v.Protocol)
+}
+
+func (t *sessionTx) checkDeveloperMode(protocol string) error {
+	if protocol != platform.LocalCodexProtocol {
+		return nil
+	}
+	var enabled bool
+	if err := t.tx.QueryRowContext(t.ctx, `SELECT enabled FROM platform_developer_mode_settings WHERE singleton FOR SHARE`).Scan(&enabled); err != nil {
+		return err
+	}
+	if !enabled {
+		return service.Fail("local_codex_developer_mode_disabled", 403, "平台未开启开发者模式，不能使用本地 Codex")
+	}
+	return nil
 }
 
 func (t *sessionTx) Configuration(mode string) (service.Configuration, error) {
@@ -454,6 +468,13 @@ func (t *sessionTx) InsertInput(v service.Input) (service.Input, error) {
 	if v.TriggerAgentLoop == nil {
 		enabled := true
 		v.TriggerAgentLoop = &enabled
+	}
+	// Block new user input on existing sessions, including steer. System
+	// receipts still persist; their model continuation has its own admission.
+	if *v.TriggerAgentLoop && (v.SourceKind == "" || v.SourceKind == "user") {
+		if err := t.checkDeveloperMode(t.state.Session.Configuration.Protocol); err != nil {
+			return v, err
+		}
 	}
 	if *v.TriggerAgentLoop && v.DeliveryMode == "steer" && t.state.Session.Execution.ActiveTurnID != nil {
 		var compatible bool

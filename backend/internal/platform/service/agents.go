@@ -94,6 +94,7 @@ type AgentPage struct {
 	PageSize int               `json:"page_size"`
 }
 type AgentTx interface {
+	CheckNewLocalCodexBinding(context.Context) error
 	Member(context.Context, string) (Member, error)
 	Model(context.Context, string) (ModelProfile, error)
 	OfficialModel(context.Context, string) (ModelProfile, error)
@@ -248,10 +249,10 @@ func agentUUID(v string) bool {
 	return true
 }
 func ValidateAgentModel(ctx context.Context, t AgentTx, v *Agent) error {
-	return validateAgentModel(ctx, t, v, false)
+	return validateAgentModel(ctx, t, v, false, true)
 }
 
-func validateAgentModel(ctx context.Context, t AgentTx, v *Agent, changing bool) error {
+func validateAgentModel(ctx context.Context, t AgentTx, v *Agent, changing, newBinding bool) error {
 	if v.IsAssistant && v.ModelProfileID == "" && v.PlatformModelID == "" {
 		return nil
 	}
@@ -280,6 +281,10 @@ func validateAgentModel(ctx context.Context, t AgentTx, v *Agent, changing bool)
 		return Fail("model_unavailable", 409, "模型未通过验证或已停用")
 	}
 	v.ModelName = m.Name
+	// Existing employee edits keep their separate rules and do not rebind.
+	if newBinding && m.Protocol == LocalCodexProtocol {
+		return t.CheckNewLocalCodexBinding(ctx)
+	}
 	return nil
 }
 func (s *AgentService) Create(ctx context.Context, w, a string, r AgentCreate) (Agent, error) {
@@ -356,7 +361,7 @@ func (s *AgentService) Update(ctx context.Context, w, a, id string, r AgentPatch
 		modelChanged := v.ModelProfileID != old.ModelProfileID || v.PlatformModelID != old.PlatformModelID
 		changed := v.Name != old.Name || v.Role != old.Role || v.Avatar != old.Avatar || v.Instruction != old.Instruction || modelChanged
 		if modelChanged || r.Enabled != nil && *r.Enabled {
-			if e := validateAgentModel(ctx, t, &v, modelChanged); e != nil {
+			if e := validateAgentModel(ctx, t, &v, modelChanged, false); e != nil {
 				return e
 			}
 		}

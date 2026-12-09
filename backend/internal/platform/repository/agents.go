@@ -43,6 +43,14 @@ func (t *agentTx) Model(ctx context.Context, id string) (service.ModelProfile, e
 	return t.model.Get(ctx, id)
 }
 
+func (t *agentTx) CheckNewLocalCodexBinding(ctx context.Context) error {
+	enabled, err := t.model.DeveloperModeEnabled(ctx, true)
+	if err == nil && !enabled {
+		return service.LocalCodexDeveloperModeDisabled()
+	}
+	return err
+}
+
 func (t *agentTx) OfficialModel(ctx context.Context, id string) (m service.ModelProfile, e error) {
 	e = t.model.tx.QueryRowContext(ctx, `SELECT name,enabled,validated,protocol FROM platform_proxy_models WHERE id=$1 AND protocol<>'codex_local' FOR SHARE`, id).Scan(&m.Name, &m.Enabled, &m.Validated, &m.Protocol)
 	return m, workspaceDBError(e)
@@ -101,7 +109,11 @@ func scanAgent(row scanner, extra ...any) (service.Agent, error) {
 	return a, workspaceDBError(e)
 }
 func (t *agentTx) Get(ctx context.Context, id string) (service.Agent, error) {
-	return scanAgent(t.model.tx.QueryRowContext(ctx, `SELECT `+agentColumns()+` FROM platform_agents a`+agentModelJoins+` WHERE a.workspace_id=$1 AND a.id=$2`, t.model.workspace, id))
+	out, err := scanAgent(t.model.tx.QueryRowContext(ctx, `SELECT `+agentColumns()+` FROM platform_agents a`+agentModelJoins+` WHERE a.workspace_id=$1 AND a.id=$2`, t.model.workspace, id))
+	if err == nil && out.ModelLocked && out.ModelAvailable {
+		out.ModelAvailable, err = t.model.DeveloperModeEnabled(ctx, false)
+	}
+	return out, err
 }
 
 // strpos treats wildcard characters in a search term literally.
@@ -137,6 +149,7 @@ func (t *agentTx) List(ctx context.Context, q service.AgentListQuery) (service.A
 		return page, err
 	}
 	defer rows.Close() //nolint:errcheck // Iteration errors checked below.
+	var hasLocal bool
 	for rows.Next() {
 		var resources service.AgentCardResources
 		var channels []byte
@@ -151,8 +164,22 @@ func (t *agentTx) List(ctx context.Context, q service.AgentListQuery) (service.A
 		agent.CardResources = &resources
 		agent.CanManage, agent.CanChat = canManage, canChat
 		page.Items = append(page.Items, agent)
+		hasLocal = hasLocal || (agent.ModelLocked && agent.ModelAvailable)
 	}
-	return page, rows.Err()
+	if err := rows.Err(); err != nil || !hasLocal {
+		return page, err
+	}
+	// Exhausted Rows closes the result before reading the policy in the same
+	// transaction. Pi-only pages never need this read.
+	enabled, err := t.model.DeveloperModeEnabled(ctx, false)
+	if err == nil && !enabled {
+		for i := range page.Items {
+			if page.Items[i].ModelLocked {
+				page.Items[i].ModelAvailable = false
+			}
+		}
+	}
+	return page, err
 }
 
 // Create is shared by manual, template and system provisioning. The creator

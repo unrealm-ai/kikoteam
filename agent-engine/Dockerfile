@@ -5,6 +5,7 @@ ENV CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH
 WORKDIR /src/agent-engine
 COPY agent-engine/go.mod agent-engine/go.sum ./
 COPY contracts /src/contracts
+COPY shared/localcodex /src/shared/localcodex
 RUN go mod download
 COPY agent-engine/cmd ./cmd
 COPY agent-engine/internal ./internal
@@ -62,7 +63,7 @@ COPY --from=go-build /out/sandbox-runner ./sandbox-runner/bin/sandbox-runner
 COPY --from=node-build /src/agent-engine/node_modules ./agent-engine/node_modules
 COPY agent-engine/scripts/pi.sh agent-engine/scripts/with-codex.sh agent-engine/scripts/codex-app-server.toml ./agent-engine/scripts/
 COPY agent-engine/extensions/capability-policy.mjs agent-engine/extensions/human-tools.mjs agent-engine/extensions/turn-mcp-transport.mjs agent-engine/extensions/chat-context.mjs agent-engine/extensions/chat-compaction.mjs ./agent-engine/extensions/
-COPY contracts/harness/tool-boundary.json ./contracts/harness/
+COPY agent-engine/internal/harness/tool-boundary.json ./agent-engine/internal/harness/
 COPY contracts/mcp/*.json ./contracts/mcp/
 # Fail the build if a required chat extension or prompt asset cannot load.
 RUN node --input-type=module -e "await import('file:///opt/kikoteam/agent-engine/extensions/human-tools.mjs')"

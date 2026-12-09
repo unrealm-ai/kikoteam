@@ -12,7 +12,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	platform "github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
-	"github.com/unrealm-ai/kikoteam/contracts/harness/localcodex"
+	"github.com/unrealm-ai/kikoteam/shared/localcodex"
 )
 
 // LocalCodexProbe talks only to an operator-managed, same-host Codex App Server.

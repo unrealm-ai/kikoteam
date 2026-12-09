@@ -11,7 +11,8 @@ const candidates = `
  SELECT id,created_at,is_default AND enabled AND validated AND protocol<>'codex_local' AS preferred,0 AS rank,
  jsonb_build_object('id',id,'name',name,'description',description,'protocol',protocol,'base_url',base_url,'model_id',model_id,
  'version',version,'validated',validated,'has_key',has_key,'vision_status',vision_status,'enabled',enabled,'tested_at',tested_at,'source','workspace','codex_reasoning',codex_reasoning) AS item
- FROM platform_model_profiles WHERE workspace_id=$1 AND (protocol<>'codex_local' OR (enabled AND validated))
+ FROM platform_model_profiles WHERE workspace_id=$1 AND (protocol<>'codex_local' OR (enabled AND validated AND
+ COALESCE((SELECT enabled FROM platform_developer_mode_settings WHERE singleton),false)))
  UNION ALL
  SELECT id,created_at,is_default,1,
  jsonb_build_object('id',id,'name',name,'description','','protocol',protocol,'base_url','','model_id',id,'version',version,

@@ -758,7 +758,7 @@ test('Grouped settings use independent APIs and no longer show the assistant pro
   });
   try {
     const labels = [...m.host.querySelectorAll('.admin-subnav button')].map(n=>n.textContent.trim());
-    assert.deepEqual(labels,['用户管理','注册与邀请','官方模型','任务分享与附件','插件集成','默认插件','定时设置','落地页','体验引导']);
+    assert.deepEqual(labels,['用户管理','注册与邀请','官方模型','任务分享与附件','插件集成','默认插件','定时设置','落地页','体验引导','开发者模式']);
     assert.equal(m.host.querySelector('.d2-page-header h1')?.textContent,'平台管理');
     assert.ok(!m.requests.some(r=>r.url.endsWith('/credit-settings')));
     m.button('官方模型').click(); await wait();
@@ -1009,5 +1009,30 @@ test('Market onboarding settings lazy-load, require confirmation, send expected_
     assert.deepEqual(resets().at(-1).body, { expected_version: 2 });
     assert.match(card.textContent, /版本 v3/);
     assert.deepEqual(m.errors, []);
+  } finally { await m.close(); }
+});
+
+test('Platform admin explicitly saves the default-on developer mode with its version', async () => {
+  const settings = root+'/developer-mode-settings';
+  const m = await mount(request => {
+    if (request.url === settings && request.method === 'GET') return Response.json({version:0,enabled:true});
+    if (request.url === settings && request.method === 'PATCH') {
+      assert.deepEqual(request.body,{expected_version:0,enabled:false});
+      return Response.json({version:1,enabled:false});
+    }
+    throw new Error(request.url);
+  });
+  try {
+    m.button('开发者模式').click(); await wait();
+    const toggle=m.host.querySelector('[role="switch"]');
+    assert.ok(toggle);
+    assert.equal(toggle.getAttribute('aria-checked'),'true');
+    toggle.click(); await wait();
+    assert.equal(m.requests.filter(r=>r.method==='PATCH').length,0);
+    assert.equal(await m.saveSection(), true);
+    await wait();
+    assert.equal(m.host.querySelector('[role="switch"]').getAttribute('aria-checked'),'false');
+    assert.equal(m.requests.filter(r=>r.url===settings&&r.method==='PATCH').length,1);
+    assert.deepEqual(m.errors,[]);
   } finally { await m.close(); }
 });

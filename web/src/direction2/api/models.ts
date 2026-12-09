@@ -76,7 +76,7 @@ export const modelProfilesApi = {
   choices: (workspace: string, page = 1, signal?: AbortSignal) => platformRequest<{ items: ModelChoice[]; total: number; page: number; page_size: number }>(
     `${base(workspace)}?include_platform=true&page=${page}&page_size=20`, signal ? { signal } : {}
   ),
-  list: (workspace: string, page = 1, signal?: AbortSignal) => platformRequest<{ items: ModelProfile[]; total: number; page: number; page_size: number }>(`${base(workspace)}?page=${page}&page_size=20`, { ...(signal ? { signal } : {}) }),
+  list: (workspace: string, page = 1, signal?: AbortSignal) => platformRequest<{ items: ModelProfile[]; total: number; page: number; page_size: number; developer_mode_enabled?: boolean }>(`${base(workspace)}?page=${page}&page_size=20`, { ...(signal ? { signal } : {}) }),
   test: (workspace: string, config: ModelConfiguration, existing?: { id: string; version: number }, signal?: AbortSignal) => platformRequest<ModelTestResult>(`${base(workspace)}/test`, {
     ...post({ ...config, ...(existing ? { model_profile_id: existing.id, version: existing.version } : {}) }),
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(50000)]) : AbortSignal.timeout(50000)

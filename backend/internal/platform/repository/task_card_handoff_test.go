@@ -52,6 +52,9 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		// only to tables already present in the old schema. 138–140 can still
 		// exercise upgrading the real pre-existing handoff record.
 		applyTestMigrations(t, ctx, db, "000141_runtime_wake.sql", "000142_terminal_turn_gate.sql")
+		// The current recipient picker reads this independent platform switch.
+		// It does not change the older handoff schema under test.
+		applyTestMigrations(t, ctx, db, "000152_employee_owned_harness.sql", "000153_platform_developer_mode.sql")
 	}
 	check := func(err error) {
 		t.Helper()

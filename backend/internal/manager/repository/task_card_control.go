@@ -339,6 +339,9 @@ func ensureCardNoPendingHandoff(ctx context.Context, tx *sql.Tx, id string) erro
 
 func queueCardSupplement(t *sessionTx, id string, edition int, message, event string, files []service.Attachment, deliveryChanged bool) (string, error) {
 	ctx, tx := t.ctx, t.tx
+	if err := t.checkDeveloperMode(t.state.Session.Configuration.Protocol); err != nil {
+		return "", err
+	}
 	if t.state.Session.Execution.QueuedInputCount >= 100 {
 		return "", service.Fail("session_queue_full", 429, "待执行输入达到上限")
 	}

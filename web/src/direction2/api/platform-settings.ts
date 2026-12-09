@@ -43,6 +43,9 @@ type ChannelDownloadSettingsWrite = Omit<ChannelDownloadSettings, 'version'> & {
 export interface TimezoneSettings { version: number; timezone: string }
 const timezonePath = '/platform/timezone-settings';
 
+export interface DeveloperModeSettings { version: number; enabled: boolean }
+const developerModePath = '/platform/developer-mode-settings';
+
 export interface WechatDraftSettings { version: number; egress_ip: string }
 const wechatDraftPath = '/platform/wechat-draft-settings';
 
@@ -78,6 +81,9 @@ const update = <T>(path: string, data: unknown, signal: AbortSignal) =>
   platformRequest<T>(path, { method: 'PATCH', body: JSON.stringify(data), signal: bounded(signal) });
 
 export const platformSettings = {
+  developerMode: (signal: AbortSignal) => platformRequest<DeveloperModeSettings>(developerModePath, {signal: bounded(signal)}),
+  saveDeveloperMode: (data: {expected_version: number; enabled: boolean}, signal: AbortSignal) =>
+    update<DeveloperModeSettings>(developerModePath, data, signal),
   timezone: (signal: AbortSignal) => platformRequest<TimezoneSettings>(timezonePath, {signal: bounded(signal)}),
   saveTimezone: (data: {expected_version: number; timezone: string}, signal: AbortSignal) =>
     update<TimezoneSettings>(timezonePath, data, signal),

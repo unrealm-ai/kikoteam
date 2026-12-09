@@ -4,6 +4,7 @@ on:
   pull_request:
     paths: &paths
       - 'contracts/**'
+      - 'shared/localcodex/**'
       - 'agent-engine/**'
       - 'sandbox-runner/**'
       - '.github/workflows/agent-engine.yml'

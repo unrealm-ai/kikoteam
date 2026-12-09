@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { platformRequest, post } from './platform';
 export interface Conversation { workspace_mcp?: boolean; title?: string|null; created_at?: string; web_user_id?: string | null; id: string; agent_id: string; lifecycle: string; chat_session_id: string | null; cleanup_pending: boolean; last_message_at?: string | null }
 export interface RequiredAction { type: 'confirmation' | 'human_confirmation' | 'work_item'; request_id: string; title: string; message: string; turn_id: string; expires_at?: string }
@@ -26,7 +27,7 @@ export const eventTypes = ['task.card_created', 'task.card_updated', 'task.progr
 export function mergeEvents(current: SessionEvent[], incoming: SessionEvent[], session: string): SessionEvent[] {
   const map = new Map(current.map(e => [e.seq, e]));
   for (const e of incoming) {
-    if (e.session_id !== session || !/^[1-9]\d*$/.test(e.seq)) throw new Error('会话事件身份或序号无效');
+    if (e.session_id !== session || !/^[1-9]\d*$/.test(e.seq)) throw new Error(t('api.manager.invalidSessionEvent'));
     map.set(e.seq, e);
   }
   return [...map.values()].sort((a, b) => BigInt(a.seq) < BigInt(b.seq) ? -1 : 1);

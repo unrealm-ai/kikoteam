@@ -1,3 +1,4 @@
+import { formatDate } from '../i18n';
 import { platformRequest, post, type WorkspaceWire } from './platform';
 import type { WorkspaceMember } from '../types';
 
@@ -43,4 +44,4 @@ export const workspaceSettings = {
   retry: (id: string, invitation: string, acknowledge: boolean, signal: AbortSignal) =>
     request(base(id) + '/invitations/' + encodeURIComponent(invitation) + '/retry-delivery', {...post({acknowledge_possible_duplicate: acknowledge}), signal})
 };
-export const memberFromWire = (m: MemberWire) => ({...m, joinedAt: new Date(m.joined_at).toLocaleDateString()});
+export const memberFromWire = (m: MemberWire) => ({...m, joinedAt: formatDate(m.joined_at)});

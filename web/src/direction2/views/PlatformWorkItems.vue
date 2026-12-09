@@ -9,6 +9,7 @@ import {
 } from '../api/work-items';
 import { useTaskEmployees } from '../composables/useTaskEmployees';
 import WorkItemTimeline from '../components/WorkItemTimeline.vue';
+import { formatDateTime, t } from '../i18n';
 const props = defineProps<{
   workspace: string;
   selected?: string | undefined;
@@ -22,29 +23,39 @@ const status = ref(''),
 const cursor = ref(''),
   previous = ref<string[]>([]),
   next = ref<string | null>(null);
-const options = [
-  { label: '全部状态', value: '' },
-  ...Object.entries(workStatuses).map(([value, label]) => ({ value, label })),
-];
+const options = computed(() => [
+  { label: t('tasks.workItems.filter.allStatuses'), value: '' },
+  ...Object.keys(workStatuses).map((value) => ({
+    value,
+    label: workStatusLabel(value),
+  })),
+]);
 const { agents, agentError, loadAgents } = useTaskEmployees(
   toRef(props, 'workspace'),
 );
 const counts = ref<Record<string, number>>({});
-const lanes = [
-  { title: '推进中', states: ['pending', 'working'], empty: '暂无推进中事项' },
+const lanes = computed(() => [
   {
-    title: '待验收 / 等待中',
+    key: 'in_progress',
+    title: t('tasks.workItems.lane.inProgress'),
+    states: ['pending', 'working'],
+    empty: t('tasks.workItems.lane.inProgressEmpty'),
+  },
+  {
+    key: 'waiting',
+    title: t('tasks.workItems.lane.waiting'),
     states: ['awaiting_acceptance', 'blocked'],
-    empty: '暂无待介入事项',
+    empty: t('tasks.workItems.lane.waitingEmpty'),
   },
   {
-    title: '已闭环与终止',
+    key: 'closed',
+    title: t('tasks.workItems.lane.closed'),
     states: ['completed', 'failed', 'cancelled'],
-    empty: '暂无已闭环或终止事项',
+    empty: t('tasks.workItems.lane.closedEmpty'),
   },
-];
+]);
 const board = computed(() =>
-  lanes.map((lane) => ({
+  lanes.value.map((lane) => ({
     ...lane,
     items: rows.value.filter((row) => lane.states.includes(row.status)),
     count: lane.states.reduce(
@@ -76,7 +87,7 @@ async function load() {
       rows.value = [];
       counts.value = {};
       next.value = null;
-      error.value = e instanceof Error ? e.message : '事项读取失败';
+      error.value = e instanceof Error ? e.message : t('tasks.shared.workItemLoadFailed');
     }
   } finally {
     if (!signal.aborted) loading.value = false;
@@ -105,17 +116,17 @@ onUnmounted(() => request?.abort());
 defineExpose({ refresh: load });
 </script>
 <template>
-  <section class="kanban-container" aria-label="协作事项看板">
+  <section class="kanban-container" :aria-label="t('tasks.workItems.aria.board')">
     <div class="kanban-intro-bar">
       <div class="intro-text">
-        「事项」汇总跨群与跨员工的协同推进情况；点击卡片可查看关联任务与处理进展。
+        {{ t('tasks.workItems.intro') }}
       </div>
       <div class="kanban-actions">
-        <span v-if="!loading && !error" class="stats-badge"
-          >共
-          {{ Object.values(counts).reduce((a, b) => a + b, 0) }}
-          项协同事项</span
-        >
+        <span v-if="!loading && !error" class="stats-badge">{{
+          t('tasks.workItems.totalCount', {
+            count: Object.values(counts).reduce((a, b) => a + b, 0),
+          })
+        }}</span>
       </div>
     </div>
     <div class="filter-right">
@@ -124,26 +135,26 @@ defineExpose({ refresh: load });
         size="small"
         class="task-filter-select"
         :options="options"
-        aria-label="事项状态"
+        :aria-label="t('tasks.workItems.aria.status')"
       />
       <NSelect
         v-model:value="employee"
         size="small"
         class="task-filter-select"
         filterable
-        :options="[{ value: '', label: '全部经办员工' }, ...agents]"
-        aria-label="经办员工"
+        :options="[{ value: '', label: t('tasks.workItems.filter.allEmployees') }, ...agents]"
+        :aria-label="t('tasks.workItems.aria.employee')"
       />
     </div>
     <p v-if="agentError" role="alert">
       {{ agentError }}
-      <NButton size="tiny" @click="loadAgents">重试员工筛选</NButton>
+      <NButton size="tiny" @click="loadAgents">{{ t('tasks.shared.retryAgentFilter') }}</NButton>
     </p>
     <p v-if="error" class="task-read-error" role="alert">
-      {{ error }} <NButton size="tiny" @click="load()">重新加载</NButton>
+      {{ error }} <NButton size="tiny" @click="load()">{{ t('tasks.shared.reload') }}</NButton>
     </p>
     <div v-else class="kanban-board">
-      <section v-for="lane in board" :key="lane.title" class="kanban-lane">
+      <section v-for="lane in board" :key="lane.key" class="kanban-lane">
         <div class="lane-header">
           <span class="lane-title">{{ lane.title }}</span
           ><span class="lane-count">{{ loading ? '…' : lane.count }}</span>
@@ -151,7 +162,7 @@ defineExpose({ refresh: load });
         <div class="lane-body">
           <NSkeleton v-if="loading" text :repeat="3" />
           <div v-else-if="!lane.items.length" class="empty-lane-placeholder">
-            {{ lane.count ? '本页暂无此状态事项' : lane.empty }}
+            {{ lane.count ? t('tasks.workItems.lane.pageEmpty') : lane.empty }}
           </div>
           <article
             v-for="item in lane.items"
@@ -202,7 +213,7 @@ defineExpose({ refresh: load });
               "
               class="wi-tasks-link-row"
             >
-              <span class="link-label">关联任务</span>
+              <span class="link-label">{{ t('tasks.workItems.linkedTasks') }}</span>
               <button
                 v-for="id in item.linked_task_ids"
                 :key="id"
@@ -210,7 +221,7 @@ defineExpose({ refresh: load });
                 class="task-quick-tag"
                 :class="{ highlight: item.status !== 'working' }"
                 :title="id"
-                :aria-label="'查看关联任务 ' + id"
+                :aria-label="t('tasks.workItems.aria.viewLinkedTask', { id })"
                 @click="emit('openTask', id)"
               >
                 {{ id.length > 20 ? id.slice(0, 4) + '…' + id.slice(-4) : id }}
@@ -219,7 +230,7 @@ defineExpose({ refresh: load });
             <span class="wi-card-footer"
               ><span class="wi-group">{{ item.current_employee }}</span
               ><time class="wi-time">{{
-                new Date(item.updated_at).toLocaleString('zh-CN')
+                formatDateTime(item.updated_at)
               }}</time></span
             >
           </article>
@@ -229,15 +240,15 @@ defineExpose({ refresh: load });
     <nav
       v-if="previous.length || next"
       class="task-page-nav"
-      aria-label="事项分页"
+      :aria-label="t('tasks.workItems.aria.pagination')"
     >
       <NButton
         size="small"
         :disabled="loading || !previous.length"
         @click="page(false)"
-        >上一页</NButton
+        >{{ t('common.action.prevPage') }}</NButton
       ><NButton size="small" :disabled="loading || !next" @click="page(true)"
-        >下一页</NButton
+        >{{ t('common.action.nextPage') }}</NButton
       >
     </nav>
     <NDrawer
@@ -249,7 +260,7 @@ defineExpose({ refresh: load });
         }
       "
     >
-      <NDrawerContent title="事项详情" closable
+      <NDrawerContent :title="t('tasks.workItems.drawerTitle')" closable
         ><WorkItemTimeline
           v-if="selected"
           :workspace="workspace"

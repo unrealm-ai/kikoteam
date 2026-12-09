@@ -1,22 +1,30 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { NButton } from 'naive-ui';
+import { t } from '../i18n';
 import { copyText } from '../utils/clipboard';
 
 const props = defineProps<{ value: string; label: string; copyLabel: string; compact?: boolean }>();
 const field = ref<HTMLTextAreaElement>();
-const feedback = ref('');
+const feedbackState = ref<'idle' | 'copied' | 'manual'>('idle');
+const feedback = computed(() =>
+  feedbackState.value === 'copied'
+    ? t('triggers.copy.copied', { label: props.label })
+    : feedbackState.value === 'manual'
+      ? t('triggers.copy.manual')
+      : ''
+);
 const copying = ref(false);
 
 async function copy() {
   if (!field.value || copying.value) return;
   copying.value = true;
-  feedback.value = '';
+  feedbackState.value = 'idle';
   try {
     await copyText(props.value, field.value);
-    feedback.value = props.label + '已复制。';
+    feedbackState.value = 'copied';
   } catch {
-    feedback.value = '请手动复制（⌘C 或 Ctrl+C）。';
+    feedbackState.value = 'manual';
   } finally {
     copying.value = false;
   }

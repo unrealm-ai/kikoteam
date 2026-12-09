@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { TaskRecord } from '../api/tasks';
+import { useI18n } from '../i18n';
 import SubSessionActivity from './SubSessionActivity.vue';
 import TaskCard from './TaskCard.vue';
 
+const { t } = useI18n();
 const props = defineProps<{ workspace: string; task: TaskRecord; canRevise: boolean }>();
 const emit = defineEmits<{ changed: []; revise: [file?: string]; details: [id?: string] }>();
 const tab = ref<'overview' | 'live'>('overview');
@@ -14,14 +16,14 @@ defineExpose({ openLive });
 </script>
 
 <template>
-  <section class="inspector" aria-label="当前任务">
-    <nav aria-label="当前任务视图">
-      <button :aria-pressed="tab==='overview'" @click="tab='overview'">任务概览</button>
-      <button :aria-pressed="tab==='live'" :disabled="!session" @click="openLive">执行实况</button>
+  <section class="inspector" :aria-label="t('chat.inspector.aria')">
+    <nav :aria-label="t('chat.inspector.navAria')">
+      <button :aria-pressed="tab==='overview'" @click="tab='overview'">{{ t('chat.inspector.tab.overview') }}</button>
+      <button :aria-pressed="tab==='live'" :disabled="!session" @click="openLive">{{ t('chat.inspector.tab.live') }}</button>
     </nav>
     <div v-show="tab==='overview'" class="overview">
       <TaskCard :task="task" :workspace="workspace" :can-revise="canRevise" @changed="emit('changed')" @revise="emit('revise',$event)" @details="emit('details',$event)">
-        <template #activity><button v-if="session && latest" class="recent" @click="openLive" :title="latest">最近活动 · {{ latest }} ›</button></template>
+        <template #activity><button v-if="session && latest" class="recent" @click="openLive" :title="latest">{{ t('chat.inspector.recentActivity', { latest }) }}</button></template>
       </TaskCard>
     </div>
     <SubSessionActivity v-if="session" v-show="tab==='live'" :key="workspace + session" :visible="tab==='live'" :workspace="workspace" :session="session" @latest="latest=$event" />

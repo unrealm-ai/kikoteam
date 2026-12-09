@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import type { PluginAccount } from '../api/capabilities';
+import { t } from '../i18n';
 defineProps<{ account: PluginAccount | undefined }>();
 </script>
 
 <template>
-  <section aria-label="可用工具">
+  <section :aria-label="t('resources.tools.heading')">
     <template v-if="account?.enabled && account.validated">
-      <strong>可用工具（{{ account.tools.length }}）</strong>
-      <p v-if="!account.tools.length">当前没有可用工具</p>
+      <strong>{{ t('resources.tools.headingWithCount', { count: account.tools.length }) }}</strong>
+      <p v-if="!account.tools.length">{{ t('resources.tools.empty') }}</p>
       <ul v-else>
         <li v-for="tool in account.tools" :key="tool.name">
           <code>{{ tool.name }}</code>
@@ -15,6 +16,6 @@ defineProps<{ account: PluginAccount | undefined }>();
         </li>
       </ul>
     </template>
-    <p v-else class="resource-hint-sm">使用时获取工具列表</p>
+    <p v-else class="resource-hint-sm">{{ t('resources.tools.lazyHint') }}</p>
   </section>
 </template>

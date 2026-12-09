@@ -3,10 +3,22 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import esbuild from 'esbuild';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const srcDir = path.join(rootDir, 'src');
+
+async function loadTsModule(relEntry) {
+  const result = esbuild.buildSync({
+    entryPoints: [path.join(rootDir, relEntry)],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node'
+  });
+  return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text, 'utf8').toString('base64')}`);
+}
 
 function readRel(relPath) {
   return fs.readFileSync(path.join(rootDir, relPath), 'utf8');
@@ -81,7 +93,8 @@ test('Wave 1: every relative import across src/ resolves to an existing file', (
 test('Task center and pending count require real Platform mode while the demo keeps the link', () => {
   const shell = readRel('src/direction2/Direction2App.vue');
   assert.match(shell, /<TasksAndCollaborationView v-else-if="realPlatform && currentView === 'tasks'"/);
-  assert.match(shell, /v-else-if="currentView === 'tasks'" type="info" title="任务卡需要真实后端"/);
+  assert.match(shell, /v-else-if="currentView === 'tasks'" type="info" :title="t\('shell\.bootstrap\.tasksNeedBackendTitle'\)"/);
+  assert.match(readRel('src/direction2/i18n/locales/zh-CN/shell.ts'), /'bootstrap\.tasksNeedBackendTitle':\s*'任务卡需要真实后端'/);
   assert.match(shell, /v-if="realPlatform"\s+class="reminder-pill-btn"/);
   assert.match(shell, /if \(!realPlatform \|\| !workspace \|\| shellStatus.value !== 'ready'\) return;/);
 });
@@ -114,7 +127,7 @@ test('Wave 1: cross-view navigation, deep-links, and same-view prop watchers are
   assert.match(settings, /watch\(\s*\(\) => props\.initialTab/);
 });
 
-import {
+const {
   getEmployeeStatusMeta,
   getTaskStatusMeta,
   getGatewayChannelStatusMeta,
@@ -123,7 +136,7 @@ import {
   parseTrendPathPoints,
   parseSkillMarkdown,
   paginateItems
-} from '../src/direction2/utils/presentation.ts';
+} = await loadTsModule('src/direction2/utils/presentation.ts');
 
 test('Wave 2: presentation helpers cover all statuses, times, percents, trend points, markdown & pagination', () => {
   assert.equal(getEmployeeStatusMeta('warning').label, '告警异常');
@@ -213,9 +226,14 @@ test('Wave 2: removed hardcoded values, typos, and unsafe actions across views',
 
   const workforce = readRel('src/direction2/views/WorkforceView.vue');
   const workforceDirectory = readRel('src/direction2/components/workforce/WorkforceDirectoryList.vue');
-  assert.match(workforceDirectory, /\['warning', '告警异常'\]/);
+  const workforceZh = readRel('src/direction2/i18n/locales/zh-CN/workforce.ts');
+  const settingsZh = readRel('src/direction2/i18n/locales/zh-CN/settings.ts');
+  assert.doesNotMatch(settingsZh, /协作成人员/);
+  assert.match(workforceDirectory, /\['warning',\s*t\('workforce\.directory\.filterWarning'\)\]/);
+  assert.match(workforceZh, /'directory\.filterWarning':\s*'告警异常'/);
   assert.match(workforceDirectory, /selectedFilter === filter.value/);
   assert.doesNotMatch(workforce, /4 大业务模块已关联/);
+  assert.doesNotMatch(workforceZh, /4 大业务模块已关联/);
 });
 
 test('Wave 3: visual consistency, layout auto-scroll, clean copy & Naive UI imports', () => {
@@ -254,9 +272,13 @@ test('Wave 3: visual consistency, layout auto-scroll, clean copy & Naive UI impo
   assert.match(chatBox, /messagesScrollRef/);
 
   const workforce = readRel('src/direction2/views/WorkforceView.vue');
+  const workforceZh = readRel('src/direction2/i18n/locales/zh-CN/workforce.ts');
   assert.doesNotMatch(workforce, /系统提示词|岗位提示词/);
-  assert.match(workforce, /<h5 class="fb-title">岗位行为规范与人设约束<\/h5>/);
+  assert.doesNotMatch(workforceZh, /系统提示词|岗位提示词/);
+  assert.match(workforce, /<h5 class="fb-title">\{\{\s*t\('workforce\.view\.cardLabelPrompt'\)\s*\}\}<\/h5>/);
+  assert.match(workforceZh, /'view\.cardLabelPrompt':\s*'岗位行为规范与人设约束'/);
   assert.doesNotMatch(workforce, /权限与安全规则已排他独立隔离|绝不提交未保存的基本信息草稿|\[Mock\]/);
+  assert.doesNotMatch(workforceZh, /权限与安全规则已排他独立隔离|绝不提交未保存的基本信息草稿|\[Mock\]/);
 
   const tasks = readRel('src/direction2/views/PlatformTasksView.vue');
   assert.doesNotMatch(tasks, /JIRA-4819|targetType \/ channel \/ connectionId \/ targetId/);
@@ -328,14 +350,14 @@ test('Wave 3: template tag balance and <NFormItem> wrapped in <NForm> across all
   }
 });
 
-import {
+const {
   resolveMemberKeyToOptionId,
   buildPrincipalRefsFromIds,
   validateManualCredentials,
   buildManualCredPayload,
   computeBusinessKeyPreview,
   patchVerifiedWecomOnEmployee
-} from '../src/direction2/utils/workforce.ts';
+} = await loadTsModule('src/direction2/utils/workforce.ts');
 
 test('Wave 4: WorkforceView split architecture and workforce pure helpers', () => {
   const wfContent = readRel('src/direction2/views/WorkforceView.vue');

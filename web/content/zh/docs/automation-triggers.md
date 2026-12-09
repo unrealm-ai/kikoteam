@@ -7,6 +7,7 @@ category: channels
 order: 2
 updatedAt: "2026-12-06"
 publishedAt: "2026-12-06"
+translationKey: automation-triggers
 tags: ["自动化", "Cron", "Webhook", "GitHub", "GitLab"]
 keywords: ["AI员工定时任务", "Webhook触发Agent", "GitHub事件自动化", "KIKO触发器"]
 related:

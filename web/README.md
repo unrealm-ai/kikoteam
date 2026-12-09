@@ -323,3 +323,14 @@ Final automation UI verification (2026-11-18): production build and the complete
 **原选人框目录体验（2026-11-19）**　飞书/钉钉使用真实 selector 的部门下钻、人员部门过滤及面包屑，快照版本、最近同步、过期时间与失败错误来自目录状态接口；同步失败但旧完整快照仍有效时单独说明，不将失败等同无快照。企微继续搜索＋绑定验证，显示搜索 ID 与验证后的消息/回调 ID、已返回的部门路径及验证码有效期；验证码仅私下交本人，完成验证不自动授予使用权。选中仍通过原身份 resolve 和版本/epoch 校验，不更改授权语义。
 
 真实员工详情的「设定与模型」第 4 节「人工确认规则」可配置 Web 工作区、飞书、钉钉、企业微信的真人和负责范围，并指定一名默认确认人。候选使用统一选人接口，已选列表标注来源。员工详情回归覆盖下拉的四个来源与跨来源身份保留。发布时由 Event Hub 先应用迁移 61，再启用新版 Backend 和 Web。见[后台任务找人确认](../backend/docs/human-requests.md)。
+
+
+### 多语言与双语静态站点
+
+遵循 [多语言与本地化规则](../docs/rules/i18n.md)，Web 工作台采用零额外依赖的强类型 TS i18n 模块，语言偏好纯前端持久化（无数据库字段）：
+
+- **核心模块**：`src/direction2/i18n/`（`types.ts`、`index.ts`、`naive.ts`），词典按 11 个命名空间拆分在 `locales/zh-CN/*.ts`（`as const`）与 `locales/en-US/*.ts`（`Record<keyof typeof zh, string>`），并通过 `registerLocale()` 预留扩展更多语言（缺失 key 按 `当前语言 → en-US → zh-CN` 回退）。
+- **解析与切换**：优先级为 `?lang=` / `#/?lang=`（支持 `zh`、`en`、`auto`）→ `localStorage['kiko_locale']` → 同源 `/en/` referrer → 默认 `zh-CN`。Naive UI `naiveLocale`/`naiveDateLocale` 拆分在 `i18n/naive.ts`，避免轻量单测引入完整组件库。独立入口与工作台复用 `src/direction2/components/LanguageSwitcher.vue`。
+- **官方目录展示叠加**：官方模板通过 `src/direction2/api/template-display.ts` 叠加 `template.card.locales[lang]`（编辑/管理抽屉保留原始 `content`，标签筛选提交规范值）；官方 Skill / MCP 通过 `src/direction2/api/resource-display.ts` 消费 `summary_zh`/`summary_en` 与 `highlights`/`highlights_en`。
+- **双语 SSG 与自包含构建**：`scripts/build-content.mjs` 读取 `content/site.config.json`、`content/{zh,en}/{docs,blog}/*.md`、`content/en/landing.html`（须与仓库根 `landing.en.html` 保持一致以支持仅复制 `web/` 的 Docker 构建）与 `content/templates.json`，生成 `/en/`、`/docs/`、`/en/docs/`、`/blog/`、`/en/blog/`、`/templates/`、`/en/templates/` 及 `.md` 镜像；英文站登录/注册链接带 `?lang=en`。修改公开内容或模板目录后执行 `npm run sync:seo` 更新 `public/{sitemap.xml,llms.txt,llms-full.txt}`。新增对外静态前缀须同步 `PlatformLandingPageSettings.vue` 的 `RESERVED_SEGMENTS`。
+- **验收命令**：`node --test test/i18n.test.mjs test/content-ssg.test.mjs` 与 `npm run build`（`test/i18n.test.mjs` 包含 11 命名空间键/占位符校验与全仓非注释硬编码中文守卫）。

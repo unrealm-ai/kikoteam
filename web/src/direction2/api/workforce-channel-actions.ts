@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import {channelsApi, type ChannelProvider} from './channels';
 import {channelCredentialPayload, workforceCredentialTest, type WorkforceChannelCredentials} from './workforce-channel-credentials';
 import type {DigitalEmployee} from '../types';
@@ -17,13 +18,13 @@ export function createWorkforceChannelActions(options:{
   const w=options.workspace();const current=options.currentBinding(w,employee,provider);
   const credentials=channelCredentialPayload(provider,payload);
   const test=testReceipts.get(scope(w,employee,provider));
-  if(!test||test.signature!==JSON.stringify(credentials))throw new Error('凭据已修改，请重新检查后再保存');
+  if(!test||test.signature!==JSON.stringify(credentials))throw new Error(t('api.workforce.channel.credentialsChanged'));
   const saved=await channelsApi.save(w,employee,provider,{...credentials,version:test.version,enabled:current?.enabled??true,
     ...(payload.channelTestReceipt?{test_receipt:payload.channelTestReceipt}:{}),...(payload.confirmedImpact?{confirmed_impact:true}:{})},signal());
   testReceipts.delete(scope(w,employee,provider));
   const result=await options.reloadEmployee(w,employee);
   const channel=result.channels.find(item=>item.platform===provider);
-  if(!channel)throw new Error('凭据已保存，但读取渠道状态失败，请刷新后查看，勿重复提交');
+  if(!channel)throw new Error(t('api.workforce.channel.savedReadFailed'));
   return {employee:result,channel,switchingRobot:!!current&&current.app_id!==saved.app_id};
  }
  return {
@@ -44,7 +45,7 @@ export function createWorkforceChannelActions(options:{
   bindChannelCredentials:save,rebindChannelCredentials:save,
   async toggleEmployeeChannelStatus(employee:string,provider:ChannelProvider,enabled:boolean){
     const w=options.workspace();const current=options.currentBinding(w,employee,provider);
-    if(!current)throw new Error('请先读取渠道状态');
+    if(!current)throw new Error(t('api.workforce.channel.readStatusFirst'));
     await channelsApi.save(w,employee,provider,{version:current.config_revision,app_id:current.app_id,enabled},signal());
     return options.reloadEmployee(w,employee);
   }

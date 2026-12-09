@@ -1,17 +1,29 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { NInput, NInputNumber, NSelect } from 'naive-ui';
+import { t } from '../i18n';
 import { cronClock, describeCron, readBasicCron, writeBasicCron, type BasicCron, type CronMode } from './trigger-cron';
 
 const props = defineProps<{ value: string; disabled?: boolean }>();
 const emit = defineEmits<{ 'update:value': [string] }>();
 const parsed = computed(() => readBasicCron(props.value));
-const choices = [
-  {value:'hourly',label:'每小时'},{value:'daily',label:'每天'},
-  {value:'weekly',label:'每周'},{value:'monthly',label:'每月'},
-];
-const weekdays = ['周一','周二','周三','周四','周五','周六','周日'].map((label,i) => ({value:(i+1)%7,label}));
-const dates = Array.from({length:31},(_,i) => ({value:i+1,label:`${i+1} 日`}));
+const choices = computed(() => [
+  { value: 'hourly', label: t('triggers.cron.mode.hourly') },
+  { value: 'daily', label: t('triggers.cron.mode.daily') },
+  { value: 'weekly', label: t('triggers.cron.mode.weekly') },
+  { value: 'monthly', label: t('triggers.cron.mode.monthly') },
+]);
+const WEEKDAY_ORDER = [
+  { value: 1, key: 'triggers.cron.weekday.1' },
+  { value: 2, key: 'triggers.cron.weekday.2' },
+  { value: 3, key: 'triggers.cron.weekday.3' },
+  { value: 4, key: 'triggers.cron.weekday.4' },
+  { value: 5, key: 'triggers.cron.weekday.5' },
+  { value: 6, key: 'triggers.cron.weekday.6' },
+  { value: 0, key: 'triggers.cron.weekday.0' },
+] as const;
+const weekdays = computed(() => WEEKDAY_ORDER.map(({ value, key }) => ({ value, label: t(key) })));
+const dates = computed(() => Array.from({ length: 31 }, (_, i) => ({ value: i + 1, label: t('triggers.cron.dayOfMonth', { day: i + 1 }) })));
 function setMode(mode: CronMode) {
   const current = parsed.value ?? {mode:'daily',hour:9,minute:0,days:[]};
   emit('update:value', writeBasicCron({...current, mode, days: mode === current.mode ? current.days : [1]}));
@@ -32,38 +44,38 @@ function setTime(event: Event) {
 <template>
   <div class="cron-fields">
     <div class="cron-field">
-      <span>重复方式</span>
-      <NSelect aria-label="重复方式" :value="parsed?.mode ?? null" :disabled="disabled" :options="choices" :virtual-scroll="false"
-        :placeholder="value ? '当前使用高级规则' : '请选择重复方式'" @update:value="setMode" />
+      <span>{{ t('triggers.cron.repeatLabel') }}</span>
+      <NSelect :aria-label="t('triggers.cron.repeatLabel')" :value="parsed?.mode ?? null" :disabled="disabled" :options="choices" :virtual-scroll="false"
+        :placeholder="value ? t('triggers.cron.placeholderAdvanced') : t('triggers.cron.placeholderSelect')" @update:value="setMode" />
     </div>
     <div v-if="parsed?.mode === 'hourly'" class="cron-field">
-      <span>每小时第几分</span>
-      <NInputNumber :input-props="{ 'aria-label': '每小时第几分' }" :value="parsed.minute" :disabled="disabled" :min="0" :max="59" :precision="0"
+      <span>{{ t('triggers.cron.minuteOfHour') }}</span>
+      <NInputNumber :input-props="{ 'aria-label': t('triggers.cron.minuteOfHour') }" :value="parsed.minute" :disabled="disabled" :min="0" :max="59" :precision="0"
         @update:value="v => { if (v !== null) update({minute:v}) }" />
     </div>
     <div v-else-if="parsed" class="cron-field">
-      <label for="trigger-cron-time">执行时间</label>
+      <label for="trigger-cron-time">{{ t('triggers.cron.runTime') }}</label>
       <input id="trigger-cron-time" class="cron-time-input" type="time" step="60" :disabled="disabled"
         :value="cronClock(parsed)" @change="setTime" />
     </div>
     <div v-if="parsed?.mode === 'weekly'" class="cron-field">
-      <span>选择星期</span>
-      <NSelect multiple aria-label="选择星期" :value="parsed.days" :options="weekdays" :disabled="disabled" :virtual-scroll="false"
+      <span>{{ t('triggers.cron.selectWeekdays') }}</span>
+      <NSelect multiple :aria-label="t('triggers.cron.selectWeekdays')" :value="parsed.days" :options="weekdays" :disabled="disabled" :virtual-scroll="false"
         @update:value="setDays" />
     </div>
     <div v-if="parsed?.mode === 'monthly'" class="cron-field">
-      <span>选择日期</span>
-      <NSelect multiple aria-label="选择日期" :value="parsed.days" :options="dates" :disabled="disabled" :virtual-scroll="false"
+      <span>{{ t('triggers.cron.selectDates') }}</span>
+      <NSelect multiple :aria-label="t('triggers.cron.selectDates')" :value="parsed.days" :options="dates" :disabled="disabled" :virtual-scroll="false"
         @update:value="setDays" />
     </div>
     <p class="cron-meaning" aria-live="polite">{{ describeCron(value) }}</p>
     <details class="cron-advanced">
-      <summary>高级 Cron 表达式</summary>
+      <summary>{{ t('triggers.cron.advancedSummary') }}</summary>
       <div class="cron-field">
-        <label for="trigger-cron-expression">Cron（分 时 日 月 周）</label>
+        <label for="trigger-cron-expression">{{ t('triggers.cron.expressionLabel') }}</label>
         <NInput :value="value" :disabled="disabled" :input-props="{ id: 'trigger-cron-expression' }" maxlength="200" placeholder="0 9 * * *" @update:value="v => emit('update:value',v)" />
       </div>
-      <p>保存时由后端校验；同时限制日期和星期时，满足任一条件即可。</p>
+      <p>{{ t('triggers.cron.advancedNote') }}</p>
     </details>
   </div>
 </template>

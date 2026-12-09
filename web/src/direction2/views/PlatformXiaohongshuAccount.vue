@@ -4,6 +4,7 @@ import { NButton, NSelect } from 'naive-ui';
 import { D2ApiError } from '../api/client';
 import { platformRequest, post } from '../api/platform';
 import { xiaohongshuPath, type XiaohongshuAccountSelection, type XiaohongshuBinding } from '../api/capabilities';
+import { t } from '../i18n';
 
 const props = defineProps<{ workspaceId: string; employeeId: string; disabled?: boolean; accounts: XiaohongshuBinding[] }>();
 const selected = defineModel<XiaohongshuAccountSelection[]>({ required: true });
@@ -45,7 +46,7 @@ const options = computed(() => [...props.accounts, ...drafts.value].map(a => ({
   value: a.id, label: a.account_name ? `${a.account_name} · ${a.account_id}` : a.account_id
 })));
 const setSelected = (values: string[]) => {
-  if (values.length > maxAccounts) { error.value = '一个能力包最多绑定 10 个小红书账号。'; return; }
+  if (values.length > maxAccounts) { error.value = t('channels.xhs.maxAccountsError'); return; }
   error.value = '';
   selected.value = values.map(value => {
     const draft = drafts.value.find(a => a.id === value);
@@ -133,7 +134,7 @@ async function scan() {
   } catch (e) {
     if (!signal.aborted) {
       setPhase('idle');
-      error.value = e instanceof Error ? e.message : '获取二维码失败，请重试。';
+      error.value = e instanceof Error ? e.message : t('channels.xhs.qrFetchFailed');
     }
   }
 }
@@ -143,26 +144,26 @@ onUnmounted(stop);
 
 <template>
   <div class="resource-fieldset">
-    <label>小红书账号</label>
+    <label>{{ t('channels.xhs.label') }}</label>
     <NSelect v-if="options.length" multiple filterable :virtual-scroll="false" :value="modelValue.map(key)" :options="options" :disabled="disabled || pending"
-      :max-tag-count="4" placeholder="选择此员工已有的账号" @update:value="setSelected" />
+      :max-tag-count="4" :placeholder="t('channels.shared.selectExistingAccountPlaceholder')" @update:value="setSelected" />
     <NButton v-if="!pending" size="small" secondary :disabled="disabled || modelValue.length >= maxAccounts" @click="scan">
-      {{ phase === 'expired' ? '重新取码' : '扫码添加新账号' }}
+      {{ phase === 'expired' ? t('channels.xhs.refreshQr') : t('channels.xhs.scanAddAccount') }}
     </NButton>
     <div v-if="phase === 'preparing'" role="status">
-      <p v-if="secondsLeft > 0">正在准备独立登录环境…（{{ secondsLeft }} 秒）</p>
-      <p v-else>二维码还在准备，请稍候…</p>
+      <p v-if="secondsLeft > 0">{{ t('channels.xhs.preparingCountdown', { seconds: secondsLeft }) }}</p>
+      <p v-else>{{ t('channels.xhs.preparingWait') }}</p>
     </div>
     <div v-if="phase === 'waiting_scan' && qr">
-      <p>请用小红书 App 扫码</p>
-      <img :src="qr" width="168" height="168" alt="小红书扫码绑定二维码" />
+      <p>{{ t('channels.xhs.scanPrompt') }}</p>
+      <img :src="qr" width="168" height="168" :alt="t('channels.xhs.qrAlt')" />
     </div>
-    <p v-if="phase === 'verifying_account'" role="status">已登录，正在获取账号信息…<template v-if="secondsLeft > 0">（{{ secondsLeft }} 秒）</template></p>
-    <p v-if="phase === 'verification_timeout'" role="status">账号信息还没返回，可以重试确认，无需重新扫码。</p>
-    <p v-if="phase === 'expired'" role="status">本次扫码已过期，请重新取码。</p>
-    <NButton v-if="phase === 'verification_timeout'" size="small" secondary :disabled="disabled" @click="retryVerification">重试确认</NButton>
-    <NButton v-if="pending" size="small" quaternary :disabled="disabled" @click="stop">取消本次绑定</NButton>
+    <p v-if="phase === 'verifying_account'" role="status">{{ secondsLeft > 0 ? t('channels.xhs.verifyingCountdown', { seconds: secondsLeft }) : t('channels.xhs.verifying') }}</p>
+    <p v-if="phase === 'verification_timeout'" role="status">{{ t('channels.xhs.verifyTimeout') }}</p>
+    <p v-if="phase === 'expired'" role="status">{{ t('channels.xhs.expired') }}</p>
+    <NButton v-if="phase === 'verification_timeout'" size="small" secondary :disabled="disabled" @click="retryVerification">{{ t('channels.xhs.retryVerify') }}</NButton>
+    <NButton v-if="pending" size="small" quaternary :disabled="disabled" @click="stop">{{ t('channels.xhs.cancelBinding') }}</NButton>
     <p v-if="error" role="alert">{{ error }}</p>
-    <p v-if="modelValue.some(a => a.draft_id)" class="resource-hint-sm">扫码完成，保存能力包后生效。</p>
+    <p v-if="modelValue.some(a => a.draft_id)" class="resource-hint-sm">{{ t('channels.xhs.draftHint') }}</p>
   </div>
 </template>

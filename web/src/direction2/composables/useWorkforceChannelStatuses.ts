@@ -1,4 +1,5 @@
 import { onMounted, onUnmounted, ref, type Ref } from 'vue';
+import { t } from '../i18n';
 import { activeWorkspaceId } from '../api/client';
 import { realPlatform } from '../api/platform';
 import type { WorkforcePorts } from '../api/workforce-ports';
@@ -100,7 +101,7 @@ export function useWorkforceChannelStatuses({
               channel.configurationChanged = true;
               patchChannelRuntimeStatusFields(channel, {
                 status: channel.status === 'disabled' ? 'disabled' : 'pending_config',
-                statusText: '配置已变更',
+                statusText: t('workforce.status.configChanged'),
                 connectionState: 'disconnected',
                 permissionReady: undefined,
                 businessCapabilities: undefined,

@@ -7,6 +7,7 @@ category: capabilities
 order: 1
 updatedAt: "2026-12-06"
 publishedAt: "2026-12-06"
+translationKey: skills-and-mcp
 tags: ["MCP", "Skill", "能力包", "飞书MCP", "纷享销客", "GitHub"]
 keywords: ["MCP插件", "飞书MCP", "钉钉MCP", "纷享销客CRM MCP", "Skill技能包", "KIKO插件"]
 related:

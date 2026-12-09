@@ -1,15 +1,28 @@
-const reasons: Record<string, string> = {
-  missed_while_offline: '调度中断期间错过',
-  agent_disabled: '员工已停用',
-  task_space_archived: '任务空间已归档',
+import { t, type MessageKey } from '../i18n';
+
+const reasonKeys: Record<string, MessageKey> = {
+  missed_while_offline: 'chat.schedule.reason.missedWhileOffline',
+  agent_disabled: 'chat.schedule.reason.agentDisabled',
+  task_space_archived: 'chat.schedule.reason.taskSpaceArchived',
 };
-const states: Record<string, string> = {
-  queued: '排队中', started: '执行中', running: '执行中', completed: '执行完成',
-  failed: '执行失败', rejected: '未能开始执行', canceled: '已取消', interrupted: '执行中断',
+const stateKeys: Record<string, MessageKey> = {
+  queued: 'chat.schedule.execStatus.queued',
+  started: 'chat.schedule.execStatus.running',
+  running: 'chat.schedule.execStatus.running',
+  completed: 'chat.schedule.execStatus.completed',
+  failed: 'chat.schedule.execStatus.failed',
+  rejected: 'chat.schedule.execStatus.rejected',
+  canceled: 'common.state.cancelled',
+  interrupted: 'chat.schedule.execStatus.interrupted',
 };
 export function scheduleRunReason(code: string) {
-  return reasons[code] ?? (code.includes('archived') ? '来源已归档' : code.includes('revoked') ? '来源或权限已失效' : code);
+  const key = reasonKeys[code];
+  if (key) return t(key);
+  if (code.includes('archived')) return t('chat.schedule.reason.sourceArchived');
+  if (code.includes('revoked')) return t('chat.schedule.reason.sourceRevoked');
+  return code;
 }
 export function scheduleExecutionStatus(code: string) {
-  return states[code] ?? code;
+  const key = stateKeys[code];
+  return key ? t(key) : code;
 }

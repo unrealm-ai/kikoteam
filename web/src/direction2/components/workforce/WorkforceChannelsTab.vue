@@ -18,6 +18,7 @@ import { realPlatform } from '../../api/platform';
 import type { ChannelRebindImpact } from '../../api/feishu';
 import { beginWeComRegistration } from '../../api/wecom-registration';
 import { buildManualCredPayload, validateManualCredentials } from '../../utils/workforce';
+import { listSeparator, t } from '../../i18n';
 import {
   type ChannelDirectoryUser,
   type ChannelQrRegistrationSession,
@@ -79,27 +80,27 @@ const groupMembersAllowed = computed(() => currentChannel.value?.usageScope.grou
 
 const directoryAvailability = computed(() => {
   const channel = currentChannel.value;
-  if (channel?.status === 'disabled') return { label: '通讯录不可用', type: 'default' } as const;
+  if (channel?.status === 'disabled') return { label: t('workforce.channels.dirUnavailableTag'), type: 'default' } as const;
   const directory = channel?.directoryStatus;
-  if (!directory) return { label: '通讯录未确认', type: 'default' } as const;
+  if (!directory) return { label: t('workforce.channels.dirUnconfirmedTag'), type: 'default' } as const;
   return directory.complete
-    ? { label: '通讯录可用', type: 'success' } as const
-    : { label: '通讯录不可用', type: 'default' } as const;
+    ? { label: t('workforce.channels.dirAvailableTag'), type: 'success' } as const
+    : { label: t('workforce.channels.dirUnavailableTag'), type: 'default' } as const;
 });
 
 function directoryStatusText(channel: EmployeeChannelBinding) {
   const directory = channel.directoryStatus;
-  if (channel.status === 'disabled') return '通讯录同步已暂停';
-  if (directory?.status === 'syncing') return '正在同步通讯录';
-  if (directory?.complete) return `通讯录已同步 · ${directory.user_count} 人 · ${directory.department_count} 个部门`;
+  if (channel.status === 'disabled') return t('workforce.channels.dirPaused');
+  if (directory?.status === 'syncing') return t('workforce.channels.dirSyncing');
+  if (directory?.complete) return t('workforce.channels.dirSynced', { users: directory.user_count, depts: directory.department_count });
   if (channel.platform === 'dingtalk' && directory?.error_code === 'directory_authorization_failed') {
-    return '通讯录缺少权限或可见范围。机器人可以先接入，补齐后将自动复查。';
+    return t('workforce.channels.dirDingtalkAuthzFailed');
   }
   if (channel.platform === 'dingtalk' && directory?.error_code === 'directory_authentication_failed') {
-    return '通讯录认证失败，请核对应用凭据。系统会自动复查。';
+    return t('workforce.channels.dirDingtalkAuthnFailed');
   }
-  if (directory?.status === 'invalidated' || directory?.status === 'failed') return '通讯录暂不可用，系统会自动复查。';
-  return '等待自动同步通讯录';
+  if (directory?.status === 'invalidated' || directory?.status === 'failed') return t('workforce.channels.dirFailed');
+  return t('workforce.channels.dirWaiting');
 }
 const feishuChannel = computed(() =>
   props.employee.channels.find(c => c.platform === 'feishu') || null
@@ -115,17 +116,17 @@ const dingtalkSendPermissionMissing = computed(() => {
   return realPlatform && channel?.status !== 'disabled' && !channel?.configurationChanged
     && channel?.dingtalkProactiveSendPermissionMissing === true;
 });
-const dingtalkSendHelp = [
-  '钉钉权限不足，请在钉钉开放平台开通「企业内机器人发送消息权限」。',
-];
+const dingtalkSendHelp = computed(() => [
+  t('workforce.channels.dingtalkSendHelp'),
+]);
 const dingtalkDirectoryAuthorizationFailed = computed(() => {
   const channel = dingtalkChannel.value;
   return realPlatform && channel?.status !== 'disabled'
     && channel?.directoryStatus?.error_code === 'directory_authorization_failed';
 });
-const dingtalkDirectoryHelp = [
-  '请检查「通讯录部门成员读权限」和「成员信息读权限」，并确认应用的通讯录授权范围包含需要同步的部门和人员。',
-];
+const dingtalkDirectoryHelp = computed(() => [
+  t('workforce.channels.dingtalkDirectoryHelp'),
+]);
 const savedFeishuChannel = computed(() =>
   props.savedEmployee?.channels.find(c => c.platform === 'feishu') || null
 );
@@ -226,7 +227,7 @@ async function saveFeishuPolicy() {
   const nextOrdinary = cur.capabilities.ordinaryGroupEnabled;
   const nextRecentEnabled = cur.capabilities.recentContextEnabled;
   const nextRecentWindow = cur.capabilities.recentContextWindow;
-  await persistChannelPatch('feishuPolicy', '飞书群触发与上下文策略已保存！', (channels) => {
+  await persistChannelPatch('feishuPolicy', t('workforce.channels.feishuPolicySaved'), (channels) => {
     const ch = channels.find(c => c.platform === 'feishu');
     if (!ch) return;
     ch.capabilities.ordinaryGroupEnabled = nextOrdinary;
@@ -249,7 +250,7 @@ async function saveWecomPolicy() {
   if (!cur) return;
   const nextRecentEnabled = cur.capabilities.recentContextEnabled;
   const nextRecentWindow = cur.capabilities.recentContextWindow;
-  await persistChannelPatch('wecomPolicy', '企微群聊上下文策略已保存！', (channels) => {
+  await persistChannelPatch('wecomPolicy', t('workforce.channels.wecomPolicySaved'), (channels) => {
     const ch = channels.find(c => c.platform === 'wecom');
     if (!ch) return;
     ch.capabilities.recentContextEnabled = nextRecentEnabled;
@@ -344,16 +345,16 @@ async function applyAuthorizedQrRefresh(expectedWsId: string, expectedEmpId: str
     if (!isQrContextStillActive(expectedWsId,expectedEmpId,expectedPlatform)) return;
     props.syncServerFieldIntoSnapshot(expectedEmpId, fresh, ['channels', 'status']);
   } catch (err) {
-    message.error(err instanceof Error ? err.message : `刷新「${expectedPlatform}」渠道状态失败`);
+    message.error(err instanceof Error ? err.message : t('workforce.channels.refreshStatusFailed', { platform: expectedPlatform }));
   }
 }
 
 function registrationTerminalMessage(session: ChannelQrRegistrationSession) {
-  if(session.restartNeedsReview || session.registrationState==='interrupted')return '上次扫码未完成，请先在官方后台核对是否已创建机器人，再绑定已有机器人或重新扫码。';
-  if(session.registrationState==='cancelled')return '已停止等待，可重新开始接入。';
-  if(session.registrationState==='denied')return '扫码授权被拒绝，可重新发起授权。';
-  if(session.registrationState==='failed')return `接入未完成${session.registrationError ? `（${session.registrationError}）` : ''}，请先核对应用状态。`;
-  return '授权二维码已过期，请点击刷新重新获取';
+  if(session.restartNeedsReview || session.registrationState==='interrupted')return t('workforce.channels.qrInterrupted');
+  if(session.registrationState==='cancelled')return t('workforce.channels.qrCancelled');
+  if(session.registrationState==='denied')return t('workforce.channels.qrDenied');
+  if(session.registrationState==='failed')return session.registrationError ? t('workforce.channels.qrFailedWithReason', { reason: session.registrationError }) : t('workforce.channels.qrFailed');
+  return t('workforce.channels.qrExpired');
 }
 
 function shouldReplaceExpiredQr(session: ChannelQrRegistrationSession) {
@@ -372,7 +373,7 @@ function startQrLoops(wsId: string, empId: string, platform: PlatformType, sessi
       qrSecondsLeft.value -= 1;
     } else if (!realPlatform && qrSession.value && qrSession.value.status === 'waiting_scan') {
       qrSession.value.status = 'expired';
-      qrError.value = '授权二维码已过期，请点击刷新重新获取';
+      qrError.value = t('workforce.channels.qrExpired');
       stopQrTimers();
     }
   }, 1000);
@@ -395,7 +396,7 @@ function startQrLoops(wsId: string, empId: string, platform: PlatformType, sessi
       } else if (polled.status === 'authorized' && polled.binding) {
         stopQrTimers();
         await applyAuthorizedQrRefresh(wsId, empId, platform);
-        message.success(`「${polled.binding.platformName}」渠道配置已保存。`);
+        message.success(t('workforce.channels.configSaved', { platform: polled.binding.platformName }));
       } else if (polled.status === 'expired') {
         stopQrTimers();
         if (displayedQr && shouldReplaceExpiredQr(polled)) {
@@ -407,13 +408,13 @@ function startQrLoops(wsId: string, empId: string, platform: PlatformType, sessi
     } catch (err) {
       if (!current()) return;
       qrPollFailureCount += 1;
-      const errMsg = err instanceof Error ? err.message : '查询扫码状态失败';
+      const errMsg = err instanceof Error ? err.message : t('workforce.channels.qrPollFailed');
       if (qrPollFailureCount >= 3) {
         qrQueryTimedOut.value = true;
-        qrError.value = `${errMsg}，请点击「继续查询状态」或刷新二维码`;
+        qrError.value = t('workforce.channels.qrPollTimedOut', { error: errMsg });
         stopQrTimers();
       } else {
-        qrError.value = `${errMsg}（正在第 ${qrPollFailureCount}/3 次自动重试...）`;
+        qrError.value = t('workforce.channels.qrPollRetrying', { error: errMsg, attempt: qrPollFailureCount });
       }
     } finally { inFlight = false; }
   }, 2000);
@@ -421,7 +422,7 @@ function startQrLoops(wsId: string, empId: string, platform: PlatformType, sessi
 
 async function loadQrCodeForPlatform(platform: PlatformType, forceNew = false, replaceId?: string) {
  if(qrLoading.value)return;
-  if(props.canManage===false){resetQrState();qrError.value='扫码或修改接入需要工作区管理员权限';return;}
+  if(props.canManage===false){resetQrState();qrError.value=t('workforce.channels.qrAdminRequired');return;}
   if (qrSession.value && (qrSession.value.platform !== platform || qrSession.value.employeeId !== props.employee.id || qrSession.value.workspaceId !== activeWorkspaceId.value)) resetQrState();
   const empId = props.employee.id;
   const wsId = activeWorkspaceId.value;
@@ -473,8 +474,8 @@ async function loadQrCodeForPlatform(platform: PlatformType, forceNew = false, r
   } catch (err) {
     if (seq !== qrLoadSeq || !isQrContextStillActive(wsId, empId, platform)) return;
     qrQueryTimedOut.value = true;
-    const baseMsg = err instanceof Error ? err.message : '查询授权状态失败';
-    qrError.value = `${baseMsg}，请点击「继续查询状态」或刷新二维码`;
+    const baseMsg = err instanceof Error ? err.message : t('workforce.channels.qrAuthQueryFailed');
+    qrError.value = t('workforce.channels.qrPollTimedOut', { error: baseMsg });
     message.error(qrError.value);
   } finally {
     if (seq === qrLoadSeq) {
@@ -502,7 +503,7 @@ async function refreshQrCode(confirmedPreviousOutcome = false) {
   if (qrLoading.value || qrConfirming.value || (qrOutcomeUnknown.value && !confirmedPreviousOutcome)) return;
   if (feishuQrIsCurrent.value) return loadQrCodeForPlatform('feishu');
   if (realPlatform && sessionId && qrCanRecheck.value) {
-    message.warning('已取得凭据，请继续检查当前接入，不重复创建应用'); return;
+    message.warning(t('workforce.channels.qrAlreadyHasCredential')); return;
   }
   try {
     if (realPlatform && platform !== 'feishu' && sessionId && qrSession.value?.status === 'waiting_scan' && workforceApi.cancelChannelQrRegistration) {
@@ -517,7 +518,7 @@ async function refreshQrCode(confirmedPreviousOutcome = false) {
     }
     if (!isQrContextStillActive(workspaceId,employeeId,platform,sessionId)) return;
     await loadQrCodeForPlatform(platform, true);
-  } catch(error) { if(isQrContextStillActive(workspaceId,employeeId,platform,sessionId))qrError.value=error instanceof Error?error.message:'刷新失败'; }
+  } catch(error) { if(isQrContextStillActive(workspaceId,employeeId,platform,sessionId))qrError.value=error instanceof Error?error.message:t('workforce.channels.qrRefreshFailed'); }
 }
 async function cancelQrWaiting() {
   const workspaceId=activeWorkspaceId.value, employeeId=props.employee.id, platform=currentPlatform.value, sessionId=activeQrSessionId.value;
@@ -527,8 +528,8 @@ async function cancelQrWaiting() {
     if (!isQrContextStillActive(workspaceId,employeeId,platform,sessionId)) return;
     stopQrTimers();
     if (qrSession.value && !qrSession.value.credentialSaved) qrSession.value.status = 'expired';
-    qrError.value = qrSession.value?.credentialSaved ? '凭据已取得，停止等待不会撤销接入，稍后可继续检查。' : '已停止等待，可重新扫码。';
-  } catch(error) { if(isQrContextStillActive(workspaceId,employeeId,platform,sessionId))qrError.value=error instanceof Error?error.message:'停止等待失败'; }
+    qrError.value = qrSession.value?.credentialSaved ? t('workforce.channels.qrStopWithCredential') : t('workforce.channels.qrStopWithoutCredential');
+  } catch(error) { if(isQrContextStillActive(workspaceId,employeeId,platform,sessionId))qrError.value=error instanceof Error?error.message:t('workforce.channels.qrStopFailed'); }
 }
 async function retryQrCheck() {
   const workspaceId=activeWorkspaceId.value, employeeId=props.employee.id, platform=currentPlatform.value, sessionId=activeQrSessionId.value;
@@ -543,7 +544,7 @@ async function retryQrCheck() {
     qrSession.value = value;
     if (value.status === 'authorized' && value.binding) await applyAuthorizedQrRefresh(workspaceId,employeeId,platform);
     else startQrLoops(workspaceId,employeeId,platform,value.sessionId);
-  } catch(error) { if(isQrContextStillActive(workspaceId,employeeId,platform,sessionId))qrError.value=error instanceof Error?error.message:'检查失败'; }
+  } catch(error) { if(isQrContextStillActive(workspaceId,employeeId,platform,sessionId))qrError.value=error instanceof Error?error.message:t('workforce.channels.qrCheckFailed'); }
   finally {if(isQrContextStillActive(workspaceId,employeeId,platform,sessionId))qrConfirming.value=false;}
 }
 
@@ -579,8 +580,8 @@ onUnmounted(() => {
 });
 
 async function copyEmployeeName() {
-  try { await copyText(props.employee.name); message.success('已复制员工名称'); }
-  catch { message.warning('无法自动复制，请手动选择员工名称'); }
+  try { await copyText(props.employee.name); message.success(t('workforce.channels.employeeNameCopied')); }
+  catch { message.warning(t('workforce.channels.employeeNameCopyFailed')); }
 }
 
 function openWecomRegistration() {
@@ -595,9 +596,9 @@ function openWecomRegistration() {
     onStatus(status) {
       if (!current()) return;
       wecomOpening.value = status === 'waiting' || status === 'ready';
-      if (status === 'blocked') qrError.value = '浏览器拦截了企微扫码窗口。允许弹窗后可重新打开。';
-      if (status === 'expired') qrError.value = '企业微信扫码已超时，请重新打开扫码页。';
-      if (status === 'failed') qrError.value = '企微授权未完成，请检查官方扫码页。';
+      if (status === 'blocked') qrError.value = t('workforce.channels.wecomPopupBlocked');
+      if (status === 'expired') qrError.value = t('workforce.channels.wecomPopupExpired');
+      if (status === 'failed') qrError.value = t('workforce.channels.wecomPopupFailed');
     },
     onCredentials(credentials) {
       if (!current()) return;
@@ -624,7 +625,7 @@ async function saveWecomRegistration(recover = false) {
       if (binding) {
         pendingWecomCredentials.value = null;
         props.syncServerFieldIntoSnapshot(employeeId, employee, ['channels', 'status']);
-        if (binding.botId !== credentials.botId) message.warning('企微绑定已变化，请核对当前机器人。');
+        if (binding.botId !== credentials.botId) message.warning(t('workforce.channels.wecomBindingChanged'));
         return;
       }
     }
@@ -637,9 +638,9 @@ async function saveWecomRegistration(recover = false) {
     if (!current()) return;
     pendingWecomCredentials.value = null;
     props.syncServerFieldIntoSnapshot(employeeId, result.employee, ['channels', 'status']);
-    message.success('企微凭据已保存，等待正式连接验证。');
+    message.success(t('workforce.channels.wecomCredsSaved'));
   } catch (error) {
-    if (current()) qrError.value = error instanceof Error ? error.message : '企微凭据保存失败';
+    if (current()) qrError.value = error instanceof Error ? error.message : t('workforce.channels.wecomCredsSaveFailed');
   } finally {
     if (current()) qrConfirming.value = false;
   }
@@ -650,7 +651,7 @@ async function handleChannelQrSuccess(platform: PlatformType) {
   const wsId = activeWorkspaceId.value;
   const sessionId = activeQrSessionId.value;
   if (!sessionId) {
-    message.error('当前二维码无效，请先刷新获取二维码');
+    message.error(t('workforce.channels.qrInvalidRefresh'));
     return;
   }
   qrConfirming.value = true;
@@ -659,15 +660,15 @@ async function handleChannelQrSuccess(platform: PlatformType) {
     const res = await workforceApi.confirmChannelQrRegistration(sessionId);
     if (!isQrContextStillActive(wsId, empId, platform, sessionId)) return;
     if (res.status !== 'authorized' || !res.binding) {
-      throw new Error('尚未完成渠道绑定，请重试');
+      throw new Error(t('workforce.channels.bindingIncomplete'));
     }
     stopQrTimers();
     qrSession.value = res;
     await applyAuthorizedQrRefresh(wsId, empId, platform);
-    message.success(`管理员扫码授权成功！已接入「${res.binding.platformName}」。`);
+    message.success(t('workforce.channels.qrConfirmSuccess', { platform: res.binding.platformName }));
   } catch (err) {
     if (isQrContextStillActive(wsId, empId, platform, sessionId)) {
-      const errMsg = err instanceof Error ? err.message : '确认扫码授权失败';
+      const errMsg = err instanceof Error ? err.message : t('workforce.channels.qrConfirmFailed');
       qrError.value = errMsg;
       message.error(errMsg);
     }
@@ -713,7 +714,7 @@ watch(currentPlatform, () => {
 });
 
 async function runChannelConnectivityTest(platformOverride?: PlatformType) {
-  if(props.canManage===false){message.warning('修改接入需要工作区管理员权限');return;}
+  if(props.canManage===false){message.warning(t('workforce.channels.modifyAdminRequired'));return;}
   const sequence = ++appCredentialTestSequence;
   const employeeId = props.employee.id;
   const workspaceId = activeWorkspaceId.value;
@@ -740,10 +741,10 @@ async function runChannelConnectivityTest(platformOverride?: PlatformType) {
     appBindForm.value.formatOnly = res.credentialStatus === 'format_only';
     appBindForm.value.testedSignature = `${platform}::${JSON.stringify(creds)}`;
     appBindForm.value.testLatency = res.latency;
-    message.success(res.credentialStatus === 'format_only' ? '凭据格式检查通过，保存后由正式连接验证。' : `凭据验证通过（延迟 ${res.latency}）`);
+    message.success(res.credentialStatus === 'format_only' ? t('workforce.channels.formatCheckPassed') : t('workforce.channels.credVerifiedWithLatency', { latency: res.latency }));
   } catch (err) {
     if (!current()) return;
-    const errMsg = err instanceof Error ? err.message : '渠道凭证连接测试失败';
+    const errMsg = err instanceof Error ? err.message : t('workforce.channels.testConnFailed');
     appBindForm.value.errorMsg = errMsg;
     message.error(errMsg);
   } finally {
@@ -765,7 +766,7 @@ async function handleSaveAppBinding(platformOverride?: PlatformType) {
   const creds = buildManualCredPayload(platform, appBindForm.value);
   const currentSig = `${platform}::${JSON.stringify(creds)}`;
   if (!realPlatform && ((!appBindForm.value.testReceipt && !(platform === 'wecom' && appBindForm.value.formatOnly)) || appBindForm.value.testedSignature !== currentSig)) {
-    const errMsg = platform === 'wecom' ? '请先完成凭据格式检查，再保存等待正式连接验证' : '请先点击「验证连接」通过测试后再保存';
+    const errMsg = platform === 'wecom' ? t('workforce.channels.wecomCheckFormatFirst') : t('workforce.channels.verifyConnFirst');
     appBindForm.value.errorMsg = errMsg;
     message.error(errMsg);
     return;
@@ -794,10 +795,10 @@ async function handleSaveAppBinding(platformOverride?: PlatformType) {
     appBindForm.value.testReceipt = '';
     appBindForm.value.formatOnly = false;
     appBindForm.value.testedSignature = '';
-    message.success(platform === 'wecom' ? '凭据已保存，等待正式连接验证。' : `「${res.channel.platformName}」凭据已保存，等待连接。`);
+    message.success(platform === 'wecom' ? t('workforce.channels.wecomSavedWaitVerify') : t('workforce.channels.channelSavedWaitConnect', { platform: res.channel.platformName }));
   } catch (err) {
     if (current() && !props.handleOptimisticConflictError(err)) {
-      const errMsg = err instanceof Error ? err.message : '保存渠道凭证失败';
+      const errMsg = err instanceof Error ? err.message : t('workforce.channels.saveCredsFailed');
       appBindForm.value.errorMsg = errMsg;
       message.error(errMsg);
     }
@@ -861,16 +862,16 @@ watch([showRebindModal, isSwitchingRobot, activeWorkspaceId, () => props.employe
   try {
     const result = await workforceApi.getChannelRebindImpact?.(workspace, employee, provider, controller.signal);
     if (controller.signal.aborted) return;
-    if (!result?.rebind_impact) throw new Error('无法读取换绑影响');
+    if (!result?.rebind_impact) throw new Error(t('workforce.channels.rebindImpactLoadFailed'));
     const current = props.employee.channels.find(channel => channel.platform === provider);
     const version = props.employee.resourceVersions?.channels[provider];
     if (result.id !== current?.connectionId || (version !== undefined && result.config_revision !== version)) {
-      rebindImpactError.value = '渠道配置已变更，请关闭窗口并重新加载。';
+      rebindImpactError.value = t('workforce.channels.rebindConfigChangedShort');
       return;
     }
     rebindImpact.value = result.rebind_impact;
   } catch (error) {
-    if (!controller.signal.aborted) rebindImpactError.value = error instanceof Error ? error.message : '无法读取换绑影响';
+    if (!controller.signal.aborted) rebindImpactError.value = error instanceof Error ? error.message : t('workforce.channels.rebindImpactLoadFailed');
   }
 });
 
@@ -908,7 +909,7 @@ function openRebindModal(platform: PlatformType) {
 }
 
 async function runRebindConnectivityTest() {
-  if(props.canManage===false){message.warning('修改接入需要工作区管理员权限');return;}
+  if(props.canManage===false){message.warning(t('workforce.channels.modifyAdminRequired'));return;}
   const sequence = ++rebindCredentialTestSequence;
   const employeeId = props.employee.id;
   const workspaceId = activeWorkspaceId.value;
@@ -932,9 +933,9 @@ async function runRebindConnectivityTest() {
     rebindForm.value.formatOnly = res.credentialStatus === 'format_only';
     rebindForm.value.testedSignature = `${platform}::${JSON.stringify(creds)}`;
     rebindForm.value.testLatency = res.latency;
-    message.success(res.credentialStatus === 'format_only' ? '凭据格式检查通过，换绑后由正式连接验证。' : `新凭据验证通过（延迟 ${res.latency}），可提交换绑。`);
+    message.success(res.credentialStatus === 'format_only' ? t('workforce.channels.rebindFormatCheckPassed') : t('workforce.channels.rebindVerifiedWithLatency', { latency: res.latency }));
   } catch (err) {
-    const errMsg = err instanceof Error ? err.message : '换绑凭证测试失败';
+    const errMsg = err instanceof Error ? err.message : t('workforce.channels.rebindTestFailed');
     rebindForm.value.errorMsg = errMsg;
     message.error(errMsg);
   } finally {
@@ -954,13 +955,13 @@ async function handleExecuteRebind() {
     return;
   }
   if (isSwitchingRobot.value && (!rebindForm.value.confirmedImpact || (realPlatform && !rebindImpact.value))) {
-    message.warning('请先勾选确认已了解换绑影响');
+    message.warning(t('workforce.channels.rebindConfirmImpactRequired'));
     return;
   }
   const creds = buildManualCredPayload(platform, rebindForm.value);
   const currentSig = `${platform}::${JSON.stringify(creds)}`;
   if (!realPlatform && ((!rebindForm.value.testReceipt && !(platform === 'wecom' && rebindForm.value.formatOnly)) || rebindForm.value.testedSignature !== currentSig)) {
-    const errMsg = platform === 'wecom' ? '换绑前请先检查新凭据格式' : '换绑前必须对新凭证完成「测试连接」验证';
+    const errMsg = platform === 'wecom' ? t('workforce.channels.rebindWecomCheckFirst') : t('workforce.channels.rebindTestFirst');
     rebindForm.value.errorMsg = errMsg;
     message.error(errMsg);
     return;
@@ -988,12 +989,12 @@ async function handleExecuteRebind() {
     showRebindModal.value = false;
     message.success(
       res.switchingRobot
-        ? '已保存新机器人。旧绑定的人员、部门和群引用已失效。'
-        : `「${res.channel.platformName}」凭证已更新，原有工作群与策略保持不变。`
+        ? t('workforce.channels.rebindSwitchedSuccess')
+        : t('workforce.channels.rebindUpdatedSuccess', { platform: res.channel.platformName })
     );
   } catch (err) {
     if (current() && !props.handleOptimisticConflictError(err)) {
-      const errMsg = err instanceof Error ? err.message : '换绑提交失败';
+      const errMsg = err instanceof Error ? err.message : t('workforce.channels.rebindSubmitFailed');
       rebindForm.value.errorMsg = errMsg;
       message.error(errMsg);
     }
@@ -1003,7 +1004,7 @@ async function handleExecuteRebind() {
 }
 
 async function retestChannel(channel: EmployeeChannelBinding) {
-  message.loading(`正在检查「${channel.platformName}」连接状态...`);
+  message.loading(t('workforce.channels.retestLoading', { platform: channel.platformName }));
   try {
     const res = await workforceApi.testChannelConnection(
       props.employee.id,
@@ -1012,16 +1013,16 @@ async function retestChannel(channel: EmployeeChannelBinding) {
     );
     const fresh = await workforceApi.getEmployee(props.employee.id);
     props.syncServerFieldIntoSnapshot(props.employee.id, fresh, ['channels']);
-    if (res.ok) message.success(`「${channel.platformName}」连接正常。`);
-    else message.warning(`「${channel.platformName}」尚未连接，请查看渠道状态。`);
+    if (res.ok) message.success(t('workforce.channels.retestOk', { platform: channel.platformName }));
+    else message.warning(t('workforce.channels.retestNotConnected', { platform: channel.platformName }));
   } catch (err) {
-    message.error(err instanceof Error ? err.message : '渠道连接检查失败');
+    message.error(err instanceof Error ? err.message : t('workforce.channels.retestFailed'));
   }
 }
 
 async function toggleChannelStatus(channel: EmployeeChannelBinding) {
   if (realPlatform && channel.configurationChanged) return;
-  if(props.canManage===false){message.warning('修改接入需要工作区管理员权限');return;}
+  if(props.canManage===false){message.warning(t('workforce.channels.modifyAdminRequired'));return;}
   const empId = props.employee.id;
   const nextEnabled = channel.status === 'disabled';
   try {
@@ -1033,13 +1034,13 @@ async function toggleChannelStatus(channel: EmployeeChannelBinding) {
     );
     props.syncServerFieldIntoSnapshot(empId, saved, ['channels', 'status']);
     if (nextEnabled) {
-      message.success(`已启用「${channel.platformName}」`);
+      message.success(t('workforce.channels.enabledSuccess', { platform: channel.platformName }));
     } else {
-      message.warning(`已停用「${channel.platformName}」`);
+      message.warning(t('workforce.channels.disabledWarning', { platform: channel.platformName }));
     }
   } catch (err) {
     if (!props.handleOptimisticConflictError(err)) {
-      message.error(err instanceof Error ? err.message : '更新渠道启用状态失败');
+      message.error(err instanceof Error ? err.message : t('workforce.channels.toggleStatusFailed'));
     }
   }
 }
@@ -1080,12 +1081,12 @@ function applyFeishuRegexTemplate(templatePattern: string, templateDesc: string)
 
 async function saveFeishuRule() {
   if (!editingFeishuRule.value || !editingFeishuRule.value.name.trim() || !editingFeishuRule.value.pattern.trim()) {
-    message.warning('请输入规则名称与匹配内容');
+    message.warning(t('workforce.channels.feishuRuleRequired'));
     return;
   }
   if (!feishuChannel.value) return;
   const draftRule = { ...editingFeishuRule.value };
-  const ok = await persistChannelPatch('feishuRules', '已保存飞书触发规则！', (channels) => {
+  const ok = await persistChannelPatch('feishuRules', t('workforce.channels.feishuRuleSaved'), (channels) => {
     const ch = channels.find(c => c.platform === 'feishu');
     if (!ch) return;
     if (!ch.capabilities.feishuRules) {
@@ -1104,7 +1105,7 @@ async function saveFeishuRule() {
 }
 
 async function deleteFeishuRule(ruleId: string) {
-  await persistChannelPatch('feishuRules', '已删除该触发规则', (channels) => {
+  await persistChannelPatch('feishuRules', t('workforce.channels.feishuRuleDeleted'), (channels) => {
     const ch = channels.find(c => c.platform === 'feishu');
     if (ch?.capabilities.feishuRules) {
       ch.capabilities.feishuRules = ch.capabilities.feishuRules.filter(r => r.id !== ruleId);
@@ -1113,7 +1114,7 @@ async function deleteFeishuRule(ruleId: string) {
 }
 
 async function toggleFeishuRuleEnabled(ruleId: string, enabled: boolean) {
-  await persistChannelPatch('feishuRules', enabled ? '已启用该飞书触发规则' : '已停用该飞书触发规则', (channels) => {
+  await persistChannelPatch('feishuRules', enabled ? t('workforce.channels.feishuRuleEnabled') : t('workforce.channels.feishuRuleDisabled'), (channels) => {
     const target = channels.find(c => c.platform === 'feishu')?.capabilities.feishuRules?.find(r => r.id === ruleId);
     if (target) {
       target.enabled = enabled;
@@ -1123,7 +1124,7 @@ async function toggleFeishuRuleEnabled(ruleId: string, enabled: boolean) {
 
 async function testFeishuRulesMatch() {
   if (!feishuRuleTestInput.value.trim()) {
-    message.warning('请输入待测试的群消息文本');
+    message.warning(t('workforce.channels.feishuTestInputRequired'));
     return;
   }
   const rules = feishuChannel.value?.capabilities.feishuRules || [];
@@ -1134,55 +1135,57 @@ async function testFeishuRulesMatch() {
       feishuRuleTestResult.value = {
         matched: true,
         ruleName: hit.ruleName,
-        reason: hit.type === 'keyword' ? `命中了关键词「${hit.matchedText}」` : `命中了高级正则匹配文本「${hit.matchedText}」`
+        reason: hit.type === 'keyword'
+          ? t('workforce.channels.feishuTestMatchedKeyword', { text: hit.matchedText })
+          : t('workforce.channels.feishuTestMatchedRegex', { text: hit.matchedText })
       };
     } else {
       feishuRuleTestResult.value = {
         matched: false,
-        reason: '未命中任何已启用的触发规则'
+        reason: t('workforce.channels.feishuTestNoMatch')
       };
     }
   } catch (err) {
-    message.error(err instanceof Error ? err.message : '规则模拟匹配失败');
+    message.error(err instanceof Error ? err.message : t('workforce.channels.feishuTestFailed'));
   }
 }
 
-const channelOnboarding = {
+const channelOnboarding = computed(() => ({
   wecom: {
-    title: '接入企业微信智能机器人',
-    subtitle: '支持在群聊中被 @ 时响应、按需回顾近期群消息及跨群按需读取。',
-    qrAlt: '企微授权二维码',
-    qrGuide: '使用企业微信扫一扫，按提示创建机器人。',
-    scanLinkLabel: '打开企微扫码页',
+    title: t('workforce.channels.onboardingWecomTitle'),
+    subtitle: t('workforce.channels.onboardingWecomSubtitle'),
+    qrAlt: t('workforce.channels.onboardingWecomQrAlt'),
+    qrGuide: t('workforce.channels.onboardingWecomQrGuide'),
+    scanLinkLabel: t('workforce.channels.onboardingWecomScanLink'),
     consoleUrl: 'https://work.weixin.qq.com/wework_admin/frame#/aiHelper/list?from=manage_tools',
-    consoleLabel: '前往企微后台创建机器人',
-    idField: 'botId', idLabel: 'BotID',
-    secretField: 'botSecret', secretLabel: 'Bot Secret',
+    consoleLabel: t('workforce.channels.onboardingWecomConsole'),
+    idField: 'botId' as const, idLabel: 'BotID',
+    secretField: 'botSecret' as const, secretLabel: 'Bot Secret',
   },
   dingtalk: {
-    title: '接入钉钉群机器人',
-    subtitle: '在工作群中响应成员 @ 提问与指令。',
-    qrAlt: '钉钉授权二维码',
-    qrGuide: '使用钉钉扫一扫，按提示创建机器人。',
-    scanLinkLabel: '打开钉钉扫码页',
+    title: t('workforce.channels.onboardingDingtalkTitle'),
+    subtitle: t('workforce.channels.onboardingDingtalkSubtitle'),
+    qrAlt: t('workforce.channels.onboardingDingtalkQrAlt'),
+    qrGuide: t('workforce.channels.onboardingDingtalkQrGuide'),
+    scanLinkLabel: t('workforce.channels.onboardingDingtalkScanLink'),
     consoleUrl: 'https://open-dev.dingtalk.com/fe/app#/corp/app',
-    consoleLabel: '前往钉钉后台创建应用',
-    idField: 'appKey', idLabel: 'Client ID（AppKey）',
-    secretField: 'appSecret', secretLabel: 'Client Secret（AppSecret）',
+    consoleLabel: t('workforce.channels.onboardingDingtalkConsole'),
+    idField: 'appKey' as const, idLabel: t('workforce.channels.dingtalkIdLabel'),
+    secretField: 'appSecret' as const, secretLabel: t('workforce.channels.dingtalkSecretLabel'),
   },
   feishu: {
-    title: '接入飞书企业应用',
-    subtitle: '支持响应普通群消息、多规则关键词/正则匹配、近期群消息上下文及跨群按需读取。',
-    qrAlt: '飞书授权二维码',
-    qrGuide: '使用飞书扫一扫，按提示创建企业自建应用。',
-    scanLinkLabel: '打开飞书扫码页',
+    title: t('workforce.channels.onboardingFeishuTitle'),
+    subtitle: t('workforce.channels.onboardingFeishuSubtitle'),
+    qrAlt: t('workforce.channels.onboardingFeishuQrAlt'),
+    qrGuide: t('workforce.channels.onboardingFeishuQrGuide'),
+    scanLinkLabel: t('workforce.channels.onboardingFeishuScanLink'),
     consoleUrl: 'https://open.feishu.cn/app',
-    consoleLabel: '前往飞书后台创建应用',
-    idField: 'appId', idLabel: 'App ID',
-    secretField: 'appSecret', secretLabel: 'App Secret',
+    consoleLabel: t('workforce.channels.onboardingFeishuConsole'),
+    idField: 'appId' as const, idLabel: 'App ID',
+    secretField: 'appSecret' as const, secretLabel: 'App Secret',
   }
-} as const;
-const onboardingMeta = computed(() => channelOnboarding[currentPlatform.value]);
+}));
+const onboardingMeta = computed(() => channelOnboarding.value[currentPlatform.value]);
 
 function channelDotClass(platform: PlatformType): string {
   const ch = props.employee.channels.find(c => c.platform === platform);
@@ -1198,19 +1201,19 @@ defineExpose({ resetQrState, stopQrTimers });
     <NTabs v-model:value="currentPlatform" type="segment" size="small" class="channel-platform-tabs">
       <NTab name="feishu">
         <span class="ch-tab-label">
-          <D2ChannelLogo platform="feishu" :size="17" show-label label-text="飞书机器人" />
+          <D2ChannelLogo platform="feishu" :size="17" show-label :label-text="t('workforce.channels.tabFeishu')" />
           <span class="ch-tab-dot" :class="channelDotClass('feishu')" aria-hidden="true" />
         </span>
       </NTab>
       <NTab name="wecom">
         <span class="ch-tab-label">
-          <D2ChannelLogo platform="wecom" :size="17" show-label label-text="企业微信智能机器人" />
+          <D2ChannelLogo platform="wecom" :size="17" show-label :label-text="t('workforce.channels.tabWecom')" />
           <span class="ch-tab-dot" :class="channelDotClass('wecom')" aria-hidden="true" />
         </span>
       </NTab>
       <NTab name="dingtalk">
         <span class="ch-tab-label">
-          <D2ChannelLogo platform="dingtalk" :size="17" show-label label-text="钉钉机器人" />
+          <D2ChannelLogo platform="dingtalk" :size="17" show-label :label-text="t('workforce.channels.tabDingtalk')" />
           <span class="ch-tab-dot" :class="channelDotClass('dingtalk')" aria-hidden="true" />
         </span>
       </NTab>
@@ -1221,19 +1224,19 @@ defineExpose({ resetQrState, stopQrTimers });
         <div class="channel-lifecycle-bar">
           <div class="clb-left">
             <D2ChannelLogo platform="feishu" :size="20" />
-            <span class="clb-title">飞书智能机器人状态：</span>
+            <span class="clb-title">{{ t('workforce.channels.feishuStatusTitle') }}</span>
             <WorkforceConnectionStatus :connected="feishuChannel.connectionState === 'connected'" :status-text="feishuChannel.statusText" :error-code="feishuChannel.connectionErrorCode" :real-backend="realPlatform"/>
             <NTag size="small" :type="feishuChannel.permissionReady === true ? 'success' : feishuChannel.permissionReady === false ? 'warning' : 'default'">
-              {{ feishuChannel.permissionReady === true ? '权限就绪' : feishuChannel.permissionReady === false ? '权限未就绪' : '权限未确认' }}
+              {{ feishuChannel.permissionReady === true ? t('workforce.channels.permReady') : feishuChannel.permissionReady === false ? t('workforce.channels.permNotReady') : t('workforce.channels.permUnconfirmed') }}
             </NTag>
             <NTag v-if="realPlatform" size="small" :type="directoryAvailability.type">{{ directoryAvailability.label }}</NTag>
             <span class="clb-appid">App ID: <code>{{ feishuChannel.appId }}</code></span>
           </div>
           <div class="clb-actions">
-            <NButton v-if="!realPlatform" size="tiny" secondary @click="retestChannel(feishuChannel)">检查连接</NButton>
-            <NButton size="tiny" secondary :disabled="feishuChannel.configurationChanged === true" @click="openRebindModal('feishu')">更新凭据 / 换绑</NButton>
+            <NButton v-if="!realPlatform" size="tiny" secondary @click="retestChannel(feishuChannel)">{{ t('workforce.channels.checkConnAction') }}</NButton>
+            <NButton size="tiny" secondary :disabled="feishuChannel.configurationChanged === true" @click="openRebindModal('feishu')">{{ t('workforce.channels.updateCredsRebindAction') }}</NButton>
             <NButton size="tiny" :type="feishuChannel.status === 'disabled' ? 'success' : 'default'" secondary :disabled="feishuChannel.configurationChanged === true" @click="toggleChannelStatus(feishuChannel)">
-              {{ feishuChannel.status === 'disabled' ? '启用' : '停用' }}
+              {{ feishuChannel.status === 'disabled' ? t('common.action.enable') : t('common.action.disable') }}
             </NButton>
           </div>
         </div>
@@ -1248,24 +1251,24 @@ defineExpose({ resetQrState, stopQrTimers });
         <div class="channel-lifecycle-bar">
           <div class="clb-left">
             <D2ChannelLogo platform="wecom" :size="20" />
-            <span class="clb-title">企业微信智能机器人状态：</span>
+            <span class="clb-title">{{ t('workforce.channels.wecomStatusTitle') }}</span>
             <WorkforceConnectionStatus :connected="wecomChannel.connectionState === 'connected'" :status-text="wecomChannel.statusText" :error-code="wecomChannel.connectionErrorCode" :real-backend="realPlatform"/>
             <WorkforceWecomContactPermission v-if="realPlatform && canManage && isActiveTab"
               :workspace="activeWorkspaceId" :employee="employee.id" :binding="wecomChannel.connectionId"
               :generation="wecomChannel.connectionGeneration" :revision="wecomChannel.configRevision"
               :eligible="wecomChannel.status !== 'disabled' && wecomChannel.identityConfirmed === true && !wecomChannel.configurationChanged" />
-            <span class="clb-appid">BotID: <code>{{ wecomChannel.botId || '未设置' }}</code></span>
+            <span class="clb-appid">BotID: <code>{{ wecomChannel.botId || t('workforce.channels.unsetValue') }}</code></span>
           </div>
           <div class="clb-actions">
-            <NButton v-if="!realPlatform" size="tiny" secondary @click="retestChannel(wecomChannel)">检查连接</NButton>
-            <NButton size="tiny" secondary :disabled="wecomChannel.configurationChanged === true" @click="openRebindModal('wecom')">更新凭据 / 换绑</NButton>
+            <NButton v-if="!realPlatform" size="tiny" secondary @click="retestChannel(wecomChannel)">{{ t('workforce.channels.checkConnAction') }}</NButton>
+            <NButton size="tiny" secondary :disabled="wecomChannel.configurationChanged === true" @click="openRebindModal('wecom')">{{ t('workforce.channels.updateCredsRebindAction') }}</NButton>
             <NButton size="tiny" :type="wecomChannel.status === 'disabled' ? 'success' : 'default'" secondary :disabled="wecomChannel.configurationChanged === true" @click="toggleChannelStatus(wecomChannel)">
-              {{ wecomChannel.status === 'disabled' ? '启用' : '停用' }}
+              {{ wecomChannel.status === 'disabled' ? t('common.action.enable') : t('common.action.disable') }}
             </NButton>
           </div>
         </div>
         <p v-if="realPlatform && wecomChannel.connectionState === 'connected' && wecomChannel.identityConfirmed === false" class="field-note">
-          请向机器人发送一条私聊以确认身份，随后可以核验联系人。
+          {{ t('workforce.channels.wecomIdentityPrompt') }}
         </p>
       </div>
 
@@ -1274,23 +1277,23 @@ defineExpose({ resetQrState, stopQrTimers });
         <div class="channel-lifecycle-bar">
           <div class="clb-left">
             <D2ChannelLogo platform="dingtalk" :size="20" />
-            <span class="clb-title">钉钉智能机器人状态：</span>
+            <span class="clb-title">{{ t('workforce.channels.dingtalkStatusTitle') }}</span>
             <WorkforceConnectionStatus :connected="dingtalkChannel.connectionState === 'connected'" :status-text="dingtalkChannel.statusText" :error-code="dingtalkChannel.connectionErrorCode" :real-backend="realPlatform"/>
             <NTag v-if="!realPlatform" size="small" :type="dingtalkChannel.permissionReady === true ? 'success' : dingtalkChannel.permissionReady === false ? 'warning' : 'default'">
-              {{ dingtalkChannel.permissionReady === true ? '权限就绪' : dingtalkChannel.permissionReady === false ? '权限未就绪' : '权限未确认' }}
+              {{ dingtalkChannel.permissionReady === true ? t('workforce.channels.permReady') : dingtalkChannel.permissionReady === false ? t('workforce.channels.permNotReady') : t('workforce.channels.permUnconfirmed') }}
             </NTag>
             <WorkforceStatusHelp v-if="dingtalkDirectoryAuthorizationFailed"
               :label="directoryAvailability.label" :lines="dingtalkDirectoryHelp" />
             <NTag v-else-if="realPlatform" size="small" :type="directoryAvailability.type">{{ directoryAvailability.label }}</NTag>
             <WorkforceStatusHelp v-if="dingtalkSendPermissionMissing"
-              label="主动发送权限" :lines="dingtalkSendHelp" />
-            <span class="clb-appid">Client ID（AppKey）: <code>{{ dingtalkChannel.appKey }}</code></span>
+              :label="t('workforce.channels.dingtalkSendPermLabel')" :lines="dingtalkSendHelp" />
+            <span class="clb-appid">{{ t('workforce.channels.dingtalkIdLabel') }}: <code>{{ dingtalkChannel.appKey }}</code></span>
           </div>
           <div class="clb-actions">
-            <NButton v-if="!realPlatform" size="tiny" secondary @click="retestChannel(dingtalkChannel)">检查连接</NButton>
-            <NButton size="tiny" secondary :disabled="dingtalkChannel.configurationChanged === true" @click="openRebindModal('dingtalk')">更新凭据 / 换绑</NButton>
+            <NButton v-if="!realPlatform" size="tiny" secondary @click="retestChannel(dingtalkChannel)">{{ t('workforce.channels.checkConnAction') }}</NButton>
+            <NButton size="tiny" secondary :disabled="dingtalkChannel.configurationChanged === true" @click="openRebindModal('dingtalk')">{{ t('workforce.channels.updateCredsRebindAction') }}</NButton>
             <NButton size="tiny" :type="dingtalkChannel.status === 'disabled' ? 'success' : 'default'" secondary :disabled="dingtalkChannel.configurationChanged === true" @click="toggleChannelStatus(dingtalkChannel)">
-              {{ dingtalkChannel.status === 'disabled' ? '启用' : '停用' }}
+              {{ dingtalkChannel.status === 'disabled' ? t('common.action.enable') : t('common.action.disable') }}
             </NButton>
           </div>
         </div>
@@ -1298,28 +1301,28 @@ defineExpose({ resetQrState, stopQrTimers });
         <div v-if="realPlatform && dingtalkChannel.directoryStatus" class="ch-section">
           <p class="field-note" role="status">{{ directoryStatusText(dingtalkChannel) }}</p>
           <p v-if="canManage !== false && dingtalkDirectoryAuthorizationFailed" class="field-note">
-            <a :href="channelOnboarding.dingtalk.consoleUrl" target="_blank" rel="noopener noreferrer">去钉钉补充通讯录权限 ↗</a>
+            <a :href="channelOnboarding.dingtalk.consoleUrl" target="_blank" rel="noopener noreferrer">{{ t('workforce.channels.dingtalkGoAddDirPerm') }}</a>
           </p>
         </div>
       </div>
 
       <div v-if="currentPlatform === 'wecom'" class="ch-notice dingtalk-notice">
-        <strong>企业微信平台能力限制：</strong>
-        <span>企微群机器人仅支持在群聊被 @ 后响应（暂不支持普通群消息监听与关键词触发）；支持被 @ 后按需读取近期群消息。</span>
+        <strong>{{ t('workforce.channels.wecomLimitTitle') }}</strong>
+        <span>{{ t('workforce.channels.wecomLimitDesc') }}</span>
       </div>
       <div v-else-if="currentPlatform === 'dingtalk'" class="ch-notice dingtalk-notice">
-        <strong>钉钉平台能力限制：</strong>
-        <span>钉钉群机器人当前仅支持在群聊中被 @ 后响应，暂不支持普通群消息监听、关键词触发、近期群消息读取及群消息共享。</span>
+        <strong>{{ t('workforce.channels.dingtalkLimitTitle') }}</strong>
+        <span>{{ t('workforce.channels.dingtalkLimitDesc') }}</span>
       </div>
 
-      <NAlert v-if="channelReadError" type="error" role="alert" aria-label="渠道配置读取失败">
-        <p>渠道配置读取失败。{{ channelReadError }}</p>
+      <NAlert v-if="channelReadError" type="error" role="alert" :aria-label="t('workforce.channels.readErrorAria')">
+        <p>{{ t('workforce.channels.readErrorText', { error: channelReadError }) }}</p>
         <NButton
           size="small"
           :loading="retryingChannel === currentPlatform"
           :disabled="!!retryingChannel"
           @click="emit('retry-channel')"
-        >重试读取渠道</NButton>
+        >{{ t('workforce.channels.retryReadAction') }}</NButton>
       </NAlert>
 
       <div v-if="!currentChannel && !channelReadError" class="unconnected-channel-card">
@@ -1336,31 +1339,31 @@ defineExpose({ resetQrState, stopQrTimers });
             :disabled="canManage === false || appBindForm.isSaving"
             @click="channelOnboardingMode[currentPlatform] === 'qrcode' ? chooseExistingRobot() : chooseCreateRobot()"
           >
-            {{ channelOnboardingMode[currentPlatform] === 'qrcode' ? '绑定已有机器人' : '创建智能机器人' }}
+            {{ channelOnboardingMode[currentPlatform] === 'qrcode' ? t('workforce.channels.bindExistingRobot') : t('workforce.channels.createSmartRobot') }}
           </NButton>
         </div>
 
         <div v-if="channelOnboardingMode[currentPlatform] === 'choice'" class="onboarding-choice-actions">
-          <NButton type="primary" :disabled="canManage === false" @click="chooseCreateRobot">创建智能机器人</NButton>
-          <NButton secondary :disabled="canManage === false" @click="chooseExistingRobot">绑定已有机器人</NButton>
+          <NButton type="primary" :disabled="canManage === false" @click="chooseCreateRobot">{{ t('workforce.channels.createSmartRobot') }}</NButton>
+          <NButton secondary :disabled="canManage === false" @click="chooseExistingRobot">{{ t('workforce.channels.bindExistingRobot') }}</NButton>
         </div>
         <div v-else-if="channelOnboardingMode[currentPlatform] === 'qrcode' && usingWecomPopup" class="onboarding-qr-pane">
-          <p v-if="qrConfirming" class="qr-note" role="status">正在保存企微机器人凭据…</p>
-          <p v-else-if="wecomOpening" class="qr-note" role="status">请在企业微信官方窗口扫码，完成后此处会自动保存。</p>
-          <p v-else class="qr-note">在企业微信官方窗口扫码创建并授权机器人。</p>
+          <p v-if="qrConfirming" class="qr-note" role="status">{{ t('workforce.channels.wecomSavingCreds') }}</p>
+          <p v-else-if="wecomOpening" class="qr-note" role="status">{{ t('workforce.channels.wecomWaitingScan') }}</p>
+          <p v-else class="qr-note">{{ t('workforce.channels.wecomIdleScan') }}</p>
           <NAlert v-if="qrError" type="warning" role="status">{{ qrError }}</NAlert>
           <div class="qr-actions">
-            <NButton v-if="pendingWecomCredentials && !qrConfirming" text type="primary" @click="saveWecomRegistration(true)">重试保存</NButton>
+            <NButton v-if="pendingWecomCredentials && !qrConfirming" text type="primary" @click="saveWecomRegistration(true)">{{ t('workforce.channels.retrySave') }}</NButton>
             <NButton v-else-if="!wecomOpening && !qrConfirming" text type="primary" @click="openWecomRegistration">
               {{ onboardingMeta.scanLinkLabel }} <span aria-hidden="true">↗</span>
             </NButton>
-            <NButton v-if="wecomOpening" text size="tiny" @click="wecomAttempt?.cancel()">停止等待</NButton>
-            <span class="qr-name">机器人名称：{{ employee.name }} <NButton text size="tiny" @click="copyEmployeeName">复制</NButton></span>
+            <NButton v-if="wecomOpening" text size="tiny" @click="wecomAttempt?.cancel()">{{ t('workforce.channels.stopWaiting') }}</NButton>
+            <span class="qr-name">{{ t('workforce.channels.robotNameLabel', { name: employee.name }) }}<NButton text size="tiny" @click="copyEmployeeName">{{ t('common.action.copy') }}</NButton></span>
           </div>
         </div>
 
         <div v-else-if="channelOnboardingMode[currentPlatform] === 'qrcode'" class="onboarding-qr-pane">
-          <div v-if="qrLoading" role="status">正在获取二维码…</div>
+          <div v-if="qrLoading" role="status">{{ t('workforce.channels.qrFetching') }}</div>
           <div v-else-if="qrLink || (qrSession?.qrSvgDataUrl && qrSession.status === 'waiting_scan')" class="qr-pane-body">
             <div class="qr-code-art">
               <FeishuRegistrationQr
@@ -1378,46 +1381,46 @@ defineExpose({ resetQrState, stopQrTimers });
               <a v-if="qrLink" class="onboarding-link" :href="qrLink" target="_blank" rel="noopener noreferrer">
                 {{ onboardingMeta.scanLinkLabel }} <span aria-hidden="true">↗</span>
               </a>
-              <span v-if="qrSecondsLeft > 0" class="qr-countdown">有效期剩余 {{ qrFormattedCountdown }}</span>
+              <span v-if="qrSecondsLeft > 0" class="qr-countdown">{{ t('workforce.channels.qrCountdown', { time: qrFormattedCountdown }) }}</span>
               <p v-if="realPlatform && currentPlatform !== 'feishu'" class="qr-name">
-                机器人名称：{{ employee.name }} <NButton text size="tiny" @click="copyEmployeeName">复制</NButton>
+                {{ t('workforce.channels.robotNameLabel', { name: employee.name }) }}<NButton text size="tiny" @click="copyEmployeeName">{{ t('common.action.copy') }}</NButton>
               </p>
             </div>
           </div>
           <NAlert v-else-if="qrSession?.feishuFailure" type="warning" role="status" :title="qrSession.feishuFailure.reason">
             <p v-if="qrSession.feishuFailure.detail">{{ qrSession.feishuFailure.detail }}</p>
-            <p>{{ qrSession.feishuFailure.automaticRetry ? '后台将自动重试。' : '自动检查已停止。' }}</p>
-            <a v-if="qrSession.authorizationUrl" :href="qrSession.authorizationUrl" target="_blank" rel="noopener noreferrer">去飞书补授权 ↗</a>
-            <p v-if="qrSession.feishuFailure.canReauthorize">重新授权会结束这次接入。再次扫码后，飞书将创建新的应用。</p>
+            <p>{{ qrSession.feishuFailure.automaticRetry ? t('workforce.channels.feishuAutoRetryOn') : t('workforce.channels.feishuAutoRetryOff') }}</p>
+            <a v-if="qrSession.authorizationUrl" :href="qrSession.authorizationUrl" target="_blank" rel="noopener noreferrer">{{ t('workforce.channels.feishuGoAuthorize') }}</a>
+            <p v-if="qrSession.feishuFailure.canReauthorize">{{ t('workforce.channels.feishuReauthorizeNote') }}</p>
           </NAlert>
           <div v-else-if="qrSession?.status === 'scanned_confirming'" role="status">
-            {{ qrSession.credentialSaved ? '已取得凭据，后台会继续验证。' : '正在确认接入…' }}
-            <a v-if="qrSession.authorizationUrl" :href="qrSession.authorizationUrl" target="_blank" rel="noopener noreferrer">去飞书补授权 ↗</a>
+            {{ qrSession.credentialSaved ? t('workforce.channels.qrCredSavedVerifying') : t('workforce.channels.qrConfirming') }}
+            <a v-if="qrSession.authorizationUrl" :href="qrSession.authorizationUrl" target="_blank" rel="noopener noreferrer">{{ t('workforce.channels.feishuGoAuthorize') }}</a>
           </div>
           <div v-else-if="!qrError" role="status">
-            {{ qrSession?.status === 'authorized' ? '渠道配置已保存。' : '正在查询扫码状态…' }}
+            {{ qrSession?.status === 'authorized' ? t('workforce.channels.qrAuthorizedSaved') : t('workforce.channels.qrCheckingStatus') }}
           </div>
 
           <NAlert v-if="qrError" type="warning" role="status">{{ qrError }}</NAlert>
           <div class="qr-actions">
-            <NButton v-if="qrQueryTimedOut" size="tiny" text type="primary" @click="resumeQrPolling">继续查询状态</NButton>
-            <NButton v-if="currentPlatform !== 'feishu' && qrOutcomeUnknown && !qrSession?.credentialSaved" size="tiny" text type="primary" :disabled="qrLoading" @click="refreshQrCode(true)">重新发起扫码</NButton>
-            <NButton v-else-if="currentPlatform === 'feishu' && qrOutcomeUnknown && !qrSession?.credentialSaved && qrSecondsLeft === 0" size="tiny" text type="primary" :disabled="qrLoading" @click="refreshQrCode(true)">核对后重新扫码</NButton>
-            <NButton v-else-if="!qrCanRecheck && !qrLoading && (qrError || !qrLink) && qrSession?.status !== 'authorized' && (currentPlatform !== 'feishu' || !qrSession || ['expired', 'denied', 'failed', 'cancelled'].includes(qrSession.registrationState || ''))" size="tiny" text type="primary" @click="refreshQrCode()">刷新二维码</NButton>
+            <NButton v-if="qrQueryTimedOut" size="tiny" text type="primary" @click="resumeQrPolling">{{ t('workforce.channels.qrResumePoll') }}</NButton>
+            <NButton v-if="currentPlatform !== 'feishu' && qrOutcomeUnknown && !qrSession?.credentialSaved" size="tiny" text type="primary" :disabled="qrLoading" @click="refreshQrCode(true)">{{ t('workforce.channels.qrRestartScan') }}</NButton>
+            <NButton v-else-if="currentPlatform === 'feishu' && qrOutcomeUnknown && !qrSession?.credentialSaved && qrSecondsLeft === 0" size="tiny" text type="primary" :disabled="qrLoading" @click="refreshQrCode(true)">{{ t('workforce.channels.qrReviewAndRescan') }}</NButton>
+            <NButton v-else-if="!qrCanRecheck && !qrLoading && (qrError || !qrLink) && qrSession?.status !== 'authorized' && (currentPlatform !== 'feishu' || !qrSession || ['expired', 'denied', 'failed', 'cancelled'].includes(qrSession.registrationState || ''))" size="tiny" text type="primary" @click="refreshQrCode()">{{ t('workforce.channels.qrRefresh') }}</NButton>
             <NButton
               v-if="realPlatform && currentPlatform !== 'feishu' && activeQrSessionId && !qrSession?.feishuFailure && qrSession?.status !== 'expired' && qrSession?.status !== 'authorized' && qrSession?.registrationState !== 'ready'"
               size="tiny" text @click="cancelQrWaiting"
-            >停止等待</NButton>
+            >{{ t('workforce.channels.stopWaiting') }}</NButton>
             <NButton v-if="realPlatform && qrCanRecheck" size="tiny" text type="primary" :disabled="qrLoading" :loading="qrConfirming" @click="retryQrCheck">
-              {{ currentPlatform === 'dingtalk' ? '重新检查并保存连接' : '重新检查' }}
+              {{ currentPlatform === 'dingtalk' ? t('workforce.channels.qrRecheckSaveDingtalk') : t('workforce.channels.qrRecheck') }}
             </NButton>
-            <NButton v-if="realPlatform && qrSession?.feishuFailure?.canReauthorize && qrSecondsLeft === 0" size="tiny" type="primary" :disabled="qrLoading || qrConfirming" @click="loadQrCodeForPlatform('feishu', true, qrSession.sessionId)">重新授权</NButton>
+            <NButton v-if="realPlatform && qrSession?.feishuFailure?.canReauthorize && qrSecondsLeft === 0" size="tiny" type="primary" :disabled="qrLoading || qrConfirming" @click="loadQrCodeForPlatform('feishu', true, qrSession.sessionId)">{{ t('workforce.channels.qrReauthorize') }}</NButton>
             <NButton
               v-if="isDevMode && !realPlatform"
               size="tiny" :loading="qrConfirming"
               :disabled="qrLoading || !activeQrSessionId || qrSession?.status === 'expired'"
               @click="handleChannelQrSuccess(currentPlatform)"
-            >调试：模拟移动端管理员确认授权</NButton>
+            >{{ t('workforce.channels.qrDevSimulate') }}</NButton>
           </div>
         </div>
 
@@ -1444,16 +1447,16 @@ defineExpose({ resetQrState, stopQrTimers });
             <NAlert v-if="appBindForm.errorMsg" type="error" role="alert">{{ appBindForm.errorMsg }}</NAlert>
             <div class="form-test-actions">
               <NButton v-if="!realPlatform" size="small" secondary :loading="appBindForm.isTesting" :disabled="appBindForm.isSaving" @click="runChannelConnectivityTest()">
-                {{ currentPlatform === 'wecom' ? '检查格式' : '验证连接' }}
+                {{ currentPlatform === 'wecom' ? t('workforce.channels.checkFormatAction') : t('workforce.channels.verifyConnAction') }}
               </NButton>
               <NButton
                 type="primary" size="small" :loading="appBindForm.isSaving"
                 :disabled="appBindForm.isTesting || (!realPlatform && !appBindForm.testReceipt && !appBindForm.formatOnly) || !appBindForm[onboardingMeta.idField].trim() || !appBindForm[onboardingMeta.secretField].trim()"
                 @click="handleSaveAppBinding()"
-              >{{ realPlatform ? '验证并保存' : '确认绑定并启用' }}</NButton>
+              >{{ realPlatform ? t('workforce.channels.verifyAndSaveAction') : t('workforce.channels.confirmBindEnableAction') }}</NButton>
             </div>
             <p v-if="appBindForm.testReceipt || appBindForm.formatOnly" class="tr-receipt-msg" role="status">
-              {{ appBindForm.formatOnly ? '格式检查通过，保存后验证连接' : `凭据验证通过（延迟 ${appBindForm.testLatency}）` }}
+              {{ appBindForm.formatOnly ? t('workforce.channels.formatCheckShort') : t('workforce.channels.credVerifiedWithLatency', { latency: appBindForm.testLatency }) }}
             </p>
           </div>
           <a class="onboarding-link" :href="onboardingMeta.consoleUrl" target="_blank" rel="noopener noreferrer">
@@ -1466,21 +1469,21 @@ defineExpose({ resetQrState, stopQrTimers });
         <div class="ch-section">
           <div class="cs-header-flex">
             <div>
-              <h4 class="cs-title">群触发与规则策略</h4>
+              <h4 class="cs-title">{{ t('workforce.channels.feishuGroupTitle') }}</h4>
               <p class="cs-sub">
-                支持全量监听、关键词与正则表达式匹配，命中任一规则即可触发员工。
+                {{ t('workforce.channels.feishuGroupSubtitle') }}
               </p>
             </div>
             <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
               <template v-if="isFeishuPolicyDirty">
-                <NButton size="tiny" :disabled="isSavingChannelSection" @click="cancelFeishuPolicy">取消</NButton>
-                <NButton size="tiny" type="primary" :loading="isSavingChannelSection" @click="saveFeishuPolicy">保存</NButton>
+                <NButton size="tiny" :disabled="isSavingChannelSection" @click="cancelFeishuPolicy">{{ t('common.action.cancel') }}</NButton>
+                <NButton size="tiny" type="primary" :loading="isSavingChannelSection" @click="saveFeishuPolicy">{{ t('common.action.save') }}</NButton>
               </template>
               <NButton size="tiny" type="primary" secondary @click="openAddFeishuRule">
-                + 新增匹配规则
+                {{ t('workforce.channels.feishuAddRuleAction') }}
               </NButton>
               <NButton size="tiny" secondary @click="feishuRuleTestInput = ''; feishuRuleTestResult = null; showFeishuRuleTesterModal = true">
-                规则命中测试器
+                {{ t('workforce.channels.feishuOpenTesterAction') }}
               </NButton>
             </div>
           </div>
@@ -1488,17 +1491,17 @@ defineExpose({ resetQrState, stopQrTimers });
           <div class="policy-rows">
             <div class="feishu-rules-list-box">
               <div class="frl-header">
-                <span class="frl-title">已配置的群触发规则列表 (命中任一即触发)：</span>
+                <span class="frl-title">{{ t('workforce.channels.feishuRulesListTitle') }}</span>
               </div>
               <div class="rules-table-scroll">
                 <table class="feishu-rules-table">
                   <thead>
                     <tr>
-                      <th style="width: 140px;">规则名称</th>
-                      <th style="width: 100px;">匹配类型</th>
-                      <th>匹配模式 / 关键词 / 正则表达式</th>
-                      <th style="width: 90px;">状态</th>
-                      <th style="width: 110px;">操作</th>
+                      <th style="width: 140px;">{{ t('workforce.channels.colRuleName') }}</th>
+                      <th style="width: 100px;">{{ t('workforce.channels.colMatchType') }}</th>
+                      <th>{{ t('workforce.channels.colMatchPattern') }}</th>
+                      <th style="width: 90px;">{{ t('workforce.channels.colStatus') }}</th>
+                      <th style="width: 110px;">{{ t('workforce.channels.colActions') }}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1506,7 +1509,7 @@ defineExpose({ resetQrState, stopQrTimers });
                       <td><strong>{{ rule.name }}</strong></td>
                       <td>
                         <NTag size="tiny" :type="rule.type === 'keyword' ? 'info' : 'warning'" round>
-                          {{ rule.type === 'keyword' ? '关键词' : '高级正则' }}
+                          {{ rule.type === 'keyword' ? t('workforce.channels.typeKeyword') : t('workforce.channels.typeAdvancedRegex') }}
                         </NTag>
                       </td>
                       <td>
@@ -1522,8 +1525,8 @@ defineExpose({ resetQrState, stopQrTimers });
                         />
                       </td>
                       <td>
-                        <NButton size="tiny" quaternary @click="openEditFeishuRule(rule)">编辑</NButton>
-                        <NButton size="tiny" type="error" quaternary :disabled="isSavingChannelSection" @click="deleteFeishuRule(rule.id)">删除</NButton>
+                        <NButton size="tiny" quaternary @click="openEditFeishuRule(rule)">{{ t('common.action.edit') }}</NButton>
+                        <NButton size="tiny" type="error" quaternary :disabled="isSavingChannelSection" @click="deleteFeishuRule(rule.id)">{{ t('common.action.delete') }}</NButton>
                       </td>
                     </tr>
                   </tbody>
@@ -1533,8 +1536,8 @@ defineExpose({ resetQrState, stopQrTimers });
 
             <div class="p-row">
               <div class="p-info">
-                <strong>保留近期群聊历史消息作为上下文</strong>
-                <p>当机器人被 @ 提及或命中规则时，自动回顾前 N 条群历史消息以理解背景语境。</p>
+                <strong>{{ t('workforce.channels.keepRecentTitle') }}</strong>
+                <p>{{ t('workforce.channels.feishuKeepRecentDesc') }}</p>
               </div>
               <NSwitch
                 v-model:value="feishuChannel.capabilities.recentContextEnabled"
@@ -1543,7 +1546,7 @@ defineExpose({ resetQrState, stopQrTimers });
             </div>
 
             <div v-if="feishuChannel.capabilities.recentContextEnabled" class="slider-row">
-              <span class="slider-lbl">保留历史消息条数：</span>
+              <span class="slider-lbl">{{ t('workforce.channels.keepRecentSliderLabel') }}</span>
               <NSlider
                 :value="feishuChannel.capabilities.recentContextWindow ?? 20"
                 :min="5"
@@ -1552,10 +1555,10 @@ defineExpose({ resetQrState, stopQrTimers });
                 class="context-window-slider"
                 @update:value="(v: number) => { feishuChannel!.capabilities.recentContextWindow = v; emit('dirty'); }"
               />
-              <span class="slider-val">{{ feishuChannel.capabilities.recentContextWindow }} 条近期消息</span>
+              <span class="slider-val">{{ t('workforce.channels.recentMsgCount', { count: feishuChannel.capabilities.recentContextWindow ?? '' }) }}</span>
             </div>
             <p style="margin: 4px 0 0 0; font-size: 12px; color: var(--id-text-secondary);">
-              支持设置 5–100 条近期群消息。
+              {{ t('workforce.channels.recentMsgRangeHint') }}
             </p>
           </div>
         </div>
@@ -1564,25 +1567,25 @@ defineExpose({ resetQrState, stopQrTimers });
       <template v-else-if="!realPlatform && currentPlatform === 'wecom' && wecomChannel">
         <div class="ch-section">
           <div class="card-edit-header">
-            <h4 class="cs-title">群聊 @ 交互与近期群消息补充</h4>
+            <h4 class="cs-title">{{ t('workforce.channels.wecomGroupTitle') }}</h4>
             <div v-if="isWecomPolicyDirty" class="card-edit-actions">
-              <NButton size="small" :disabled="isSavingChannelSection" @click="cancelWecomPolicy">取消</NButton>
-              <NButton size="small" type="primary" :loading="isSavingChannelSection" @click="saveWecomPolicy">保存</NButton>
+              <NButton size="small" :disabled="isSavingChannelSection" @click="cancelWecomPolicy">{{ t('common.action.cancel') }}</NButton>
+              <NButton size="small" type="primary" :loading="isSavingChannelSection" @click="saveWecomPolicy">{{ t('common.action.save') }}</NButton>
             </div>
           </div>
           <div class="policy-rows">
             <div class="p-row disabled-row">
               <div class="p-info">
-                <strong>普通群消息全量监听 & 关键词触发</strong>
-                <p class="text-muted">企业微信暂不支持群内非 @ 消息的监听与关键词触发。</p>
+                <strong>{{ t('workforce.channels.wecomFullListenTitle') }}</strong>
+                <p class="text-muted">{{ t('workforce.channels.wecomFullListenDesc') }}</p>
               </div>
-              <NTag size="tiny" type="default">平台不支持</NTag>
+              <NTag size="tiny" type="default">{{ t('workforce.channels.platformUnsupportedTag') }}</NTag>
             </div>
 
             <div class="p-row">
               <div class="p-info">
-                <strong>被 @ 时按条件回顾近期群消息</strong>
-                <p>被 @ 唤起时，自动回顾本群前 N 条消息以理解语境。</p>
+                <strong>{{ t('workforce.channels.wecomKeepRecentTitle') }}</strong>
+                <p>{{ t('workforce.channels.wecomKeepRecentDesc') }}</p>
               </div>
               <NSwitch
                 v-model:value="wecomChannel.capabilities.recentContextEnabled"
@@ -1591,7 +1594,7 @@ defineExpose({ resetQrState, stopQrTimers });
             </div>
 
             <div v-if="wecomChannel.capabilities.recentContextEnabled" class="slider-row">
-              <span class="slider-lbl">回顾消息条数：</span>
+              <span class="slider-lbl">{{ t('workforce.channels.reviewMsgSliderLabel') }}</span>
               <NSlider
                 :value="wecomChannel.capabilities.recentContextWindow ?? 20"
                 :min="5"
@@ -1600,10 +1603,10 @@ defineExpose({ resetQrState, stopQrTimers });
                 class="context-window-slider"
                 @update:value="(v: number) => { wecomChannel!.capabilities.recentContextWindow = v; emit('dirty'); }"
               />
-              <span class="slider-val">{{ wecomChannel.capabilities.recentContextWindow }} 条近期消息</span>
+              <span class="slider-val">{{ t('workforce.channels.recentMsgCount', { count: wecomChannel.capabilities.recentContextWindow ?? '' }) }}</span>
             </div>
             <p style="margin: 4px 0 0 0; font-size: 12px; color: var(--id-text-secondary);">
-              支持设置 5–100 条近期群消息。
+              {{ t('workforce.channels.recentMsgRangeHint') }}
             </p>
           </div>
         </div>
@@ -1611,22 +1614,22 @@ defineExpose({ resetQrState, stopQrTimers });
 
       <template v-else-if="currentPlatform === 'dingtalk' && dingtalkChannel">
         <div class="ch-section">
-          <h4 class="cs-title">{{ realPlatform ? '钉钉群配置' : '群聊 @ 交互支持' }}</h4>
+          <h4 class="cs-title">{{ realPlatform ? t('workforce.channels.dingtalkGroupTitleReal') : t('workforce.channels.dingtalkGroupTitleMock') }}</h4>
           <div class="policy-rows">
             <div class="p-row">
               <div class="p-info">
-                <strong>群聊 @ 消息响应</strong>
-                <p>支持接收钉钉工作群中 @ 机器人的指令。Stream 已连接不代表实际消息收发成功，仍需在群内验证。</p>
+                <strong>{{ t('workforce.channels.dingtalkMentionTitle') }}</strong>
+                <p>{{ t('workforce.channels.dingtalkMentionDesc') }}</p>
               </div>
-              <NTag size="small" type="default">尚未验证</NTag>
+              <NTag size="small" type="default">{{ t('workforce.channels.unverifiedTag') }}</NTag>
             </div>
 
             <div v-if="!realPlatform" class="p-row disabled-row">
               <div class="p-info">
-                <strong>普通消息监听、关键词触发、群历史读取</strong>
-                <p class="text-muted">钉钉平台暂不支持上述高级群消息能力。</p>
+                <strong>{{ t('workforce.channels.dingtalkUnsupportedTitle') }}</strong>
+                <p class="text-muted">{{ t('workforce.channels.dingtalkUnsupportedDesc') }}</p>
               </div>
-              <NTag size="tiny" type="default">平台不支持</NTag>
+              <NTag size="tiny" type="default">{{ t('workforce.channels.platformUnsupportedTag') }}</NTag>
             </div>
           </div>
         </div>
@@ -1640,51 +1643,51 @@ defineExpose({ resetQrState, stopQrTimers });
         :can-manage="canManage"
       />
 
-      <NAlert v-if="channelNeedsWhitelist" type="info" aria-label="渠道使用范围提示">
-        <p>员工使用白名单模式。当前渠道还没有允许的人员或部门，需配置白名单后才能私聊。{{ groupMembersAllowed ? '已开启群内可用，获准群内仍可按渠道支持的方式使用。' : '群聊也按白名单判断。' }}</p>
-        <NButton v-if="canManage" text type="primary" @click="emit('configure-access')">配置使用范围</NButton>
+      <NAlert v-if="channelNeedsWhitelist" type="info" :aria-label="t('workforce.channels.whitelistNoticeAria')">
+        <p>{{ groupMembersAllowed ? t('workforce.channels.whitelistNoticeGroupAllowed') : t('workforce.channels.whitelistNoticeGroupRestricted') }}</p>
+        <NButton v-if="canManage" text type="primary" @click="emit('configure-access')">{{ t('workforce.channels.configureAccessAction') }}</NButton>
       </NAlert>
 
       <div v-if="currentPlatform === 'feishu' && feishuChannel" class="ch-section">
         <details>
           <summary class="cs-title" style="cursor: pointer;">
-            业务能力授权与具体资源访问状态
-            <span class="cs-sub">· {{ feishuChannel.businessCapabilities?.length ? feishuChannel.businessCapabilities.length + ' 项业务模块检查结果' : '尚无权限检查结果' }}</span>
+            {{ t('workforce.channels.bizCapSummaryTitle') }}
+            <span class="cs-sub">{{ feishuChannel.businessCapabilities?.length ? t('workforce.channels.bizCapSummaryCount', { count: feishuChannel.businessCapabilities.length }) : t('workforce.channels.bizCapSummaryEmpty') }}</span>
           </summary>
           <p class="cs-sub" style="margin: 12px 0;">
-            清晰区分开放平台接口权限与具体业务资源授权状态。
-            <span class="text-note">（重要说明：开放平台接口权限申请成功 ≠ 具体业务资源访问权。例如：云文档 API 权限已获批，但具体文档仍需在飞书文档内将机器人添加为协作者）</span>
+            {{ t('workforce.channels.bizCapDesc') }}
+            <span class="text-note">{{ t('workforce.channels.bizCapNote') }}</span>
           </p>
           <div class="business-capabilities-table">
             <table class="cap-matrix-table">
               <thead>
                 <tr>
-                  <th style="width: 140px;">业务模块</th>
-                  <th style="width: 140px;">开放平台接口权限</th>
-                  <th style="width: 150px;">实际资源访问状态</th>
-                  <th>授权明细与操作指引</th>
+                  <th style="width: 140px;">{{ t('workforce.channels.colBizModule') }}</th>
+                  <th style="width: 140px;">{{ t('workforce.channels.colPlatformAuth') }}</th>
+                  <th style="width: 150px;">{{ t('workforce.channels.colResourceAccess') }}</th>
+                  <th>{{ t('workforce.channels.colAuthDetail') }}</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-if="!feishuChannel.businessCapabilities?.length"><td colspan="4">尚无权限检查结果</td></tr>
+                <tr v-if="!feishuChannel.businessCapabilities?.length"><td colspan="4">{{ t('workforce.channels.bizCapEmpty') }}</td></tr>
                 <tr v-for="cap in (feishuChannel.businessCapabilities || [])" :key="cap.id">
                   <td><strong>{{ cap.name }}</strong></td>
                   <td>
                     <NTag size="tiny" :type="cap.platformAuthStatus === 'authorized' ? 'success' : cap.platformAuthStatus === 'partial' ? 'warning' : 'default'">
-                      {{ cap.platformAuthStatus === 'authorized' ? '已授权' : cap.platformAuthStatus === 'partial' ? '部分授权' : cap.platformAuthStatus === 'unauthorized' ? '未授权' : cap.platformAuthStatus === 'not_detected' ? '未检测到授权' : '状态未知' }}
+                      {{ cap.platformAuthStatus === 'authorized' ? t('workforce.channels.authAuthorized') : cap.platformAuthStatus === 'partial' ? t('workforce.channels.authPartial') : cap.platformAuthStatus === 'unauthorized' ? t('workforce.channels.authUnauthorized') : cap.platformAuthStatus === 'not_detected' ? t('workforce.channels.authNotDetected') : t('workforce.channels.authUnknown') }}
                     </NTag>
                   </td>
                   <td>
                     <NTag size="tiny" :type="cap.resourceAccessStatus === 'ready' ? 'success' : cap.resourceAccessStatus === 'pending_collaborator' ? 'warning' : 'default'">
-                      {{ cap.resourceAccessStatus === 'ready' ? '已就绪' : cap.resourceAccessStatus === 'pending_collaborator' ? '待添加协作人' : cap.resourceAccessStatus === 'not_configured' ? '未配置' : '未确认' }}
+                      {{ cap.resourceAccessStatus === 'ready' ? t('workforce.channels.resReady') : cap.resourceAccessStatus === 'pending_collaborator' ? t('workforce.channels.resPendingCollaborator') : cap.resourceAccessStatus === 'not_configured' ? t('common.state.unconfigured') : t('workforce.channels.resUnconfirmed') }}
                     </NTag>
                   </td>
                   <td class="cap-detail-cell">
                     <span>{{ cap.statusDetail }}</span>
                     <a v-if="realPlatform && cap.id === 'feishu-card-callback'" href="https://open.feishu.cn/document/event-subscription-guide/callback-subscription/add-callback"
-                      target="_blank" rel="noopener noreferrer">飞书配置说明 ↗</a>
+                      target="_blank" rel="noopener noreferrer">{{ t('workforce.channels.feishuConfigGuide') }}</a>
                     <a v-if="realPlatform && canManage !== false && cap.authorizationUrl" :href="cap.authorizationUrl"
-                      target="_blank" rel="noopener noreferrer">去飞书补授权 ↗</a>
+                      target="_blank" rel="noopener noreferrer">{{ t('workforce.channels.feishuGoAuthorize') }}</a>
                   </td>
                 </tr>
               </tbody>
@@ -1695,55 +1698,55 @@ defineExpose({ resetQrState, stopQrTimers });
     </div>
 
     <!-- 智能换绑判定弹窗 -->
-    <NModal v-model:show="showRebindModal" preset="card" :title="`渠道凭据维护与换绑 · ${rebindPlatform === 'feishu' ? '飞书自建机器人' : rebindPlatform === 'wecom' ? '企业微信智能机器人' : '钉钉 Stream 机器人'}`" style="width: min(580px, 94vw);">
+    <NModal v-model:show="showRebindModal" preset="card" :title="t('workforce.channels.rebindModalTitle', { bot: rebindPlatform === 'feishu' ? t('workforce.channels.rebindBotFeishu') : rebindPlatform === 'wecom' ? t('workforce.channels.rebindBotWecom') : t('workforce.channels.rebindBotDingtalk') })" style="width: min(580px, 94vw);">
       <div class="rebind-modal-content">
         <div style="margin-bottom: 14px;">
           <NAlert v-if="!isSwitchingRobot" type="info" :show-icon="true">
-            更新凭据后，平台会重新验证当前机器人连接。
+            {{ t('workforce.channels.rebindSameBotInfo') }}
           </NAlert>
-          <NAlert v-else type="warning" :show-icon="true" aria-label="换绑权限影响">
-            <p>换绑后，旧绑定的人员、部门和群引用将失效。新机器人将按剩余配置鉴权，原工作群需要添加新机器人。</p>
+          <NAlert v-else type="warning" :show-icon="true" :aria-label="t('workforce.channels.rebindImpactAria')">
+            <p>{{ t('workforce.channels.rebindImpactIntro') }}</p>
             <template v-if="rebindImpact">
               <ul style="margin: 6px 0 0 16px; padding: 0; line-height: 1.6; font-size: 12px;">
-                <li>使用范围将失效 {{ rebindImpact.allow_entries }} 条允许项、{{ rebindImpact.deny_entries }} 条拒绝项。</li>
-                <li v-if="rebindImpact.deny_entries">旧名单中的人或部门将失去对应的拒绝限制，使用范围可能扩大。</li>
-                <li v-if="rebindImpact.package_names.length">能力包按剩余名单重新鉴权，范围可能扩大或缩小（{{ rebindImpact.package_names.join('、') }}）。</li>
-                <li v-if="rebindImpact.package_deny_names.length">这些能力包将失去旧拒绝项，权限可能扩大（{{ rebindImpact.package_deny_names.join('、') }}）。</li>
-                <li v-if="rebindImpact.sharing_names.length">含旧群或人员的共享方向将失效（{{ rebindImpact.sharing_names.join('、') }}）。</li>
-                <li v-if="rebindImpact.notification_names.length">这些触发器引用的旧群通知目标将失效（{{ rebindImpact.notification_names.join('、') }}）。</li>
+                <li>{{ t('workforce.channels.rebindImpactCounts', { allow: rebindImpact.allow_entries, deny: rebindImpact.deny_entries }) }}</li>
+                <li v-if="rebindImpact.deny_entries">{{ t('workforce.channels.rebindImpactDenyWarning') }}</li>
+                <li v-if="rebindImpact.package_names.length">{{ t('workforce.channels.rebindImpactPackages', { names: rebindImpact.package_names.join(listSeparator()) }) }}</li>
+                <li v-if="rebindImpact.package_deny_names.length">{{ t('workforce.channels.rebindImpactPackageDenies', { names: rebindImpact.package_deny_names.join(listSeparator()) }) }}</li>
+                <li v-if="rebindImpact.sharing_names.length">{{ t('workforce.channels.rebindImpactSharing', { names: rebindImpact.sharing_names.join(listSeparator()) }) }}</li>
+                <li v-if="rebindImpact.notification_names.length">{{ t('workforce.channels.rebindImpactNotifications', { names: rebindImpact.notification_names.join(listSeparator()) }) }}</li>
               </ul>
             </template>
             <template v-else-if="rebindImpactError">
               <p role="alert">{{ rebindImpactError }}</p>
-              <NButton size="small" @click="rebindImpactRetry++">重新读取换绑影响</NButton>
+              <NButton size="small" @click="rebindImpactRetry++">{{ t('workforce.channels.rebindImpactReload') }}</NButton>
             </template>
-            <p v-else-if="realPlatform" role="status">正在检查换绑影响…</p>
+            <p v-else-if="realPlatform" role="status">{{ t('workforce.channels.rebindImpactLoading') }}</p>
           </NAlert>
         </div>
 
         <NForm label-placement="top">
           <template v-if="rebindPlatform === 'wecom'">
-            <NFormItem label="企业微信智能机器人 BotID (修改将触发换绑)">
-              <NInput v-model:value="rebindForm.botId" placeholder="例如：bot_kiko_8829" @update:value="onRebindFieldChange" />
+            <NFormItem :label="t('workforce.channels.rebindWecomIdLabel')">
+              <NInput v-model:value="rebindForm.botId" :placeholder="t('workforce.channels.rebindWecomIdPlaceholder')" @update:value="onRebindFieldChange" />
             </NFormItem>
             <NFormItem label="Secret">
-              <NInput v-model:value="rebindForm.botSecret" type="password" show-password-on="click" placeholder="输入新的 Bot Secret" @update:value="onRebindFieldChange" />
+              <NInput v-model:value="rebindForm.botSecret" type="password" show-password-on="click" :placeholder="t('workforce.channels.rebindWecomSecretPlaceholder')" @update:value="onRebindFieldChange" />
             </NFormItem>
           </template>
           <template v-else-if="rebindPlatform === 'dingtalk'">
-            <NFormItem label="Client ID（AppKey，修改将触发换绑）">
-              <NInput v-model:value="rebindForm.appKey" placeholder="例如：ding_stream_client" @update:value="onRebindFieldChange" />
+            <NFormItem :label="t('workforce.channels.rebindDingtalkIdLabel')">
+              <NInput v-model:value="rebindForm.appKey" :placeholder="t('workforce.channels.rebindDingtalkIdPlaceholder')" @update:value="onRebindFieldChange" />
             </NFormItem>
-            <NFormItem label="Client Secret（AppSecret）">
-              <NInput v-model:value="rebindForm.appSecret" type="password" show-password-on="click" placeholder="输入新的 AppSecret" @update:value="onRebindFieldChange" />
+            <NFormItem :label="t('workforce.channels.dingtalkSecretLabel')">
+              <NInput v-model:value="rebindForm.appSecret" type="password" show-password-on="click" :placeholder="t('workforce.channels.rebindDingtalkSecretPlaceholder')" @update:value="onRebindFieldChange" />
             </NFormItem>
           </template>
           <template v-else>
-            <NFormItem label="飞书 App ID (修改将触发换绑)">
-              <NInput v-model:value="rebindForm.appId" placeholder="例如：cli_a891024fe" @update:value="onRebindFieldChange" />
+            <NFormItem :label="t('workforce.channels.rebindFeishuIdLabel')">
+              <NInput v-model:value="rebindForm.appId" :placeholder="t('workforce.channels.rebindFeishuIdPlaceholder')" @update:value="onRebindFieldChange" />
             </NFormItem>
-            <NFormItem label="更新 App Secret">
-              <NInput v-model:value="rebindForm.appSecret" type="password" show-password-on="click" placeholder="输入新的 App Secret" @update:value="onRebindFieldChange" />
+            <NFormItem :label="t('workforce.channels.rebindFeishuSecretLabel')">
+              <NInput v-model:value="rebindForm.appSecret" type="password" show-password-on="click" :placeholder="t('workforce.channels.rebindFeishuSecretPlaceholder')" @update:value="onRebindFieldChange" />
             </NFormItem>
           </template>
 
@@ -1753,53 +1756,53 @@ defineExpose({ resetQrState, stopQrTimers });
 
           <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px;">
             <NButton v-if="!realPlatform" size="small" secondary :loading="rebindForm.isTesting" @click="runRebindConnectivityTest">
-              {{ rebindPlatform === 'wecom' ? '检查新凭据格式' : '验证新凭证连接' }}
+              {{ rebindPlatform === 'wecom' ? t('workforce.channels.rebindCheckNewFormat') : t('workforce.channels.rebindVerifyNewConn') }}
             </NButton>
             <span v-if="rebindForm.testReceipt || rebindForm.formatOnly" style="font-size: 12px; color: var(--id-status-success);">
-              {{ rebindForm.formatOnly ? '格式检查通过，换绑后验证连接' : `新凭据验证通过（延迟 ${rebindForm.testLatency}）` }}
+              {{ rebindForm.formatOnly ? t('workforce.channels.rebindFormatShort') : t('workforce.channels.rebindVerifiedShort', { latency: rebindForm.testLatency }) }}
             </span>
           </div>
 
           <div v-if="isSwitchingRobot" style="margin-top: 12px; padding: 10px; background: var(--id-status-danger-soft); border: 1px solid var(--id-status-danger-border); border-radius: var(--id-radius-md);">
             <NCheckbox v-model:checked="rebindForm.confirmedImpact" :disabled="realPlatform && !rebindImpact">
-              <strong style="color: var(--id-status-danger);">我已了解权限变化，确认换绑为新机器人</strong>
+              <strong style="color: var(--id-status-danger);">{{ t('workforce.channels.rebindConfirmCheckbox') }}</strong>
             </NCheckbox>
           </div>
         </NForm>
       </div>
       <template #footer>
         <div style="display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap;">
-          <span v-if="rebindConfigurationChanged" role="status">渠道配置已变更，请关闭窗口并重新加载配置。</span>
-          <NButton @click="showRebindModal = false">取消</NButton>
+          <span v-if="rebindConfigurationChanged" role="status">{{ t('workforce.channels.rebindConfigChangedLong') }}</span>
+          <NButton @click="showRebindModal = false">{{ t('common.action.cancel') }}</NButton>
           <NButton
             type="primary"
             :loading="rebindForm.isSaving"
             :disabled="rebindConfigurationChanged || (!realPlatform && !rebindForm.testReceipt && !(rebindPlatform === 'wecom' && rebindForm.formatOnly)) || (isSwitchingRobot && (!rebindForm.confirmedImpact || (realPlatform && !rebindImpact)))"
             @click="handleExecuteRebind"
           >
-            {{ isSwitchingRobot ? '确认换绑新机器人' : realPlatform ? '验证并更新凭据' : '保存更新凭据' }}
+            {{ isSwitchingRobot ? t('workforce.channels.rebindConfirmSwitchAction') : realPlatform ? t('workforce.channels.rebindVerifyUpdateAction') : t('workforce.channels.rebindSaveUpdateAction') }}
           </NButton>
         </div>
       </template>
     </NModal>
 
     <!-- 飞书多规则匹配创建/编辑弹窗 -->
-    <NModal v-model:show="showFeishuRuleModal" preset="card" :title="editingFeishuRule?.id ? '编辑飞书群触发规则' : '新增飞书群触发规则'" style="width: min(540px, 94vw);">
+    <NModal v-model:show="showFeishuRuleModal" preset="card" :title="editingFeishuRule?.id ? t('workforce.channels.feishuModalEditTitle') : t('workforce.channels.feishuModalAddTitle')" style="width: min(540px, 94vw);">
       <NForm v-if="editingFeishuRule" label-placement="top">
-        <NFormItem label="规则名称">
-          <NInput v-model:value="editingFeishuRule.name" placeholder="例如：PR/MR 合并审查、缺陷报警" />
+        <NFormItem :label="t('workforce.channels.colRuleName')">
+          <NInput v-model:value="editingFeishuRule.name" :placeholder="t('workforce.channels.feishuRuleNamePlaceholder')" />
         </NFormItem>
-        <NFormItem label="匹配方式">
+        <NFormItem :label="t('workforce.channels.feishuMatchMethodLabel')">
           <NRadioGroup v-model:value="editingFeishuRule.type">
             <NSpace wrap>
-              <NRadio value="keyword">关键词匹配 (逗号分隔多个关键词)</NRadio>
-              <NRadio value="regex">高级正则表达式匹配</NRadio>
+              <NRadio value="keyword">{{ t('workforce.channels.feishuMatchKeywordOption') }}</NRadio>
+              <NRadio value="regex">{{ t('workforce.channels.feishuMatchRegexOption') }}</NRadio>
             </NSpace>
           </NRadioGroup>
         </NFormItem>
 
         <div v-if="editingFeishuRule.type === 'regex'" style="margin-bottom: 12px; background: var(--id-bg-subtle); border: 1px solid var(--id-border-subtle); border-radius: var(--id-radius-md); padding: 10px;">
-          <span style="font-size: 12px; font-weight: 600; color: var(--id-text-primary);">常见正则模板快捷填入：</span>
+          <span style="font-size: 12px; font-weight: 600; color: var(--id-text-primary);">{{ t('workforce.channels.feishuRegexTemplatesLabel') }}</span>
           <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px;">
             <NButton
               v-for="tpl in feishuRegexTemplates"
@@ -1813,41 +1816,41 @@ defineExpose({ resetQrState, stopQrTimers });
           </div>
         </div>
 
-        <NFormItem :label="editingFeishuRule.type === 'keyword' ? '匹配关键词 (支持逗号分隔多个)' : '正则表达式 (含斜杠与修饰符)'">
-          <NInput v-model:value="editingFeishuRule.pattern" :placeholder="editingFeishuRule.type === 'keyword' ? '例如：/review, /fix, 前端报错' : '例如：/(?:review|pr|mr)\\s*#?\\d+/i'" />
+        <NFormItem :label="editingFeishuRule.type === 'keyword' ? t('workforce.channels.feishuPatternKeywordLabel') : t('workforce.channels.feishuPatternRegexLabel')">
+          <NInput v-model:value="editingFeishuRule.pattern" :placeholder="editingFeishuRule.type === 'keyword' ? t('workforce.channels.feishuPatternKeywordPlaceholder') : t('workforce.channels.feishuPatternRegexPlaceholder')" />
         </NFormItem>
-        <NFormItem label="规则说明 (可选)">
-          <NInput :value="editingFeishuRule.description || ''" placeholder="说明该规则生效场景" @update:value="v => editingFeishuRule!.description = v" />
+        <NFormItem :label="t('workforce.channels.feishuRuleDescLabel')">
+          <NInput :value="editingFeishuRule.description || ''" :placeholder="t('workforce.channels.feishuRuleDescPlaceholder')" @update:value="v => editingFeishuRule!.description = v" />
         </NFormItem>
-        <NFormItem label="启用该规则">
+        <NFormItem :label="t('workforce.channels.feishuRuleEnableLabel')">
           <NSwitch v-model:value="editingFeishuRule.enabled" />
         </NFormItem>
       </NForm>
       <template #footer>
         <div style="display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap;">
-          <NButton :disabled="isSavingChannelSection" @click="showFeishuRuleModal = false">取消</NButton>
-          <NButton type="primary" :loading="isSavingChannelSection" @click="saveFeishuRule">保存规则</NButton>
+          <NButton :disabled="isSavingChannelSection" @click="showFeishuRuleModal = false">{{ t('common.action.cancel') }}</NButton>
+          <NButton type="primary" :loading="isSavingChannelSection" @click="saveFeishuRule">{{ t('workforce.channels.saveRuleAction') }}</NButton>
         </div>
       </template>
     </NModal>
 
     <!-- 飞书规则命中实时测试器 -->
-    <NModal v-model:show="showFeishuRuleTesterModal" preset="card" title="飞书群消息规则命中实时测试器" style="width: min(520px, 94vw);">
+    <NModal v-model:show="showFeishuRuleTesterModal" preset="card" :title="t('workforce.channels.testerModalTitle')" style="width: min(520px, 94vw);">
       <div style="display: flex; flex-direction: column; gap: 12px;">
-        <p style="font-size: 13px; color: var(--id-text-secondary); margin: 0;">输入一段模拟群消息文本，测试当前所有已启用的多规则命中结果：</p>
+        <p style="font-size: 13px; color: var(--id-text-secondary); margin: 0;">{{ t('workforce.channels.testerDesc') }}</p>
         <NInput
           v-model:value="feishuRuleTestInput"
           type="textarea"
           :rows="3"
-          placeholder="例如：请帮我 review 一下 PR #214 的前端首屏优化方案"
+          :placeholder="t('workforce.channels.testerPlaceholder')"
         />
         <div style="display: flex; justify-content: flex-end;">
-          <NButton type="primary" size="small" @click="testFeishuRulesMatch">运行匹配测试</NButton>
+          <NButton type="primary" size="small" @click="testFeishuRulesMatch">{{ t('workforce.channels.testerRunAction') }}</NButton>
         </div>
 
         <div v-if="feishuRuleTestResult" style="padding: 12px; border-radius: var(--id-radius-md);" :style="{ background: feishuRuleTestResult.matched ? 'var(--id-status-success-soft)' : 'var(--id-status-danger-soft)', border: feishuRuleTestResult.matched ? '1px solid var(--id-status-success-border)' : '1px solid var(--id-status-danger-border)' }">
           <div style="font-weight: 600; font-size: 13px;" :style="{ color: feishuRuleTestResult.matched ? 'var(--id-status-success)' : 'var(--id-status-danger)' }">
-            {{ feishuRuleTestResult.matched ? `成功触发！命中规则：「${feishuRuleTestResult.ruleName}」` : '未命中任何规则，员工将静默忽略该群消息' }}
+            {{ feishuRuleTestResult.matched ? t('workforce.channels.testerHitTitle', { name: feishuRuleTestResult.ruleName ?? '' }) : t('workforce.channels.testerMissTitle') }}
           </div>
           <p style="margin: 4px 0 0 0; font-size: 12px; color: var(--id-text-secondary);">{{ feishuRuleTestResult.reason }}</p>
         </div>

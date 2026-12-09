@@ -67,6 +67,7 @@ type TemplateContent struct {
 }
 type AgentTemplate struct {
 	BuiltinKey            string          `json:"builtin_key,omitempty"`
+	Card                  *TemplateCard   `json:"card,omitempty"`
 	ID                    string          `json:"id"`
 	Scope                 string          `json:"scope"`
 	OwnerWorkspaceID      string          `json:"owner_workspace_id,omitempty"`

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useI18n } from '../i18n';
+const { t } = useI18n();
 const props = defineProps<{
   workspace: string;
   task: string;
@@ -27,7 +29,7 @@ function content(id: string) {
     />
     <figcaption>
       <a :href="content(video.id) + '?download=1'" :download="video.name"
-        >下载视频 · {{ video.name }}</a
+        >{{ t('chat.artifact.downloadVideo', { name: video.name }) }}</a
       >
     </figcaption>
   </figure>

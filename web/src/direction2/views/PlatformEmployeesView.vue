@@ -18,6 +18,7 @@ import { activeWorkspaceId } from '../api/client';
 import { platformRequest } from '../api/platform';
 import { agentsApi, type Agent, type AgentConfiguration } from '../api/agents';
 import { modelProfilesApi, modelOptions, modelSelection, choiceValue, type ModelChoice } from '../api/models';
+import { t } from '../i18n';
 
 const props = defineProps<{ selectedEmployeeId?: string | undefined }>();
 const emit = defineEmits<{ navigate: [target: string, param?: string, targetId?: string] }>();
@@ -39,11 +40,11 @@ const setupDirty = ref(false), setupBusy = ref(false);
 const avatarPicker = ref(false);
 type DetailTab = 'overview'|'persona'|'packages'|'channels'|'triggers'|'rules';
 const activeDetailTab = ref<DetailTab>('persona');
-const detailTabs: {key: DetailTab; label: string}[] = [
-  {key:'overview',label:'概览与就绪检查'}, {key:'persona',label:'设定与模型'},
-  {key:'packages',label:'能力包与授权'}, {key:'channels',label:'渠道接入与群策略'},
-  {key:'triggers',label:'自动触发器'}, {key:'rules',label:'权限与确认规则'}
-];
+const detailTabs = computed<{key: DetailTab; label: string}[]>(() => [
+  {key:'overview',label:t('workforce.employees.tabOverview')}, {key:'persona',label:t('workforce.employees.tabPersona')},
+  {key:'packages',label:t('workforce.employees.tabPackages')}, {key:'channels',label:t('workforce.employees.tabChannels')},
+  {key:'triggers',label:t('workforce.employees.tabTriggers')}, {key:'rules',label:t('workforce.employees.tabRules')}
+]);
 const sharingOpen = ref(false);
 const selectedChannel = ref<ChannelProvider>('feishu');
 type DraftHandler = {hasUnsaved:()=>boolean;save:()=>Promise<boolean>;discard:()=>void;getLabel?:()=>string};
@@ -53,11 +54,11 @@ function discardChildren(handlers:DraftHandler[]) { discardingChildren=true; try
 provide('d2DraftGuard', {register:(handler:DraftHandler)=>childDrafts.add(handler),unregister:(handler:DraftHandler)=>childDrafts.delete(handler)});
 function navigateDetail(action:()=>void) {
   if (saving.value || setupBusy.value || actionBusy.value) return;
-  if (packagesPanel.value?.hasOpenEditor()) { message.warning('请先保存或关闭能力包编辑窗口。'); return; }
+  if (packagesPanel.value?.hasOpenEditor()) { message.warning(t('workforce.employees.closePackageEditorFirst')); return; }
   const pending=[...childDrafts].filter(h=>h.hasUnsaved());
   const current=detailGeneration, workspace=activeWorkspaceId.value;
   if (dirty.value || pending.length) {
-    dialog.warning({title:'存在未保存的配置草稿',content:'切换页面将放弃本次未保存的修改。',positiveText:'放弃修改',negativeText:'继续编辑',onPositiveClick:()=>{
+    dialog.warning({title:t('workforce.employees.unsavedTitle'),content:t('workforce.employees.unsavedContent'),positiveText:t('common.confirm.discard'),negativeText:t('common.confirm.stay'),onPositiveClick:()=>{
       if(current!==detailGeneration || workspace!==activeWorkspaceId.value)return;
       discardChildren(pending); if(selected.value) reset(selected.value); setupDirty.value=false; action();
     }}); return;
@@ -113,13 +114,13 @@ async function loadModels(workspace: string, current: number, signal: AbortSigna
     for (let p = 1; ; p++) {
       const result = await modelProfilesApi.choices(workspace, p, signal);
       if (current !== generation) return;
-      if (result.page !== p || result.items.some(item => seen.has(choiceValue(item)))) throw new Error('模型分页响应重复或页码错误，请重试或联系管理员。');
+      if (result.page !== p || result.items.some(item => seen.has(choiceValue(item)))) throw new Error(t('workforce.employees.modelPaginationError'));
       result.items.forEach(item => seen.add(choiceValue(item)));
       all.push(...result.items);
       if (!result.items.length || all.length >= result.total) break;
     }
     if (current === generation) models.value = all;
-  } catch (err) { if (current === generation) modelError.value = err instanceof Error ? err.message : '模型读取失败'; }
+  } catch (err) { if (current === generation) modelError.value = err instanceof Error ? err.message : t('workforce.employees.modelLoadFailed'); }
 }
 async function load() {
   const current = ++generation;
@@ -133,7 +134,7 @@ async function load() {
     const [list, info] = await Promise.all([agentsApi.list(workspace, page.value, signal), platformRequest<{ role: string }>(`/workspaces/${encodeURIComponent(workspace)}`, { signal })]);
     if (current !== generation) return;
     items.value = list.items; total.value = list.total; role.value = info.role;
-  } catch (err) { if (current === generation) error.value = err instanceof Error ? err.message : '员工列表读取失败'; }
+  } catch (err) { if (current === generation) error.value = err instanceof Error ? err.message : t('workforce.employees.listLoadFailed'); }
   finally { await modelLoad; if (current === generation) loading.value = false; }
 }
 async function open(id?: string) {
@@ -144,14 +145,14 @@ async function open(id?: string) {
   try {
     const agent = await agentsApi.get(workspace, id);
     if (current === detailGeneration && workspace === activeWorkspaceId.value) reset(agent);
-  } catch (err) { if (current === detailGeneration) { detailFailed.value = true; detailError.value = err instanceof Error ? err.message : '员工详情读取失败'; } }
+  } catch (err) { if (current === detailGeneration) { detailFailed.value = true; detailError.value = err instanceof Error ? err.message : t('workforce.reuse.loadFailed'); } }
   finally { if (current === detailGeneration) detailLoading.value = false; }
 }
 function close() { if(discardingChildren)return; navigateDetail(() => { show.value = false; ++detailGeneration; }); }
 // Child panels already confirm their own drafts before emitting close.
 function closeFromPanel() { if(discardingChildren)return; show.value=false; ++detailGeneration; }
 async function save(): Promise<boolean> {
-  if (setupDirty.value || setupBusy.value) { detailError.value = '请先保存接入或使用范围设置，再保存并离开。'; return false; }
+  if (setupDirty.value || setupBusy.value) { detailError.value = t('workforce.employees.saveSetupFirst'); return false; }
   if (!canSave.value) return false;
   const workspace = activeWorkspaceId.value; const current = detailGeneration;
   const { model_profile_id: choice, ...fields } = form.value;
@@ -161,11 +162,11 @@ async function save(): Promise<boolean> {
   try {
     const saved = selected.value ? await agentsApi.update(workspace, selected.value, { ...config, ...(confirmBilling.value ? { confirm_platform_billing: true } : {}) }) : await agentsApi.create(workspace, config);
     if (workspace !== activeWorkspaceId.value || current !== detailGeneration) return false;
-    reset(saved); message.success('员工配置已保存');
+    reset(saved); message.success(t('workforce.employees.savedSuccess'));
     await load(); // list errors never overwrite successful write.
     return true;
   } catch (err) {
-    if (workspace === activeWorkspaceId.value && current === detailGeneration) detailError.value = err instanceof Error ? err.message : '保存失败';
+    if (workspace === activeWorkspaceId.value && current === detailGeneration) detailError.value = err instanceof Error ? err.message : t('workforce.employees.saveFailed');
     return false;
   } finally { if (current === detailGeneration) saving.value = false; }
 }
@@ -177,11 +178,11 @@ async function toggle(agent: Agent) {
     const updated = await agentsApi.setEnabled(workspace, agent);
     if (workspace !== activeWorkspaceId.value) return;
     if(selected.value?.id===agent.id) reset(updated);
-    message.success(agent.enabled ? '员工已停用' : '员工已启用'); await load();
-  } catch (err) { if (workspace === activeWorkspaceId.value) message.error(err instanceof Error ? err.message : '操作失败'); }
+    message.success(agent.enabled ? t('workforce.employees.disabledSuccess') : t('workforce.employees.enabledSuccess')); await load();
+  } catch (err) { if (workspace === activeWorkspaceId.value) message.error(err instanceof Error ? err.message : t('workforce.employees.actionFailed')); }
   finally { actionBusy.value = false; }
 }
-const draft = { hasUnsaved: () => dirty.value || saving.value || setupBusy.value || [...childDrafts].some(h=>h.hasUnsaved()), getLabel: () => '员工配置',
+const draft = { hasUnsaved: () => dirty.value || saving.value || setupBusy.value || [...childDrafts].some(h=>h.hasUnsaved()), getLabel: () => t('workforce.employees.guardLabel'),
   save: async()=>{for(const h of childDrafts)if(h.hasUnsaved()&&!await h.save())return false;return dirty.value?save():true;},
   discard: () => { discardChildren([...childDrafts]); show.value = false; ++detailGeneration; } };
 const guard = inject<{ register: (handler: typeof draft) => void; unregister: (handler: typeof draft) => void }>('d2DraftGuard');
@@ -202,16 +203,16 @@ onUnmounted(() => { ++generation; ++detailGeneration; controller?.abort(); guard
     <template v-if="!show">
     <header class="list-header">
       <div class="header-titles">
-        <h1 class="view-title">AI 员工</h1>
-        <p class="view-subtitle">配置员工职责与执行模型。保存即生效，无需单独发布。</p>
+        <h1 class="view-title">{{ t('workforce.directory.pageTitle') }}</h1>
+        <p class="view-subtitle">{{ t('workforce.employees.subtitle') }}</p>
       </div>
       <div v-if="canManage" class="btn-group">
-        <NButton size="small" secondary @click="emit('navigate', 'market')">从模板创建</NButton>
-        <NButton size="small" type="primary" :disabled="loading || !!modelError" @click="open()">新建 AI 员工</NButton>
+        <NButton size="small" secondary @click="emit('navigate', 'market')">{{ t('workforce.directory.fromTemplate') }}</NButton>
+        <NButton size="small" type="primary" :disabled="loading || !!modelError" @click="open()">{{ t('workforce.create.modalTitle') }}</NButton>
       </div>
     </header>
 
-    <NAlert type="info" class="scope-notice">Web 对话已接入；渠道配置保存与实际连接分别展示；定时与 Webhook 可在自动化任务中管理；人工确认尚未接入。</NAlert>
+    <NAlert type="info" class="scope-notice">{{ t('workforce.employees.scopeNotice') }}</NAlert>
 
     <div v-if="loading" class="wf-skeleton-wrap">
       <div class="wf-skeleton-bar">
@@ -228,41 +229,41 @@ onUnmounted(() => { ++generation; ++detailGeneration; controller?.abort(); guard
     </div>
 
     <div v-else-if="error" class="wf-error-card" role="alert">
-      <p class="wf-error-title">无法读取员工列表</p>
+      <p class="wf-error-title">{{ t('workforce.employees.errorCardTitle') }}</p>
       <p class="wf-error-desc">{{ error }}</p>
-      <NButton type="primary" size="small" @click="load">重新加载</NButton>
+      <NButton type="primary" size="small" @click="load">{{ t('workforce.employees.reloadListBtn') }}</NButton>
     </div>
 
     <template v-else>
       <NAlert v-if="modelError" type="warning" class="scope-notice">
-        模型列表读取失败：{{ modelError }}
-        <NButton size="small" style="margin-left: 8px;" @click="load">重试</NButton>
+        {{ t('workforce.employees.modelListErrorPrefix', { error: modelError }) }}
+        <NButton size="small" style="margin-left: 8px;" @click="load">{{ t('common.action.retry') }}</NButton>
       </NAlert>
-      <NAlert v-if="!canManage" type="info" class="scope-notice">当前仅可查看，修改需要工作区管理员权限。</NAlert>
+      <NAlert v-if="!canManage" type="info" class="scope-notice">{{ t('workforce.employees.readOnlyNotice') }}</NAlert>
 
       <div v-if="items.length" class="list-filter-bar">
         <div class="filter-pills">
           <button type="button" class="pill-btn" :class="{ active: statusFilter === 'all' }" @click="statusFilter = 'all'">
-            全部员工 ({{ items.length }})
+            {{ t('workforce.employees.filterAllCount', { count: items.length }) }}
           </button>
           <button type="button" class="pill-btn" :class="{ active: statusFilter === 'enabled' }" @click="statusFilter = 'enabled'">
-            已启用 ({{ items.filter(a => a.enabled).length }})
+            {{ t('workforce.employees.filterEnabledCount', { count: items.filter(a => a.enabled).length }) }}
           </button>
           <button type="button" class="pill-btn" :class="{ active: statusFilter === 'disabled' }" @click="statusFilter = 'disabled'">
-            已停用 ({{ items.filter(a => !a.enabled).length }})
+            {{ t('workforce.employees.filterDisabledCount', { count: items.filter(a => !a.enabled).length }) }}
           </button>
         </div>
-        <span class="filter-count-summary tabular-num">本页 {{ filteredItems.length }} / 共 {{ total }} 位</span>
+        <span class="filter-count-summary tabular-num">{{ t('workforce.employees.pageCountSummary', { shown: filteredItems.length, total }) }}</span>
       </div>
 
       <div v-if="!items.length" class="empty-filter-card">
-        <NEmpty description="还没有 AI 员工">
+        <NEmpty :description="t('workforce.employees.emptyTitle')">
           <template #extra>
             <div style="display: flex; flex-direction: column; align-items: center; gap: 10px;">
-              <p class="field-note">为员工起个名字，选择已通过测试的模型，即可保存基础配置。</p>
+              <p class="field-note">{{ t('workforce.employees.emptyHint') }}</p>
               <div v-if="canManage" class="btn-group">
-                <NButton size="small" secondary @click="emit('navigate', 'market')">从模板创建</NButton>
-                <NButton size="small" type="primary" :disabled="loading || !!modelError" @click="open()">新建 AI 员工</NButton>
+                <NButton size="small" secondary @click="emit('navigate', 'market')">{{ t('workforce.directory.fromTemplate') }}</NButton>
+                <NButton size="small" type="primary" :disabled="loading || !!modelError" @click="open()">{{ t('workforce.create.modalTitle') }}</NButton>
               </div>
             </div>
           </template>
@@ -270,9 +271,9 @@ onUnmounted(() => { ++generation; ++detailGeneration; controller?.abort(); guard
       </div>
 
       <div v-else-if="!filteredItems.length" class="empty-filter-card">
-        <NEmpty description="当前筛选条件下暂无 AI 员工">
+        <NEmpty :description="t('workforce.employees.filteredEmptyTitle')">
           <template #extra>
-            <NButton size="small" @click="statusFilter = 'all'">重置筛选条件</NButton>
+            <NButton size="small" @click="statusFilter = 'all'">{{ t('workforce.directory.resetFilters') }}</NButton>
           </template>
         </NEmpty>
       </div>
@@ -303,27 +304,27 @@ onUnmounted(() => { ++generation; ++detailGeneration; controller?.abort(); guard
                 </div>
                 <span class="wf-status-pill" :class="agent.enabled ? 'is-success' : ''">
                   <span class="wf-status-dot" />
-                  {{ agent.enabled ? '已启用' : '已停用' }}
+                  {{ agent.enabled ? t('common.state.enabled') : t('common.state.disabled') }}
                 </span>
               </div>
 
-              <p class="ec-role">{{ agent.role || '未填写岗位职责' }}</p>
+              <p class="ec-role">{{ agent.role || t('workforce.employees.roleEmpty') }}</p>
             </div>
 
             <div class="ec-resources-row">
               <span class="ec-model-pill" :title="agent.model_name">
                 {{ agent.model_name }}
-                <span v-if="agent.model_available === false" class="ec-model-warn">（当前不可用）</span>
+                <span v-if="agent.model_available === false" class="ec-model-warn">{{ t('workforce.employees.modelUnavailableSuffix') }}</span>
               </span>
             </div>
 
             <div class="ec-config-shortcuts">
               <div class="ec-shortcut-row">
-                <NButton size="tiny" secondary @click="openTab(agent, 'packages')">能力包与授权</NButton>
+                <NButton size="tiny" secondary @click="openTab(agent, 'packages')">{{ t('workforce.employees.tabPackages') }}</NButton>
                 <template v-if="canManage">
-                  <NButton size="tiny" secondary @click="openTab(agent, 'rules')">统一使用配置</NButton>
-                  <NButton size="tiny" secondary @click="openTab(agent, 'channels', undefined, true)">群共享策略</NButton>
-                  <NButton size="tiny" secondary @click="openTab(agent, 'triggers')">自动化任务</NButton>
+                  <NButton size="tiny" secondary @click="openTab(agent, 'rules')">{{ t('workforce.employees.shortcutUsage') }}</NButton>
+                  <NButton size="tiny" secondary @click="openTab(agent, 'channels', undefined, true)">{{ t('workforce.employees.shortcutSharing') }}</NButton>
+                  <NButton size="tiny" secondary @click="openTab(agent, 'triggers')">{{ t('workforce.employees.shortcutTriggers') }}</NButton>
                 </template>
               </div>
               <div v-if="canManage" class="ec-shortcut-row">
@@ -335,7 +336,7 @@ onUnmounted(() => { ++generation; ++detailGeneration; controller?.abort(); guard
                   @click="openTab(agent, 'channels', channel)"
                 >
                   <D2ChannelLogo :platform="channel" :size="13" />
-                  <span style="margin-left: 4px;">{{ channelLabels[channel] }}渠道</span>
+                  <span style="margin-left: 4px;">{{ t('workforce.employees.channelShortcut', { channel: channelLabels[channel] }) }}</span>
                 </NButton>
               </div>
             </div>
@@ -347,13 +348,13 @@ onUnmounted(() => { ++generation; ++detailGeneration; controller?.abort(); guard
               Pi · {{ agent.model_name }}
             </p>
             <div class="ec-footer-actions">
-              <NButton size="small" color="#18181B" @click="emit('navigate', 'chat', undefined, agent.id)">开始对话</NButton>
-              <NButton size="small" secondary @click="open(agent.id)">{{ canManage ? '配置员工' : '查看详情' }}</NButton>
+              <NButton size="small" color="#18181B" @click="emit('navigate', 'chat', undefined, agent.id)">{{ t('workforce.directory.startChat') }}</NButton>
+              <NButton size="small" secondary @click="open(agent.id)">{{ canManage ? t('workforce.employees.configureEmployee') : t('common.action.viewDetails') }}</NButton>
               <NPopconfirm v-if="canManage" @positive-click="toggle(agent)">
                 <template #trigger>
-                  <NButton size="small" quaternary :type="agent.enabled ? 'error' : 'primary'" :disabled="actionBusy || (!agent.enabled && agent.model_available === false)">{{ agent.enabled ? '停用' : '启用' }}</NButton>
+                  <NButton size="small" quaternary :type="agent.enabled ? 'error' : 'primary'" :disabled="actionBusy || (!agent.enabled && agent.model_available === false)">{{ agent.enabled ? t('common.action.disable') : t('common.action.enable') }}</NButton>
                 </template>
-                {{ agent.enabled ? '停用后停止受理新输入和新的官方模型请求，已发出的模型请求可以完成。' : '重新启用不会恢复此前被拒绝的输入。' }}
+                {{ agent.enabled ? t('workforce.employees.disableCardConfirm') : t('workforce.employees.enableConfirm') }}
               </NPopconfirm>
             </div>
           </footer>
@@ -367,45 +368,45 @@ onUnmounted(() => { ++generation; ++detailGeneration; controller?.abort(); guard
 
     </template>
     <div v-else class="employee-detail-container">
-      <NAlert v-if="error || modelError" type="warning">配置操作结果不受列表刷新影响；刷新失败：{{error || modelError}} <NButton text @click="load">重新读取列表</NButton></NAlert>
+      <NAlert v-if="error || modelError" type="warning">{{ t('workforce.employees.detailRefreshWarning', { error: error || modelError }) }}<NButton text @click="load">{{ t('workforce.employees.reloadListLink') }}</NButton></NAlert>
       <div class="detail-top-bar">
         <div class="detail-hero-left">
-          <button class="back-link-btn" :disabled="saving || setupBusy" @click="close">← 返回员工列表</button>
+          <button class="back-link-btn" :disabled="saving || setupBusy" @click="close">{{ t('workforce.employees.backToList') }}</button>
           <div class="emp-profile-summary">
-            <D2EmployeeAvatar :name="form.name || 'AI 员工'" :preset="form.avatar" :identity-key="selected?.id" size="lg" />
-            <div class="profile-titles"><div class="pt-row"><h2>{{ selected?.name || '新建 AI 员工' }}</h2><span class="engine-label">Pi</span><span v-if="selected" class="ec-code">v{{ selected.config_version }}</span><NTag v-if="dirty" size="small" type="warning">未保存</NTag></div><p>{{ selected?.role || '配置员工职责、模型与工作渠道' }}</p></div>
+            <D2EmployeeAvatar :name="form.name || t('workforce.directory.pageTitle')" :preset="form.avatar" :identity-key="selected?.id" size="lg" />
+            <div class="profile-titles"><div class="pt-row"><h2>{{ selected?.name || t('workforce.create.modalTitle') }}</h2><span class="engine-label">Pi</span><span v-if="selected" class="ec-code">v{{ selected.config_version }}</span><NTag v-if="dirty" size="small" type="warning">{{ t('workforce.common.unsaved') }}</NTag></div><p>{{ selected?.role || t('workforce.employees.newSubtitle') }}</p></div>
           </div>
         </div>
         <div v-if="selected" class="detail-hero-actions">
-          <NButton size="small" type="primary" @click="navigateDetail(()=>emit('navigate','chat',undefined,selected?.id))">{{ selected.enabled ? '开始对话' : '查看历史对话' }}</NButton>
-          <NPopconfirm v-if="canManage" @positive-click="toggle(selected)"><template #trigger><NButton size="small" :disabled="actionBusy || dirty || setupBusy" :type="selected.enabled?'error':'primary'" secondary>{{ selected.enabled ? '停用员工' : '恢复在岗' }}</NButton></template>{{ selected.enabled ? '停用后停止受理新输入；已发出的模型请求可以完成。' : '重新启用不会恢复此前被拒绝的输入。' }}</NPopconfirm>
+          <NButton size="small" type="primary" @click="navigateDetail(()=>emit('navigate','chat',undefined,selected?.id))">{{ selected.enabled ? t('workforce.directory.startChat') : t('workforce.directory.viewHistoryChat') }}</NButton>
+          <NPopconfirm v-if="canManage" @positive-click="toggle(selected)"><template #trigger><NButton size="small" :disabled="actionBusy || dirty || setupBusy" :type="selected.enabled?'error':'primary'" secondary>{{ selected.enabled ? t('workforce.employees.disableEmployeeAction') : t('workforce.employees.restoreEmployeeAction') }}</NButton></template>{{ selected.enabled ? t('workforce.employees.disableDetailConfirm') : t('workforce.employees.enableConfirm') }}</NPopconfirm>
         </div>
       </div>
-      <NAlert v-if="selected && !selected.enabled" type="warning">该 AI 员工已被管理员停用，不再受理新输入。</NAlert>
-      <nav v-if="selected" class="detail-tabs" aria-label="员工配置模块">
+      <NAlert v-if="selected && !selected.enabled" type="warning">{{ t('workforce.employees.disabledBanner') }}</NAlert>
+      <nav v-if="selected" class="detail-tabs" :aria-label="t('workforce.employees.detailTabsAria')">
         <button v-for="tab in detailTabs" :key="tab.key" type="button" :class="{active:activeDetailTab===tab.key}" :aria-current="activeDetailTab===tab.key?'page':undefined" @click="switchTab(tab.key)">{{tab.label}}</button>
       </nav>
-        <p v-if="detailLoading" class="field-note">正在读取详情…</p>
+        <p v-if="detailLoading" class="field-note">{{ t('workforce.employees.loadingDetail') }}</p>
         <template v-else>
           <NAlert v-if="detailError" type="error" class="scope-notice">
             {{ detailError }}
-            <p v-if="selected" style="margin: 4px 0 0 0;">如配置已被他人修改，请关闭后重新打开，核对最新版本再编辑。</p>
+            <p v-if="selected" style="margin: 4px 0 0 0;">{{ t('workforce.employees.conflictHint') }}</p>
           </NAlert>
 
           <NForm v-if="!detailFailed && activeDetailTab === 'persona'" :disabled="!canManage || saving" label-placement="top" class="emp-drawer-form">
             <div class="form-block">
-              <h4 class="fb-title">1. 员工档案与头像</h4>
-              <NFormItem label="员工名称（必填）">
-                <NInput v-model:value="form.name" :maxlength="100" placeholder="例如：研发助手" />
+              <h4 class="fb-title">{{ t('workforce.employees.sectionProfile') }}</h4>
+              <NFormItem :label="t('workforce.employees.nameRequiredLabel')">
+                <NInput v-model:value="form.name" :maxlength="100" :placeholder="t('workforce.employees.namePlaceholder')" />
               </NFormItem>
-              <NFormItem label="岗位职责（选填）">
-                <NInput v-model:value="form.role" :maxlength="2000" placeholder="例如：协助研发团队排查问题" />
+              <NFormItem :label="t('workforce.employees.roleOptionalLabel')">
+                <NInput v-model:value="form.role" :maxlength="2000" :placeholder="t('workforce.employees.rolePlaceholder')" />
               </NFormItem>
-              <NFormItem label="员工头像">
+              <NFormItem :label="t('workforce.create.avatarLabel')">
                 <div style="width: 100%;">
                   <div class="avatar-current">
-                    <D2EmployeeAvatar :name="form.name || 'AI 员工'" :preset="form.avatar" size="lg" />
-                    <NButton size="small" secondary @click="avatarPicker = !avatarPicker">选择头像</NButton>
+                    <D2EmployeeAvatar :name="form.name || t('workforce.directory.pageTitle')" :preset="form.avatar" size="lg" />
+                    <NButton size="small" secondary @click="avatarPicker = !avatarPicker">{{ t('workforce.employees.chooseAvatar') }}</NButton>
                   </div>
                   <div v-if="avatarPicker" class="avatar-picker">
                     <button
@@ -414,12 +415,12 @@ onUnmounted(() => { ++generation; ++detailGeneration; controller?.abort(); guard
                       type="button"
                       class="avatar-preset-btn"
                       :class="{ selected: form.avatar === preset }"
-                      :aria-label="`选择头像 ${preset}`"
+                      :aria-label="t('workforce.create.selectAvatarTitle', { preset })"
                       :aria-pressed="form.avatar === preset"
                       :disabled="!canManage || saving"
                       @click="form.avatar = preset; avatarPicker = false"
                     >
-                      <D2EmployeeAvatar :name="form.name || 'AI 员工'" :preset="preset" size="sm" />
+                      <D2EmployeeAvatar :name="form.name || t('workforce.directory.pageTitle')" :preset="preset" size="sm" />
                     </button>
                   </div>
                 </div>
@@ -427,34 +428,34 @@ onUnmounted(() => { ++generation; ++detailGeneration; controller?.abort(); guard
             </div>
 
             <div class="form-block">
-              <h4 class="fb-title">2. 执行引擎与基座模型</h4>
-              <NFormItem label="执行引擎">
+              <h4 class="fb-title">{{ t('workforce.employees.sectionEngine') }}</h4>
+              <NFormItem :label="t('workforce.employees.engineLabel')">
                 <div class="engine-readonly-row">
                   <span class="engine-label">Pi</span>
-                  <span class="field-note">生成参数由执行引擎管理</span>
+                  <span class="field-note">{{ t('workforce.employees.engineManagedHint') }}</span>
                 </div>
               </NFormItem>
-              <NFormItem label="员工模型（必填）">
-                <NSelect v-model:value="form.model_profile_id" :options="options" placeholder="选择已通过测试且已启用的模型" />
+              <NFormItem :label="t('workforce.employees.modelRequiredLabel')">
+                <NSelect v-model:value="form.model_profile_id" :options="options" :placeholder="t('workforce.employees.modelSelectPlaceholder')" />
               </NFormItem>
               <NAlert v-if="!modelError && !models.some(m => m.enabled && m.validated)" type="warning" style="margin-bottom: 8px;">
-                尚无可用模型，请先在资源库添加并测试模型。
-                <NButton text type="primary" style="margin-left: 6px;" @click="emit('navigate', 'resources', 'models')">前往模型配置</NButton>
+                {{ t('workforce.employees.noAvailableModels') }}
+                <NButton text type="primary" style="margin-left: 6px;" @click="emit('navigate', 'resources', 'models')">{{ t('workforce.employees.goModelConfig') }}</NButton>
               </NAlert>
-              <p class="field-hint">员工对话和任务执行都使用所选模型，不会回退到工作区默认模型。</p>
-              <p v-if="officialApplies && selected?.payer" class="field-hint">官方模型费用由 {{ selected.payer.name }} 的积分账户支付。</p>
-              <p v-if="officialApplies && !selected" class="field-hint">该员工使用官方模型产生的费用将从工作区所有者的积分账户扣除。</p>
+              <p class="field-hint">{{ t('workforce.employees.modelNoFallbackHint') }}</p>
+              <p v-if="officialApplies && selected?.payer" class="field-hint">{{ t('workforce.reuse.payerNote', { name: selected.payer.name }) }}</p>
+              <p v-if="officialApplies && !selected" class="field-hint">{{ t('workforce.employees.newOfficialBillingHint') }}</p>
               <div v-if="firstBinding" style="margin-top: 4px;">
-                <NCheckbox v-model:checked="confirmBilling">确认该员工使用官方模型的费用从工作区所有者的积分账户扣除</NCheckbox>
+                <NCheckbox v-model:checked="confirmBilling">{{ t('workforce.employees.confirmBillingCheckbox') }}</NCheckbox>
               </div>
             </div>
 
             <div v-if="selected" class="form-block">
-              <h4 class="fb-title">3. 岗位行为规范</h4>
-              <NFormItem label="岗位行为规范（选填）">
-                <NInput v-model:value="form.instruction" type="textarea" :autosize="{ minRows: 5, maxRows: 16 }" :maxlength="8000" placeholder="说明员工该做什么、如何协作及应遵循的限制。可以稍后补充。" />
+              <h4 class="fb-title">{{ t('workforce.employees.sectionInstruction') }}</h4>
+              <NFormItem :label="t('workforce.employees.instructionOptionalLabel')">
+                <NInput v-model:value="form.instruction" type="textarea" :autosize="{ minRows: 5, maxRows: 16 }" :maxlength="8000" :placeholder="t('workforce.employees.instructionPlaceholder')" />
               </NFormItem>
-              <p class="field-hint">当前配置版本 v{{ selected.config_version }}。更新从主对话下一轮起生效，新任务和首次启动的待办使用最新配置。已启动的任务继续使用启动时的配置。</p>
+              <p class="field-hint">{{ t('workforce.employees.configVersionHint', { version: selected.config_version }) }}</p>
             </div>
           </NForm>
 
@@ -473,24 +474,24 @@ onUnmounted(() => { ++generation; ++detailGeneration; controller?.abort(); guard
 
         <div v-if="activeDetailTab === 'persona'" class="detail-save-footer">
           <div class="drawer-footer-actions">
-            <NButton :disabled="saving || setupBusy" @click="close">取消</NButton>
-            <NButton v-if="canManage" type="primary" :disabled="!canSave" :loading="saving" @click="save">{{ selected ? '保存配置' : '创建员工' }}</NButton>
+            <NButton :disabled="saving || setupBusy" @click="close">{{ t('common.action.cancel') }}</NButton>
+            <NButton v-if="canManage" type="primary" :disabled="!canSave" :loading="saving" @click="save">{{ selected ? t('workforce.employees.saveConfigAction') : t('workforce.employees.createEmployeeAction') }}</NButton>
           </div>
         </div>
 
 
       <template v-if="selected && !detailLoading && !detailFailed">
         <section v-if="activeDetailTab==='overview'" class="overview-facts">
-          <h3>员工状态</h3><p>{{selected.enabled?'已启用':'已停用'}} · {{selected.model_name}} · {{selected.model_available?'模型可用':'模型当前不可用'}}</p>
-          <p>员工配置已保存不代表渠道已连接；请在渠道接入中核对实时状态。</p>
-          <NButton @click="switchTab('channels')">查看渠道接入</NButton>
-          <NButton @click="switchTab('packages')">查看能力包与授权</NButton>
+          <h3>{{ t('workforce.employees.overviewStatusTitle') }}</h3><p>{{selected.enabled?t('common.state.enabled'):t('common.state.disabled')}} · {{selected.model_name}} · {{selected.model_available?t('workforce.employees.modelAvailable'):t('workforce.directory.modelUnavailable')}}</p>
+          <p>{{ t('workforce.employees.overviewChannelHint') }}</p>
+          <NButton @click="switchTab('channels')">{{ t('workforce.employees.viewChannelsAction') }}</NButton>
+          <NButton @click="switchTab('packages')">{{ t('workforce.employees.viewPackagesAction') }}</NButton>
         </section>
         <PlatformPackagesPanel v-if="activeDetailTab==='packages'" ref="packagesPanel" :employee-id="selected.id" />
         <section v-if="activeDetailTab==='channels'">
-          <nav class="channel-tabs" aria-label="渠道选择">
+          <nav class="channel-tabs" :aria-label="t('workforce.employees.channelTabsAria')">
             <NButton v-for="channel in channelProviders" :key="channel" :type="selectedChannel===channel&&!sharingOpen?'primary':'default'" @click="switchChannel(channel)"><D2ChannelLogo :platform="channel" :size="17" /> {{channelLabels[channel]}}</NButton>
-            <NButton :type="sharingOpen?'primary':'default'" @click="navigateDetail(()=>{sharingOpen=true})">群共享策略</NButton>
+            <NButton :type="sharingOpen?'primary':'default'" @click="navigateDetail(()=>{sharingOpen=true})">{{ t('workforce.employees.shortcutSharing') }}</NButton>
           </nav>
           <PlatformSharingPanel v-if="sharingOpen" :workspace="activeWorkspaceId" :employee-id="selected.id" :can-manage="canManage" @close="closeFromPanel" />
           <PlatformFeishuPanel v-else :key="`${selected.id}:${selectedChannel}`" :provider="selectedChannel" :workspace="activeWorkspaceId" :employee-id="selected.id" :employee-name="selected.name" :can-manage="canManage" @close="closeFromPanel" />
@@ -498,7 +499,7 @@ onUnmounted(() => { ++generation; ++detailGeneration; controller?.abort(); guard
         <PlatformTriggersPanel v-if="activeDetailTab==='triggers'" :workspace="activeWorkspaceId" :employee-id="selected.id" :can-manage="canManage" :can-trace="['owner', 'admin'].includes(role)" @close="closeFromPanel" />
         <section v-if="activeDetailTab==='rules'">
           <PlatformUsagePanel :workspace="activeWorkspaceId" :employee-id="selected.id" :can-manage="canManage" @close="closeFromPanel" />
-          <NAlert type="info">事项交接与人工确认尚未开放，当前仅配置员工统一使用范围与群触发规则。</NAlert>
+          <NAlert type="info">{{ t('workforce.employees.rulesScopeNotice') }}</NAlert>
         </section>
       </template>
     </div>

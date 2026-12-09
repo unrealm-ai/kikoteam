@@ -7,6 +7,7 @@ category: channels
 order: 1
 updatedAt: "2026-12-06"
 publishedAt: "2026-12-06"
+translationKey: im-channels
 tags: ["飞书", "钉钉", "企业微信", "长连接", "跨群协作"]
 keywords: ["飞书AI员工", "钉钉AI员工", "企业微信AI员工", "飞书WebSocket长连接", "钉钉Stream", "跨IM协同"]
 related:

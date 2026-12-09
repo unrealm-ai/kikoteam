@@ -1,10 +1,42 @@
 import type { SessionEvent } from '../api/manager';
 import type { TaskRecord } from '../api/tasks';
+import { formatTime, t, type MessageKey } from '../i18n';
 
-export const videoStates: Record<string, string> = {
-  submitting: '正在提交', queued: '已排队', in_progress: '生成中', saving: '正在保存',
-  ready: '已保存', failed: '生成失败', pending_review: '待核对',
+function reactiveLabelRecord(keys: Record<string, MessageKey>): Record<string, string> {
+  return new Proxy({} as Record<string, string>, {
+    get(_target, prop) {
+      if (typeof prop === 'string' && Object.prototype.hasOwnProperty.call(keys, prop)) {
+        const key = keys[prop];
+        return key ? t(key) : undefined;
+      }
+      return undefined;
+    },
+    has(_target, prop) {
+      return typeof prop === 'string' && Object.prototype.hasOwnProperty.call(keys, prop);
+    },
+    ownKeys() {
+      return Object.keys(keys);
+    },
+    getOwnPropertyDescriptor(_target, prop) {
+      if (typeof prop === 'string' && Object.prototype.hasOwnProperty.call(keys, prop)) {
+        const key = keys[prop];
+        return key ? { enumerable: true, configurable: true, value: t(key) } : undefined;
+      }
+      return undefined;
+    },
+  });
+}
+
+const videoStateKeys: Record<string, MessageKey> = {
+  submitting: 'chat.videoState.submitting',
+  queued: 'chat.videoState.queued',
+  in_progress: 'chat.videoState.inProgress',
+  saving: 'chat.videoState.saving',
+  ready: 'chat.videoState.ready',
+  failed: 'chat.videoState.failed',
+  pending_review: 'chat.videoState.pendingReview',
 };
+export const videoStates: Record<string, string> = reactiveLabelRecord(videoStateKeys);
 
 // The persisted runtime space of a chat handoff is not a product-level
 // task space. Only an explicitly projected trigger card can show it.
@@ -13,12 +45,18 @@ export function triggerCardSpace(task?: TaskRecord | null): string | undefined {
 }
 
 export function taskOriginLabel(task: TaskRecord): string {
-  if (task.source.kind === 'trigger') return '由触发器发起';
-  if (task.source.kind === 'chat_delegation' || task.source.chat_session_id) return '由主对话触发';
-  return task.card ? '独立任务卡' : '独立任务';
+  if (task.source.kind === 'trigger') return t('chat.taskOrigin.trigger');
+  if (task.source.kind === 'chat_delegation' || task.source.chat_session_id) return t('chat.taskOrigin.chatDelegation');
+  return task.card ? t('chat.taskOrigin.standaloneCard') : t('chat.taskOrigin.standalone');
 }
 
-const cardStates = { working: '办理中', awaiting_files: '等待文件', review: '待你验收', delivered: '已交付', stopped: '已取消' };
+const cardStateKeys: Record<'working' | 'awaiting_files' | 'review' | 'delivered' | 'stopped', MessageKey> = {
+  working: 'chat.cardState.working',
+  awaiting_files: 'chat.cardState.awaitingFiles',
+  review: 'chat.cardState.review',
+  delivered: 'chat.cardState.delivered',
+  stopped: 'common.state.cancelled',
+};
 export function taskCardState(task: TaskRecord) {
   const { execution, latest_turn: turn, reported_progress: progress } = task;
   const pending = execution.required_actions?.[0];
@@ -27,7 +65,7 @@ export function taskCardState(task: TaskRecord) {
   else if (task.planning_state === 'planned') state = 'planned';
   else if (task.planning_state === 'canceled') state = 'todo_canceled';
   else if (task.card?.waiting_confirmation && state !== 'stopping') {
-    return { label: '等待确认', state: 'waiting_confirmation', showProgress: !!progress, message: '这张任务卡将在收到答复后继续。' };
+    return { label: t('chat.taskCard.waitingConfirmation'), state: 'waiting_confirmation', showProgress: !!progress, message: t('chat.taskCard.waitingConfirmationHint') };
   }
   else if (pending && state !== 'stopping') state = 'waiting_confirmation';
   else if (state === 'idle') {
@@ -39,23 +77,24 @@ export function taskCardState(task: TaskRecord) {
     const card = task.card;
     const executionNeedsAttention = ['blocked', 'failed', 'stopping', 'stopped', 'interrupted', 'unknown', 'archived', 'canceled', 'rejected'].includes(state);
     if (card.state !== 'working' || !executionNeedsAttention && !task.video_generation_status) {
-      return { label: cardStates[card.state], state: card.state, showProgress: !!progress, message: card.result || progress?.summary || '' };
+      return { label: t(cardStateKeys[card.state]), state: card.state, showProgress: !!progress, message: card.result || progress?.summary || '' };
     }
   }
 
   let label = taskPhases[state] || sessionStatus(state);
   let message = '';
   if (state === 'waiting_confirmation') {
-    if (pending?.type === 'work_item') label = '等待事项处理';
+    if (pending?.type === 'work_item') label = t('chat.taskCard.waitingWorkItem');
     message = pending?.message || '';
-  } else if (state === 'completed') label = '本轮已完成';
+  } else if (state === 'completed') label = t('chat.taskCard.turnCompleted');
   else if (state === 'blocked' && execution.block_reason) message = sessionStatus(execution.block_reason);
 
   const showProgress = !!progress && progress.turn_id === (execution.active_turn_id || turn?.id)
     && ['running', 'completed', 'background_active'].includes(state);
-  if (state === 'running' && !showProgress) message = '任务已开始，等待步骤更新。';
-  if (task.video_generation_status && videoStates[task.video_generation_status] && ['running', 'queued', 'completed', 'background_active', 'idle'].includes(state)) {
-    return { label: '视频' + videoStates[task.video_generation_status], state: 'video_generation', showProgress, message: '' };
+  if (state === 'running' && !showProgress) message = t('chat.taskCard.startedWaitingSteps');
+  const videoState = task.video_generation_status ? videoStates[task.video_generation_status] : undefined;
+  if (videoState && ['running', 'queued', 'completed', 'background_active', 'idle'].includes(state)) {
+    return { label: t('chat.videoState.prefixed', { state: videoState }), state: 'video_generation', showProgress, message: '' };
   }
   return { label, state, showProgress, message };
 }
@@ -71,47 +110,91 @@ export function workItemProgress(execution?: { required_actions?: { type: string
   return execution?.required_actions?.find(action => action.type === 'work_item')?.message;
 }
 
-export const taskPhases: Record<string, string> = {
-  planned: '待办：尚未启动',
-  todo_canceled: '待办已取消（未执行）',
-  queued: '排队中',
-  preparing_environment: '环境准备中',
-  running: '执行中',
-  background_active: '后台步骤仍在执行',
-  preparing_confirmation: '正在准备人工确认',
-  waiting_confirmation: '等待人工确认',
-  waiting_for_confirmation: '等待人工确认',
-  waiting_resume: '已收到答复，等待继续执行',
-  waiting_handoff: '已交接，等待处理结果',
-  waiting_for_handoff: '已交接，等待处理结果',
-  waiting_acceptance: '已提交成果，等待原任务验收',
-  handoff_failed: '交接处理失败',
-  completed: '已完成',
-  success: '已完成',
-  failed: '失败',
-  stopping: '正在停止',
-  stopped: '已停止',
-  canceled: '已取消',
-  cancelled: '已取消',
-  interrupted: '执行中断',
-  archived: '已归档',
-  blocked: '执行受阻',
-  idle: '当前无执行轮次',
-  waiting_for_action: '等待处理',
-  rejected: '未能开始执行',
-  engine_recovery_pending: '正在恢复执行环境，等待旧引擎交还执行权',
-  unknown: '状态暂未确认',
+const taskPhaseKeys: Record<string, MessageKey> = {
+  planned: 'chat.taskPhase.planned',
+  todo_canceled: 'chat.taskPhase.todoCanceled',
+  queued: 'chat.taskPhase.queued',
+  preparing_environment: 'chat.taskPhase.preparingEnvironment',
+  running: 'chat.taskPhase.running',
+  background_active: 'chat.taskPhase.backgroundActive',
+  preparing_confirmation: 'chat.taskPhase.preparingConfirmation',
+  waiting_confirmation: 'chat.taskPhase.waitingConfirmation',
+  waiting_for_confirmation: 'chat.taskPhase.waitingConfirmation',
+  waiting_resume: 'chat.taskPhase.waitingResume',
+  waiting_handoff: 'chat.taskPhase.waitingHandoff',
+  waiting_for_handoff: 'chat.taskPhase.waitingHandoff',
+  waiting_acceptance: 'chat.taskPhase.waitingAcceptance',
+  handoff_failed: 'chat.taskPhase.handoffFailed',
+  completed: 'common.state.completed',
+  success: 'common.state.completed',
+  failed: 'common.state.failed',
+  stopping: 'chat.taskPhase.stopping',
+  stopped: 'chat.taskPhase.stopped',
+  canceled: 'common.state.cancelled',
+  cancelled: 'common.state.cancelled',
+  interrupted: 'chat.taskPhase.interrupted',
+  archived: 'common.state.archived',
+  blocked: 'chat.taskPhase.blocked',
+  idle: 'chat.taskPhase.idle',
+  waiting_for_action: 'chat.taskPhase.waitingForAction',
+  rejected: 'chat.taskPhase.rejected',
+  engine_recovery_pending: 'chat.taskPhase.engineRecoveryPending',
+  unknown: 'chat.taskPhase.unknown',
 };
+export const taskPhases: Record<string, string> = reactiveLabelRecord(taskPhaseKeys);
 
 export function taskPhaseLabel(phase?: string): string {
-  return taskPhases[phase || ''] || '状态暂未确认';
+  return taskPhases[phase || ''] || t('chat.taskPhase.unknown');
 }
 
+const sessionStatusKeys: Record<string, MessageKey> = {
+  engine_recovery_pending: 'chat.taskPhase.engineRecoveryPending',
+  awaiting_confirmation: 'chat.sessionStatus.awaitingConfirmation',
+  card_working: 'chat.sessionStatus.cardWorking',
+  card_awaiting_files: 'chat.cardState.awaitingFiles',
+  card_review: 'chat.sessionStatus.cardReview',
+  card_stopped: 'chat.sessionStatus.cardStopped',
+  card_superseded: 'chat.sessionStatus.cardSuperseded',
+  queued: 'chat.sessionStatus.queued',
+  started: 'chat.sessionStatus.started',
+  processed: 'chat.sessionStatus.processed',
+  canceled: 'common.state.cancelled',
+  rejected: 'chat.sessionStatus.rejected',
+  running: 'common.state.running',
+  stopping: 'chat.taskPhase.stopping',
+  stopped: 'chat.taskPhase.stopped',
+  waiting_for_action: 'chat.sessionStatus.waitingForAction',
+  waiting_for_confirmation: 'chat.taskCard.waitingConfirmation',
+  waiting_for_handoff: 'chat.sessionStatus.waitingForHandoff',
+  input_applied: 'chat.sessionStatus.inputApplied',
+  completed: 'chat.sessionStatus.completed',
+  failed: 'common.state.failed',
+  interrupted: 'chat.sessionStatus.interrupted',
+  idle: 'chat.sessionStatus.idle',
+  blocked: 'chat.sessionStatus.blocked',
+  unknown: 'chat.sessionStatus.unknown',
+  active: 'chat.sessionStatus.active',
+  planned: 'chat.sessionStatus.planned',
+  todo_canceled: 'chat.sessionStatus.todoCanceled',
+  background_active: 'chat.sessionStatus.backgroundActive',
+  archived: 'common.state.archived',
+};
 export function sessionStatus(value?: string): string {
-  return ({ engine_recovery_pending: '正在恢复执行环境，等待旧引擎交还执行权', awaiting_confirmation: '等待用户确认', card_working: '尚未提交', card_awaiting_files: '等待文件', card_review: '待验收', card_stopped: '任务已停止', card_superseded: '版本已更新', queued: '已排队', started: '处理中', processed: '已处理', canceled: '已取消', rejected: '已拒绝', running: '运行中', stopping: '正在停止', stopped: '已停止', waiting_for_action: '等待确认或交接', waiting_for_confirmation: '等待确认', waiting_for_handoff: '等待交接结果', input_applied: '执行轮已接收', completed: '本轮完成', failed: '失败', interrupted: '已中断', idle: '等待输入', blocked: '受阻', unknown: '结果未知', active: '可继续', planned: '待办', todo_canceled: '待办已取消', background_active: '后台仍在运行', archived: '已归档' } as Record<string, string>)[value || ''] || value || '等待状态';
+  const key = sessionStatusKeys[value || ''];
+  return key ? t(key) : value || t('chat.sessionStatus.fallback');
 }
+
+const availabilityKeys: Record<string, MessageKey> = {
+  pending: 'chat.availability.pending',
+  unavailable: 'chat.availability.unavailable',
+  forbidden: 'chat.availability.forbidden',
+  redacted: 'chat.availability.redacted',
+  omitted: 'chat.availability.omitted',
+  truncated: 'chat.availability.truncated',
+};
 export function availability(value?: string): string {
-  return ({ pending: '尚未提供', unavailable: '暂不可用', forbidden: '无权查看', redacted: '内容已隐藏', omitted: '内容未提供', truncated: '内容过大，未完整提供' } as Record<string, string>)[value || ''] || '暂不可用';
+  const key = availabilityKeys[value || ''];
+  return t(key ?? 'chat.availability.unavailable');
 }
 // MCP adapters can wrap structuredContent more than once. Never consult hidden payloads.
 export function toolOutput(event: SessionEvent): unknown {
@@ -129,19 +212,52 @@ export function toolOutput(event: SessionEvent): unknown {
   }
   return value;
 }
-const taskActions: Record<string, string> = {
-  task_delegation_create_session: '触发任务', task_delegation_list_targets: '查看可用员工',
-  task_delegation_list_sessions: '查看任务列表', task_delegation_get_session: '查看任务进展',
-  task_delegation_supplement_task: '补充任务要求', task_delegation_stop_session: '停止任务',
+const taskActionKeys: Record<string, MessageKey> = {
+  task_delegation_create_session: 'chat.taskAction.createSession',
+  task_delegation_list_targets: 'chat.taskAction.listTargets',
+  task_delegation_list_sessions: 'chat.taskAction.listSessions',
+  task_delegation_get_session: 'chat.taskAction.getSession',
+  task_delegation_supplement_task: 'chat.taskAction.supplementTask',
+  task_delegation_stop_session: 'chat.taskAction.stopSession',
   // Persisted events from before the MCP rename still render as task actions.
-  task_delegation_send_message: '补充任务要求',
-  send_task_detail_link: '发送任务详情链接', send_task_detail_card: '发送任务详情链接',
+  task_delegation_send_message: 'chat.taskAction.supplementTask',
+  send_task_detail_link: 'chat.taskAction.sendDetailLink',
+  send_task_detail_card: 'chat.taskAction.sendDetailLink',
 };
 export function isTaskDetailLinkTool(name: string | undefined): boolean { return name === 'send_task_detail_link' || name === 'send_task_detail_card'; }
-export function taskAction(event: SessionEvent): string { return taskActions[event.name || ''] || ''; }
+export function taskAction(event: SessionEvent): string {
+  const key = taskActionKeys[event.name || ''];
+  return key ? t(key) : '';
+}
+const toolNameKeys: Record<string, MessageKey> = {
+  read: 'chat.tool.name.read',
+  write: 'chat.tool.name.write',
+  edit: 'chat.tool.name.edit',
+  ls: 'chat.tool.name.ls',
+  find: 'chat.tool.name.find',
+  grep: 'chat.tool.name.grep',
+  bash_start: 'chat.tool.name.bashStart',
+  bash_poll: 'chat.tool.name.bashPoll',
+  bash_write: 'chat.tool.name.bashWrite',
+  bash_stop: 'chat.tool.name.bashStop',
+  bash_list: 'chat.tool.name.bashList',
+  save_artifact_to_task_card: 'chat.tool.name.saveArtifact',
+  save_artifact: 'chat.tool.name.saveArtifact',
+  artifact_publish: 'chat.tool.name.saveArtifact',
+  reply_with_files: 'chat.tool.name.replyWithFiles',
+  reply_attach_files: 'chat.tool.name.replyWithFiles',
+  read_task_artifact: 'chat.tool.name.readTaskArtifact',
+  submit_task_result: 'chat.tool.name.submitTaskResult',
+  update_task_progress: 'chat.tool.name.updateTaskProgress',
+  start_sub_session: 'chat.tool.name.startSubSession',
+  inspect_sub_session: 'chat.tool.name.inspectSubSession',
+};
 export function toolName(event: SessionEvent): string {
+  const action = taskAction(event);
+  if (action) return action;
   const name = event.name?.split('__').at(-1) || '';
-  return taskAction(event) || ({ read: '读取文件', write: '写入文件', edit: '编辑文件', ls: '浏览目录', find: '查找文件', grep: '搜索内容', bash_start: '执行命令', bash_poll: '查看命令输出', bash_write: '输入命令内容', bash_stop: '停止命令', bash_list: '查看后台进程', save_artifact_to_task_card:'保存产物', save_artifact:'保存产物', artifact_publish:'保存产物', reply_with_files:'附送文件', reply_attach_files:'附送文件', read_task_artifact:'读取交付版本', submit_task_result:'提交交付', update_task_progress:'更新步骤', start_sub_session:'交接给子会话', inspect_sub_session:'查看执行实况' } as Record<string, string>)[name] || name || '工具调用';
+  const key = toolNameKeys[name];
+  return key ? t(key) : name || t('chat.tool.name.fallback');
 }
 export function toolFailed(event: SessionEvent): boolean {
   if (event.output_state === 'available') {
@@ -156,18 +272,55 @@ export function toolFailed(event: SessionEvent): boolean {
   const output = record(toolOutput(event));
   return event.status === 'failed' || !!event.error || output.isError === true || !!output.error || (typeof output.exit_code === 'number' && output.exit_code !== 0);
 }
-export function toolStatus(event: SessionEvent): string {
-  if (toolFailed(event)) return '执行失败';
-  if (event.status !== 'completed') return sessionStatus(event.status);
-  if (event.output_state !== 'available') return '调用结束';
+export type ToolStatusKind =
+  | 'failed'
+  | 'session'
+  | 'ended'
+  | 'triggered'
+  | 'accepted'
+  | 'queued_delivery'
+  | 'sent'
+  | 'already_sent'
+  | 'not_sent'
+  | 'delivery_unconfirmed'
+  | 'background_running'
+  | 'succeeded';
+const linkDeliveryKinds: Record<string, ToolStatusKind> = {
+  queued: 'queued_delivery',
+  sent: 'sent',
+  already_sent: 'already_sent',
+  not_sent: 'not_sent',
+  delivery_unconfirmed: 'delivery_unconfirmed',
+};
+const toolStatusKeys: Record<Exclude<ToolStatusKind, 'session'>, MessageKey> = {
+  failed: 'chat.tool.status.failed',
+  ended: 'chat.tool.status.ended',
+  triggered: 'chat.tool.status.triggered',
+  accepted: 'chat.tool.status.accepted',
+  queued_delivery: 'chat.tool.status.queuedDelivery',
+  sent: 'chat.tool.status.sent',
+  already_sent: 'chat.tool.status.alreadySent',
+  not_sent: 'chat.tool.status.notSent',
+  delivery_unconfirmed: 'chat.tool.status.deliveryUnconfirmed',
+  background_running: 'chat.tool.status.backgroundRunning',
+  succeeded: 'chat.tool.status.succeeded',
+};
+export function toolStatusKind(event: SessionEvent): ToolStatusKind {
+  if (toolFailed(event)) return 'failed';
+  if (event.status !== 'completed') return 'session';
+  if (event.output_state !== 'available') return 'ended';
   const output = record(toolOutput(event));
-  if (event.name === 'task_delegation_create_session') return output.accepted === true || text(output.session_id) ? '已触发' : '调用结束';
-  if (['task_delegation_supplement_task', 'task_delegation_send_message', 'task_delegation_stop_session'].includes(event.name || '')) return '已受理';
+  if (event.name === 'task_delegation_create_session') return output.accepted === true || text(output.session_id) ? 'triggered' : 'ended';
+  if (['task_delegation_supplement_task', 'task_delegation_send_message', 'task_delegation_stop_session'].includes(event.name || '')) return 'accepted';
   if (isTaskDetailLinkTool(event.name)) {
-    return ({ queued: '已提交投递', sent: '已发送', already_sent: '此前已发送', not_sent: '未发送', delivery_unconfirmed: '送达待核对' } as Record<string, string>)[text(output.status)] || '调用结束';
+    return linkDeliveryKinds[text(output.status)] ?? 'ended';
   }
-  if (output.state === 'running') return '后台运行中';
-  return '执行成功';
+  if (output.state === 'running') return 'background_running';
+  return 'succeeded';
+}
+export function toolStatus(event: SessionEvent): string {
+  const kind = toolStatusKind(event);
+  return kind === 'session' ? sessionStatus(event.status) : t(toolStatusKeys[kind]);
 }
 export function toolTarget(event: SessionEvent): string {
   if (event.input_state !== 'available') return '';
@@ -224,13 +377,13 @@ export function taskReport(event: SessionEvent) {
       ? value.artifact_candidates.map(record)
           .filter(a => a.media_type === type && uuid.test(text(a.artifact_id)))
           .map(a => ({
-            id: text(a.artifact_id), name: text(a.name) || (type === 'image/png' ? '生成图片' : '生成视频'),
+            id: text(a.artifact_id), name: text(a.name) || (type === 'image/png' ? t('chat.artifact.defaultImage') : t('chat.artifact.defaultVideo')),
             size: typeof a.size_bytes === 'number' && Number.isSafeInteger(a.size_bytes) && a.size_bytes >= 0 ? a.size_bytes : undefined,
           }))
       : [];
     const files = task.kind==='task' && uuid.test(task.id) && Array.isArray(value.artifact_candidates)
       ? value.artifact_candidates.map(record).filter(a=>uuid.test(text(a.artifact_id)) && typeof a.media_type==='string' && !['image/png','video/mp4'].includes(a.media_type))
-          .map(a=>({artifact_id:text(a.artifact_id),name:text(a.name)||'文件',size_bytes:typeof a.size_bytes==='number'?a.size_bytes:0,media_type:text(a.media_type),version:text(a.version),session_id:''}))
+          .map(a=>({artifact_id:text(a.artifact_id),name:text(a.name)||t('chat.artifact.defaultFile'),size_bytes:typeof a.size_bytes==='number'?a.size_bytes:0,media_type:text(a.media_type),version:text(a.version),session_id:''}))
       : [];
     return { task,files, images: media('image/png'), videos: media('video/mp4'), turnID: text(value.turn_id), outcome: value.outcome, result: value.result, unknown: value.has_unknown_tool_results === true, background: typeof value.background_process_count === 'number' ? value.background_process_count : null, queued: typeof value.queued_input_count === 'number' ? value.queued_input_count : 0 };
   } catch { return null; }
@@ -238,8 +391,7 @@ export function taskReport(event: SessionEvent) {
 export type SessionTaskReport = NonNullable<ReturnType<typeof taskReport>>;
 
 export function clockTime(value: string, seconds = false): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', ...(seconds ? {second:'2-digit'} : {}), hour12: false });
+  return formatTime(value, { hour: '2-digit', minute: '2-digit', ...(seconds ? { second: '2-digit' } : {}), hour12: false });
 }
 
 // Only fold replies whose input and turn identities both match. A new input,

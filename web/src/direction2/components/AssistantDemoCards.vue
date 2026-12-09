@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { AssistantCard } from '../api/assistant';
+import { useI18n } from '../i18n';
 
 const props = defineProps<{ cards: AssistantCard[]; disabled?: boolean; hideNote?: boolean; illustrated?: boolean }>();
 defineEmits<{ choose: [card: AssistantCard] }>();
+const { t } = useI18n();
 
 interface CardMeta {
   tag: string;
@@ -13,37 +15,37 @@ interface CardMeta {
   tone: 'blue' | 'emerald' | 'amber';
 }
 
-const CARD_META_MAP: Record<string, CardMeta> = {
+const cardMetaMap = computed<Record<string, CardMeta>>(() => ({
   complaints: {
-    tag: '并行推进任务',
-    badge: '推荐',
+    tag: t('market.demo.complaints.tag'),
+    badge: t('market.demo.complaints.badge'),
     badgeType: 'recommend',
-    cta: '同时跟进两单',
+    cta: t('market.demo.complaints.cta'),
     tone: 'blue',
   },
   meeting: {
-    tag: '主动找人确认',
+    tag: t('market.demo.meeting.tag'),
     badge: '',
     badgeType: '',
-    cta: '开始跟进',
+    cta: t('market.demo.meeting.cta'),
     tone: 'emerald',
   },
   incident: {
-    tag: '自主排障恢复',
-    badge: '演练',
+    tag: t('market.demo.incident.tag'),
+    badge: t('market.demo.incident.badge'),
     badgeType: 'drill',
-    cta: '开始恢复',
+    cta: t('market.demo.incident.cta'),
     tone: 'amber',
   },
-};
+}));
 
-const DEFAULT_META: CardMeta = {
-  tag: '真实任务流程',
+const defaultMeta = computed<CardMeta>(() => ({
+  tag: t('market.demo.default.tag'),
   badge: '',
   badgeType: '',
-  cta: '立即体验',
+  cta: t('market.demo.default.cta'),
   tone: 'blue',
-};
+}));
 
 const cardArt: Record<string, string> = {
   complaints: '/brand/assistant-experiences/complaints.webp',
@@ -56,13 +58,13 @@ const displayedCards = computed(() => props.cards.map(card => ({
 })));
 
 function meta(key: string): CardMeta {
-  return CARD_META_MAP[key] ?? DEFAULT_META;
+  return cardMetaMap.value[key] ?? defaultMeta.value;
 }
 </script>
 
 <template>
-  <div class="assistant-demo-cards" aria-label="体验场景">
-    <p v-if="!hideNote" class="assistant-demo-note">使用内置样例数据，体验真实任务拆分、人工确认与主动回告。</p>
+  <div class="assistant-demo-cards" :aria-label="t('market.demo.ariaLabel')">
+    <p v-if="!hideNote" class="assistant-demo-note">{{ t('market.demo.note') }}</p>
     <div class="demo-cards-grid">
       <button
         v-for="{card, art} in displayedCards"

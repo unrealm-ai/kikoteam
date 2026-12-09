@@ -1,19 +1,20 @@
 <script setup lang="ts">
+import { t } from '../i18n';
 defineProps<{ employee: boolean }>();
 </script>
 
 <template>
   <div v-if="employee" class="package-sections">
     <section>
-      <h4>1. 基本信息</h4>
+      <h4>{{ t('resources.packageSections.basics') }}</h4>
       <slot name="basics" />
     </section>
     <section>
-      <h4>2. 资源组合</h4>
+      <h4>{{ t('resources.packageSections.resources') }}</h4>
       <slot name="resources" />
     </section>
     <section>
-      <h4>3. 使用范围授权</h4>
+      <h4>{{ t('resources.packageSections.scope') }}</h4>
       <slot name="scope" />
     </section>
   </div>

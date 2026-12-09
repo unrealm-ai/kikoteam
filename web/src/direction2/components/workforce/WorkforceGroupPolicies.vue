@@ -5,11 +5,12 @@ import {useWorkforcePorts} from '../../api/workforce-ports';
 import {groupPolicyDraft,replaceGroupPolicy,replaceChannelHistory,type GroupPolicyDraft} from '../../api/workforce-group-policies';
 import type {UsageResource} from '../../api/agent-usage';
 import type {WorkforceNamedRule,WorkforceTriggerRules} from '../../api/workforce-trigger-rules';
+import {listSeparator,t} from '../../i18n';
 const copy=<T,>(value:T):T=>JSON.parse(JSON.stringify(value));
 const props=defineProps<{workspace:string;employeeId:string;canManage:boolean;channel?:'web'|'feishu'|'wecom'|'dingtalk'}>();
-const channelName=computed(()=>({web:'Web',feishu:'飞书',wecom:'企微',dingtalk:'钉钉'}[props.channel||'web']));
+const channelName=computed(()=>({web:t('common.channel.web'),feishu:t('common.channel.feishu'),wecom:t('workforce.utils.platformWecomShort'),dingtalk:t('common.channel.dingtalk')}[props.channel||'web']));
 const hasHistory=computed(()=>props.channel!=='dingtalk');
-const testChannelOptions=[{label:'Web 群消息',value:'web'},{label:'飞书群消息',value:'feishu'}];
+const testChannelOptions=computed(()=>[{label:t('workforce.group.testChannelWeb'),value:'web'},{label:t('workforce.group.testChannelFeishu'),value:'feishu'}]);
 const hasRules=computed(()=>!props.channel||props.channel==='web'||props.channel==='feishu');
 function policyDraft(u:UsageResource){const d=groupPolicyDraft(u);if(props.channel)d.historyEnabled=u.usage_config.history.enabled&&u.usage_config.history.channels.includes(props.channel);return d;}
 const {groupPoliciesApi:api}=useWorkforcePorts();
@@ -21,7 +22,7 @@ let epoch=0,controller=new AbortController();
 const dirty=computed(()=>!!usage.value&&!!draft.value&&JSON.stringify(draft.value)!==JSON.stringify(policyDraft(usage.value)));
 const policyBlocked=computed(()=>blocked.value||usageStale.value);
 const blocked=computed(()=>busy.value||loading.value||denied.value||!props.canManage||!api);
-function fail(e:unknown){error.value=e instanceof Error?e.message:'请求失败';if([401,403].includes(Number((e as {status?:number})?.status))){denied.value=true;usage.value=undefined;rules.value=undefined;draft.value=undefined;showRule.value=false;controller.abort();}}
+function fail(e:unknown){error.value=e instanceof Error?e.message:t('workforce.group.requestFailed');if([401,403].includes(Number((e as {status?:number})?.status))){denied.value=true;usage.value=undefined;rules.value=undefined;draft.value=undefined;showRule.value=false;controller.abort();}}
 async function load(){
  const current=++epoch;controller.abort();controller=new AbortController();
  usage.value=undefined;rules.value=undefined;draft.value=undefined;showRule.value=false;editor.value=undefined;testResult.value='';error.value='';notice.value='';denied.value=false;busy.value=false;loading.value=false;usageStale.value=false;
@@ -39,7 +40,7 @@ async function load(){
 }
 async function savePolicy(){
  if(policyBlocked.value||!api||!usage.value||!draft.value)return;const current=epoch;busy.value=true;error.value='';notice.value='';
- try{const saved=await api.saveUsage(props.workspace,props.employeeId,props.channel?replaceChannelHistory(usage.value,props.channel,draft.value.historyEnabled,draft.value.historyLimit):replaceGroupPolicy(usage.value,draft.value),controller.signal);if(current!==epoch)return;usage.value=saved;draft.value=policyDraft(saved);notice.value='群历史设置已保存。';}
+ try{const saved=await api.saveUsage(props.workspace,props.employeeId,props.channel?replaceChannelHistory(usage.value,props.channel,draft.value.historyEnabled,draft.value.historyLimit):replaceGroupPolicy(usage.value,draft.value),controller.signal);if(current!==epoch)return;usage.value=saved;draft.value=policyDraft(saved);notice.value=t('workforce.group.historySaved');}
  catch(e){if(current===epoch)fail(e);}finally{if(current===epoch)busy.value=false;}
 }
 function edit(rule?:WorkforceNamedRule,index=-1){if(blocked.value)return;editIndex.value=index;editor.value=rule?copy(rule):{id:'',name:'',type:'keyword',pattern:'',enabled:true,channels:[props.channel==='feishu'?'feishu':'web'],description:''};if(props.channel==='feishu')editor.value.channels=['feishu'];showRule.value=true;testResult.value='';}
@@ -48,14 +49,14 @@ async function saveRules(next:WorkforceNamedRule[]){
  try{
   const saved=await api.saveRules(props.workspace,props.employeeId,{version:rules.value.version,rules:next},controller.signal);
   if(current!==epoch)return;
-  rules.value=saved;showRule.value=false;editor.value=undefined;notice.value='群触发规则已保存。';usageStale.value=true;
+  rules.value=saved;showRule.value=false;editor.value=undefined;notice.value=t('workforce.group.rulesSaved');usageStale.value=true;
  }catch(e){if(current===epoch){fail(e);busy.value=false;}return;}
  try{
   // A confirmed write must not be represented as failed because a later read fails.
-  if(dirty.value){notice.value+=' 历史设置有未保存修改，请取消这些修改后刷新群配置，再继续编辑。';return;}
+  if(dirty.value){notice.value=t('workforce.group.rulesSavedWithDirtyHistory');return;}
   const u=await api.getUsage(props.workspace,props.employeeId,controller.signal);
   if(current===epoch){usage.value=u;draft.value=policyDraft(u);usageStale.value=false;}
- }catch(e){if(current===epoch){fail(e);if(!denied.value)error.value='群触发规则已保存，但历史设置刷新失败。请刷新群配置，不要重复保存规则。';}}
+ }catch(e){if(current===epoch){fail(e);if(!denied.value)error.value=t('workforce.group.rulesSavedRefreshFailed');}}
  finally{if(current===epoch)busy.value=false;}
 }
 function currentEditedRules(){
@@ -71,11 +72,11 @@ function currentEditedRules(){
  return all;
 }
 function removeRule(index:number){const all=copy(rules.value?.rules||[]);const old=all[index];if(props.channel==='feishu'&&old?.channels.includes('web'))all[index]={...old,channels:['web']};else all.splice(index,1);void saveRules(all);}
-function saveRule(){if(!editor.value?.name.trim()||!editor.value.pattern.trim()||!editor.value.channels.length){error.value='请填写名称、匹配内容，并选择至少一个渠道';return;}void saveRules(currentEditedRules());}
-async function test(){if(blocked.value||!api||!rules.value||!testText.value.trim())return;const current=epoch;busy.value=true;testResult.value='';error.value='';try{const result=await api.testRules(props.workspace,props.employeeId,testText.value,currentEditedRules(),props.channel==='feishu'?'feishu':props.channel==='web'?'web':testChannel.value);if(current!==epoch)return;testResult.value=result.matched_count?result.matched.map(v=>`${v.rule_name}：${v.matched_text}`).join('；'):'未命中已启用规则';}catch(e){if(current===epoch)fail(e);}finally{if(current===epoch)busy.value=false;}}
+function saveRule(){if(!editor.value?.name.trim()||!editor.value.pattern.trim()||!editor.value.channels.length){error.value=t('workforce.group.ruleValidationError');return;}void saveRules(currentEditedRules());}
+async function test(){if(blocked.value||!api||!rules.value||!testText.value.trim())return;const current=epoch;busy.value=true;testResult.value='';error.value='';try{const result=await api.testRules(props.workspace,props.employeeId,testText.value,currentEditedRules(),props.channel==='feishu'?'feishu':props.channel==='web'?'web':testChannel.value);if(current!==epoch)return;testResult.value=result.matched_count?result.matched.map(v=>t('workforce.group.testMatchItem',{name:v.rule_name,text:v.matched_text})).join(t('workforce.group.testMatchSeparator')):t('workforce.group.testNoMatch');}catch(e){if(current===epoch)fail(e);}finally{if(current===epoch)busy.value=false;}}
 const draftGuard={
  hasUnsaved:()=>dirty.value||showRule.value,
- getLabel:()=>`${channelName.value}群配置`,
+ getLabel:()=>t('workforce.group.channelConfigTitle',{channel:channelName.value}),
  save:async()=>{if(showRule.value)return false;if(!dirty.value||policyBlocked.value)return !dirty.value;await savePolicy();return !dirty.value;},
  discard:()=>{showRule.value=false;editor.value=undefined;error.value='';if(usage.value)draft.value=policyDraft(usage.value);}
 };
@@ -87,74 +88,74 @@ onUnmounted(()=>{++epoch;controller.abort();d2DraftGuard?.unregister(draftGuard)
 <template>
  <section class="ch-section group-policies" :class="{'is-dirty-card':dirty}">
   <div class="cs-header-flex">
-   <h4 class="cs-title">{{props.channel?channelName+'群配置':'群聊触发与近期上下文（员工统一配置）'}}</h4>
+   <h4 class="cs-title">{{props.channel?t('workforce.group.channelConfigTitle',{channel:channelName}):t('workforce.group.unifiedTitle')}}</h4>
    <div class="card-edit-actions">
-    <span v-if="dirty" class="card-dirty-pill">未保存</span>
-    <NButton size="tiny" :disabled="busy||dirty||showRule" @click="load">刷新群配置</NButton>
+    <span v-if="dirty" class="card-dirty-pill">{{ t('workforce.common.unsaved') }}</span>
+    <NButton size="tiny" :disabled="busy||dirty||showRule" @click="load">{{ t('workforce.group.refreshAction') }}</NButton>
    </div>
   </div>
-  <p class="cs-sub">支持群 @ 触发，此处仅展示能力，不修改已有 @ 配置。历史按渠道启用，最大条数为所有渠道共用。</p>
-  <NAlert v-if="error" type="error">{{error}}</NAlert><NAlert v-if="notice" type="success">{{notice}}</NAlert><NAlert v-if="usageStale&&!denied" type="warning">历史设置版本待刷新，暂不可修改；请先取消未保存修改，再刷新群配置。</NAlert>
-  <p v-if="!api" class="field-note">当前配置接口未提供。</p><p v-if="loading" class="field-note">正在读取群配置…</p><p v-if="!canManage||denied" class="field-note">需要当前工作区管理权限。</p>
+  <p class="cs-sub">{{ t('workforce.group.subtitle') }}</p>
+  <NAlert v-if="error" type="error">{{error}}</NAlert><NAlert v-if="notice" type="success">{{notice}}</NAlert><NAlert v-if="usageStale&&!denied" type="warning">{{ t('workforce.group.staleWarning') }}</NAlert>
+  <p v-if="!api" class="field-note">{{ t('workforce.group.apiUnavailable') }}</p><p v-if="loading" class="field-note">{{ t('workforce.group.loading') }}</p><p v-if="!canManage||denied" class="field-note">{{ t('workforce.group.adminRequired') }}</p>
   <template v-if="draft&&!denied">
-   <div class="p-row"><strong>{{props.channel?channelName:'Web／飞书'}}群 @ 触发</strong><span class="wf-status-pill is-info"><span class="wf-status-dot" />支持</span></div>
-   <p v-if="usage && (!props.channel||props.channel==='web'||props.channel==='feishu') && !usage.usage_config.trigger.mention" class="cs-sub">当前员工已有 @ 配置为关闭，本页保留该配置，不自动启用。</p>
+   <div class="p-row"><strong>{{ t('workforce.group.mentionTriggerTitle',{channel:props.channel?channelName:t('workforce.group.webFeishuPair')}) }}</strong><span class="wf-status-pill is-info"><span class="wf-status-dot" />{{ t('workforce.group.supported') }}</span></div>
+   <p v-if="usage && (!props.channel||props.channel==='web'||props.channel==='feishu') && !usage.usage_config.trigger.mention" class="cs-sub">{{ t('workforce.group.mentionDisabledNote') }}</p>
    <template v-if="hasHistory">
-    <div class="p-row"><strong>保留近期群聊历史消息作为上下文</strong><NSwitch v-model:value="draft.historyEnabled" :disabled="policyBlocked" aria-label="启用近期群历史" /></div>
-    <NCheckboxGroup v-if="!props.channel" v-model:value="draft.historyChannels" :disabled="policyBlocked"><NSpace wrap><NCheckbox value="web">Web 群</NCheckbox><NCheckbox value="feishu">飞书群</NCheckbox><NCheckbox value="wecom">企微群</NCheckbox></NSpace></NCheckboxGroup>
-    <p class="cs-sub">仅修改当前渠道的启用状态；最大条数与其他渠道共用。钉钉暂无群历史能力。</p>
-    <div class="slider-row"><span>共同历史条数：<strong>{{draft.historyLimit}}</strong></span><NSlider v-model:value="draft.historyLimit" :min="5" :max="100" :step="1" :disabled="policyBlocked" aria-label="共同历史条数" /></div>
+    <div class="p-row"><strong>{{ t('workforce.group.historyToggleLabel') }}</strong><NSwitch v-model:value="draft.historyEnabled" :disabled="policyBlocked" :aria-label="t('workforce.group.historyToggleAria')" /></div>
+    <NCheckboxGroup v-if="!props.channel" v-model:value="draft.historyChannels" :disabled="policyBlocked"><NSpace wrap><NCheckbox value="web">{{ t('workforce.group.channelWebGroup') }}</NCheckbox><NCheckbox value="feishu">{{ t('workforce.group.channelFeishuGroup') }}</NCheckbox><NCheckbox value="wecom">{{ t('workforce.group.channelWecomGroup') }}</NCheckbox></NSpace></NCheckboxGroup>
+    <p class="cs-sub">{{ t('workforce.group.historyNote') }}</p>
+    <div class="slider-row"><span>{{ t('workforce.group.sharedHistoryLimitLabel') }}<strong>{{draft.historyLimit}}</strong></span><NSlider v-model:value="draft.historyLimit" :min="5" :max="100" :step="1" :disabled="policyBlocked" :aria-label="t('workforce.group.sharedHistoryLimitAria')" /></div>
     <div class="card-edit-actions" style="justify-content:flex-end;">
-     <NButton size="small" :disabled="blocked||!dirty" @click="draft=policyDraft(usage!)">取消修改</NButton>
-     <NButton size="small" type="primary" :disabled="policyBlocked||!dirty" @click="savePolicy">保存历史设置</NButton>
+     <NButton size="small" :disabled="blocked||!dirty" @click="draft=policyDraft(usage!)">{{ t('workforce.group.cancelChanges') }}</NButton>
+     <NButton size="small" type="primary" :disabled="policyBlocked||!dirty" @click="savePolicy">{{ t('workforce.group.saveHistory') }}</NButton>
     </div>
    </template>
    <template v-if="hasRules && rules">
     <div class="cs-header-flex rules-subhead">
-     <h4 class="cs-title">群关键词／正则规则</h4>
-     <NButton size="small" secondary type="primary" :disabled="blocked" @click="edit()">新增群匹配规则</NButton>
+     <h4 class="cs-title">{{ t('workforce.group.rulesHeading') }}</h4>
+     <NButton size="small" secondary type="primary" :disabled="blocked" @click="edit()">{{ t('workforce.group.addRule') }}</NButton>
     </div>
     <div v-if="rules.rules.length" class="rules-table-scroll">
      <table class="feishu-rules-table">
-      <thead><tr><th>规则</th><th>适用渠道</th><th>匹配内容</th><th style="width: 120px;">操作</th></tr></thead>
+      <thead><tr><th>{{ t('workforce.group.colRule') }}</th><th>{{ t('workforce.group.colChannels') }}</th><th>{{ t('workforce.group.colPattern') }}</th><th style="width: 120px;">{{ t('workforce.group.colActions') }}</th></tr></thead>
       <tbody>
        <tr v-for="(rule,index) in rules.rules" v-show="!props.channel||rule.channels.includes(props.channel as 'web'|'feishu')" :key="rule.id">
-        <td><strong>{{rule.name}}</strong> · <span :class="rule.enabled ? 'text-success' : 'text-muted'">{{rule.enabled?'启用':'停用'}}</span></td>
-        <td>{{rule.channels.map(v=>v==='web'?'Web':'飞书').join('、')}}</td>
-        <td><code>{{rule.type==='regex'?'正则':'关键词'}}：{{rule.pattern}}</code></td>
-        <td><div class="rule-row-actions"><NButton size="tiny" quaternary @click="edit(rule,index)" :disabled="blocked">编辑</NButton><NButton size="tiny" quaternary type="error" :disabled="blocked" @click="removeRule(index)">删除</NButton></div></td>
+        <td><strong>{{rule.name}}</strong> · <span :class="rule.enabled ? 'text-success' : 'text-muted'">{{rule.enabled?t('workforce.group.ruleEnabled'):t('workforce.group.ruleDisabled')}}</span></td>
+        <td>{{rule.channels.map(v=>v==='web'?t('common.channel.web'):t('common.channel.feishu')).join(listSeparator())}}</td>
+        <td><code>{{ t('workforce.group.patternEntry',{type:rule.type==='regex'?t('workforce.group.typeRegexShort'):t('workforce.group.typeKeyword'),pattern:rule.pattern}) }}</code></td>
+        <td><div class="rule-row-actions"><NButton size="tiny" quaternary @click="edit(rule,index)" :disabled="blocked">{{ t('common.action.edit') }}</NButton><NButton size="tiny" quaternary type="error" :disabled="blocked" @click="removeRule(index)">{{ t('common.action.delete') }}</NButton></div></td>
        </tr>
       </tbody>
      </table>
     </div>
-    <p v-else class="empty-note">暂无群匹配规则。</p>
+    <p v-else class="empty-note">{{ t('workforce.group.rulesEmpty') }}</p>
     <div class="rule-test-box">
-     <p class="cs-sub" style="margin:0;">只模拟匹配，不发送群消息，不触发员工回复。</p>
+     <p class="cs-sub" style="margin:0;">{{ t('workforce.group.testNote') }}</p>
      <div class="rule-test-bar">
-      <NSelect v-if="!props.channel" v-model:value="testChannel" :disabled="blocked" aria-label="模拟消息渠道" :options="testChannelOptions" style="width:150px;flex-shrink:0;" />
-      <NInput v-model:value="testText" :disabled="blocked" placeholder="输入一条群消息，测试是否命中规则" />
-      <NButton size="small" secondary :disabled="blocked||!testText.trim()" @click="test">测试命中</NButton>
+      <NSelect v-if="!props.channel" v-model:value="testChannel" :disabled="blocked" :aria-label="t('workforce.group.testChannelAria')" :options="testChannelOptions" style="width:150px;flex-shrink:0;" />
+      <NInput v-model:value="testText" :disabled="blocked" :placeholder="t('workforce.group.testInputPlaceholder')" />
+      <NButton size="small" secondary :disabled="blocked||!testText.trim()" @click="test">{{ t('workforce.group.testAction') }}</NButton>
      </div>
      <p v-if="testResult" role="status" class="rule-test-result">{{testResult}}</p>
     </div>
-    <NModal v-model:show="showRule" :mask-closable="false" :close-on-esc="false" preset="card" title="编辑群匹配规则" style="width:min(600px,94vw)" :closable="!busy">
+    <NModal v-model:show="showRule" :mask-closable="false" :close-on-esc="false" preset="card" :title="t('workforce.group.modalTitle')" style="width:min(600px,94vw)" :closable="!busy">
      <div v-if="editor" class="rule-modal-flow">
-      <label class="rule-field"><span>规则名称</span><NInput v-model:value="editor.name" :disabled="blocked" placeholder="规则名称" /></label>
-      <div class="rule-field"><span>匹配方式</span><NRadioGroup v-model:value="editor.type" :disabled="blocked"><NSpace wrap><NRadio value="keyword">关键词</NRadio><NRadio value="regex">正则表达式</NRadio></NSpace></NRadioGroup></div>
-      <label class="rule-field"><span>匹配内容</span><NInput v-model:value="editor.pattern" :disabled="blocked" placeholder="匹配内容" /></label>
-      <div v-if="!props.channel" class="rule-field"><span>适用渠道</span><NCheckboxGroup v-model:value="editor.channels" :disabled="blocked"><NSpace wrap><NCheckbox value="web">Web 群</NCheckbox><NCheckbox value="feishu">飞书群</NCheckbox></NSpace></NCheckboxGroup></div>
-      <label class="rule-field"><span>规则说明</span><NInput :value="editor.description || ''" @update:value="v => {if(editor) editor.description=v;}" :disabled="blocked" placeholder="规则说明" /></label>
-      <NCheckbox v-model:checked="editor.enabled" :disabled="blocked">启用此规则</NCheckbox>
-      <p class="field-note">{{props.channel==='feishu'?'仅修改飞书规则；已有共享规则会拆分并保留原 Web 配置。':'编辑共享规则会同时更新所选渠道；其他规则保持不变。'}}测试由后端使用实际同一匹配器执行。</p>
+      <label class="rule-field"><span>{{ t('workforce.group.fieldName') }}</span><NInput v-model:value="editor.name" :disabled="blocked" :placeholder="t('workforce.group.fieldName')" /></label>
+      <div class="rule-field"><span>{{ t('workforce.group.fieldType') }}</span><NRadioGroup v-model:value="editor.type" :disabled="blocked"><NSpace wrap><NRadio value="keyword">{{ t('workforce.group.typeKeyword') }}</NRadio><NRadio value="regex">{{ t('workforce.group.typeRegex') }}</NRadio></NSpace></NRadioGroup></div>
+      <label class="rule-field"><span>{{ t('workforce.group.fieldPattern') }}</span><NInput v-model:value="editor.pattern" :disabled="blocked" :placeholder="t('workforce.group.fieldPattern')" /></label>
+      <div v-if="!props.channel" class="rule-field"><span>{{ t('workforce.group.colChannels') }}</span><NCheckboxGroup v-model:value="editor.channels" :disabled="blocked"><NSpace wrap><NCheckbox value="web">{{ t('workforce.group.channelWebGroup') }}</NCheckbox><NCheckbox value="feishu">{{ t('workforce.group.channelFeishuGroup') }}</NCheckbox></NSpace></NCheckboxGroup></div>
+      <label class="rule-field"><span>{{ t('workforce.group.fieldDescription') }}</span><NInput :value="editor.description || ''" @update:value="v => {if(editor) editor.description=v;}" :disabled="blocked" :placeholder="t('workforce.group.fieldDescription')" /></label>
+      <NCheckbox v-model:checked="editor.enabled" :disabled="blocked">{{ t('workforce.group.fieldEnabled') }}</NCheckbox>
+      <p class="field-note">{{props.channel==='feishu'?t('workforce.group.modalNoteFeishu'):t('workforce.group.modalNoteShared')}}</p>
       <div class="rule-modal-actions">
-       <NButton type="primary" :disabled="blocked" @click="saveRule">保存群规则</NButton>
+       <NButton type="primary" :disabled="blocked" @click="saveRule">{{ t('workforce.group.saveRuleAction') }}</NButton>
       </div>
       <div class="rule-test-box">
-       <p class="cs-sub" style="margin:0;">只模拟匹配，不发送群消息，不触发员工回复。</p>
+       <p class="cs-sub" style="margin:0;">{{ t('workforce.group.testNote') }}</p>
        <div class="rule-test-bar">
-        <NSelect v-if="!props.channel" v-model:value="testChannel" :disabled="blocked" aria-label="模拟消息渠道" :options="testChannelOptions" style="width:150px;flex-shrink:0;" />
-        <NInput v-model:value="testText" :disabled="blocked" placeholder="输入一条群消息，测试是否命中规则" />
-        <NButton size="small" secondary :disabled="blocked||!testText.trim()" @click="test">测试草稿命中</NButton>
+        <NSelect v-if="!props.channel" v-model:value="testChannel" :disabled="blocked" :aria-label="t('workforce.group.testChannelAria')" :options="testChannelOptions" style="width:150px;flex-shrink:0;" />
+        <NInput v-model:value="testText" :disabled="blocked" :placeholder="t('workforce.group.testInputPlaceholder')" />
+        <NButton size="small" secondary :disabled="blocked||!testText.trim()" @click="test">{{ t('workforce.group.testDraftAction') }}</NButton>
        </div>
        <p v-if="testResult" role="status" class="rule-test-result">{{testResult}}</p>
       </div>

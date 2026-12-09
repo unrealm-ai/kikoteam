@@ -7,6 +7,7 @@ category: getting-started
 order: 3
 updatedAt: "2026-12-06"
 publishedAt: "2026-12-06"
+translationKey: core-concepts
 tags: ["核心概念", "架构", "能力包", "TaskSpace"]
 keywords: ["KIKO核心概念", "AI员工架构", "CapabilityPackage", "TaskSpace", "WorkItem"]
 related:

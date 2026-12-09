@@ -7,6 +7,7 @@ category: deployment
 order: 3
 updatedAt: "2026-12-06"
 publishedAt: "2026-12-06"
+translationKey: changelog
 tags: ["更新日志", "Changelog", "版本发布"]
 keywords: ["KIKO更新日志", "Kikoteam Changelog", "AI员工新功能"]
 related:

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch, provide } from 'vue';
 import {
-  NConfigProvider, zhCN, dateZhCN, NMessageProvider, NDialogProvider, NButton,
+  NConfigProvider, NMessageProvider, NDialogProvider, NButton,
   NInput, NPopover, NAlert, NModal, NSkeleton, NTooltip,
   type InputInst
 } from 'naive-ui';
@@ -28,8 +28,12 @@ import { readInvitationToken, realPlatform, platformRequest, post, workspaceFrom
 import { activeWorkspaceId, pendingApprovalsCount, clearAuthToken, D2ApiError } from './api/client';
 import { authApi, dashboardApi } from './api';
 import type { UserProfile, WorkspaceInfo, GlobalSearchResultItem, AuthSessionResponse } from './types';
-import { productName, productDescriptor } from './product-brand';
+import LanguageSwitcher from './components/LanguageSwitcher.vue';
+import { useI18n } from './i18n';
+import { naiveLocale, naiveDateLocale } from './i18n/naive';
 import { d2ThemeOverrides } from './styles/theme-overrides';
+
+const { t, locale, listSeparator, docsUrl, blogUrl } = useI18n();
 
 // 导航视图状态
 type RailView = 'home' | 'chat' | 'employees' | 'tasks' | 'resources' | 'settings' | 'market' | 'platform-admin' | 'credits';
@@ -42,11 +46,11 @@ interface RailNavItem {
   circles?: Array<{ cx: number; cy: number; r: number; fill?: string }>;
 }
 
-const railNavItems: RailNavItem[] = [
-  {view:'market',label:'首页',paths:['M3 10h18v11H3z','M2 3h20v7H2z','M10 14h4v7']},
+const railNavItems = computed<RailNavItem[]>(() => [
+  {view:'market',label:t('shell.nav.home'),paths:['M3 10h18v11H3z','M2 3h20v7H2z','M10 14h4v7']},
   {
     view: 'employees',
-    label: 'AI 员工',
+    label: t('shell.nav.employees'),
     rects: [{ width: 18, height: 12, x: 3, y: 6, rx: 2 }],
     circles: [
       { cx: 8, cy: 12, r: 1.2, fill: 'currentColor' },
@@ -56,17 +60,17 @@ const railNavItems: RailNavItem[] = [
   },
   {
     view: 'chat',
-    label: '对话',
+    label: t('shell.nav.chat'),
     paths: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z']
   },
   {
     view: 'tasks',
-    label: '任务',
+    label: t('shell.nav.tasks'),
     paths: ['M9 11l3 3L22 4', 'M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11']
   },
   {
     view: 'resources',
-    label: '资源库',
+    label: t('shell.nav.resources'),
     paths: [
       'm12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z',
       'm22 12.5-8.58 3.91a2 2 0 0 1-1.66 0L3.18 12.5',
@@ -75,7 +79,7 @@ const railNavItems: RailNavItem[] = [
   },
   {
     view: 'settings',
-    label: '设置',
+    label: t('shell.nav.settings'),
     circles: [{ cx: 12, cy: 12, r: 3 }],
     paths: [
       'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z'
@@ -83,13 +87,13 @@ const railNavItems: RailNavItem[] = [
   },
   {
     view: 'platform-admin',
-    label: '平台管理',
+    label: t('shell.nav.platformAdmin'),
     paths: [
       'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z',
       'm9 12 2 2 4-4'
     ]
   }
-];
+]);
 
 const defaultView: RailView = realPlatform ? 'market' : 'employees';
 const currentView = ref<RailView>(defaultView);
@@ -123,7 +127,7 @@ async function createWorkspace() {
     applyNavigation(defaultView);
     showCreateWorkspace.value = false;
     newWorkspaceName.value = '';
-  } catch (error) { workspaceCreateError.value = error instanceof Error ? error.message : '创建失败'; }
+  } catch (error) { workspaceCreateError.value = error instanceof Error ? error.message : t('shell.workspace.createFailed'); }
   finally { creatingWorkspace.value = false; }
 }
 async function invitationCompleted(workspaceId?: string) {
@@ -151,7 +155,7 @@ const assistantOpenRequest = ref(0);
 const assistantDemo = ref<{card: AssistantCard; workspace: string; agent: string; key: string}>();
 const assistantNavActive = computed(() => !!assistantEntry.value?.agent_id && currentView.value === 'chat' && !subParam.value && targetEmployeeId.value === assistantEntry.value.agent_id);
 const visibleRailNavItems = computed(() =>
-  railNavItems.filter(item => {
+  railNavItems.value.filter(item => {
     if (item.view === 'market') return realPlatform;
     if (item.view === 'platform-admin') return canOpenPlatformAdmin.value;
     return true;
@@ -198,11 +202,12 @@ const currentWorkspace = computed(() => workspaces.value.find(w => w.id === acti
 const isLoggingOut = ref(false);
 
 function workspaceRoleLabel(role?: string) {
-  if (!role) return '成员';
-  if (role === 'owner' || role.includes('所有者')) return '所有者';
-  if (role === 'admin' || role.includes('管理员')) return '管理员';
-  if (role === 'member' || role.includes('成员')) return '成员';
-  return role.replace(/\s*\(.*?\)\s*/g, '').trim() || '成员';
+  if (!role) return t('common.role.member');
+  const lower = role.toLowerCase();
+  if (lower === 'owner' || lower.includes('owner') || role.includes('所有者')) return t('common.role.owner');
+  if (lower === 'admin' || lower.includes('admin') || role.includes('管理员')) return t('common.role.admin');
+  if (lower === 'member' || lower.includes('member') || role.includes('成员')) return t('common.role.member');
+  return role.replace(/\s*\(.*?\)\s*/g, '').trim() || t('common.role.member');
 }
 
 // 全域搜索：请求与结果都绑定当前工作区。
@@ -210,10 +215,16 @@ const globalSearchInputRef = ref<InputInst | null>(null);
 const globalSearchQuery = ref('');
 const searchResults = ref<GlobalSearchResultItem[]>([]);
 type SearchKind = GlobalSearchResultItem['kind'];
-const searchKindLabels: Record<SearchKind, string> = {
-  employee: 'AI 员工', task: '任务', conversation: '对话', work_item: '事项', skill: '技能', mcp: '插件',
-};
-const searchGroups = computed(() => (Object.keys(searchKindLabels) as SearchKind[])
+const searchKindOrder: readonly SearchKind[] = ['employee', 'task', 'conversation', 'work_item', 'skill', 'mcp'];
+const searchKindLabels = computed<Record<SearchKind, string>>(() => ({
+  employee: t('shell.search.kind.employee'),
+  task: t('shell.search.kind.task'),
+  conversation: t('shell.search.kind.conversation'),
+  work_item: t('shell.search.kind.workItem'),
+  skill: t('shell.search.kind.skill'),
+  mcp: t('shell.search.kind.mcp'),
+}));
+const searchGroups = computed(() => searchKindOrder
   .map(kind => ({ kind, items: searchResults.value.filter(item => item.kind === kind) }))
   .filter(group => group.items.length));
 const searchLoading = ref(false);
@@ -264,7 +275,7 @@ function handleGlobalKeydown(e: KeyboardEvent) {
 
 async function enterAuthenticatedShell(me: UserProfile, wsList: WorkspaceInfo[], landing?: { invitedWorkspaceId?: string; registration?: boolean }) {
   if (!me?.id || !Array.isArray(wsList)) {
-    throw new Error('未获取到有效登录信息或可用工作区列表');
+    throw new Error(t('shell.bootstrap.invalidSession'));
   }
   const invitedWorkspaceId = landing?.invitedWorkspaceId;
   const routeState = invitedWorkspaceId && wsList.some(w => w.id === invitedWorkspaceId)
@@ -312,7 +323,7 @@ async function bootstrapShell(invitedWorkspaceId?: string) {
       return;
     }
     shellStatus.value = 'error';
-    shellError.value = err instanceof Error ? err.message : '账号或工作区信息加载失败';
+    shellError.value = err instanceof Error ? err.message : t('shell.bootstrap.loadFailed');
   }
 }
 
@@ -332,7 +343,7 @@ async function handleAuthenticated(session: AuthSessionResponse, entry?: 'regist
       return;
     }
     shellStatus.value = 'error';
-    shellError.value = err instanceof Error ? err.message : '工作区信息加载失败';
+    shellError.value = err instanceof Error ? err.message : t('shell.bootstrap.workspacesLoadFailed');
   }
 }
 
@@ -349,7 +360,7 @@ async function performLogout() {
   } catch (error) {
     if (realPlatform) {
       isLoggingOut.value = false;
-      shellError.value = error instanceof Error ? error.message : '退出登录失败，请重试';
+      shellError.value = error instanceof Error ? error.message : t('shell.account.logoutFailed');
       return;
     }
   }
@@ -398,7 +409,7 @@ function onSearchInput(val: string) {
       searchUnavailable.value = (res.unavailable ?? []).filter(kind => kind !== "work_item");
     } catch (error) {
       if (current()) searchError.value = error instanceof D2ApiError && [401,403,404].includes(error.status)
-        ? '当前无法搜索这个工作区' : '搜索失败，请稍后重试';
+        ? t('shell.search.errorForbidden') : t('shell.search.errorFailed');
     } finally {
       if (current()) searchLoading.value = false;
     }
@@ -420,31 +431,32 @@ function selectSearchItem(item: GlobalSearchResultItem) {
   else if (item.kind === 'mcp') navigate('resources', 'mcp', item.targetId || item.id);
 }
 
-const d2ViewTitleMap: Record<string, string> = {
-  home: '首页',
-  chat: '对话',
-  employees: 'AI 员工',
-  market: '首页',
-  tasks: '任务',
-  resources: '资源库',
-  credits: '我的积分',
-  settings: '设置',
-  'platform-admin': '平台管理'
-};
+const d2ViewTitleMap = computed<Record<string, string>>(() => ({
+  home: t('shell.nav.home'),
+  chat: t('shell.nav.chat'),
+  employees: t('shell.nav.employees'),
+  market: t('shell.nav.home'),
+  tasks: t('shell.nav.tasks'),
+  resources: t('shell.nav.resources'),
+  credits: t('shell.nav.credits'),
+  settings: t('shell.nav.settings'),
+  'platform-admin': t('shell.nav.platformAdmin')
+}));
 
 watch(
-  [currentView, () => currentWorkspace.value?.name, shellStatus],
+  [currentView, () => currentWorkspace.value?.name, shellStatus, locale],
   ([view, wsName, status]) => {
+    const brand = t('common.brand.name');
     if (status === 'unauthenticated') {
-      document.title = `登录与注册 · ${productName}`;
+      document.title = `${t('shell.title.auth')} · ${brand}`;
       return;
     }
     if (status === 'error') {
-      document.title = `连接异常 · ${productName}`;
+      document.title = `${t('shell.title.error')} · ${brand}`;
       return;
     }
-    const label = d2ViewTitleMap[view] || '管理台';
-    document.title = wsName ? `${label} · ${wsName} · ${productName}` : `${label} · ${productName}`;
+    const label = d2ViewTitleMap.value[view] || t('shell.title.console');
+    document.title = wsName ? `${label} · ${wsName} · ${brand}` : `${label} · ${brand}`;
   },
   { immediate: true }
 );
@@ -547,6 +559,13 @@ function runWithUnsavedGuard(action: () => void) {
     return;
   }
   action();
+}
+
+function getUnsavedDraftBody(): string {
+  const label = activeDraftGuard.value?.getLabel?.();
+  return label
+    ? t('shell.unsaved.bodyNamed', { label })
+    : t('shell.unsaved.bodyDefault');
 }
 
 function cancelShellLeave() {
@@ -809,7 +828,7 @@ function openApproval(id: string) {
 </script>
 
 <template>
-  <NConfigProvider :locale="zhCN" :date-locale="dateZhCN" :theme-overrides="d2ThemeOverrides">
+  <NConfigProvider :locale="naiveLocale" :date-locale="naiveDateLocale" :theme-overrides="d2ThemeOverrides">
     <NDialogProvider>
     <NMessageProvider placement="top-right" :container-style="{ top: '56px' }">
       <InvitationView v-if="realPlatform && invitationToken" :token="invitationToken" :user="currentUser" @authenticated="handleAuthenticated" @session-invalidated="invalidateLocalSession" @completed="invitationCompleted" @signout="performLogout" />
@@ -827,19 +846,19 @@ function openApproval(id: string) {
               type="button"
               class="mobile-menu-btn"
               :aria-expanded="isMobileSidebarOpen"
-              :aria-label="isMobileSidebarOpen ? '关闭导航菜单' : '打开导航菜单'"
+              :aria-label="isMobileSidebarOpen ? t('shell.nav.closeMenu') : t('shell.nav.openMenu')"
               @click="isMobileSidebarOpen = !isMobileSidebarOpen"
             >
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
               </svg>
             </button>
-            <div class="brand-logo" :title="productName" @click="navigate(defaultView)">
+            <div class="brand-logo" :title="t('common.brand.name')" @click="navigate(defaultView)">
               <img src="/brand/mark.svg" class="brand-logo-mark" alt="" aria-hidden="true" />
-              <span class="brand-kiko-text">KIKO</span>
-              <span class="platform-tag">{{ productDescriptor }}</span>
+              <span class="brand-kiko-text">{{ t('common.brand.short') }}</span>
+              <span class="platform-tag">{{ t('common.brand.descriptor') }}</span>
             </div>
-            <button v-if="realPlatform && currentWorkspace" class="workspace-mcp-entry" type="button" @click="showWorkspaceMcp = true" :title="currentWorkspace.name + ' · 工作区 MCP 接入'"><span>{{ currentWorkspace.name }}</span>接入 MCP</button>
+            <button v-if="realPlatform && currentWorkspace" class="workspace-mcp-entry" type="button" @click="showWorkspaceMcp = true" :title="t('shell.topbar.mcpTitle', { workspace: currentWorkspace.name })"><span>{{ currentWorkspace.name }}</span>{{ t('shell.topbar.mcpAction') }}</button>
           </div>
 
           <div class="topbar-center">
@@ -858,7 +877,7 @@ function openApproval(id: string) {
                     <NInput
                       ref="globalSearchInputRef"
                       :value="globalSearchQuery"
-                      placeholder="搜索员工、任务或对话…"
+                      :placeholder="t('shell.search.placeholder')"
                       :maxlength="120"
                       size="small"
                       clearable
@@ -872,21 +891,21 @@ function openApproval(id: string) {
                         </svg>
                       </template>
                       <template v-if="!globalSearchQuery" #suffix>
-                        <kbd class="search-kbd" title="快捷聚焦搜索 (Cmd/Ctrl + K)">⌘K</kbd>
+                        <kbd class="search-kbd" :title="t('shell.search.shortcutTitle')">⌘K</kbd>
                       </template>
                     </NInput>
                   </div>
                 </template>
                 <div class="search-popover-list">
-                  <div v-if="!globalSearchQuery.trim()" class="search-empty-hint">输入员工名称、任务标题或对话名称</div>
-                  <div v-else-if="searchLoading" class="search-empty-hint" role="status">正在搜索…</div>
+                  <div v-if="!globalSearchQuery.trim()" class="search-empty-hint">{{ t('shell.search.emptyHint') }}</div>
+                  <div v-else-if="searchLoading" class="search-empty-hint" role="status">{{ t('shell.search.loading') }}</div>
                   <div v-else-if="searchError" class="search-empty-hint" role="alert">{{ searchError }}</div>
                   <template v-else>
                     <div v-if="searchUnavailable.length" class="search-empty-hint" role="status">
-                      {{ searchUnavailable.map(kind => searchKindLabels[kind]).join('、') }}暂时无法搜索
+                      {{ t('shell.search.unavailable', { kinds: searchUnavailable.map(kind => searchKindLabels[kind]).join(listSeparator()) }) }}
                     </div>
                     <div v-if="searchResults.length === 0 && !searchUnavailable.length" class="search-empty-hint" role="status">
-                      未找到与「{{ globalSearchQuery }}」匹配的记录
+                      {{ t('shell.search.noResults', { query: globalSearchQuery }) }}
                     </div>
                     <section v-for="group in searchGroups" :key="group.kind" :aria-label="searchKindLabels[group.kind]">
                       <div class="search-group-label">{{ searchKindLabels[group.kind] }}</div>
@@ -907,14 +926,14 @@ function openApproval(id: string) {
                   type="button"
                   class="assistant-pill-btn"
                   :class="{ 'is-active': assistantNavActive }"
-                  aria-label="KIKO 助手"
+                  :aria-label="t('shell.topbar.assistant')"
                   @click="openAssistant()"
                 >
                   <span class="assistant-pill-icon" aria-hidden="true">
                     <img src="/brand/kiko-assistant-nav.svg" alt="" width="18" height="18" />
                   </span>
-                  <span class="assistant-pill-text">KIKO 助手</span>
-                  <span class="assistant-pill-sub">· 随时提问</span>
+                  <span class="assistant-pill-text">{{ t('shell.topbar.assistant') }}</span>
+                  <span class="assistant-pill-sub">{{ t('shell.topbar.assistantSub') }}</span>
                 </button>
               </template>
             </div>
@@ -927,7 +946,7 @@ function openApproval(id: string) {
               type="button"
               v-if="realPlatform"
               class="reminder-pill-btn"
-              :aria-label="`待我确认 ${pendingApprovalsCount} 项`"
+              :aria-label="t('shell.topbar.pendingApprovalsAria', { count: pendingApprovalsCount })"
               :class="{ 'has-pending': pendingApprovalsCount > 0 }"
               @click="navigate('tasks', 'approvals')"
             >
@@ -937,9 +956,10 @@ function openApproval(id: string) {
                   <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
                 </svg>
               </span>
-              <span class="reminder-text">待我确认</span>
+              <span class="reminder-text">{{ t('shell.topbar.pendingApprovals') }}</span>
               <span v-if="pendingApprovalsCount > 0" class="badge-count tabular-num">{{ pendingApprovalsCount }}</span>
             </button>
+            <LanguageSwitcher variant="pill" compact />
           </div>
         </header>
 
@@ -952,8 +972,8 @@ function openApproval(id: string) {
           ></div>
           <aside class="d2-rail-nav" :class="{ 'mobile-open': isMobileSidebarOpen, collapsed: isRailCollapsed }">
             <div class="mobile-rail-header">
-              <span>导航菜单</span>
-              <button type="button" class="mobile-close-btn" aria-label="关闭导航菜单" @click="isMobileSidebarOpen = false">✕</button>
+              <span>{{ t('shell.nav.mobileTitle') }}</span>
+              <button type="button" class="mobile-close-btn" :aria-label="t('shell.nav.closeMenu')" @click="isMobileSidebarOpen = false">✕</button>
             </div>
 
             <!-- 上部：置顶 KIKO 助手座舱 + 主导航项目 -->
@@ -966,21 +986,21 @@ function openApproval(id: string) {
                         type="button"
                         class="rail-kiko-anchor"
                         :class="{ active: assistantNavActive }"
-                        aria-label="快速打开 KIKO 助手"
+                        :aria-label="t('shell.topbar.assistantQuickOpen')"
                         @click="openAssistant()"
                       >
                         <img src="/brand/kiko-assistant-nav.svg" alt="" width="26" height="26" />
                         <span class="rail-kiko-dot" aria-hidden="true"></span>
-                        <span class="rail-label">KIKO 助手</span>
+                        <span class="rail-label">{{ t('shell.topbar.assistant') }}</span>
                       </button>
                     </template>
-                    KIKO 助手
+                    {{ t('shell.topbar.assistant') }}
                   </NTooltip>
                 </div>
                 <div class="rail-top-divider" aria-hidden="true"></div>
               </template>
 
-              <nav class="nav-items-group" aria-label="主导航">
+              <nav class="nav-items-group" :aria-label="t('shell.nav.ariaMain')">
                 <NTooltip
                   v-for="item in visibleRailNavItems"
                   :key="item.view"
@@ -1052,15 +1072,15 @@ function openApproval(id: string) {
 
                   <!-- 点击弹出的统一组织与个人设置 Popover -->
                   <div class="account-popover-menu">
-                    <section class="popover-workspaces" aria-label="切换工作区">
+                    <section class="popover-workspaces" :aria-label="t('shell.account.switchWorkspace')">
                       <div class="popover-workspaces-header">
-                        <span class="popover-section-label">切换工作区</span>
+                        <span class="popover-section-label">{{ t('shell.account.switchWorkspace') }}</span>
                         <button
                           v-if="realPlatform"
                           type="button"
                           class="popover-workspace-create"
-                          aria-label="创建工作区"
-                          title="创建工作区"
+                          :aria-label="t('shell.account.createWorkspace')"
+                          :title="t('shell.account.createWorkspace')"
                           @click="runWithUnsavedGuard(() => { showCreateWorkspace = true; showAccountPopover = false })"
                         >
                           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
@@ -1084,19 +1104,26 @@ function openApproval(id: string) {
 
                     <div class="popover-divider" aria-hidden="true"></div>
 
-                    <div class="popover-nav-list" role="group" aria-label="账号与工作区操作">
-                      <button type="button" class="pop-nav-item pop-nav-item--btn" @click="navigate('settings')">工作区设置</button>
-                      <button v-if="canOpenPlatformAdmin" type="button" class="pop-nav-item pop-nav-item--btn" @click="navigate('platform-admin')">平台管理</button>
-                      <button v-if="realPlatform" type="button" class="pop-nav-item pop-nav-item--btn" @click="navigate('credits')">我的积分</button>
-                      <a href="/docs/" class="pop-nav-item pop-nav-item--link" target="_blank" rel="noopener noreferrer" @click="showAccountPopover = false">文档中心 ↗</a>
-                      <a href="/blog/" class="pop-nav-item pop-nav-item--link" target="_blank" rel="noopener noreferrer" @click="showAccountPopover = false">博客 ↗</a>
+                    <div class="popover-lang-row">
+                      <span class="popover-section-label">{{ t('common.lang.label') }}</span>
+                      <LanguageSwitcher variant="menu" />
+                    </div>
+
+                    <div class="popover-divider" aria-hidden="true"></div>
+
+                    <div class="popover-nav-list" role="group" :aria-label="t('shell.account.actionsAria')">
+                      <button type="button" class="pop-nav-item pop-nav-item--btn" @click="navigate('settings')">{{ t('shell.account.workspaceSettings') }}</button>
+                      <button v-if="canOpenPlatformAdmin" type="button" class="pop-nav-item pop-nav-item--btn" @click="navigate('platform-admin')">{{ t('shell.nav.platformAdmin') }}</button>
+                      <button v-if="realPlatform" type="button" class="pop-nav-item pop-nav-item--btn" @click="navigate('credits')">{{ t('shell.nav.credits') }}</button>
+                      <a :href="docsUrl()" class="pop-nav-item pop-nav-item--link" target="_blank" rel="noopener noreferrer" @click="showAccountPopover = false">{{ t('common.links.docs') }} ↗</a>
+                      <a :href="blogUrl()" class="pop-nav-item pop-nav-item--link" target="_blank" rel="noopener noreferrer" @click="showAccountPopover = false">{{ t('common.links.blog') }} ↗</a>
                       <button
                         type="button"
                         class="pop-nav-item pop-nav-item--btn pop-nav-item--danger"
                         :disabled="isLoggingOut"
                         @click="requestLogout"
                       >
-                        <span>{{ isLoggingOut ? '正在退出...' : '退出登录' }}</span>
+                        <span>{{ isLoggingOut ? t('shell.account.loggingOut') : t('shell.account.logout') }}</span>
                       </button>
                     </div>
                   </div>
@@ -1106,19 +1133,19 @@ function openApproval(id: string) {
                     <button
                       type="button"
                       class="unified-account-card unified-account-card--error"
-                      aria-label="登录信息加载失败，点击重试"
+                      :aria-label="t('shell.account.loadErrorAria')"
                       @click="bootstrapShell()"
                     >
                       <span class="account-avatar-slot">
                         <span class="user-avatar-circle user-avatar-circle--error">!</span>
                       </span>
                       <div class="account-meta">
-                        <span class="ws-title">登录信息加载失败</span>
-                        <span class="user-role-label">点击重试</span>
+                        <span class="ws-title">{{ t('shell.account.loadErrorTitle') }}</span>
+                        <span class="user-role-label">{{ t('shell.account.loadErrorRetry') }}</span>
                       </div>
                     </button>
                   </template>
-                  登录信息加载失败 · 点击重试
+                  {{ t('shell.account.loadErrorTooltip') }}
                 </NTooltip>
                 <div v-else class="unified-account-card unified-account-card--loading">
                   <NSkeleton circle size="small" style="width: 28px; height: 28px; flex-shrink: 0;" />
@@ -1147,15 +1174,15 @@ function openApproval(id: string) {
               </div>
             </div>
             <div v-else-if="shellStatus === 'error'" style="max-width: 560px; margin: 48px auto;">
-              <NAlert type="error" title="无法加载当前用户与工作区信息">
+              <NAlert type="error" :title="t('shell.bootstrap.errorTitle')">
                 <p style="margin: 6px 0 12px 0;">{{ shellError }}</p>
-                <NButton size="small" type="primary" @click="bootstrapShell()">重新加载</NButton>
+                <NButton size="small" type="primary" @click="bootstrapShell()">{{ t('shell.bootstrap.reload') }}</NButton>
               </NAlert>
             </div>
             <div v-else-if="!currentWorkspace" style="max-width: 560px; margin: 48px auto;">
-              <h2>欢迎，{{ currentUser?.name }}</h2><p>创建工作区，或通过邀请链接加入团队。</p>
-              <NButton type="primary" @click="showCreateWorkspace = true">创建工作区</NButton>
-              <NButton quaternary @click="performLogout">退出登录</NButton>
+              <h2>{{ t('shell.workspace.welcome', { name: currentUser?.name ?? '' }) }}</h2><p>{{ t('shell.workspace.emptyDesc') }}</p>
+              <NButton type="primary" @click="showCreateWorkspace = true">{{ t('shell.account.createWorkspace') }}</NButton>
+              <NButton quaternary @click="performLogout">{{ t('shell.account.logout') }}</NButton>
             </div>
             <template v-else>
               <HomeDashboard
@@ -1187,8 +1214,8 @@ function openApproval(id: string) {
                 :workspace="activeWorkspaceId" :can-trace="canTrace" :trace-target="targetTrace" :initial-tab="subParam"
                 :selected-task-id="targetTaskId" :selected-approval-id="targetApprovalId"
                 :selected-employee-id="targetEmployeeId" @count="updateHumanCount" @navigate="navigate" />
-              <NAlert v-else-if="currentView === 'tasks'" type="info" title="任务卡需要真实后端">
-                本地演示不提供任务卡或人工确认数据。请连接真实后端后重新打开此页面。
+              <NAlert v-else-if="currentView === 'tasks'" type="info" :title="t('shell.bootstrap.tasksNeedBackendTitle')">
+                {{ t('shell.bootstrap.tasksNeedBackendBody') }}
               </NAlert>
               <ResourcesView
                 :platform-admin="currentUser?.isPlatformAdmin === true"
@@ -1219,23 +1246,23 @@ function openApproval(id: string) {
         </div>
 
         <WorkspaceMcpDrawer v-if="showWorkspaceMcp && currentWorkspace" :key="currentWorkspace.id" :workspace-id="currentWorkspace.id" :workspace-name="currentWorkspace.name" :can-manage="['owner','admin'].includes(currentWorkspace.role)" @close="showWorkspaceMcp = false" />
-        <NModal v-model:show="showCreateWorkspace" preset="card" title="创建工作区" style="width: min(460px, 94vw)">
-          <NInput v-model:value="newWorkspaceName" maxlength="100" placeholder="工作区名称" />
+        <NModal v-model:show="showCreateWorkspace" preset="card" :title="t('shell.account.createWorkspace')" style="width: min(460px, 94vw)">
+          <NInput v-model:value="newWorkspaceName" maxlength="100" :placeholder="t('shell.workspace.namePlaceholder')" />
           <NAlert v-if="workspaceCreateError" type="error">{{ workspaceCreateError }}</NAlert>
-          <template #footer><NButton type="primary" :loading="creatingWorkspace" :disabled="!newWorkspaceName.trim()" @click="createWorkspace">创建</NButton></template>
+          <template #footer><NButton type="primary" :loading="creatingWorkspace" :disabled="!newWorkspaceName.trim()" @click="createWorkspace">{{ t('shell.workspace.createSubmit') }}</NButton></template>
         </NModal>
         <!-- 全局统一未保存草稿离开守卫弹窗 -->
-        <NModal v-model:show="showShellUnsavedModal" preset="card" title="存在未保存的配置" style="width: min(480px, 94vw);">
+        <NModal v-model:show="showShellUnsavedModal" preset="card" :title="t('shell.unsaved.title')" style="width: min(480px, 94vw);">
           <div>
             <p style="margin-bottom: 12px; color: #334155; line-height: 1.6;">
-              您对{{ activeDraftGuard?.getLabel?.() ? `「${activeDraftGuard.getLabel()}」` : '当前配置' }}进行了修改但尚未保存，离开当前页面将丢失未保存的内容。
+              {{ getUnsavedDraftBody() }}
             </p>
           </div>
           <template #footer>
             <div style="display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap;">
-              <NButton @click="cancelShellLeave">取消 (继续编辑)</NButton>
-              <NButton type="error" secondary @click="discardAndContinueLeave">放弃修改并离开</NButton>
-              <NButton type="primary" :loading="shellSavingLeave" @click="saveAndContinueLeave">保存并离开</NButton>
+              <NButton @click="cancelShellLeave">{{ t('shell.unsaved.cancel') }}</NButton>
+              <NButton type="error" secondary @click="discardAndContinueLeave">{{ t('shell.unsaved.discard') }}</NButton>
+              <NButton type="primary" :loading="shellSavingLeave" @click="saveAndContinueLeave">{{ t('shell.unsaved.save') }}</NButton>
             </div>
           </template>
         </NModal>
@@ -1961,6 +1988,16 @@ function openApproval(id: string) {
   color: var(--id-accent-primary);
   font-weight: 700;
   flex-shrink: 0;
+}
+
+.popover-lang-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 10px 4px;
+}
+.popover-lang-row :deep(.kiko-lang-switcher--menu) {
+  width: 100%;
 }
 
 .popover-nav-list {

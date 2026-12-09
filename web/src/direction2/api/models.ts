@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { platformRequest, post } from './platform';
 import type { ModelProtocol } from '../types';
 
@@ -22,10 +23,10 @@ export function modelSelection(value: string) {
 export function modelOptions(models: ModelChoice[]) {
   return (['platform', 'workspace'] as const).flatMap(source => {
     const children = models.filter(m => (m.source ?? 'workspace') === source).map(m => ({
-      label: `${m.name}${m.is_default ? '（默认）' : ''}${m.prices ? ` · 输入 ${m.prices.input} / 输出 ${m.prices.output} 积分 / 百万 Token` : ''}`,
+      label: `${m.name}${m.is_default ? t('api.models.defaultSuffix') : ''}${m.prices ? t('api.models.priceSuffix', { input: m.prices.input, output: m.prices.output }) : ''}`,
       value: choiceValue(m), disabled: !m.enabled || !m.validated
     }));
-    return children.length ? [{ type: 'group' as const, key: source, label: source === 'platform' ? '官方模型' : '自备模型', children }] : [];
+    return children.length ? [{ type: 'group' as const, key: source, label: source === 'platform' ? t('api.models.groupPlatform') : t('api.models.groupWorkspace'), children }] : [];
   });
 }
 export interface ModelConfiguration {

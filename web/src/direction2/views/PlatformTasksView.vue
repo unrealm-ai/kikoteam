@@ -15,6 +15,7 @@ import TaskDetailPanel from '../components/TaskDetailPanel.vue';
 import D2EmployeeAvatar from '../components/D2EmployeeAvatar.vue';
 import { copyText } from '../utils/clipboard';
 import { sessionStatus, taskCardState, taskOriginLabel } from '../utils/session-presentation';
+import { formatDateTime, t } from '../i18n';
 const props = defineProps<{
   canTrace?: boolean;
   selectedTaskId?: string | undefined;
@@ -58,20 +59,20 @@ const filters = computed<TaskFilters>(() => ({
   latest_turn_status: result.value,
   lifecycle: lifecycle.value,
 }));
-const stateOptions = [
-  { label: '全部执行状态', value: '' },
+const stateOptions = computed(() => [
+  { label: t('tasks.list.filter.allStates'), value: '' },
   ...['queued', 'running', 'stopping', 'blocked', 'idle'].map((s) => ({
-    label: s === 'idle' ? '当前无执行轮次' : sessionStatus(s),
+    label: s === 'idle' ? t('tasks.shared.noActiveTurn') : sessionStatus(s),
     value: s,
   })),
-];
-const resultOptions = [
-  { label: '全部轮次结果', value: '' },
+]);
+const resultOptions = computed(() => [
+  { label: t('tasks.list.filter.allResults'), value: '' },
   ...['running', 'completed', 'failed', 'interrupted', 'canceled'].map((s) => ({
     label: sessionStatus(s),
     value: s,
   })),
-];
+]);
 async function load(silent = false) {
   if (busy || document.hidden) return;
   busy = true;
@@ -87,14 +88,14 @@ async function load(silent = false) {
     );
     if (g !== generation) return;
     if (page.next_cursor && page.next_cursor === cursor.value)
-      throw new Error('任务分页游标重复');
+      throw new Error(t('tasks.shared.duplicateTaskCursor'));
     counts.value = page.status_counts || {};
     tasks.value = page.items;
     next.value = page.next_cursor;
     error.value = '';
   } catch (e) {
     if (g === generation) {
-      error.value = e instanceof Error ? e.message : '任务加载失败';
+      error.value = e instanceof Error ? e.message : t('tasks.list.error.loadFailed');
       if (e instanceof D2ApiError && [401, 403, 404].includes(e.status)) {
         counts.value = {};
         tasks.value = [];
@@ -191,8 +192,8 @@ function taskStatusTone(task: TaskRecord) {
   return 'neutral';
 }
 const rowDotClass = { info: 'running', warning: 'blocked', success: 'completed', danger: 'failed', neutral: '' };
-function elapsed(t: TaskRecord) {
-  const turn = t.latest_turn;
+function elapsed(task: TaskRecord) {
+  const turn = task.latest_turn;
   if (!turn?.finished_at) return '—';
   const seconds =
     (Date.parse(turn.finished_at) - Date.parse(turn.started_at)) / 1000;
@@ -210,10 +211,10 @@ async function copyTaskId(id: string) {
 }
 </script>
 <template>
-  <section class="tasks-table-container" aria-label="任务卡列表">
+  <section class="tasks-table-container" :aria-label="t('tasks.list.aria.section')">
     <div class="tasks-filter-bar">
       <div class="filter-left">
-        <span class="lbl">执行状态</span>
+        <span class="lbl">{{ t('tasks.list.filter.stateLabel') }}</span>
         <button
           v-for="opt in stateOptions"
           :key="opt.value"
@@ -223,7 +224,7 @@ async function copyTaskId(id: string) {
           :aria-pressed="state === opt.value"
           @click="state = opt.value"
         >
-          {{ opt.value ? opt.label : '全部'
+          {{ opt.value ? opt.label : t('common.state.all')
           }}<template v-if="!loading && !error">
             ({{
               opt.value
@@ -240,40 +241,40 @@ async function copyTaskId(id: string) {
           size="small"
           class="task-filter-input"
           maxlength="200"
-          placeholder="搜索任务标题 / 完整任务 ID"
-          aria-label="搜索任务"
+          :placeholder="t('tasks.list.filter.searchPlaceholder')"
+          :aria-label="t('tasks.list.filter.searchAria')"
         />
         <NSelect
           v-model:value="employee"
           filterable
           size="small"
           class="task-filter-select"
-          :options="[{ label: '全部员工', value: '' }, ...agents]"
-          aria-label="按员工筛选"
+          :options="[{ label: t('tasks.list.filter.allEmployees'), value: '' }, ...agents]"
+          :aria-label="t('tasks.list.filter.employeeAria')"
         />
         <NSelect
           v-model:value="result"
           size="small"
           class="task-filter-select"
           :options="resultOptions"
-          aria-label="按最近轮次筛选"
+          :aria-label="t('tasks.list.filter.resultAria')"
         />
         <NSelect
           v-model:value="lifecycle"
           size="small"
           class="task-filter-select"
           :options="[
-            { label: '全部记录', value: '' },
-            { label: '可继续', value: 'active' },
-            { label: '已归档', value: 'archived' },
+            { label: t('tasks.list.filter.allRecords'), value: '' },
+            { label: t('tasks.list.filter.activeRecords'), value: 'active' },
+            { label: t('common.state.archived'), value: 'archived' },
           ]"
-          aria-label="按归档状态筛选"
+          :aria-label="t('tasks.list.filter.lifecycleAria')"
         />
       </div>
     </div>
     <p v-if="agentError" class="error">
       {{ agentError }}
-      <NButton size="tiny" @click="loadAgents">重试员工筛选</NButton>
+      <NButton size="tiny" @click="loadAgents">{{ t('tasks.shared.retryAgentFilter') }}</NButton>
     </p>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <NSkeleton v-if="loading && !tasks.length" text :repeat="6" />
@@ -281,11 +282,11 @@ async function copyTaskId(id: string) {
       <table class="custom-d2-table">
         <thead>
           <tr>
-            <th>任务卡</th>
-            <th>执行阶段与状态</th>
-            <th>执行员工</th>
-            <th>来源</th>
-            <th class="col-right">耗时与操作</th>
+            <th>{{ t('tasks.list.col.taskCard') }}</th>
+            <th>{{ t('tasks.list.col.stageAndStatus') }}</th>
+            <th>{{ t('tasks.list.col.employee') }}</th>
+            <th>{{ t('tasks.list.col.source') }}</th>
+            <th class="col-right">{{ t('tasks.list.col.elapsedAndActions') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -303,22 +304,22 @@ async function copyTaskId(id: string) {
                   aria-hidden="true"
                 />
                 <button class="task-title" @click.stop="open(task.task_id)">
-                  {{ task.title || '未命名任务' }}
+                  {{ task.title || t('tasks.shared.untitledTask') }}
                 </button>
                 <span v-if="task.lifecycle === 'archived'" class="lifecycle-chip"
-                  >已归档</span
+                  >{{ t('common.state.archived') }}</span
                 >
               </div>
               <div class="task-sub-meta">
                 <button
                   type="button"
                   class="task-id-code"
-                  :title="'点击复制完整任务 ID：' + task.task_id"
+                  :title="t('tasks.list.copyIdTitle', { id: task.task_id })"
                   @click.stop="copyTaskId(task.task_id)"
                 >
                   {{
                     copiedTaskId === task.task_id
-                      ? '已复制'
+                      ? t('common.action.copied')
                       : '#' + task.task_id.slice(0, 8)
                   }}
                 </button>
@@ -334,16 +335,18 @@ async function copyTaskId(id: string) {
                 }}</span
               >
               <small class="stage-subline">
-                最近：{{
-                  task.latest_turn
-                    ? sessionStatus(task.latest_turn.status)
-                    : task.latest_input
-                      ? sessionStatus(task.latest_input.status)
-                      : '尚未开始'
+                {{
+                  t('tasks.shared.latestStatus', {
+                    status: task.latest_turn
+                      ? sessionStatus(task.latest_turn.status)
+                      : task.latest_input
+                        ? sessionStatus(task.latest_input.status)
+                        : t('tasks.list.notStarted'),
+                  })
                 }}<template v-if="task.latest_turn?.has_unknown_tool_results">
-                  · 有工具结果待核对</template
+                  · {{ t('tasks.list.unknownToolResults') }}</template
                 ><template v-if="task.execution.queued_input_count">
-                  · {{ task.execution.queued_input_count }} 条排队</template
+                  · {{ t('tasks.list.queuedInputs', { count: task.execution.queued_input_count }) }}</template
                 ><template
                   v-if="
                     task.execution.background_process_count === null ||
@@ -353,8 +356,8 @@ async function copyTaskId(id: string) {
                   ·
                   {{
                     task.execution.background_process_count === null
-                      ? '后台活动待核对'
-                      : `${task.execution.background_process_count} 个后台进程`
+                      ? t('tasks.shared.backgroundCheckPending')
+                      : t('tasks.list.backgroundProcesses', { count: task.execution.background_process_count })
                   }}</template
                 ><template v-if="task.execution.block_reason">
                   · {{ sessionStatus(task.execution.block_reason) }}</template
@@ -386,7 +389,7 @@ async function copyTaskId(id: string) {
                     )
                   "
                 >
-                  主对话 ↗</button
+                  {{ t('tasks.list.source.mainChatLink') }}</button
                 ><span v-else class="source-muted">{{
                   taskOriginLabel(task)
                 }}</span>
@@ -397,11 +400,11 @@ async function copyTaskId(id: string) {
                 <div class="time-meta">
                   <span class="mono-num">{{ elapsed(task) }}</span>
                   <small class="time">{{
-                    new Date(task.created_at).toLocaleString('zh-CN')
+                    formatDateTime(task.created_at)
                   }}</small>
                 </div>
                 <NButton size="tiny" secondary @click.stop="open(task.task_id)"
-                  >日志与产物</NButton
+                  >{{ t('tasks.list.action.logsAndArtifacts') }}</NButton
                 >
               </div>
             </td>
@@ -409,20 +412,20 @@ async function copyTaskId(id: string) {
         </tbody>
       </table>
       <p v-if="!tasks.length && !error" class="empty">
-        当前筛选条件下暂无任务卡。
+        {{ t('tasks.list.empty') }}
       </p>
     </div>
     <footer class="task-page-nav">
-      <span>仅展示当前账号有权查看的任务</span
+      <span>{{ t('tasks.list.footer.scopeHint') }}</span
       ><NButton v-if="previous.length" size="small" @click="restart"
-        >查看最新任务</NButton
+        >{{ t('tasks.list.footer.latest') }}</NButton
       ><NButton
         size="small"
         :disabled="!previous.length || loading"
         @click="page(false)"
-        >上一页</NButton
+        >{{ t('common.action.prevPage') }}</NButton
       ><NButton size="small" :disabled="!next || loading" @click="page(true)"
-        >下一页</NButton
+        >{{ t('common.action.nextPage') }}</NButton
       >
     </footer>
     <NDrawer

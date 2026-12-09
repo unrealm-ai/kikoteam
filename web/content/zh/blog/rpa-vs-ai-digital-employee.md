@@ -9,6 +9,7 @@ cover: "/content-assets/media/cover-rpa-vs-ai.webp"
 coverAlt: "左侧刚性阶梯轨道过渡为右侧流畅曲面祖母绿玻璃格栅的建筑静物插画，象征 RPA 向 AI 数字员工演进"
 publishedAt: "2026-12-06"
 updatedAt: "2026-12-06"
+translationKey: rpa-vs-ai-digital-employee
 tags: ["数字员工", "RPA", "AI数字员工", "对比"]
 keywords: ["数字员工和RPA的区别", "传统RPA数字员工", "AI数字员工", "RPA升级AI员工", "KIKO", "Kikoteam"]
 related:

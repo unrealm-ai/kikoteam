@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { NTag } from 'naive-ui';
 import { wecomContactsApi, type WecomContactPermissionStatus } from '../../api/wecom-contacts';
+import { t } from '../../i18n';
 
 const props = defineProps<{
   workspace: string;
@@ -12,15 +13,15 @@ const props = defineProps<{
   eligible: boolean;
 }>();
 const state = ref<WecomContactPermissionStatus | 'checking'>('not_checked');
-const labels: Record<typeof state.value, string> = {
-  not_checked: '联系人搜索未检测',
-  checking: '正在检测联系人搜索',
-  available: '联系人搜索可用',
-  denied: '联系人搜索未获授权',
-  authentication_failed: '联系人搜索认证失败',
-  unsupported: '当前企微连接不支持联系人搜索',
-  unavailable: '联系人搜索暂无法检测',
-};
+const labels = computed<Record<typeof state.value, string>>(() => ({
+  not_checked: t('workforce.wecom.contactNotChecked'),
+  checking: t('workforce.wecom.contactChecking'),
+  available: t('workforce.wecom.contactAvailable'),
+  denied: t('workforce.wecom.contactDenied'),
+  authentication_failed: t('workforce.wecom.contactAuthFailed'),
+  unsupported: t('workforce.wecom.contactUnsupported'),
+  unavailable: t('workforce.wecom.contactUnavailable'),
+}));
 const color = computed(() => {
   if (state.value === 'available') return 'success';
   if (state.value === 'denied' || state.value === 'authentication_failed') return 'warning';

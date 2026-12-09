@@ -29,7 +29,10 @@ test('Original Workforce styles retain baseline including approved notice color 
 
 test('Approved original channel changes preserve layout and show actual status',async()=>{
  const source=await fs.readFile('src/direction2/components/workforce/WorkforceChannelsTab.vue','utf8');
+ const workforceZh=await fs.readFile('src/direction2/i18n/locales/zh-CN/workforce.ts','utf8');
  const template=source.slice(source.indexOf('</script>'));
- for(const text of ['class="qr-pane-body"','class="qr-details"','class="onboarding-form-pane"','智能机器人状态',"connectionState === 'connected'","permissionReady === true",'WorkforceConnectionStatus','规则命中测试器']) assert.ok(source.includes(text),text);
+ for(const text of ['class="qr-pane-body"','class="qr-details"','class="onboarding-form-pane"',"t('workforce.channels.feishuStatusTitle')","t('workforce.channels.wecomStatusTitle')","t('workforce.channels.dingtalkStatusTitle')","connectionState === 'connected'","permissionReady === true",'WorkforceConnectionStatus',"t('workforce.channels.feishuOpenTesterAction')"]) assert.ok(source.includes(text),text);
+ for(const text of ['智能机器人状态','规则命中测试器']) assert.ok(workforceZh.includes(text),text);
  for(const text of ['解绑','Encrypt Key','Verification Token','可按需读取研发中心与基础架构部通讯录架构']) assert.ok(!template.includes(text),text);
+ for(const text of ['Encrypt Key','Verification Token','可按需读取研发中心与基础架构部通讯录架构']) assert.ok(!workforceZh.includes(text),text);
 });

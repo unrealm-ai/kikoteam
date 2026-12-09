@@ -8,6 +8,7 @@ ResourceCard:
     summary_zh: {type: string}
     summary_en: {type: string}
     highlights: {type: string}
+    highlights_en: {type: string}
 Publish:
   type: object
   additionalProperties: false

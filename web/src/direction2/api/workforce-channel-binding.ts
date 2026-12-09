@@ -1,19 +1,23 @@
+import { isZh, t } from '../i18n';
 import type { ChannelBusinessCapability, EmployeeChannelBinding } from '../types';
 import type { FeishuBinding } from './feishu';
 import {feishuAuthorizationUrl, feishuPermissionReadiness, type FeishuDiagnostics, type FeishuPermissionGroup} from './feishu-setup';
 import type { UsageResource } from './agent-usage';
 import { channelLabels, type ChannelProvider } from './channels';
 
-const channelErrors: Record<string, string> = {
-  connection_failed: '长连接建立失败，系统会自动重试。',
-  wecom_connection_failed: '无法连接企微服务器，系统会自动重试。',
-  wecom_authentication_failed: '企微长连接认证失败，请核对 BotID 和 Secret。',
-  wecom_status_update_failed: '企微已返回认证回执，但连接状态同步失败，系统会自动重试。',
-};
+function channelErrorMessage(code: string): string | undefined {
+  switch (code) {
+    case 'connection_failed': return t('api.workforce.channel.errConnectionFailed');
+    case 'wecom_connection_failed': return t('api.workforce.channel.errWecomConnectionFailed');
+    case 'wecom_authentication_failed': return t('api.workforce.channel.errWecomAuthFailed');
+    case 'wecom_status_update_failed': return t('api.workforce.channel.errWecomStatusUpdateFailed');
+    default: return undefined;
+  }
+}
 
 export function bindingForWorkforce(binding: FeishuBinding, usage?: UsageResource, diagnostics: FeishuDiagnostics | undefined = binding.permission_diagnostics, groups: FeishuPermissionGroup[] | undefined = binding.permission_groups): EmployeeChannelBinding {
   const provider = binding.provider as ChannelProvider;
-  if (!['feishu', 'wecom', 'dingtalk'].includes(provider)) throw new Error('未知渠道类型');
+  if (!['feishu', 'wecom', 'dingtalk'].includes(provider)) throw new Error(t('api.workforce.channel.unknownProvider'));
   const applied = binding.applied?.connection_generation === binding.connection_generation
     && binding.applied.config_revision === binding.config_revision ? binding.applied : undefined;
   const connected = binding.enabled && applied?.status === 'connected';
@@ -26,16 +30,16 @@ export function bindingForWorkforce(binding: FeishuBinding, usage?: UsageResourc
   return {
     platform: provider, platformName: channelLabels[provider], connectionId: binding.id,
     status: !binding.enabled ? 'disabled' : connected ? 'connected' : 'pending_config',
-    statusText: !binding.enabled ? '已停用' : connected ? '已连接' : needsCredentials ? '认证失败' : failed || applied?.status === 'disconnected' ? '自动重连中' : '正在连接',
+    statusText: !binding.enabled ? t('api.workforce.channel.statusDisabled') : connected ? t('api.workforce.channel.statusConnected') : needsCredentials ? t('api.workforce.channel.statusAuthFailed') : failed || applied?.status === 'disconnected' ? t('api.workforce.channel.statusReconnecting') : t('api.workforce.channel.statusConnecting'),
     connectionGeneration: binding.connection_generation,
     identityEpoch: binding.identity_epoch,
     configRevision: binding.config_revision,
     credentialStatus: binding.has_secret ? 'saved' : 'unsaved',
     connectionState: connected ? 'connected' : failed ? 'error' : 'disconnected',
     connectionErrorCode: !connected && /^[a-z][a-z0-9_]{0,95}$/.test(applied?.error_code || '') ? applied?.error_code : undefined,
-    errorDetail: failed ? channelErrors[applied.error_code || ''] || applied.error_code || '长连接失败' : undefined,
+    errorDetail: failed ? channelErrorMessage(applied.error_code || '') || applied.error_code || t('api.workforce.channel.longConnectionFailed') : undefined,
     permissionReady: provider === 'feishu' ? feishuPermissionReadiness(diagnostics) : undefined,
-    businessCapabilities:provider==='feishu' ? [...(groups ?? []).map(group => businessCapability(group,binding.app_id)), feishuCardCallbackCapability] : undefined,
+    businessCapabilities:provider==='feishu' ? [...(groups ?? []).map(group => businessCapability(group,binding.app_id)), feishuCardCallbackCapability()] : undefined,
     identityConfirmed: binding.identity_confirmed,
     directoryStatus: binding.directory_status,
     dingtalkProactiveSendPermissionMissing: provider === 'dingtalk' && binding.enabled ? binding.dingtalk_proactive_send_permission_missing : undefined,
@@ -68,17 +72,19 @@ function businessCapability(group:FeishuPermissionGroup, appId:string):ChannelBu
     id:group.id,name:group.label,description:group.note||'',platformAuthStatus,
     ...(authorizationUrl ? {authorizationUrl} : {}),
     resourceAccessStatus:'unknown',
-    statusDetail:[group.note,'具体资源访问尚未验证，接口授权不代表相关业务工具已接入。',
-      ...states.map(p=>`${p.scope}：${p.status==='granted'?'已授权':p.status==='missing'?'缺失':p.status==='not_detected'?'未检测到授权':'未确认'}`)
-    ].filter(Boolean).join('；')
+    statusDetail:[group.note,t('api.workforce.channel.resourceAccessUnverified'),
+      ...states.map(p=>t('api.workforce.channel.scopePair',{scope:p.scope,status:p.status==='granted'?t('api.workforce.channel.scopeGranted'):p.status==='missing'?t('api.workforce.channel.scopeMissing'):p.status==='not_detected'?t('api.workforce.channel.scopeNotDetected'):t('api.workforce.channel.scopeUnconfirmed')}))
+    ].filter(Boolean).join(isZh.value ? '；' : '; ')
   };
 }
 
-const feishuCardCallbackCapability: ChannelBusinessCapability = {
-  id: 'feishu-card-callback',
-  name: '确认卡按钮回调',
-  description: '可选',
-  platformAuthStatus: 'unknown',
-  resourceAccessStatus: 'unknown',
-  statusDetail: '扫码创建时默认请求 card.action.trigger；KIKO 不自动验证是否已发布。若点按钮无效，请在飞书「事件与回调」检查长连接配置并发布，也可以直接用文字答复。'
-};
+function feishuCardCallbackCapability(): ChannelBusinessCapability {
+  return {
+    id: 'feishu-card-callback',
+    name: t('api.workforce.channel.cardCallbackName'),
+    description: t('api.workforce.channel.cardCallbackDesc'),
+    platformAuthStatus: 'unknown',
+    resourceAccessStatus: 'unknown',
+    statusDetail: t('api.workforce.channel.cardCallbackDetail'),
+  };
+}

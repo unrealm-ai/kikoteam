@@ -8,6 +8,7 @@ order: 5
 diagram: compare-quadrant
 publishedAt: "2026-12-06"
 updatedAt: "2026-12-06"
+translationKey: coze-dify-betteryeah-vs-kiko
 tags: ["Coze", "Dify", "BetterYeah", "AI员工", "对比评测"]
 keywords: ["Coze和Dify区别", "AI员工和Coze区别", "BetterYeah对比", "企业AI Agent平台对比", "KIKO", "Kikoteam"]
 related:

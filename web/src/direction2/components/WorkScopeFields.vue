@@ -4,6 +4,7 @@ import { NSelect } from 'naive-ui';
 import { agentsApi } from '../api/agents';
 import { allPages } from '../api/capabilities';
 import type { WorkScope } from '../api/work-items';
+import { t } from '../i18n';
 const props = defineProps<{
   workspace: string;
   employee: string;
@@ -16,10 +17,10 @@ const agents = ref<{ label: string; value: string }[]>([]),
   error = ref('');
 const modes = computed(() => [
   ...(props.receiver
-    ? [{ label: '全部员工', value: 'all' }]
-    : [{ label: '继承员工接手范围', value: 'inherit' }]),
-  { label: '白名单', value: 'allowlist' },
-  { label: '排除所选来源', value: 'denylist' },
+    ? [{ label: t('tasks.scopeFields.mode.all'), value: 'all' }]
+    : [{ label: t('tasks.scopeFields.mode.inherit'), value: 'inherit' }]),
+  { label: t('tasks.scopeFields.mode.allowlist'), value: 'allowlist' },
+  { label: t('tasks.scopeFields.mode.denylist'), value: 'denylist' },
 ]);
 watch(
   () => [props.workspace, props.employee],
@@ -35,7 +36,7 @@ watch(
           .filter((a) => a.id !== props.employee)
           .map((a) => ({ label: a.name, value: a.id }));
     } catch (e) {
-      if (!controller.signal.aborted) error.value = e instanceof Error ? e.message : '员工读取失败';
+      if (!controller.signal.aborted) error.value = e instanceof Error ? e.message : t('tasks.scopeFields.error.loadAgents');
     }
   },
   { immediate: true },
@@ -43,12 +44,12 @@ watch(
 </script>
 <template>
   <fieldset>
-    <legend>{{ receiver ? '允许向此员工交接的来源' : '事项交接时允许使用此能力包的来源' }}</legend>
+    <legend>{{ receiver ? t('tasks.scopeFields.legend.receiver') : t('tasks.scopeFields.legend.capability') }}</legend>
     <NSelect
       :value="scope?.mode || (receiver ? 'all' : 'inherit')"
       :disabled="disabled"
       :options="modes"
-      aria-label="交接来源规则"
+      :aria-label="t('tasks.scopeFields.aria.mode')"
       @update:value="(mode) => emit('update', { mode, employee_ids: [] })"
     />
     <NSelect
@@ -58,7 +59,7 @@ watch(
       :value="scope.employee_ids || []"
       :disabled="disabled"
       :options="agents"
-      placeholder="选择来源员工"
+      :placeholder="t('tasks.scopeFields.placeholder.selectAgents')"
       @update:value="(ids) => scope && emit('update', { ...scope, employee_ids: ids })"
     />
     <p v-if="error" role="alert">{{ error }}</p>

@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { platformRequest, post } from './platform';
 import type { Execution, Page } from './manager';
 import type { TaskArtifact } from './public-task';
@@ -69,7 +70,7 @@ export const taskApi = {
       cache: 'no-store',
       ...(signal ? { signal } : {})
     });
-    if (!res.ok) throw new Error('产物暂不可读');
+    if (!res.ok) throw new Error(t('api.tasks.artifactUnavailable'));
     return res.blob();
   },
   downloadArtifact: async (w: string, id: string, file: TaskArtifact, signal?: AbortSignal) => {

@@ -30,8 +30,10 @@
       "prefix": "",
       "label": "中",
       "switchLabel": "EN",
+      "homePath": "/",
       "docsPath": "/docs/",
       "blogPath": "/blog/",
+      "templatesPath": "/templates/",
       "siteTitle": "KIKO（kikoteam.com）· 企业级AI员工云平台",
       "disambiguation": "KIKO（Kikoteam，kikoteam.com）是未知领域AI（Unrealm AI）推出的开源企业级 AI 员工与 AI 数字员工云平台，与彩妆品牌 KIKO MILANO、其他公司虚拟数字人/直播主播或同名海外站点（如 kikoteam.com.br）无任何关联。",
       "docsIndex": {
@@ -72,9 +74,32 @@
         "ledgerHeading": "更多文章",
         "rssTitle": "KIKO（kikoteam.com）官方博客 RSS"
       },
+      "templatesIndex": {
+        "title": "AI 员工模板市场 | KIKO（kikoteam.com）开源内置岗位目录",
+        "h1": "AI 员工模板市场",
+        "description": "浏览 KIKO（Kikoteam，kikoteam.com）开源内置的 7 个官方精选 AI 员工岗位模板，覆盖经营数据分析、会议跟进、客户跟进、内容运营、用户反馈、研发交付与行情简报，每个模板预配版本化 Skill 与 MCP 能力包。",
+        "directAnswer": "开源内置 7 个开箱即用的官方 AI 员工岗位模板，一键复制为独立副本并绑定模型与 IM 渠道；云端 kikoteam.com 持续扩展至 11 个官方精选岗位。每页均同步提供 .md 纯文本镜像。",
+        "searchPlaceholder": "搜索岗位模板（如 数据分析、Excel、PR、会议、客服）",
+        "useTemplate": "登录并一键启用",
+        "audienceLabel": "适用对象",
+        "deliverablesLabel": "典型交付物",
+        "modelReqLabel": "模型要求",
+        "industryLabel": "适用行业",
+        "packagesHeading": "预设能力包（Skill & MCP）",
+        "skillsLabel": "内置 Skill",
+        "pluginsLabel": "关联 MCP 插件",
+        "requiredBadge": "核心必装",
+        "deferredBadge": "按需接入",
+        "examplesHeading": "样例任务与预期交付",
+        "examplePromptLabel": "示例派活",
+        "exampleOutputLabel": "预期交付",
+        "otherTemplatesHeading": "更多官方岗位模板",
+        "backToAll": "返回全部模板"
+      },
       "ui": {
         "skipToContent": "跳至正文",
         "navHome": "首页",
+        "navTemplates": "模板",
         "navDocs": "文档",
         "navBlog": "博客",
         "navGithub": "GitHub",
@@ -106,6 +131,7 @@
         "ctaSecondary": "浏览 GitHub 源码",
         "footerDocs": "文档",
         "footerBlog": "博客",
+        "footerTemplates": "模板市场",
         "footerAi": "索引与订阅",
         "footerLinks": "链接",
         "footerCopyright": "未知领域AI（Unrealm AI）· Apache-2.0 with Conditions",
@@ -132,7 +158,24 @@
         { "id": "compare", "label": "对比评测" },
         { "id": "practice", "label": "场景实战" },
         { "id": "architecture", "label": "治理与架构" }
-      ]
+      ],
+      "templateCategories": [
+        { "id": "analytics", "label": "数据分析" },
+        { "id": "office", "label": "办公协同" },
+        { "id": "sales", "label": "客户与销售" },
+        { "id": "marketing", "label": "内容与运营" },
+        { "id": "engineering", "label": "工程研发" }
+      ],
+      "templateIndustries": {
+        "general": "通用行业",
+        "internet": "互联网 / 软件",
+        "finance": "金融与投研",
+        "retail": "零售与电商",
+        "manufacturing": "制造业",
+        "healthcare": "医疗健康",
+        "education": "教育培训",
+        "enterprise_service": "企业服务"
+      }
     },
     "en": {
       "htmlLang": "en",
@@ -141,8 +184,10 @@
       "prefix": "/en",
       "label": "EN",
       "switchLabel": "中文",
+      "homePath": "/en/",
       "docsPath": "/en/docs/",
       "blogPath": "/en/blog/",
+      "templatesPath": "/en/templates/",
       "siteTitle": "KIKO (kikoteam.com) · Enterprise AI Employee Platform",
       "disambiguation": "KIKO (Kikoteam, kikoteam.com) is an open-source enterprise AI employee and digital worker platform built by Unrealm AI. It is unrelated to cosmetics brand KIKO MILANO, third-party virtual avatars named KIKO, or kikoteam.com.br.",
       "docsIndex": {
@@ -183,9 +228,32 @@
         "ledgerHeading": "More articles",
         "rssTitle": "KIKO (kikoteam.com) Official Blog RSS (EN)"
       },
+      "templatesIndex": {
+        "title": "AI Employee Templates | KIKO (kikoteam.com) Marketplace",
+        "h1": "AI Employee Templates",
+        "description": "Explore 7 official open-source AI employee templates built into KIKO (Kikoteam, kikoteam.com) across business analytics, meeting coordination, customer follow-up, content operations, feedback synthesis, release engineering, and market briefs.",
+        "directAnswer": "Seven ready-to-deploy official AI employee role templates bundled with version-pinned Skills and MCP capability packages (11+ curated roles on KIKO Cloud). Clone into an independent workspace copy in one click. Every page ships with a raw .md mirror.",
+        "searchPlaceholder": "Search templates (e.g. analyst, Excel, PR, meeting, support)",
+        "useTemplate": "Sign in to deploy template",
+        "audienceLabel": "Target teams",
+        "deliverablesLabel": "Typical deliverables",
+        "modelReqLabel": "Model requirements",
+        "industryLabel": "Industry",
+        "packagesHeading": "Preset capability packages (Skills & MCP)",
+        "skillsLabel": "Bundled Skills",
+        "pluginsLabel": "Connected MCP plugins",
+        "requiredBadge": "Required",
+        "deferredBadge": "Optional",
+        "examplesHeading": "Sample tasks & expected output",
+        "examplePromptLabel": "Sample request",
+        "exampleOutputLabel": "Expected output",
+        "otherTemplatesHeading": "More official templates",
+        "backToAll": "All templates"
+      },
       "ui": {
         "skipToContent": "Skip to content",
         "navHome": "Home",
+        "navTemplates": "Templates",
         "navDocs": "Docs",
         "navBlog": "Blog",
         "navGithub": "GitHub",
@@ -217,6 +285,7 @@
         "ctaSecondary": "Browse GitHub",
         "footerDocs": "Documentation",
         "footerBlog": "Blog",
+        "footerTemplates": "Templates",
         "footerAi": "Index & feeds",
         "footerLinks": "Links",
         "footerCopyright": "Unrealm AI · Apache-2.0 with Conditions",
@@ -243,7 +312,24 @@
         { "id": "compare", "label": "Comparison" },
         { "id": "practice", "label": "Playbook" },
         { "id": "architecture", "label": "Architecture" }
-      ]
+      ],
+      "templateCategories": [
+        { "id": "analytics", "label": "Analytics" },
+        { "id": "office", "label": "Workplace" },
+        { "id": "sales", "label": "Customer & Sales" },
+        { "id": "marketing", "label": "Content & Ops" },
+        { "id": "engineering", "label": "Engineering" }
+      ],
+      "templateIndustries": {
+        "general": "Cross-industry",
+        "internet": "Internet & Software",
+        "finance": "Finance & Research",
+        "retail": "Retail & E-commerce",
+        "manufacturing": "Manufacturing",
+        "healthcare": "Healthcare",
+        "education": "Education",
+        "enterprise_service": "Enterprise Services"
+      }
     }
   }
 }

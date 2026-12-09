@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import type {CapabilityPackageBinding,DigitalEmployee,EmployeeTrigger,PrincipalRef,TriggerAllowedAction} from '../types';
 import {buildCanonicalPrincipalKey} from '../types';
 import {agentsApi,type Agent,type AgentDirectoryFilter} from './agents';
@@ -32,7 +33,7 @@ export async function readWorkforceChannel(w: string, a: string, provider: Chann
  } catch (error) {
   signal?.throwIfAborted();
   if (error instanceof D2ApiError && error.status === 404 && error.code === 'channel_not_configured') return {binding: null};
-  return {error: timeout.aborted ? '读取渠道超时' : error instanceof Error ? error.message || '读取渠道失败' : '读取渠道失败'};
+  return {error: timeout.aborted ? t('api.workforce.data.channelTimeout') : error instanceof Error ? error.message || t('api.workforce.data.channelReadFailed') : t('api.workforce.data.channelReadFailed')};
  }
 }
 
@@ -60,7 +61,7 @@ function projectWorkforceAccess(access: UsageResource['usage_config']['access'])
 
 export function acceptWorkforceUsageRead(w: string, a: string, usage: UsageResource) {
  const current = cache.get(key(w,a));
- if (!current) throw new Error('请重新加载员工配置');
+ if (!current) throw new Error(t('api.workforce.actions.reloadConfig'));
  if (!current.usage || usage.version >= current.usage.version) {
   current.usage = usage;
   Object.assign(current.employee, projectWorkforceAccess(usage.usage_config.access));
@@ -92,13 +93,13 @@ export async function getWorkforcePlatformEmployee(w:string,a:string,signal?:Abo
  const k=key(w,a),epoch=(generations.get(k)||0)+1;generations.set(k,epoch);cache.delete(k);
  const s=signal?AbortSignal.any([signal,AbortSignal.timeout(20000)]):AbortSignal.timeout(20000);
  const agent = await agentsApi.get(w,a,s);
- if(signal?.aborted||generations.get(k)!==epoch)throw new DOMException('员工读取已被新的请求取代','AbortError');
+ if(signal?.aborted||generations.get(k)!==epoch)throw new DOMException(t('api.workforce.data.superseded'),'AbortError');
  if(agent.can_manage===false) return workforceAgentSummary(agent);
  const [packages,triggers,targets,entries]=await Promise.all([
   allPages(n=>packagesApi.list(w,a,n,s)),triggersApi.list(w,a,s),triggersApi.targets(w,a,s),
   Promise.all(workforceChannelProviders.map(async provider => [provider, await readWorkforceChannel(w,a,provider,signal)] as const)),
  ]);
- if(signal?.aborted||generations.get(k)!==epoch)throw new DOMException('员工读取已被新的请求取代','AbortError');
+ if(signal?.aborted||generations.get(k)!==epoch)throw new DOMException(t('api.workforce.data.superseded'),'AbortError');
  const bindings:Partial<Record<ChannelProvider,FeishuBinding>>={};
  const channelReadErrors: NonNullable<DigitalEmployee['channelReadErrors']> = {};
  for (const [provider, result] of entries) {
@@ -107,7 +108,7 @@ export async function getWorkforcePlatformEmployee(w:string,a:string,signal?:Abo
  }
  const snapshot=projectWorkforceSnapshot({agent,...policy,packages,triggers:triggers.items,targets:targets.items,bindings});
  if (Object.keys(channelReadErrors).length) snapshot.employee.channelReadErrors = channelReadErrors;
- if(targets.truncated)snapshot.errors.push({resource:'notificationTargets',message:'通知目标列表未完整加载，不能据此删除缺失目标。'});
+ if(targets.truncated)snapshot.errors.push({resource:'notificationTargets',message:t('api.workforce.data.notificationTargetsTruncated')});
  cache.set(k,snapshot);return structuredClone(snapshot.employee);
 }
 /** Directory summaries and write receipts do not establish a full employee configuration snapshot. */

@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { channelsApi, type ChannelProvider } from './channels';
 import type { FeishuBinding } from './feishu';
 import { platformRequest } from './platform';
@@ -15,7 +16,7 @@ export function channelCredentialPayload(provider: ChannelProvider, credentials:
   const app_id = (provider === 'wecom' ? credentials.botId : provider === 'dingtalk' ? credentials.appKey : credentials.appId)?.trim() || '';
   const app_secret = (provider === 'wecom' ? credentials.botSecret : credentials.appSecret)?.trim() || '';
   if (!app_id || !app_secret || app_secret.includes('•') || /^\*{4,}$/.test(app_secret)) {
-    throw new Error('请填写完整的渠道 ID 和 Secret，不能使用脱敏占位符');
+    throw new Error(t('api.workforce.channel.fillCredentials'));
   }
   return { app_id, app_secret };
 }
@@ -26,7 +27,7 @@ export function createWorkforceChannelCredentialTransport(api: Pick<typeof chann
       current: FeishuBinding, credentials: WorkforceChannelCredentials, signal: AbortSignal, testReceipt?: string): Promise<FeishuBinding> {
       // Use the displayed binding's own revision, not the employee version or a
       // freshly fetched revision: stale forms must fail instead of overwriting.
-      if (current.agent_id !== employeeId || current.provider !== provider) throw new Error('渠道绑定与当前员工不匹配');
+      if (current.agent_id !== employeeId || current.provider !== provider) throw new Error(t('api.workforce.channel.bindingMismatch'));
       return api.save(workspaceId, employeeId, provider, {
         ...channelCredentialPayload(provider, credentials),
         version: current.config_revision,

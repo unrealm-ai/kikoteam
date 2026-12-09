@@ -1,13 +1,19 @@
 <script setup lang="ts">
 import type { PublishedArtifact } from '../api/tasks';
+import { useI18n } from '../i18n';
 import { formatArtifactSize } from '../utils/artifact-preview';
 
+const { t } = useI18n();
 const props = defineProps<{ workspace: string; files: PublishedArtifact[]; taskId?: string; canRevise?: boolean }>();
 const emit = defineEmits<{ revise: [id: string] }>();
 
 function displayName(file: PublishedArtifact) {
   if (/^[a-f\d]{8}(-[a-f\d]{4}){3}-[a-f\d]{12}\.(png|jpe?g|mp4)$/i.test(file.name)) {
-    return file.media_type === 'video/mp4' ? 'MP4 视频' : file.media_type === 'image/png' ? 'PNG 图片' : 'JPEG 图片';
+    return file.media_type === 'video/mp4'
+      ? t('chat.artifact.media.mp4')
+      : file.media_type === 'image/png'
+        ? t('chat.artifact.media.png')
+        : t('chat.artifact.media.jpeg');
   }
   return file.name;
 }
@@ -21,7 +27,7 @@ function url(file: PublishedArtifact) {
 </script>
 
 <template>
-  <ul class="published-artifacts" aria-label="已发布文件">
+  <ul class="published-artifacts" :aria-label="t('chat.artifact.publishedListAria')">
     <li v-for="file in files" :key="file.artifact_id">
       <a v-if="file.media_type === 'image/png' || file.media_type === 'image/jpeg'" :href="url(file)" target="_blank" rel="noopener">
         <img :src="url(file)" :alt="file.name" loading="lazy" />
@@ -32,8 +38,8 @@ function url(file: PublishedArtifact) {
           <strong :title="file.name">{{ displayName(file) }}</strong>
           <small>{{ formatArtifactSize(file.size_bytes) }}</small>
         </span>
-        <a :href="url(file) + '?download=1'" :download="file.name">下载</a>
-        <button v-if="canRevise" type="button" @click="emit('revise', file.artifact_id)">基于此版修改</button>
+        <a :href="url(file) + '?download=1'" :download="file.name">{{ t('common.action.download') }}</a>
+        <button v-if="canRevise" type="button" @click="emit('revise', file.artifact_id)">{{ t('chat.artifact.reviseFromVersion') }}</button>
       </div>
     </li>
   </ul>

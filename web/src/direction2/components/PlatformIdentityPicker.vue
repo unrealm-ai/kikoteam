@@ -8,6 +8,7 @@ import { feishuDirectoryApi, type FeishuDirectoryStatus } from '../api/feishu';
 import { filterLiveGroupNames, loadLiveFeishuGroups, selectLiveFeishuGroup } from '../api/feishu-group-selection';
 import { D2ApiError } from '../api/client';
 import type { UsageChannel } from '../api/agent-usage';
+import { t } from '../i18n';
 
 const props = withDefaults(defineProps<{
   workspace: string;
@@ -27,13 +28,18 @@ const timer = setInterval(() => { now.value = Date.now(); }, 1000);
 const verificationPending = computed(() => verification.value?.status === 'pending' && Date.parse(verification.value.expires_at) > now.value);
 let generation = 0, read = 0, controller = new AbortController(), seen = new Set<string>();
 const requests = new Map<string, string>();
-const labels = { web: 'Web', feishu: '飞书', dingtalk: '钉钉', wecom: '企微' };
+const labels = computed<Record<UsageChannel, string>>(() => ({
+  web: t('common.channel.web'),
+  feishu: t('common.channel.feishu'),
+  dingtalk: t('common.channel.dingtalk'),
+  wecom: t('channels.shared.wecomShort'),
+}));
 const directoryStatus = ref<FeishuDirectoryStatus>();
 const trail = ref<SelectionCandidate[]>([]);
 const feishuGroupSource = ref<'provider' | 'observed'>();
 const visibleRows = computed(() => feishuGroupSource.value === 'provider' ? filterLiveGroupNames(rows.value, query.value) : rows.value);
 const sources = ref<PeopleSource[]>([]), snapshotVersion = ref<number>();
-const options = computed(() => Object.entries(labels).filter(([value]) => !props.providers || props.providers.includes(value as UsageChannel)).map(([value, label]) => ({ value, label })));
+const options = computed(() => Object.entries(labels.value).filter(([value]) => !props.providers || props.providers.includes(value as UsageChannel)).map(([value, label]) => ({ value, label })));
 const source = computed(() => sources.value.find(s => s.provider === channel.value));
 const departmentAvailable = computed(() => props.kind === 'people' && props.includeDepartments && !!source.value?.supports_department_tree);
 const writable = computed(() => !props.disabled && !busy.value);
@@ -44,7 +50,7 @@ function reset() {
   refreshJob.value = ''; refreshStatus.value = ''; discoveryCursor.value = ''; discoverySeen = new Set(); feishuGroupSource.value = undefined; requests.clear();
 }
 function fail(e: unknown) {
-  error.value = e instanceof Error ? e.message : '候选读取失败';
+  error.value = e instanceof Error ? e.message : t('channels.identityPicker.loadFailed');
   if (e instanceof D2ApiError && [401, 403].includes(e.status)) { rows.value = []; next.value = null; emit('revoked'); }
 }
 async function search(more = false) {
@@ -66,9 +72,9 @@ async function search(more = false) {
       departments.value && departmentAvailable.value ? trail.value.at(-1)?.ref.external_id || '' : undefined
     );
     if (g !== generation || r !== read) return;
-    if (!Array.isArray(result.items)) throw new Error('候选响应无效');
-    if (more && snapshotVersion.value !== undefined && result.snapshot_version !== snapshotVersion.value) { rows.value = []; throw new Error('通讯录快照发生变化，请重新搜索'); }
-    if (result.next_cursor && (result.next_cursor === cursor || seen.has(result.next_cursor))) throw new Error('候选分页游标重复，请重新搜索');
+    if (!Array.isArray(result.items)) throw new Error(t('channels.identityPicker.invalidResponse'));
+    if (more && snapshotVersion.value !== undefined && result.snapshot_version !== snapshotVersion.value) { rows.value = []; throw new Error(t('channels.identityPicker.snapshotChanged')); }
+    if (result.next_cursor && (result.next_cursor === cursor || seen.has(result.next_cursor))) throw new Error(t('channels.identityPicker.duplicateCursor'));
     seen.add(cursor); snapshotVersion.value = result.snapshot_version;
     rows.value = [...rows.value.filter(v => !result.items.some(i => selectorKey(i.ref) === selectorKey(v.ref))), ...result.items];
     next.value = result.next_cursor || null; loaded.value = true; limited.value = !!result.limited;
@@ -86,9 +92,9 @@ async function pick(row: SelectionCandidate) {
     }
     const result = await selectorsApi.resolve(props.workspace, props.employeeId, props.kind, [row.ref], props.purpose, controller.signal);
     if (g !== generation) return;
-    if (!Array.isArray(result.items)) throw new Error('候选核验响应无效');
+    if (!Array.isArray(result.items)) throw new Error(t('channels.identityPicker.invalidVerifyResponse'));
     const verified = result.items.find(v => selectorKey(v.ref) === selectorKey(row.ref));
-    if (!verified?.selectable) throw new Error(verified?.disabled_reason || '候选已失效，请重新搜索');
+    if (!verified?.selectable) throw new Error(verified?.disabled_reason || t('channels.identityPicker.candidateExpired'));
     emit('pick', verified, descendants.value);
   } catch (e) { if (g === generation) fail(e); }
   finally { if (g === generation) busy.value = false; }
@@ -160,7 +166,7 @@ async function refresh(more = false) {
       if (result.source === 'observed') {
         discoveryCursor.value = ''; discoverySeen = new Set(); busy.value = false; await search(); return;
       }
-      if (result.cursor && (result.cursor === cursor || discoverySeen.has(result.cursor))) throw new Error('群刷新游标重复，请重新搜索');
+      if (result.cursor && (result.cursor === cursor || discoverySeen.has(result.cursor))) throw new Error(t('channels.identityPicker.duplicateGroupCursor'));
       if (!more) discoverySeen = new Set();
       discoverySeen.add(cursor); discoveryCursor.value = result.cursor; next.value = null;
       const kept = more ? rows.value.filter(old => !result.rows.some(row => selectorKey(row.ref) === selectorKey(old.ref))) : [];
@@ -172,7 +178,7 @@ async function refresh(more = false) {
       if (g !== generation) return;
       refreshJob.value = result.job_id; refreshStatus.value = result.status;
       if (result.status === 'completed') { refreshJob.value = ''; busy.value = false; await search(); }
-      else if (result.status === 'failed') { refreshJob.value = ''; throw new Error('企微近期群刷新失败，请重试'); }
+      else if (result.status === 'failed') { refreshJob.value = ''; throw new Error(t('channels.identityPicker.wecomRefreshFailed')); }
     }
   } catch (e) { if (g === generation) fail(e); }
   finally { if (g === generation) busy.value = false; }
@@ -185,7 +191,7 @@ async function initialize() {
     try {
       const result = await selectorsApi.sources(props.workspace, props.employeeId, props.purpose, controller.signal);
       if (g !== generation) return;
-      if (!Array.isArray(result.items)) throw new Error('渠道能力响应无效');
+      if (!Array.isArray(result.items)) throw new Error(t('channels.identityPicker.invalidSourcesResponse'));
       sources.value = result.items;
     } catch (e) { if (g === generation) fail(e); return; }
   }
@@ -204,58 +210,58 @@ onUnmounted(() => { reset(); clearInterval(timer); });
 </script>
 
 <template>
-  <section class="identity-picker" :aria-label="kind === 'groups' ? '统一选群' : '统一选人'">
+  <section class="identity-picker" :aria-label="kind === 'groups' ? t('channels.identityPicker.ariaGroups') : t('channels.identityPicker.ariaPeople')">
     <div class="actions">
       <NSelect :virtual-scroll="false" v-model:value="channel" :options="options" :disabled="disabled" size="small" />
       <NInput
         v-model:value="query"
         :disabled="disabled"
         size="small"
-        :placeholder="kind === 'groups' ? '搜索员工所在群名称或 ID' : '搜索真人姓名或关键词'"
+        :placeholder="kind === 'groups' ? t('channels.identityPicker.searchGroupsPlaceholder') : t('channels.identityPicker.searchPeoplePlaceholder')"
         @keyup.enter="search()"
       />
-      <NButton size="small" type="primary" secondary :disabled="!writable || (kind === 'people' && channel === 'wecom' && !query.trim())" @click="search()">搜索候选</NButton>
+      <NButton size="small" type="primary" secondary :disabled="!writable || (kind === 'people' && channel === 'wecom' && !query.trim())" @click="search()">{{ t('channels.identityPicker.searchAction') }}</NButton>
     </div>
 
     <NAlert v-if="kind === 'people' && source?.available === false" type="warning" class="picker-alert">
-      此渠道当前不可用：{{ source.unavailable_reason }}
+      {{ t('channels.identityPicker.channelUnavailable', { reason: source.unavailable_reason ?? '' }) }}
     </NAlert>
 
     <div v-if="departmentAvailable" class="picker-subbar">
       <div class="actions">
-        <NButton size="tiny" secondary :disabled="!writable" @click="refreshDirectory(true)">同步通讯录</NButton>
-        <NButton size="tiny" secondary :disabled="!writable" @click="refreshDirectory()">刷新通讯录状态</NButton>
-        <NCheckbox v-model:checked="departments" :disabled="!writable">选择部门</NCheckbox>
-        <NCheckbox v-if="departments" v-model:checked="descendants" :disabled="!writable">包含子部门</NCheckbox>
+        <NButton size="tiny" secondary :disabled="!writable" @click="refreshDirectory(true)">{{ t('channels.shared.syncDirectory') }}</NButton>
+        <NButton size="tiny" secondary :disabled="!writable" @click="refreshDirectory()">{{ t('channels.shared.refreshDirectoryStatus') }}</NButton>
+        <NCheckbox v-model:checked="departments" :disabled="!writable">{{ t('channels.identityPicker.selectDepartments') }}</NCheckbox>
+        <NCheckbox v-if="departments" v-model:checked="descendants" :disabled="!writable">{{ t('channels.shared.includeSubDepartments') }}</NCheckbox>
       </div>
       <small v-if="directoryStatus" class="picker-note">
-        通讯录状态：{{ directoryStatus.status }} · 最近同步 {{ directoryStatus.synced_at || '尚无快照' }} · 有效期至 {{ directoryStatus.expires_at || '未知' }}。同步中只表示请求已受理。
+        {{ t('channels.identityPicker.directoryStatusNote', { status: directoryStatus.status, syncedAt: directoryStatus.synced_at || t('channels.identityPicker.noSnapshotYet'), expiresAt: directoryStatus.expires_at || t('common.state.unknown') }) }}
       </small>
     </div>
 
     <p v-if="kind === 'people' && channel === 'wecom'" class="picker-note">
-      企微仅支持搜索选人和绑定验证，不提供部门或完整通讯录查询。验证是管理员转交确认，不是提供方独立身份证明。
+      {{ t('channels.identityPicker.wecomPeopleNote') }}
     </p>
     <p v-if="kind === 'groups'" class="picker-note">
-      按 AI 员工所在或已发现的群查询，不按配置人所在群过滤。取得群元数据不授予读取群消息的权限。钉钉仅覆盖已观察群；企微为已观察或近期群，均不保证完整列表。
+      {{ t('channels.identityPicker.groupsNote') }}
     </p>
 
     <div v-if="kind === 'groups' && ['feishu', 'wecom'].includes(channel)" class="actions picker-subbar">
-      <NButton size="tiny" secondary :disabled="!writable" @click="refresh()">{{ channel === 'feishu' ? '刷新飞书群' : refreshJob ? '查询企微刷新状态' : '刷新企微近期群' }}</NButton>
-      <NButton v-if="channel === 'feishu' && discoveryCursor" size="tiny" secondary :disabled="!writable" @click="refresh(true)">继续刷新飞书群</NButton>
-      <small v-if="feishuGroupSource === 'observed'" class="picker-note">飞书接口暂不可用，显示历史观察到的群，可能不全。</small>
-      <small v-if="refreshStatus" class="picker-note">刷新状态：{{ refreshStatus }}</small>
+      <NButton size="tiny" secondary :disabled="!writable" @click="refresh()">{{ channel === 'feishu' ? t('channels.identityPicker.refreshFeishuGroups') : refreshJob ? t('channels.identityPicker.checkWecomRefresh') : t('channels.identityPicker.refreshWecomGroups') }}</NButton>
+      <NButton v-if="channel === 'feishu' && discoveryCursor" size="tiny" secondary :disabled="!writable" @click="refresh(true)">{{ t('channels.identityPicker.refreshMoreFeishuGroups') }}</NButton>
+      <small v-if="feishuGroupSource === 'observed'" class="picker-note">{{ t('channels.identityPicker.feishuObservedFallback') }}</small>
+      <small v-if="refreshStatus" class="picker-note">{{ t('channels.identityPicker.refreshStatus', { status: refreshStatus }) }}</small>
     </div>
 
     <div v-if="departments && departmentAvailable" class="picker-breadcrumb">
-      <small>部门路径：根目录 {{ trail.map(v => v.display_name).join(' / ') }}</small>
-      <NButton v-if="trail.length" size="tiny" secondary :disabled="!writable" @click="enterDepartment()">返回上级部门</NButton>
+      <small>{{ t('channels.identityPicker.breadcrumb', { path: trail.map(v => v.display_name).join(' / ') }) }}</small>
+      <NButton v-if="trail.length" size="tiny" secondary :disabled="!writable" @click="enterDepartment()">{{ t('channels.identityPicker.parentDepartment') }}</NButton>
     </div>
 
-    <p v-if="busy" role="status" class="picker-note">正在读取并核验…</p>
+    <p v-if="busy" role="status" class="picker-note">{{ t('channels.identityPicker.busy') }}</p>
     <NAlert v-if="error" type="error" class="picker-alert">{{ error }}</NAlert>
-    <p v-if="limited" class="picker-note" style="color: var(--id-status-warning);">提供方仅返回部分结果，请缩小关键词范围。</p>
-    <p v-if="loaded && !busy && !visibleRows.length && !error" class="picker-empty">没有匹配的可见候选。</p>
+    <p v-if="limited" class="picker-note" style="color: var(--id-status-warning);">{{ t('channels.identityPicker.limited') }}</p>
+    <p v-if="loaded && !busy && !visibleRows.length && !error" class="picker-empty">{{ t('channels.identityPicker.empty') }}</p>
 
     <ul v-if="visibleRows.length" class="picker-list">
       <li v-for="row in visibleRows" :key="row.search_user_id || selectorKey(row.ref)" class="picker-row">
@@ -269,31 +275,31 @@ onUnmounted(() => { reset(); clearInterval(timer); });
             <template v-if="row.evidence"> · {{ row.evidence }}</template>
             <template v-if="row.coverage"> · {{ row.coverage }}</template>
           </small>
-          <small v-if="!row.selectable" class="picker-unselectable">{{ row.disabled_reason || '当前不可选' }} {{ row.verification_status }}</small>
+          <small v-if="!row.selectable" class="picker-unselectable">{{ row.disabled_reason || t('channels.identityPicker.unselectable') }} {{ row.verification_status }}</small>
         </div>
         <div class="picker-row-actions">
-          <NButton v-if="row.ref.kind === 'department'" size="tiny" secondary :disabled="!writable" @click="enterDepartment(row)">查看子部门</NButton>
-          <NButton v-if="row.selectable" size="tiny" type="primary" secondary :disabled="!writable" @click="pick(row)">选择</NButton>
-          <NButton v-else-if="channel === 'wecom' && kind === 'people' && row.search_user_id" size="tiny" type="warning" secondary :disabled="!writable" @click="verify(row)">绑定验证</NButton>
+          <NButton v-if="row.ref.kind === 'department'" size="tiny" secondary :disabled="!writable" @click="enterDepartment(row)">{{ t('channels.shared.viewSubDepartments') }}</NButton>
+          <NButton v-if="row.selectable" size="tiny" type="primary" secondary :disabled="!writable" @click="pick(row)">{{ t('channels.identityPicker.select') }}</NButton>
+          <NButton v-else-if="channel === 'wecom' && kind === 'people' && row.search_user_id" size="tiny" type="warning" secondary :disabled="!writable" @click="verify(row)">{{ t('channels.shared.bindVerify') }}</NButton>
         </div>
       </li>
     </ul>
 
     <div v-if="next" class="picker-more">
-      <NButton size="small" secondary :disabled="!writable" @click="search(true)">继续读取候选</NButton>
+      <NButton size="small" secondary :disabled="!writable" @click="search(true)">{{ t('channels.identityPicker.loadMore') }}</NButton>
     </div>
 
-    <section v-if="verification" aria-label="企微绑定验证" class="wecom-verify-box">
-      <p class="picker-note">验证状态：<strong>{{ verification.status }}</strong> · 有效期至 {{ verification.expires_at }}</p>
+    <section v-if="verification" :aria-label="t('channels.identityPicker.wecomVerifyAria')" class="wecom-verify-box">
+      <p class="picker-note">{{ t('channels.identityPicker.verifyStatusPrefix') }}<strong>{{ verification.status }}</strong>{{ t('channels.identityPicker.verifyExpiresSuffix', { expiresAt: verification.expires_at }) }}</p>
       <template v-if="verificationPending && verification.code">
-        <NAlert type="warning">核对所选联系人后，将验证码私下交给本人，让本人发给本机器人；不要在群里公开。完成验证不会自动授予权限，需重新选择并保存配置。</NAlert>
+        <NAlert type="warning">{{ t('channels.identityPicker.verifyInstruction') }}</NAlert>
         <div class="verify-code-card">
           <code>{{ verification.code }}</code>
         </div>
       </template>
       <div class="actions">
-        <NButton size="tiny" secondary :disabled="!writable" @click="verifyStatus()">刷新绑定状态</NButton>
-        <NButton v-if="verificationPending" size="tiny" quaternary type="error" :disabled="!writable" @click="verifyStatus(true)">取消绑定验证</NButton>
+        <NButton size="tiny" secondary :disabled="!writable" @click="verifyStatus()">{{ t('channels.identityPicker.refreshBindStatus') }}</NButton>
+        <NButton v-if="verificationPending" size="tiny" quaternary type="error" :disabled="!writable" @click="verifyStatus(true)">{{ t('channels.identityPicker.cancelBindVerify') }}</NButton>
       </div>
     </section>
   </section>

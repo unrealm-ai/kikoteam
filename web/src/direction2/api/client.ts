@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { ref } from 'vue';
 
 export class D2ApiError extends Error {
@@ -77,7 +78,7 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
     throw new D2ApiError(
       res.status,
       errObj?.code || `HTTP_${res.status}`,
-      errObj?.message || res.statusText || '请求失败'
+      errObj?.message || res.statusText || t('api.client.requestFailed')
     );
   }
 
@@ -86,11 +87,11 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
   }
 
   if (!text.trim()) {
-    throw new D2ApiError(res.status, 'EMPTY_JSON_RESPONSE', '服务端返回空响应，无法解析 JSON 数据');
+    throw new D2ApiError(res.status, 'EMPTY_JSON_RESPONSE', t('api.client.emptyJson'));
   }
 
   if (invalidJson) {
-    throw new D2ApiError(res.status, 'INVALID_JSON_RESPONSE', '服务端返回了非 JSON 格式响应，已拦截异常结果');
+    throw new D2ApiError(res.status, 'INVALID_JSON_RESPONSE', t('api.client.invalidJson'));
   }
 
   return payload as T;

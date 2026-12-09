@@ -10,14 +10,21 @@ import { channelsApi, channelLabels, type ChannelProvider } from '../api/channel
 import { feishuDirectoryApi, type FeishuBinding, type FeishuDirectoryStatus } from '../api/feishu';
 import DirectoryMembers from './ResourceDirectoryMembers.vue';
 import PlatformWecomContacts from './PlatformWecomContacts.vue';
+import { formatDateTime, t } from '../i18n';
 
 type Provider = ChannelProvider | 'web';
 interface Source {
   key: string; provider: Provider; employeeId: string; employeeName: string;
   binding?: FeishuBinding; snapshot?: FeishuDirectoryStatus; error?: string; pollError?: string;
 }
-const labels = { ...channelLabels, web: '工作区网页' };
-const states = { never: '尚未同步', syncing: '同步中', ready: '已同步', failed: '同步失败', invalidated: '快照已失效' };
+const labels = computed<Record<Provider, string>>(() => ({ ...channelLabels, web: t('resources.directory.providerWeb') }));
+const states = computed(() => ({
+  never: t('resources.directory.state.never'),
+  syncing: t('resources.directory.state.syncing'),
+  ready: t('resources.directory.state.ready'),
+  failed: t('resources.directory.state.failed'),
+  invalidated: t('resources.directory.state.invalidated'),
+}));
 const providers: Provider[] = ['feishu', 'dingtalk', 'wecom', 'web'];
 const sources = ref<Source[]>([]);
 const filter = ref<Provider | 'all'>('all');
@@ -60,7 +67,7 @@ async function load() {
             const binding = await channelsApi.get(workspace, s.employeeId, s.provider, signal);
             return {...s, binding, ...(binding.directory_status ? {snapshot: binding.directory_status} : {})};
           } catch (e) {
-            return {...s, error: e instanceof Error ? e.message : '来源读取失败'};
+            return {...s, error: e instanceof Error ? e.message : t('resources.directory.error.sourceReadFailed')};
           }
         }));
         catalog.push(...batch);
@@ -73,7 +80,7 @@ async function load() {
     else selectDefault();
     schedulePoll();
   } catch (e) {
-    if (!signal.aborted) error.value = e instanceof Error ? e.message : '读取通讯录来源失败';
+    if (!signal.aborted) error.value = e instanceof Error ? e.message : t('resources.directory.error.loadSourcesFailed');
   } finally {
     if (!signal.aborted) loading.value = false;
   }
@@ -93,7 +100,7 @@ function schedulePoll() {
           if (!signal.aborted && workspace === activeWorkspaceId.value) { s.snapshot = status; delete s.pollError; }
         } catch (e) {
           if (signal.aborted || workspace !== activeWorkspaceId.value) return;
-          const detail = e instanceof Error ? e.message : '刷新同步状态失败';
+          const detail = e instanceof Error ? e.message : t('resources.directory.error.pollFailed');
           if (e instanceof TypeError || e instanceof DOMException && e.name === 'TimeoutError' ||
               e instanceof D2ApiError && (e.status >= 500 || e.status === 408 || e.status === 429)) {
             s.pollError = detail;
@@ -117,9 +124,9 @@ async function sync(s: Source) {
   submitting.value = s.key;
   try {
     const status = await feishuDirectoryApi.sync(activeWorkspaceId.value, s.employeeId, signal, s.provider);
-    if (!signal.aborted) { s.snapshot = status; delete s.pollError; message.success('已提交该来源的同步请求'); schedulePoll(); }
+    if (!signal.aborted) { s.snapshot = status; delete s.pollError; message.success(t('resources.directory.toast.syncSubmitted')); schedulePoll(); }
   } catch (e) {
-    if (!signal.aborted) message.error(e instanceof Error ? e.message : '提交同步失败');
+    if (!signal.aborted) message.error(e instanceof Error ? e.message : t('resources.directory.error.syncFailed'));
   } finally { if (!signal.aborted) submitting.value = ''; }
 }
 watch(activeWorkspaceId, () => { filter.value = 'all'; selected.value = ''; void load(); }, {immediate:true});
@@ -129,39 +136,39 @@ onUnmounted(() => { request?.abort(); clearTimeout(poll); });
 <template>
   <section class="tab-content-panel">
     <div class="directory-sync-banner">
-      <div class="sync-info"><strong>渠道通讯录与成员核验</strong><p>选择已绑定的应用查看通讯录快照，或搜索指定企微机器人的联系人。</p></div>
-      <NButton size="small" secondary :loading="loading" @click="load">刷新来源</NButton>
+      <div class="sync-info"><strong>{{ t('resources.directory.bannerTitle') }}</strong><p>{{ t('resources.directory.bannerDesc') }}</p></div>
+      <NButton size="small" secondary :loading="loading" @click="load">{{ t('resources.directory.action.refreshSources') }}</NButton>
     </div>
     <div class="source-snapshot-section">
       <div class="section-title-bar">
-        <span class="sec-title">通讯录来源</span>
+        <span class="sec-title">{{ t('resources.directory.sourcesTitle') }}</span>
         <NTabs v-model:value="filter" type="segment" size="small" class="source-filter-tabs">
-          <NTab name="all">全部渠道</NTab><NTab v-for="provider in providers" :key="provider" :name="provider">{{ labels[provider] }}</NTab>
+          <NTab name="all">{{ t('resources.directory.filterAll') }}</NTab><NTab v-for="provider in providers" :key="provider" :name="provider">{{ labels[provider] }}</NTab>
         </NTabs>
       </div>
-      <p v-if="loading" role="status">正在读取通讯录来源…</p>
+      <p v-if="loading" role="status">{{ t('resources.directory.loadingSources') }}</p>
       <NAlert v-else-if="error" type="error">{{ error }}</NAlert>
       <div v-else-if="visible.length" class="sync-sources-grid">
         <article v-for="s in visible" :key="s.key" class="sync-source-card" :class="{selected: s.key === selected}">
           <button class="source-choice" :aria-pressed="s.key === selected" @click="selected = s.key">
             <span class="ssc-top"><strong class="ssc-title">{{ s.employeeName || labels[s.provider] }}</strong><D2ChannelLogo :platform="s.provider" :size="18" /></span>
             <span class="ssc-id">{{ labels[s.provider] }}<template v-if="s.binding"> · {{ s.binding.app_id }}</template></span>
-            <span v-if="s.binding && !s.binding.enabled" class="field-note">绑定已停用</span>
+            <span v-if="s.binding && !s.binding.enabled" class="field-note">{{ t('resources.directory.bindingDisabled') }}</span>
             <span v-if="s.snapshot" class="ssc-snapshot-info">
-              <span class="ssc-row"><span class="lbl">同步状态</span>{{ states[s.snapshot.status] }}</span>
-              <span class="ssc-row"><span class="lbl">最近同步</span>{{ s.snapshot.synced_at ? new Date(s.snapshot.synced_at).toLocaleString() : '—' }}</span>
-              <span v-if="s.snapshot.complete" class="ssc-row"><span class="lbl">组织规模</span>{{ s.snapshot.department_count }} 部门 · {{ s.snapshot.user_count }} 成员</span>
+              <span class="ssc-row"><span class="lbl">{{ t('resources.directory.field.syncStatus') }}</span>{{ states[s.snapshot.status] }}</span>
+              <span class="ssc-row"><span class="lbl">{{ t('resources.directory.field.lastSynced') }}</span>{{ formatDateTime(s.snapshot.synced_at, undefined, '—') }}</span>
+              <span v-if="s.snapshot.complete" class="ssc-row"><span class="lbl">{{ t('resources.directory.field.orgSize') }}</span>{{ t('resources.directory.orgSizeValue', { departments: s.snapshot.department_count, users: s.snapshot.user_count }) }}</span>
             </span>
-            <span v-else-if="s.provider === 'wecom'" class="ssc-row">关键词搜索与验证码核验</span>
-            <span v-if="s.pollError" class="field-note" role="status">暂时无法刷新同步状态，将继续重试：{{ s.pollError }}</span>
+            <span v-else-if="s.provider === 'wecom'" class="ssc-row">{{ t('resources.directory.wecomHint') }}</span>
+            <span v-if="s.pollError" class="field-note" role="status">{{ t('resources.directory.pollRetryHint', { error: s.pollError }) }}</span>
             <span v-if="s.error || s.snapshot?.error_code" class="field-note">{{ s.error || s.snapshot?.error_code }}</span>
           </button>
           <div v-if="s.provider === 'feishu' || s.provider === 'dingtalk'" class="ssc-footer">
-            <NButton size="tiny" secondary :loading="submitting === s.key" :disabled="!!submitting || !s.binding?.enabled || s.snapshot?.status === 'syncing'" @click="sync(s)">立即同步该来源</NButton>
+            <NButton size="tiny" secondary :loading="submitting === s.key" :disabled="!!submitting || !s.binding?.enabled || s.snapshot?.status === 'syncing'" @click="sync(s)">{{ t('resources.directory.action.syncNow') }}</NButton>
           </div>
         </article>
       </div>
-      <NEmpty v-else description="没有可查看的通讯录来源" />
+      <NEmpty v-else :description="t('resources.directory.emptySources')" />
     </div>
     <template v-if="current && !current.error && current.snapshot?.status !== 'invalidated'">
       <PlatformWecomContacts v-if="current.provider === 'wecom' && current.binding" :key="current.key"
@@ -170,7 +177,7 @@ onUnmounted(() => { request?.abort(); clearTimeout(poll); });
       <DirectoryMembers v-else-if="current.provider !== 'wecom'" :key="current.key" :workspace="activeWorkspaceId"
         :employee-id="current.employeeId" :provider="current.provider" :snapshot="current.snapshot" />
     </template>
-    <p v-else-if="!loading && !error && visible.length > 1" class="field-note">选择上方来源查看成员。</p>
+    <p v-else-if="!loading && !error && visible.length > 1" class="field-note">{{ t('resources.directory.selectSourceHint') }}</p>
   </section>
 </template>
 

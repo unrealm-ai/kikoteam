@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { usageApi, type UsageResource, type UsageSelector } from './agent-usage';
 import { D2ApiError, activeWorkspaceId } from './client';
 import { buildCanonicalPrincipalKey, type PrincipalRef, type UnifiedAccessPolicy } from '../types';
@@ -12,9 +13,9 @@ export function accessSelectors(ids: string[], refs: PrincipalRef[] | undefined,
     const ref = (refs || []).find(item => (item.canonicalKey || buildCanonicalPrincipalKey(item)) === id) as WorkforceAccessPrincipal | undefined;
     const saved = existing.find(item => item.kind !== 'group' && selectorKey(item) === id);
     const selector = ref?.usageSelector || saved;
-    if (!selector || !selector.id || selector.kind === 'group') throw new Error('所选身份缺少真实授权信息，请从通讯录重新选择，不能仅按名称或 ID 授权');
-    if (selectorKey(selector) !== id || (ref && (ref.channel !== selector.channel || ref.targetType !== selector.kind || ref.targetId !== selector.id || ref.connectionId !== (selector.binding_id || '')))) throw new Error('所选身份与渠道授权信息不一致，请重新选择');
-    if (selector.channel !== 'web' && (!selector.binding_id || !Number.isSafeInteger(selector.identity_epoch) || selector.identity_epoch! <= 0)) throw new Error('渠道身份版本缺失，请重新选择');
+    if (!selector || !selector.id || selector.kind === 'group') throw new Error(t('api.workforce.usage.missingAuthInfo'));
+    if (selectorKey(selector) !== id || (ref && (ref.channel !== selector.channel || ref.targetType !== selector.kind || ref.targetId !== selector.id || ref.connectionId !== (selector.binding_id || '')))) throw new Error(t('api.workforce.usage.identityMismatch'));
+    if (selector.channel !== 'web' && (!selector.binding_id || !Number.isSafeInteger(selector.identity_epoch) || selector.identity_epoch! <= 0)) throw new Error(t('api.workforce.usage.missingIdentityEpoch'));
     return JSON.parse(JSON.stringify(selector));
   });
   return values;
@@ -40,8 +41,8 @@ export function workforceAccessRequiresReview(access: UsageResource['usage_confi
     (access.mode === 'all' && access.allow.length > 0);
 }
 export function replaceWorkforceAccess(current: UsageResource, access: UnifiedAccessPolicy, replaceLegacyAccess = false): UsageResource {
-  if (!['all_with_blacklist','whitelist_with_blacklist'].includes(access.mode)) throw new Error('不支持的使用范围模式');
-  if (workforceAccessRequiresReview(current.usage_config.access) && !replaceLegacyAccess) throw new D2ApiError(409, 'usage_policy_requires_review', '既有使用范围包含新模式无法表示的规则，需复核；本次未保存或转换');
+  if (!['all_with_blacklist','whitelist_with_blacklist'].includes(access.mode)) throw new Error(t('api.workforce.usage.unsupportedMode'));
+  if (workforceAccessRequiresReview(current.usage_config.access) && !replaceLegacyAccess) throw new D2ApiError(409, 'usage_policy_requires_review', t('api.workforce.usage.legacyRequiresReview'));
   const next = structuredClone(current);
   next.usage_config.access = {
     mode: access.mode === 'all_with_blacklist' ? 'all' : 'allowlist',
@@ -56,11 +57,11 @@ const defaultUsageDependencies = {snapshot:getWorkforcePlatformSnapshot,save:usa
 export function createWorkforceUsageActions(workspace = () => activeWorkspaceId.value, dependencies = defaultUsageDependencies) {
   return {
     async saveEmployeeRules(id: string, payload: Record<string, unknown>, expectedVersion?: number) {
-      if (Object.keys(payload).some(key => !['unifiedAccess','_usageVersion','_replaceLegacyAccess'].includes(key)) || !payload.unifiedAccess) throw new Error('人工确认、交接和其他规则尚未接入真实后端，本次未保存');
-      if (!Number.isSafeInteger(payload._usageVersion) || Number(payload._usageVersion) <= 0) throw new Error('使用范围草稿版本缺失，请重新加载后再保存');
+      if (Object.keys(payload).some(key => !['unifiedAccess','_usageVersion','_replaceLegacyAccess'].includes(key)) || !payload.unifiedAccess) throw new Error(t('api.workforce.usage.otherRulesNotConnected'));
+      if (!Number.isSafeInteger(payload._usageVersion) || Number(payload._usageVersion) <= 0) throw new Error(t('api.workforce.usage.missingDraftVersion'));
       const w = workspace(), current = dependencies.snapshot(w, id);
-      if (!current) throw new Error('请先重新加载员工使用范围');
-      if (expectedVersion !== undefined && expectedVersion !== current.employee.version) throw new D2ApiError(409,'version_conflict','员工已更新，请重新读取后核对');
+      if (!current) throw new Error(t('api.workforce.usage.reloadFirst'));
+      if (expectedVersion !== undefined && expectedVersion !== current.employee.version) throw new D2ApiError(409,'version_conflict',t('api.workforce.usage.employeeUpdatedReview'));
       const usage = current.usage ?? await usageApi.get(w, id, AbortSignal.timeout(20000));
       const next = replaceWorkforceAccess(usage, payload.unifiedAccess as UnifiedAccessPolicy, payload._replaceLegacyAccess === true);
       // Other cards may refresh the cache. Only the version captured with this
@@ -69,7 +70,7 @@ export function createWorkforceUsageActions(workspace = () => activeWorkspaceId.
       const saved = await dependencies.save(w, id, next, AbortSignal.timeout(20000));
       dependencies.invalidate(w, id);
       try { return await dependencies.reload(w, id, undefined, {usage:saved}); }
-      catch { throw new Error('使用范围已保存，但重新读取员工失败；请刷新核对，不要重复提交'); }
+      catch { throw new Error(t('api.workforce.usage.savedReloadFailed')); }
     }
   };
 }

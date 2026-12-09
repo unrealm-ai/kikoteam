@@ -1,26 +1,30 @@
 <script setup lang="ts">
-import { NButton, NConfigProvider, zhCN, dateZhCN } from 'naive-ui';
+import { NButton, NConfigProvider } from 'naive-ui';
 import { d2ThemeOverrides } from '../styles/theme-overrides';
+import { t } from '../i18n';
+import { naiveLocale, naiveDateLocale } from '../i18n/naive';
+import LanguageSwitcher from '../components/LanguageSwitcher.vue';
 import TaskDetailPanel from '../components/TaskDetailPanel.vue';
 defineProps<{ token: string }>();
 </script>
 
 <template>
-  <NConfigProvider :locale="zhCN" :date-locale="dateZhCN" :theme-overrides="d2ThemeOverrides">
+  <NConfigProvider :locale="naiveLocale" :date-locale="naiveDateLocale" :theme-overrides="d2ThemeOverrides">
     <main class="public-task">
-      <aside class="public-task-signin" aria-label="KIKO 登录引导">
+      <aside class="public-task-signin" :aria-label="t('tasks.public.signinAriaLabel')">
         <img src="/brand/mark.svg" alt="" width="24" height="24" />
         <div class="signin-copy">
-          <strong>在 KIKO 查看更多任务</strong>
-          <span>登录后可在工作台查看你有权限的任务。</span>
+          <strong>{{ t('tasks.public.signinTitle') }}</strong>
+          <span>{{ t('tasks.public.signinSubtitle') }}</span>
         </div>
+        <LanguageSwitcher variant="pill" compact />
         <NButton tag="a" href="/" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" size="small" type="primary" secondary>
-          登录 KIKO
+          {{ t('tasks.public.signinAction') }}
         </NButton>
       </aside>
       <div class="public-task-content">
         <TaskDetailPanel v-if="token" :public-token="token" presentation="page" />
-        <p v-else role="alert">此任务详情链接无效。</p>
+        <p v-else role="alert">{{ t('tasks.public.invalidLink') }}</p>
       </div>
     </main>
   </NConfigProvider>

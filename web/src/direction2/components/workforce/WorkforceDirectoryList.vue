@@ -9,6 +9,7 @@ import type { AgentStatusCounts } from '../../api/agents';
 import { realPlatform } from '../../api/platform';
 import { getEmployeeStatusMeta, getExecutionEngineMeta } from '../../utils/presentation';
 import type { DigitalEmployee, ModelItem } from '../../types';
+import { t } from '../../i18n';
 
 const props = withDefaults(defineProps<{
   page?: number; total?: number; statusCounts?: AgentStatusCounts | undefined; loading?: boolean;
@@ -37,15 +38,18 @@ const filters = computed(() => {
   if (realPlatform) {
     const counts = props.statusCounts;
     return [
-      {value: 'all', label: '全部员工', count: counts && counts.enabled + counts.disabled},
-      {value: 'active', label: '已启用', count: counts?.enabled},
-      {value: 'disabled', label: '已停用', count: counts?.disabled}
+      {value: 'all', label: t('workforce.directory.filterAll'), count: counts && counts.enabled + counts.disabled},
+      {value: 'active', label: t('common.state.enabled'), count: counts?.enabled},
+      {value: 'disabled', label: t('common.state.disabled'), count: counts?.disabled}
     ];
   }
   return [
-    {value: 'all', label: '全部员工', count: props.employees.length},
+    {value: 'all', label: t('workforce.directory.filterAll'), count: props.employees.length},
     ...([
-      ['active', '正常履职'], ['pending_setup', '入职待完善'], ['warning', '告警异常'], ['disabled', '已停用']
+      ['active', t('workforce.directory.filterActive')],
+      ['pending_setup', t('workforce.directory.filterPendingSetup')],
+      ['warning', t('workforce.directory.filterWarning')],
+      ['disabled', t('common.state.disabled')]
     ] as const).map(([value, label]) => ({
       value, label, count: props.employees.filter(emp => emp.status === value).length
     }))
@@ -56,7 +60,7 @@ const cards = computed(() => props.filteredEmployees.map(emp => {
   const summary = emp.cardResources;
   const channels = realPlatform
     ? summary?.channels?.map(platform => ({platform, title: undefined}))
-    : emp.channels.map(ch => ({platform: ch.platform, title: `${ch.platformName} (${ch.statusText} · 已绑 ${ch.boundGroups.length} 群)`}));
+    : emp.channels.map(ch => ({platform: ch.platform, title: t('workforce.directory.channelTooltip', { platform: ch.platformName, status: ch.statusText, count: ch.boundGroups.length })}));
   return {
     emp, channels,
     packageCount: realPlatform ? summary?.packageCount : emp.capabilityPackages.length,
@@ -67,7 +71,7 @@ const cards = computed(() => props.filteredEmployees.map(emp => {
 const message = useMessage();
 function openCreateModal() {
   if (!props.canManage) {
-    message.warning('创建员工需要有效工作区成员身份');
+    message.warning(t('workforce.create.memberRequired'));
     return;
   }
   emit('update:showCreateModal', true);
@@ -78,11 +82,11 @@ defineExpose({ openCreateModal });
 
 <template>
   <div class="workforce-list-container">
-    <D2PageHeader title="AI 员工">
+    <D2PageHeader :title="t('workforce.directory.pageTitle')">
       <template #actions>
         <NSpace align="center" :size="8">
-          <NButton v-if="realPlatform" size="small" secondary @click="emit('from-template')">从模板创建</NButton>
-          <NButton type="primary" size="small" @click="openCreateModal">+ 新建 AI 员工</NButton>
+          <NButton v-if="realPlatform" size="small" secondary @click="emit('from-template')">{{ t('workforce.directory.fromTemplate') }}</NButton>
+          <NButton type="primary" size="small" @click="openCreateModal">{{ t('workforce.directory.createButton') }}</NButton>
         </NSpace>
       </template>
     </D2PageHeader>
@@ -99,7 +103,7 @@ defineExpose({ openCreateModal });
       </div>
       <NInput
         :value="searchQuery"
-        placeholder="搜索员工岗位、职责关键字..."
+        :placeholder="t('workforce.directory.searchPlaceholder')"
         size="small"
         clearable
         class="list-search-input"
@@ -115,7 +119,7 @@ defineExpose({ openCreateModal });
     </div>
 
     <div v-if="filteredEmployees.length === 0" class="empty-filter-card">
-      <NEmpty :description="loading ? '正在加载员工…' : '没有找到匹配的 AI 员工'">
+      <NEmpty :description="loading ? t('workforce.directory.loading') : t('workforce.directory.empty')">
         <template #extra>
           <NSpace v-if="!loading">
             <NButton
@@ -123,9 +127,9 @@ defineExpose({ openCreateModal });
               size="small"
               @click="emit('update:selectedFilter', 'all'); emit('update:searchQuery', '')"
             >
-              重置筛选条件
+              {{ t('workforce.directory.resetFilters') }}
             </NButton>
-            <NButton type="primary" size="small" @click="openCreateModal">+ 新建 AI 员工</NButton>
+            <NButton type="primary" size="small" @click="openCreateModal">{{ t('workforce.directory.createButton') }}</NButton>
           </NSpace>
         </template>
       </NEmpty>
@@ -154,7 +158,7 @@ defineExpose({ openCreateModal });
                 <span class="ai-label">AI</span>
                 <span
                   class="engine-label"
-                  :title="`底层执行引擎：${getExecutionEngineMeta(emp.executionEngine).label}`"
+                  :title="t('workforce.directory.engineTooltip', { engine: getExecutionEngineMeta(emp.executionEngine).label })"
                 >
                   {{ getExecutionEngineMeta(emp.executionEngine).shortLabel }}
                 </span>
@@ -170,7 +174,7 @@ defineExpose({ openCreateModal });
               }"
             >
               <span class="wf-status-dot" />
-              {{ realPlatform && emp.status === 'active' ? '已启用' : getEmployeeStatusMeta(emp.status).label }}
+              {{ realPlatform && emp.status === 'active' ? t('common.state.enabled') : getEmployeeStatusMeta(emp.status).label }}
             </span>
           </div>
 
@@ -194,13 +198,13 @@ defineExpose({ openCreateModal });
                   <line x1="16" y1="19" x2="16" y2="22"/>
                   <line x1="19" y1="16" x2="22" y2="16"/>
                 </svg>
-                <span>未接入 IM 渠道</span>
+                <span>{{ t('workforce.directory.noChannels') }}</span>
               </span>
             </div>
             <span v-if="packageCount !== undefined" class="ec-package-pill">
-              {{ packageCount }} 个能力包<template v-if="triggerCount != null"> · {{ triggerCount }} 触发器</template>
+              {{ t('workforce.directory.packageCount', { count: packageCount }) }}<template v-if="triggerCount != null">{{ t('workforce.directory.triggerCountSuffix', { count: triggerCount }) }}</template>
             </span>
-            <span v-else class="ch-empty-note">资源摘要暂不可用</span>
+            <span v-else class="ch-empty-note">{{ t('workforce.directory.summaryUnavailable') }}</span>
           </div>
         </div>
 
@@ -211,7 +215,7 @@ defineExpose({ openCreateModal });
               'is-attention': emp.status === 'pending_setup',
               'is-warning': emp.status === 'warning',
             }"
-            :title="emp.canManage === false ? undefined : emp.modelAvailable === false ? '模型当前不可用' : emp.status === 'pending_setup' ? '待接入飞书 / 钉钉 / 企微渠道' : `${getExecutionEngineMeta(emp.executionEngine).shortLabel} · ${emp.modelName}`"
+            :title="emp.canManage === false ? undefined : emp.modelAvailable === false ? t('workforce.directory.modelUnavailable') : emp.status === 'pending_setup' ? t('workforce.directory.pendingChannelTooltip') : `${getExecutionEngineMeta(emp.executionEngine).shortLabel} · ${emp.modelName}`"
           >
             <span
               class="ec-context-dot"
@@ -223,12 +227,12 @@ defineExpose({ openCreateModal });
               aria-hidden="true"
             />
             {{
-              emp.canManage === false ? (emp.status === 'disabled' ? '已停用 · 仅查看历史' : 'AI 员工') : emp.modelAvailable === false ? '模型当前不可用' : emp.status === 'disabled'
-                ? '已停用 · 仅查看历史'
+              emp.canManage === false ? (emp.status === 'disabled' ? t('workforce.directory.disabledHistoryOnly') : t('workforce.directory.pageTitle')) : emp.modelAvailable === false ? t('workforce.directory.modelUnavailable') : emp.status === 'disabled'
+                ? t('workforce.directory.disabledHistoryOnly')
                 : emp.status === 'warning'
-                  ? '渠道连接异常 · 请检查'
+                  ? t('workforce.directory.channelWarning')
                   : emp.status === 'pending_setup'
-                    ? '待接入 IM 渠道'
+                    ? t('workforce.directory.pendingChannel')
                     : `${getExecutionEngineMeta(emp.executionEngine).shortLabel} · ${emp.modelName.replace(/\s*\(.*?\)\s*/g, '')}`
             }}
           </p>
@@ -239,20 +243,20 @@ defineExpose({ openCreateModal });
               v-bind="emp.status === 'disabled' ? {} : { color: '#18181B' }"
               @click.stop="emit('start-chat', emp)"
             >
-              {{ emp.status === 'disabled' ? '查看历史对话' : '开始对话' }}
+              {{ emp.status === 'disabled' ? t('workforce.directory.viewHistoryChat') : t('workforce.directory.startChat') }}
             </NButton>
             <NButton size="small" secondary @click.stop="emit('open-detail', emp, 'overview')">
-              {{ emp.canManage === false ? '查看概览' : '管理配置' }}
+              {{ emp.canManage === false ? t('workforce.directory.viewOverview') : t('workforce.directory.manageConfig') }}
             </NButton>
           </div>
         </div>
       </article>
     </div>
 
-    <NSpace v-if="realPlatform && total && total > 20" align="center" justify="end" aria-label="员工列表分页">
-      <NButton size="small" :disabled="loading || (page || 1) <= 1" @click="emit('page', (page || 1) - 1)">上一页</NButton>
-      <span>第 {{ page }} 页 · 共 {{ total }} 位员工</span>
-      <NButton size="small" :disabled="loading || (page || 1) * 20 >= total" @click="emit('page', (page || 1) + 1)">下一页</NButton>
+    <NSpace v-if="realPlatform && total && total > 20" align="center" justify="end" :aria-label="t('workforce.directory.paginationAria')">
+      <NButton size="small" :disabled="loading || (page || 1) <= 1" @click="emit('page', (page || 1) - 1)">{{ t('common.action.prevPage') }}</NButton>
+      <span>{{ t('workforce.directory.paginationSummary', { page: page ?? '', total }) }}</span>
+      <NButton size="small" :disabled="loading || (page || 1) * 20 >= total" @click="emit('page', (page || 1) + 1)">{{ t('common.action.nextPage') }}</NButton>
     </NSpace>
 
     <EmployeeCreateModal

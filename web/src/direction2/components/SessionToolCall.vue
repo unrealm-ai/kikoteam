@@ -6,8 +6,10 @@ import TaskStepProgress from './TaskStepProgress.vue';
 import PublishedTaskVideos from './PublishedTaskVideos.vue';
 import PublishedArtifacts from './PublishedArtifacts.vue';
 import PublishedTaskImages from './PublishedTaskImages.vue';
+import { useI18n } from '../i18n';
 import { taskCardState, clockTime, type SessionTaskReport } from '../utils/session-presentation';
-import { isTaskDetailLinkTool, availability, duration, jsonText, outputText, record, taskAction, toolTaskTarget, text, toolFailed, toolName, toolOutput, toolStatus, toolTarget, type TaskNavigationTarget } from '../utils/session-presentation';
+import { isTaskDetailLinkTool, availability, duration, jsonText, outputText, record, taskAction, toolTaskTarget, text, toolFailed, toolName, toolOutput, toolStatus, toolStatusKind, toolTarget, type TaskNavigationTarget } from '../utils/session-presentation';
+const { t } = useI18n();
 const props = defineProps<{ event: SessionEvent; reports?: Map<string, SessionTaskReport>; workspace?: string | undefined; task?: TaskRecord | undefined; taskTitle?: string | undefined; canOpenTask?: boolean | undefined }>();
 const emit = defineEmits<{ openTask: [target: TaskNavigationTarget] }>();
 const tab = ref<'input' | 'output'>('output');
@@ -15,9 +17,10 @@ const action = computed(() => taskAction(props.event));
 const output = computed(() => record(toolOutput(props.event)));
 const input = computed(() => props.event.input_state === 'available' ? record(props.event.input) : {});
 const target = computed(() => toolTaskTarget(props.event));
+const statusKind = computed(() => toolStatusKind(props.event));
 const status = computed(() => toolStatus(props.event));
 const failed = computed(() => toolFailed(props.event));
-const live = computed(() => status.value === '已触发' && props.task ? taskCardState(props.task) : undefined);
+const live = computed(() => statusKind.value === 'triggered' && props.task ? taskCardState(props.task) : undefined);
 const isBash = computed(() => !action.value && ['bash_start', 'bash_poll', 'bash_write', 'bash_stop', 'bash_terminate'].includes(props.event.name || ''));
 const progress = computed(() => live.value?.showProgress ? props.task?.reported_progress : null);
 const report = computed(() => {
@@ -44,55 +47,55 @@ function moveTab(event: KeyboardEvent) {
 }
 </script>
 <template>
-  <section :class="['tool-card', { 'task-action': action, 'is-bash': isBash, failed, pending: event.status !== 'completed' || status === '后台运行中' || status === '调用结束' || status === '已提交投递' || status === '送达待核对' }]">
+  <section :class="['tool-card', { 'task-action': action, 'is-bash': isBash, failed, pending: event.status !== 'completed' || statusKind === 'background_running' || statusKind === 'ended' || statusKind === 'queued_delivery' || statusKind === 'delivery_unconfirmed' }]">
     <header v-if="action" class="task-action-header">
       <span class="tool-symbol" aria-hidden="true">↗</span>
-      <div class="action-title"><span>{{ action }}</span><strong>{{ taskTitle || text(input.title) || '会话任务' }}</strong></div>
+      <div class="action-title"><span>{{ action }}</span><strong>{{ taskTitle || text(input.title) || t('chat.tool.defaultTaskTitle') }}</strong></div>
       <span class="tool-status" :data-task-state="live?.state">{{ live?.label || status }}</span>
     </header>
     <div v-if="action" class="task-action-body">
       <p v-if="error" class="tool-error">{{ error }}</p>
-      <p v-else-if="failed" class="tool-error">操作未成功，请展开调用详情查看原因。</p>
+      <p v-else-if="failed" class="tool-error">{{ t('chat.tool.actionFailedFallback') }}</p>
       <template v-else-if="live">
         <p v-if="live.message">{{ live.message }}</p>
         <PublishedTaskImages v-if="showImages && report && workspace && task" compact :workspace="workspace" :task="task.task_id" :images="report.images" />
         <PublishedTaskVideos v-if="showVideos && report && workspace && task" :workspace="workspace" :task="task.task_id" :videos="report.videos" />
         <PublishedArtifacts v-if="workspace && task && report?.files.length" :workspace="workspace" :task-id="task.task_id" :files="report.files" />
         <TaskStepProgress v-if="progress" :progress="progress" :previous="!task?.execution.active_turn_id" in-card :has-result-preview="showImages || showVideos" />
-        <p v-else-if="live.state === 'completed' && !showImages && !showVideos">本轮已结束，可在任务中查看完整结果。</p>
+        <p v-else-if="live.state === 'completed' && !showImages && !showVideos">{{ t('chat.tool.turnCompletedHint') }}</p>
       </template>
-      <p v-else-if="event.name === 'task_delegation_create_session'">{{ status === '已触发' ? '任务已受理，执行进展与结果可在任务中查看。' : event.status === 'completed' ? '调用已结束，尚无法确认任务受理结果。' : '正在向员工发起任务，以实际受理结果为准。' }}</p>
-      <p v-else-if="event.name === 'task_delegation_stop_session'">停止请求与实际停止状态分别确认。</p>
-      <p v-else-if="isTaskDetailLinkTool(event.name) && status === '已提交投递'">发送请求已受理，尚未确认送达。</p>
-      <p v-else-if="isTaskDetailLinkTool(event.name) && status === '送达待核对'">渠道尚未确认送达，请稍后核对。</p>
-      <p v-else-if="isTaskDetailLinkTool(event.name) && status === '未发送'" class="tool-error">渠道未发送任务详情链接。</p>
-      <p v-else>{{ event.summary || '任务操作与结果已记录。' }}</p>
+      <p v-else-if="event.name === 'task_delegation_create_session'">{{ statusKind === 'triggered' ? t('chat.tool.create.triggered') : event.status === 'completed' ? t('chat.tool.create.unconfirmed') : t('chat.tool.create.pending') }}</p>
+      <p v-else-if="event.name === 'task_delegation_stop_session'">{{ t('chat.tool.stopHint') }}</p>
+      <p v-else-if="isTaskDetailLinkTool(event.name) && statusKind === 'queued_delivery'">{{ t('chat.tool.link.queued') }}</p>
+      <p v-else-if="isTaskDetailLinkTool(event.name) && statusKind === 'delivery_unconfirmed'">{{ t('chat.tool.link.unconfirmed') }}</p>
+      <p v-else-if="isTaskDetailLinkTool(event.name) && statusKind === 'not_sent'" class="tool-error">{{ t('chat.tool.link.notSent') }}</p>
+      <p v-else>{{ event.summary || t('chat.tool.defaultSummary') }}</p>
     </div>
     <div :class="{ 'task-disclosures': action }">
-    <details v-if="action && instruction" class="task-instruction"><summary>任务要求</summary><p>{{ instruction }}</p></details>
+    <details v-if="action && instruction" class="task-instruction"><summary>{{ t('chat.tool.instructionSummary') }}</summary><p>{{ instruction }}</p></details>
     <details class="tool-details">
       <summary>
         <template v-if="!action"><span class="tool-symbol" aria-hidden="true">{{ failed ? '!' : event.status === 'completed' ? '✓' : '⋯' }}</span><span class="tool-heading"><strong>{{ toolName(event) }}</strong><span v-if="toolTarget(event)" class="tool-target" :class="{ 'bash-cmd': isBash }">{{ toolTarget(event) }}</span></span><span class="tool-status">{{ status }}</span></template>
-        <span v-else>调用详情</span><span v-if="duration(event)" class="tool-duration">{{ duration(event) }}</span><span class="chevron" aria-hidden="true">⌄</span>
+        <span v-else>{{ t('chat.tool.detailsSummary') }}</span><span v-if="duration(event)" class="tool-duration">{{ duration(event) }}</span><span class="chevron" aria-hidden="true">⌄</span>
       </summary>
       <div class="tool-content">
         <p v-if="error && !action" class="tool-error" role="status">{{ error }}</p>
-        <div class="io-tabs" role="tablist" aria-label="工具输入与输出" @keydown="moveTab"><button :id="`${inputID}-tab`" type="button" role="tab" :tabindex="tab === 'input' ? 0 : -1" :aria-selected="tab === 'input'" :aria-controls="inputID" @click="tab = 'input'">输入</button><button :id="`${outputID}-tab`" type="button" role="tab" :tabindex="tab === 'output' ? 0 : -1" :aria-selected="tab === 'output'" :aria-controls="outputID" @click="tab = 'output'">输出</button></div>
+        <div class="io-tabs" role="tablist" :aria-label="t('chat.tool.ioTabsAria')" @keydown="moveTab"><button :id="`${inputID}-tab`" type="button" role="tab" :tabindex="tab === 'input' ? 0 : -1" :aria-selected="tab === 'input'" :aria-controls="inputID" @click="tab = 'input'">{{ t('chat.tool.tab.input') }}</button><button :id="`${outputID}-tab`" type="button" role="tab" :tabindex="tab === 'output' ? 0 : -1" :aria-selected="tab === 'output'" :aria-controls="outputID" @click="tab = 'output'">{{ t('chat.tool.tab.output') }}</button></div>
         <div v-if="tab === 'input'" :id="inputID" role="tabpanel" :aria-labelledby="`${inputID}-tab`">
-          <template v-if="event.input_state === 'available'"><template v-if="typeof input.command === 'string'"><div class="field-label">执行命令</div><pre :class="{ 'terminal-pre': isBash }">{{ input.command }}</pre><dl v-if="input.cwd"><dt>工作目录</dt><dd>{{ input.cwd }}</dd></dl></template><template v-else><div class="field-label">请求参数</div><pre>{{ jsonText(event.input) }}</pre></template></template>
-          <p v-else class="unavailable">输入：{{ availability(event.input_state) }}</p>
+          <template v-if="event.input_state === 'available'"><template v-if="typeof input.command === 'string'"><div class="field-label">{{ t('chat.tool.field.command') }}</div><pre :class="{ 'terminal-pre': isBash }">{{ input.command }}</pre><dl v-if="input.cwd"><dt>{{ t('chat.tool.field.cwd') }}</dt><dd>{{ input.cwd }}</dd></dl></template><template v-else><div class="field-label">{{ t('chat.tool.field.params') }}</div><pre>{{ jsonText(event.input) }}</pre></template></template>
+          <p v-else class="unavailable">{{ t('chat.tool.inputUnavailable', { state: availability(event.input_state) }) }}</p>
         </div>
         <div v-else :id="outputID" role="tabpanel" :aria-labelledby="`${outputID}-tab`">
-          <template v-if="event.output_state === 'available'"><div class="output-meta"><span>{{ status }}</span><span v-if="typeof output.exit_code === 'number'">退出码 {{ output.exit_code }}</span></div><p v-if="output.output_truncated || output.has_more || output.output_complete === false" class="unavailable">当前输出不完整，仅展示已返回内容。</p><pre v-if="outputText(event)" :class="{ 'terminal-pre': isBash }">{{ outputText(event) }}</pre><p v-else class="unavailable">工具未返回文本内容。</p><details class="raw-output"><summary>原始响应</summary><pre>{{ jsonText(event.output) }}</pre></details></template>
-          <p v-else class="unavailable">输出：{{ availability(event.output_state) }}</p>
+          <template v-if="event.output_state === 'available'"><div class="output-meta"><span>{{ status }}</span><span v-if="typeof output.exit_code === 'number'">{{ t('chat.tool.exitCode', { code: output.exit_code }) }}</span></div><p v-if="output.output_truncated || output.has_more || output.output_complete === false" class="unavailable">{{ t('chat.tool.outputTruncated') }}</p><pre v-if="outputText(event)" :class="{ 'terminal-pre': isBash }">{{ outputText(event) }}</pre><p v-else class="unavailable">{{ t('chat.tool.outputEmpty') }}</p><details class="raw-output"><summary>{{ t('chat.tool.rawOutputSummary') }}</summary><pre>{{ jsonText(event.output) }}</pre></details></template>
+          <p v-else class="unavailable">{{ t('chat.tool.outputUnavailable', { state: availability(event.output_state) }) }}</p>
         </div>
-        <div class="tool-technical-name">{{ event.name || '工具' }}</div>
+        <div class="tool-technical-name">{{ event.name || t('chat.tool.technicalFallback') }}</div>
       </div>
     </details>
     </div>
     <footer v-if="action && (updatedAt || (canOpenTask && target))" class="task-footer">
-      <time v-if="updatedAt" :datetime="updatedAt">{{ live?.state === 'background_active' && !task?.execution.active_turn_id ? '上一轮更新于' : '更新于' }} {{ clockTime(updatedAt) }}</time>
-      <button v-if="canOpenTask && target" type="button" class="task-link" @click="emit('openTask', target)">查看任务 <span aria-hidden="true">↗</span></button>
+      <time v-if="updatedAt" :datetime="updatedAt">{{ live?.state === 'background_active' && !task?.execution.active_turn_id ? t('chat.tool.previousUpdatedAt', { time: clockTime(updatedAt) }) : t('chat.tool.updatedAt', { time: clockTime(updatedAt) }) }}</time>
+      <button v-if="canOpenTask && target" type="button" class="task-link" @click="emit('openTask', target)">{{ t('chat.tool.viewTask') }} <span aria-hidden="true">↗</span></button>
     </footer>
   </section>
 </template>

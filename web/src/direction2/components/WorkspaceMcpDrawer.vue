@@ -1,28 +1,36 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { NAlert, NButton, NDrawer, NDrawerContent, NSkeleton } from 'naive-ui';
 import { platformRequest } from '../api/platform';
+import { useI18n, type MessageKey } from '../i18n';
 
+const { formatDateTime, t } = useI18n();
 const props = defineProps<{ workspaceId: string; workspaceName: string; canManage: boolean }>();
 const emit = defineEmits<{close: []}>();
 type LinkState = { enabled: boolean; version: number; hint?: string; last_used_at?: string };
 type Action = 'create' | 'reveal' | 'rotate' | 'delete';
-const state = ref<LinkState>(), busy = ref(true), error = ref(''), notice = ref('');
+const state = ref<LinkState>(), busy = ref(true);
+const errorState = ref<{ key: MessageKey } | { raw: string } | null>(null);
+const noticeKey = ref<MessageKey | ''>('');
+const error = computed(() => !errorState.value ? '' : 'key' in errorState.value ? t(errorState.value.key) : errorState.value.raw);
+const notice = computed(() => noticeKey.value ? t(noticeKey.value) : '');
 const confirm = ref<'rotate'|'delete'>(), manualCopy = ref('');
 const controller = new AbortController();
 const path = '/workspaces/' + encodeURIComponent(props.workspaceId) + '/mcp-link';
-function message(e: unknown) { return e instanceof Error ? e.message : '链接操作失败'; }
+function toErrorState(e: unknown): { key: MessageKey } | { raw: string } {
+  return e instanceof Error ? { raw: e.message } : { key: 'chat.mcp.drawer.errorFallback' };
+}
 async function load() {
   busy.value = true;
   try {
     state.value = await platformRequest<LinkState>(path, { signal: controller.signal });
-  } catch (e) { if (!controller.signal.aborted) error.value = message(e); }
+  } catch (e) { if (!controller.signal.aborted) errorState.value = toErrorState(e); }
   finally { busy.value = false; }
 }
 async function act(action: Action) {
   if (!state.value || busy.value) return;
   const version = state.value.version;
-  busy.value = true; error.value = ''; notice.value = ''; manualCopy.value = ''; confirm.value = undefined;
+  busy.value = true; errorState.value = null; noticeKey.value = ''; manualCopy.value = ''; confirm.value = undefined;
   const method = action === 'create' ? 'PUT' : action === 'delete' ? 'DELETE' : 'POST';
   const suffix = action === 'reveal' || action === 'rotate' ? '/' + action : '';
   try {
@@ -31,12 +39,18 @@ async function act(action: Action) {
     const {url, ...status} = result;
     state.value = status;
     if (action === 'reveal' && url) {
-      try { await navigator.clipboard.writeText(url); notice.value = '链接已复制'; }
-      catch { manualCopy.value = url; notice.value = '请选中并复制下方链接'; }
-    } else { notice.value = action === 'delete' ? '链接已删除' : action === 'rotate' ? '新链接已生成，旧链接已失效' : '链接已生成'; }
+      try { await navigator.clipboard.writeText(url); noticeKey.value = 'chat.mcp.drawer.notice.copied'; }
+      catch { manualCopy.value = url; noticeKey.value = 'chat.mcp.drawer.notice.manualCopy'; }
+    } else {
+      noticeKey.value = action === 'delete'
+        ? 'chat.mcp.drawer.notice.deleted'
+        : action === 'rotate'
+          ? 'chat.mcp.drawer.notice.rotated'
+          : 'chat.mcp.drawer.notice.created';
+    }
   } catch (e) {
     if (controller.signal.aborted) return;
-    error.value = message(e); await load();
+    errorState.value = toErrorState(e); await load();
   } finally { busy.value = false; }
 }
 onMounted(() => { if (props.canManage) void load(); else busy.value = false; });
@@ -44,34 +58,34 @@ onUnmounted(() => { controller.abort(); manualCopy.value = ''; });
 </script>
 <template>
   <NDrawer :show="true" :width="'min(460px, 100vw)'" placement="right" @update:show="show => { if (!show) emit('close') }">
-    <NDrawerContent title="工作区 MCP 接入" closable>
+    <NDrawerContent :title="t('chat.mcp.drawer.title')" closable>
       <div class="mcp-details">
-        <div class="workspace-name">{{ workspaceName }} <span v-if="state" class="status" :class="{active: state.enabled}">{{ state.enabled ? '已启用' : '未启用' }}</span></div>
-        <NAlert type="warning" title="此链接拥有工作区全部权限">
-          持有链接的 Agent 可以配置员工、上传技能和插件、发起对话并操作任务。请仅将链接交给可信客户端。
+        <div class="workspace-name">{{ workspaceName }} <span v-if="state" class="status" :class="{active: state.enabled}">{{ state.enabled ? t('common.state.enabled') : t('common.state.inactive') }}</span></div>
+        <NAlert type="warning" :title="t('chat.mcp.drawer.warningTitle')">
+          {{ t('chat.mcp.drawer.warningBody') }}
         </NAlert>
-        <p v-if="!canManage">请联系本工作区所有者或管理员获取链接。</p>
+        <p v-if="!canManage">{{ t('chat.mcp.drawer.noPermission') }}</p>
         <template v-else>
-          <NAlert v-if="error" type="error" role="alert">{{ error }} <NButton v-if="!state" text @click="error = ''; load()">重试</NButton></NAlert>
+          <NAlert v-if="error" type="error" role="alert">{{ error }} <NButton v-if="!state" text @click="errorState = null; load()">{{ t('common.action.retry') }}</NButton></NAlert>
           <NSkeleton v-if="busy && !state" text :repeat="3" />
           <template v-if="state">
-            <section><h3>MCP 链接</h3>
-              <p>在 Harness 或 Agent 中添加远程 MCP 服务，粘贴链接即可连接。</p>
+            <section><h3>{{ t('chat.mcp.drawer.sectionLink') }}</h3>
+              <p>{{ t('chat.mcp.drawer.sectionLinkDesc') }}</p>
               <div v-if="state.enabled" class="link-field">
                 <code>/mcp/workspace/••••••{{ state.hint }}</code>
-                <NButton type="primary" :disabled="busy" @click="act('reveal')">复制链接</NButton>
+                <NButton type="primary" :disabled="busy" @click="act('reveal')">{{ t('chat.mcp.drawer.copyLink') }}</NButton>
               </div>
-              <NButton v-else type="primary" :disabled="busy" @click="act('create')">生成 MCP 链接</NButton>
-              <input v-if="manualCopy" aria-label="手动复制 MCP 链接" readonly :value="manualCopy" @focus="($event.target as HTMLInputElement).select()" />
+              <NButton v-else type="primary" :disabled="busy" @click="act('create')">{{ t('chat.mcp.drawer.createLink') }}</NButton>
+              <input v-if="manualCopy" :aria-label="t('chat.mcp.drawer.manualCopyAria')" readonly :value="manualCopy" @focus="($event.target as HTMLInputElement).select()" />
               <p role="status">{{ notice }}</p>
             </section>
-            <dl><div><dt>适用范围</dt><dd>{{ workspaceName }}</dd></div><div><dt>有效期</dt><dd>永久有效</dd></div>
-              <div v-if="state.last_used_at"><dt>最近使用</dt><dd>{{ new Date(state.last_used_at).toLocaleString() }}</dd></div></dl>
+            <dl><div><dt>{{ t('chat.mcp.drawer.metaScope') }}</dt><dd>{{ workspaceName }}</dd></div><div><dt>{{ t('chat.mcp.drawer.metaExpiry') }}</dt><dd>{{ t('chat.mcp.drawer.metaExpiryPermanent') }}</dd></div>
+              <div v-if="state.last_used_at"><dt>{{ t('chat.mcp.drawer.metaLastUsed') }}</dt><dd>{{ formatDateTime(state.last_used_at) }}</dd></div></dl>
             <section v-if="state.enabled">
-              <h3>链接管理</h3>
-              <p>重建或删除后，使用旧链接的客户端将立即失去访问权限。</p>
-              <div v-if="!confirm" class="buttons"><NButton :disabled="busy" @click="confirm = 'rotate'">重建链接</NButton><NButton type="error" secondary :disabled="busy" @click="confirm = 'delete'">删除链接</NButton></div>
-              <div v-else class="buttons" role="group" aria-label="确认链接操作"><NButton type="error" @click="act(confirm)">{{ confirm === 'rotate' ? '确认重建' : '确认删除' }}</NButton><NButton @click="confirm = undefined">取消</NButton></div>
+              <h3>{{ t('chat.mcp.drawer.sectionManage') }}</h3>
+              <p>{{ t('chat.mcp.drawer.sectionManageDesc') }}</p>
+              <div v-if="!confirm" class="buttons"><NButton :disabled="busy" @click="confirm = 'rotate'">{{ t('chat.mcp.drawer.rotateLink') }}</NButton><NButton type="error" secondary :disabled="busy" @click="confirm = 'delete'">{{ t('chat.mcp.drawer.deleteLink') }}</NButton></div>
+              <div v-else class="buttons" role="group" :aria-label="t('chat.mcp.drawer.confirmGroupAria')"><NButton type="error" @click="act(confirm)">{{ confirm === 'rotate' ? t('chat.mcp.drawer.confirmRotate') : t('chat.mcp.drawer.confirmDelete') }}</NButton><NButton @click="confirm = undefined">{{ t('common.action.cancel') }}</NButton></div>
             </section>
           </template>
         </template>

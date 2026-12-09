@@ -3,6 +3,7 @@ import { computed, inject, onUnmounted, ref, watch } from 'vue';
 import { NAlert, NButton, NInput, NModal, NSkeleton } from 'naive-ui';
 import { humanRequestsApi, type HumanRecipient, type HumanRecipients } from '../../api/human-requests';
 import { selectorKey, type SelectionCandidate } from '../../api/selectors';
+import { t } from '../../i18n';
 import D2ChannelLogo from '../D2ChannelLogo.vue';
 import PlatformIdentityPicker from '../PlatformIdentityPicker.vue';
 
@@ -47,7 +48,7 @@ async function load() {
     const value = await humanRequestsApi.recipients(props.workspace, props.employeeId, signal);
     if (!signal.aborted) apply(value);
   } catch (cause) {
-    if (!signal.aborted) error.value = cause instanceof Error ? cause.message : '确认人加载失败';
+    if (!signal.aborted) error.value = cause instanceof Error ? cause.message : t('workforce.human.recipients.loadFailed');
   } finally {
     if (!signal.aborted) loading.value = false;
   }
@@ -69,7 +70,7 @@ function add(candidate: SelectionCandidate) {
   }
   if (picking.value === 'default' && (!existing || existing !== defaultRecipient.value)) {
     if (!existing && draft.value.length >= 40 && (!defaultRecipient.value || defaultRecipient.value.scope.trim())) {
-      error.value = '最多可配置 40 名确认人，请选择已有成员或移除一条规则。';
+      error.value = t('workforce.human.recipients.maxError');
       return;
     }
     clearDefault();
@@ -95,13 +96,13 @@ async function save() {
     savedNotice.value = true;
     return true;
   } catch (cause) {
-    if (!signal.aborted) error.value = cause instanceof Error ? cause.message : '确认人保存失败';
+    if (!signal.aborted) error.value = cause instanceof Error ? cause.message : t('workforce.human.recipients.saveFailed');
     return false;
   } finally {
     if (!signal.aborted) saving.value = false;
   }
 }
-const guard = { hasUnsaved: () => dirty.value, save, discard, getLabel: () => '人工确认规则' };
+const guard = { hasUnsaved: () => dirty.value, save, discard, getLabel: () => t('workforce.human.recipients.guardLabel') };
 const draftGuard = inject<{ register: (value: typeof guard) => void; unregister: (value: typeof guard) => void }>('d2DraftGuard');
 draftGuard?.register(guard);
 watch(() => [props.workspace, props.employeeId], load, { immediate: true });
@@ -111,44 +112,44 @@ onUnmounted(() => { controller.abort(); draftGuard?.unregister(guard); });
 <template>
   <section class="form-block" :class="{ 'is-dirty-card': dirty }" aria-labelledby="workforce-human-recipients-title">
     <div class="card-edit-header">
-      <h4 id="workforce-human-recipients-title" class="fb-title">2. 人工确认规则</h4>
+      <h4 id="workforce-human-recipients-title" class="fb-title">{{ t('workforce.human.recipients.title') }}</h4>
       <div v-if="saved" class="card-edit-actions">
-        <span v-if="dirty" class="card-dirty-pill">未保存</span>
-        <NButton size="tiny" :disabled="saving || draft.length >= 40" @click="picking='specialist'">添加确认人</NButton>
+        <span v-if="dirty" class="card-dirty-pill">{{ t('workforce.common.unsaved') }}</span>
+        <NButton size="tiny" :disabled="saving || draft.length >= 40" @click="picking='specialist'">{{ t('workforce.human.recipients.add') }}</NButton>
         <template v-if="dirty">
-          <NButton size="tiny" :disabled="saving" @click="discard">取消</NButton>
-          <NButton size="tiny" type="primary" :disabled="!valid" :loading="saving" @click="save">保存</NButton>
+          <NButton size="tiny" :disabled="saving" @click="discard">{{ t('common.action.cancel') }}</NButton>
+          <NButton size="tiny" type="primary" :disabled="!valid" :loading="saving" @click="save">{{ t('common.action.save') }}</NButton>
         </template>
       </div>
     </div>
-    <p class="fb-sub">从 Web 工作区、飞书、钉钉或企业微信选择确认人。AI 员工按负责范围匹配。渠道确认人可私聊该员工，询问「有哪些待确认问题」并答复。</p>
-    <p v-if="savedNotice && !dirty" class="tr-receipt-msg" role="status">人工确认规则已保存</p>
-    <p v-if="dirty && !valid" class="field-note text-warning" role="status">请为每位确认人填写负责范围后再保存（最多 40 名）。</p>
+    <p class="fb-sub">{{ t('workforce.human.recipients.desc') }}</p>
+    <p v-if="savedNotice && !dirty" class="tr-receipt-msg" role="status">{{ t('workforce.human.recipients.saved') }}</p>
+    <p v-if="dirty && !valid" class="field-note text-warning" role="status">{{ t('workforce.human.recipients.scopeRequired') }}</p>
     <NAlert v-if="error" type="error">
       {{ error }}
-      <NButton v-if="!saved" size="tiny" @click="load">重试</NButton>
+      <NButton v-if="!saved" size="tiny" @click="load">{{ t('common.action.retry') }}</NButton>
     </NAlert>
     <NSkeleton v-if="loading" text :repeat="2" />
-    <p v-else-if="saved && !draft.length" class="fb-sub">尚未配置确认人</p>
+    <p v-else-if="saved && !draft.length" class="fb-sub">{{ t('workforce.human.recipients.empty') }}</p>
     <div v-if="saved" class="default-recipient">
       <div>
-        <strong>默认确认人</strong>
-        <p class="fb-sub">问题没有匹配的负责范围时，由默认确认人兜底。</p>
+        <strong>{{ t('workforce.human.recipients.defaultTitle') }}</strong>
+        <p class="fb-sub">{{ t('workforce.human.recipients.defaultDesc') }}</p>
       </div>
-      <NButton size="small" :disabled="saving" @click="picking='default'">{{ defaultRecipient ? '更换默认确认人' : '选择默认确认人' }}</NButton>
+      <NButton size="small" :disabled="saving" @click="picking='default'">{{ defaultRecipient ? t('workforce.human.recipients.changeDefault') : t('workforce.human.recipients.selectDefault') }}</NButton>
       <div v-if="defaultRecipient" class="recipient default-recipient-row">
         <strong class="recipient-name"><D2ChannelLogo :platform="defaultRecipient.ref.provider" :size="16" show-label />{{ defaultRecipient.name }}</strong>
-        <NInput v-model:value="defaultRecipient.scope" :disabled="saving" maxlength="1000" aria-label="默认确认人负责范围" placeholder="可选，填写后也可按负责范围匹配" />
-        <NButton tertiary size="small" :disabled="saving" @click="clearDefault">取消默认</NButton>
+        <NInput v-model:value="defaultRecipient.scope" :disabled="saving" maxlength="1000" :aria-label="t('workforce.human.recipients.defaultScopeAria')" :placeholder="t('workforce.human.recipients.defaultScopePlaceholder')" />
+        <NButton tertiary size="small" :disabled="saving" @click="clearDefault">{{ t('workforce.human.recipients.clearDefault') }}</NButton>
       </div>
     </div>
     <div v-for="recipient in specialists" :key="selectorKey(recipient.ref)" class="recipient">
       <strong class="recipient-name"><D2ChannelLogo :platform="recipient.ref.provider" :size="16" show-label />{{ recipient.name }}</strong>
       <NInput v-model:value="recipient.scope" :disabled="saving" maxlength="1000"
-        :aria-label="`${recipient.name}负责范围`" placeholder="例如财务数据口径、账期和退款归属" />
-      <NButton tertiary size="small" :disabled="saving" @click="remove(recipient)">移除</NButton>
+        :aria-label="t('workforce.human.recipients.scopeAria', { name: recipient.name ?? '' })" :placeholder="t('workforce.human.recipients.scopePlaceholder')" />
+      <NButton tertiary size="small" :disabled="saving" @click="remove(recipient)">{{ t('common.action.remove') }}</NButton>
     </div>
-    <NModal :show="picking !== null" @update:show="show => { if (!show) picking = null }" preset="card" :title="picking === 'default' ? '选择默认确认人' : '选择确认人'" style="width: min(620px, 94vw)">
+    <NModal :show="picking !== null" @update:show="show => { if (!show) picking = null }" preset="card" :title="picking === 'default' ? t('workforce.human.recipients.selectDefault') : t('workforce.human.recipients.selectTitle')" style="width: min(620px, 94vw)">
       <PlatformIdentityPicker v-if="picking" :workspace="workspace" :employee-id="employeeId"
         kind="people" purpose="confirmation" @pick="add" />
     </NModal>

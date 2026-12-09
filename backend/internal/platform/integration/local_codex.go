@@ -4,17 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
-
-	platform "github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
+	platform "github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
+	"github.com/unrealm-ai/kikoteam/contracts/harness/localcodex"
 )
 
 // LocalCodexProbe talks only to an operator-managed, same-host Codex App Server.
@@ -31,17 +29,32 @@ func NewLocalCodexProbe(address, token string) (*LocalCodexProbe, error) {
 	if address == "" && token == "" {
 		return nil, nil
 	}
-	u, err := url.Parse(address)
-	if err != nil || u == nil || (u.Scheme != "ws" && u.Scheme != "wss") ||
-		u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" ||
-		token == "" || len(token) > 4096 || strings.ContainsAny(token, " \r\n\x00\t") {
-		return nil, errors.New("invalid local Codex configuration")
-	}
-	host := strings.ToLower(u.Hostname())
-	if host != "localhost" && host != "host.docker.internal" && !net.ParseIP(host).IsLoopback() {
-		return nil, errors.New("local Codex endpoint must target the deployment host")
+	if _, err := localcodex.Parse(localcodex.Connection{Address: address, Token: token}); err != nil {
+		return nil, err
 	}
 	return &LocalCodexProbe{address: address, token: token}, nil
+}
+
+// ManagedLocalCodexProbe resolves the deployment-owned source at test time.
+type ManagedLocalCodexProbe struct{ Directory string }
+
+func (p ManagedLocalCodexProbe) Verify(ctx context.Context, modelID string) (*platform.CodexReasoning, error) {
+	connection, err := localcodex.Offered(p.Directory)
+	if err != nil {
+		return nil, errors.New("本机 Codex 启动器尚未提供可用连接，请检查本机服务后重新测试")
+	}
+	probe, err := NewLocalCodexProbe(connection.Address, connection.Token)
+	if err != nil {
+		return nil, errors.New("本机 Codex 连接配置无效")
+	}
+	result, err := probe.Verify(ctx, modelID)
+	if err != nil {
+		return nil, err
+	}
+	if err = localcodex.Activate(p.Directory, connection); err != nil {
+		return nil, errors.New("本机 Codex 连接已变更或无法保存，请检查部署配置后重新测试")
+	}
+	return result, nil
 }
 
 type codexReply struct {

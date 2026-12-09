@@ -1,9 +1,12 @@
 package runtime
 
 import (
+	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/codexlab"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
 )
@@ -69,5 +72,35 @@ func TestCodexBindsFullRunnerAndTaskFacingCardsSeparately(t *testing.T) {
 	}
 	if runner := servers["kiko_runner"]; !reflect.DeepEqual(runner.Tools, chatBuiltinNames) || runner.RequiredTool != "read" {
 		t.Fatalf("Runner grant projected incorrectly: %v", runner.Tools)
+	}
+}
+
+func TestCodexHandoffRequiresReadAndDeliveryOnSignedCardsRoute(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		cards, want bool
+		tools       []string
+	}{
+		{name: "unavailable"},
+		{name: "missing read", cards: true, tools: []string{"task_card_submit_result"}},
+		{name: "missing delivery", cards: true, tools: []string{"task_card_get"}},
+		{name: "ready", cards: true, tools: []string{"task_card_get", "task_card_submit_result"}, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			servers := map[string]codexlab.MCPServer{
+				"external_plugin": {Tools: []string{"task_card_get", "task_card_submit_result"}},
+			}
+			if tc.cards {
+				servers["task_cards"] = codexlab.MCPServer{Tools: tc.tools}
+			}
+			err := requireCodexHandoffCardTools(servers)
+			if tc.want {
+				if err != nil || !slices.Equal(servers["task_cards"].RequiredTools, tc.tools) {
+					t.Fatalf("handoff must have both ready tools: %v, %v", err, servers["task_cards"].RequiredTools)
+				}
+			} else if !errors.Is(err, codexlab.ErrTaskCardMCPUnavailable) {
+				t.Fatalf("unavailable card handoff entered model setup: %v", err)
+			}
+		})
 	}
 }

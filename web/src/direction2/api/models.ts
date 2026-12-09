@@ -38,6 +38,12 @@ export const selectedModelHarness = (protocol: ModelProtocol, harness?: Employee
   protocol === 'codex_local' ? 'codex' : protocol === 'openai_responses' ? harness ?? 'pi' : 'pi';
 export const canRunModel = (m: ModelChoice, harness?: EmployeeHarness) =>
   m.enabled && !!m.validated && (!harness || modelHarness(m) === harness);
+export const isPiEmployeeModel = (m: { protocol: ModelProtocol; harness?: string | undefined }) =>
+  m.protocol !== 'codex_local' && (m.harness === undefined || m.harness === 'pi');
+export function preferredPiModel(models: ModelChoice[]): ModelChoice | undefined {
+  const eligible = models.filter(m => isPiEmployeeModel(m) && canRunModel(m));
+  return eligible.find(m => m.is_default) ?? eligible[0];
+}
 export const choiceValue = (m: ModelChoice) => `${m.source ?? 'workspace'}:${m.id}`;
 export function modelSelection(value: string) {
   const [source, id] = value.split(':');

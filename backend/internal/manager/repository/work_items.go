@@ -20,7 +20,7 @@ import (
 
 type workSource struct {
 	workspace, session, agent, input, authority, turn, role string
-	assignment, submission, webCard                         string
+	assignment, submission, focusedCard                     string
 	stopRev                                                 int64
 }
 
@@ -46,6 +46,12 @@ func (w workItem) acceptanceCriteria() string {
 	return w.criteria + "\n新增验收要求：\n" + w.additions
 }
 
+// This already joins h from the issued Input. A continuation is scoped to
+// that approved card and edition, never to the entire original conversation.
+const approvedCardWorkInput = `(h.resume_input_id=i.id AND h.state='approved'
+ AND h.card_task_id=i.focus_task_id AND h.stop_revision=s.stop_revision
+ AND manager_task_card_confirmation_current(h,s))`
+
 // The main WHERE clause already calls manager_input_actor_allowed. Expand
 // just the non-authorization part of manager_ordinary_chat_input so an
 // ordinary chat turn does not evaluate the same ACL a second time.
@@ -54,7 +60,7 @@ func lockWorkSource(ctx context.Context, tx *sql.Tx, scoped service.WorkScope) (
 	id := scoped.Identity
 	err := tx.QueryRowContext(ctx, `SELECT s.workspace_id,s.agent_id,t.id,s.stop_revision,COALESCE(h.authority_input_id,i.id),
  COALESCE(i.work_assignment_id::text,''),COALESCE(b.id::text,''),
- CASE WHEN `+webCardCommentInput+` OR `+processCompletionCardInput+` THEN i.focus_task_id::text ELSE '' END,
+ CASE WHEN `+webCardCommentInput+` OR `+processCompletionCardInput+` OR (s.mode='chat' AND `+approvedCardWorkInput+`) THEN i.focus_task_id::text ELSE '' END,
  CASE WHEN s.mode='chat' THEN 'chat'
  WHEN i.work_assignment_id IS NOT NULL THEN 'assignee'
  WHEN r.id IS NOT NULL THEN 'review'
@@ -71,10 +77,10 @@ func lockWorkSource(ctx context.Context, tx *sql.Tx, scoped service.WorkScope) (
  WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND i.id=$5
  AND t.assignment_id=$3 AND t.generation=$4 AND t.status='running' AND i.status='started'
  AND (s.mode='task' OR (s.mode='chat' AND i.source_kind='user' AND i.trigger_agent_loop
- AND NOT EXISTS(SELECT FROM manager_human_chat_inputs x WHERE x.input_id=i.id)) OR `+webCardCommentInput+` OR `+processCompletionCardInput+` OR (h.resume_input_id=i.id AND h.state='approved' AND h.card_task_id=i.focus_task_id AND manager_task_card_confirmation_current(h,s))) AND s.lifecycle='active' AND COALESCE(c.lifecycle,p.lifecycle)='active'
+ AND NOT EXISTS(SELECT FROM manager_human_chat_inputs x WHERE x.input_id=i.id)) OR `+webCardCommentInput+` OR `+processCompletionCardInput+` OR `+approvedCardWorkInput+`) AND s.lifecycle='active' AND COALESCE(c.lifecycle,p.lifecycle)='active'
  AND s.stop_revision=s.applied_stop_revision AND a.enabled AND i.admission_epoch=a.admission_epoch
  AND manager_input_actor_allowed(i.id) FOR UPDATE OF s`, id.SessionID, id.EngineID, id.AssignmentID, id.Generation, scoped.InputID).
-		Scan(&v.workspace, &v.agent, &v.turn, &v.stopRev, &v.authority, &v.assignment, &v.submission, &v.webCard, &v.role)
+		Scan(&v.workspace, &v.agent, &v.turn, &v.stopRev, &v.authority, &v.assignment, &v.submission, &v.focusedCard, &v.role)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && v.role == "" {
 		return v, service.Fail("work_tool_forbidden", 403, "当前执行无事项工具权限")
 	}
@@ -229,8 +235,8 @@ func (s *Store) WorkTool(ctx context.Context, scope service.WorkScope, op string
 			return nil, err
 		}
 	}
-	if src.webCard != "" {
-		if arg.TaskID != src.webCard {
+	if src.focusedCard != "" {
+		if arg.TaskID != src.focusedCard {
 			return nil, cardConflict()
 		}
 		if op == "get_card" {

@@ -44,6 +44,8 @@ type HarnessConfig struct {
 	WorkAssignmentID           string                    `json:"-"`
 	WorkSourceAgentID          string                    `json:"-"`
 	ConfirmationOnly           bool                      `json:"confirmation_only,omitempty"`
+	CardBoundaryCorrection     bool                      `json:"-"`
+	CardBoundaryMCPToken       string                    `json:"card_boundary_mcp_token,omitempty"`
 	HumanTools                 bool                      `json:"-"`
 	HumanToolsToken            string                    `json:"human_tools_token,omitempty"`
 	HumanMCPToken              string                    `json:"human_mcp_token,omitempty"`

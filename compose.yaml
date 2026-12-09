@@ -11,7 +11,8 @@ x-catalog-storage: &catalog-storage
   KIKO_STORAGE_S3_SESSION_TOKEN: ${KIKO_STORAGE_S3_SESSION_TOKEN:-}
   KIKO_STORAGE_S3_FORCE_PATH_STYLE: ${KIKO_STORAGE_S3_FORCE_PATH_STYLE:-}
 x-storage-volumes: &local-data
-  - type: bind
+  - &local-data-bind
+    type: bind
     source: ${KIKO_LOCAL_STORAGE_HOST_ROOT:?use start.sh}
     target: /mnt/kikoteam
     bind:
@@ -105,7 +106,9 @@ services:
       dockerfile: agent-engine/Dockerfile
     user: "${KIKO_LOCAL_UID:?use start.sh}:${KIKO_LOCAL_GID:?use start.sh}"
     init: true
-    volumes: *local-data
+    volumes:
+      - *local-data-bind
+      - codex-api-state:/var/lib/kiko/codex-api
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
       KIKO_BACKEND_URL: http://backend:8080
@@ -126,3 +129,4 @@ services:
 volumes:
   postgres-data:
     name: kikoteam-local-postgres-data
+  codex-api-state:

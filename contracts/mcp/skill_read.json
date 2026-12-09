@@ -1,0 +1,26 @@
+{
+  "description": "读取当前获准技能的固定版本。先读 SKILL.md，再按需读取它引用的相对路径。大型或二进制文件可通过结果里的 runner_path 在受管项目工具中使用；不要用模型原生文件工具。",
+  "source": {
+    "registration": "agent-engine/internal/runtime/codex_resources.go",
+    "implementation": "agent-engine/internal/runtime/codex_resources.go"
+  },
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "skill": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "description": "使用已列出的或用户明确指定的技能名称，不填写路径。"
+      },
+      "path": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512,
+        "description": "相对于该技能的路径，例如 references/guide.md。省略时为 SKILL.md。"
+      }
+    },
+    "required": ["skill"]
+  }
+}

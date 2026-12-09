@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/codexlab"
@@ -121,6 +122,43 @@ func labServers(c pi.Config, endpoint integration.Endpoint, backend string, allo
 	return out
 }
 
+func requireCodexHandoffCardTools(servers map[string]codexlab.MCPServer) error {
+	card, ok := servers["task_cards"]
+	if !ok {
+		return codexlab.ErrTaskCardMCPUnavailable
+	}
+	want := []string{"task_card_get", "task_card_submit_result"}
+	for _, name := range want {
+		if !slices.Contains(card.Tools, name) {
+			return codexlab.ErrTaskCardMCPUnavailable
+		}
+	}
+	card.RequiredTools = want
+	servers["task_cards"] = card
+	return nil
+}
+
+func configureCodexBoundaries(servers map[string]codexlab.MCPServer, cfg integration.HarnessConfig, turn repository.Turn, backend string) {
+	if cfg.CardBoundaryMCPToken == "" || cfg.ReportOnly || cfg.ConfirmationOnly {
+		return
+	}
+	profile := cfg.Mode
+	tools := []string{"task_card_confirmation_list_candidates", "task_card_confirmation_request"}
+	if turn.Input.CorrectionOnly {
+		profile = "correction-" + profile
+	} else {
+		tools = append(tools, "task_card_confirmation_replace", "task_card_list_eligible_employees", "task_card_handoff")
+	}
+	if profile != "chat" && profile != "task" && profile != "correction-chat" && profile != "correction-task" {
+		return
+	}
+	servers["kiko_card_boundary"] = codexlab.MCPServer{
+		URL:     backend + "/mcp/human-confirmations/boundary/" + profile,
+		Headers: map[string]string{"Authorization": "Bearer " + cfg.CardBoundaryMCPToken, "X-Kiko-Human-Input": turn.Input.ID},
+		Tools:   tools, RequiredTool: "task_card_confirmation_request",
+	}
+}
+
 func labSignature(model, instruction string, servers map[string]codexlab.MCPServer) string {
 	data, _ := json.Marshal(servers)
 	return digest([]byte("codex-local-lab\x00" + model + "\x00" + instruction + "\x00" + string(data)))
@@ -129,41 +167,60 @@ func labSignature(model, instruction string, servers map[string]codexlab.MCPServ
 type bridgedCodex struct {
 	*codexlab.Client
 	cleanup func()
+	gate    *codexlab.TurnGate
 }
 
 func (c *bridgedCodex) Close() error { c.cleanup(); return c.Client.Close() }
 
 func (w *Worker) startCodex(ctx context.Context, current repository.Work, input repository.Input, cfg integration.HarnessConfig, instruction, nativeID string, servers map[string]codexlab.MCPServer) (harnessClient, error) {
 	protocol := cfg.Configuration.Protocol
-	target, _, err := codexlab.EndpointForProtocol(protocol)
+	target, err := codexlab.ResolveEndpoint(protocol)
 	if err != nil {
 		return nil, err
 	}
 	onHost := target.Hostname() == "host.docker.internal"
-	cwd := filepath.Join(filepath.Dir(w.nativeDirectory(current)), "codex-lab-work")
+	var cwd string
 	if onHost {
 		cwd = os.Getenv("KIKO_LOCAL_CODEX_WORK_ROOT")
 		if !filepath.IsAbs(cwd) || w.CodexMCP == nil {
 			return nil, errors.New("host Codex requires an isolated work directory and MCP bridge")
 		}
-	} else if err = ensurePrivateDir(cwd); err != nil {
-		return nil, err
+	} else {
+		// A fresh conversation doesn't have to wait for Runner to create
+		// durable storage. CX has a private, stable node-local directory.
+		session, e := sessionNodePath("temp", current.SessionID)
+		if e != nil {
+			return nil, e
+		}
+		if e = ensurePrivateDir(session); e != nil {
+			return nil, e
+		}
+		cwd = filepath.Join(session, "codex-work")
+		if e = ensurePrivateDir(cwd); e != nil {
+			return nil, e
+		}
 	}
 	if w.CodexMCP == nil {
 		return nil, errors.New("Codex requires a per-turn MCP bridge")
 	}
-	servers, cleanup, err := w.CodexMCP.Register(servers, onHost)
+	servers, gate, cleanup, err := w.CodexMCP.RegisterTurn(servers, onHost)
 	if err != nil {
 		return nil, err
 	}
 	provider := codexlab.Provider{Protocol: protocol, BaseURL: cfg.Configuration.BaseURL, APIKey: cfg.APIKey, Effort: cfg.ReasoningEffort}
 	if input.ProcessCompletion {
 		provider.TrustedCompletion = prompts.Fill("turn/codex-process-completion", map[string]string{"receipt": input.Text})
+	} else if input.CorrectionOnly {
+		provider.TrustedCompletion = prompts.Text("turn/task-plan-only")
+	} else if input.HumanRequestID != nil {
+		// useHumanResume verified the authorized source, card, revision and
+		// status. Keep raw answers in the input, never at developer priority.
+		provider.TrustedCompletion = prompts.Text("turn/codex-human-resume")
 	}
-	c, err := codexlab.Start(ctx, cfg.Configuration.ModelID, cwd, instruction, nativeID, servers, provider)
+	c, err := target.Start(ctx, cfg.Configuration.ModelID, cwd, instruction, nativeID, servers, provider)
 	if err != nil {
 		cleanup()
 		return nil, err
 	}
-	return &bridgedCodex{Client: c, cleanup: cleanup}, nil
+	return &bridgedCodex{Client: c, cleanup: cleanup, gate: gate}, nil
 }

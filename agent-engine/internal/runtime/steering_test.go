@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/codexlab"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
 )
@@ -206,5 +207,27 @@ func TestSteerReadOnlyProbeTimeoutDoesNotEndHealthyTurn(t *testing.T) {
 	var failure promptFailureReason
 	if !errors.As(err, &failure) || failure.stage != "steer_state" || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
+	}
+}
+
+func TestExplicitCodexSteerRejectionReturnsSameInputToNextTurn(t *testing.T) {
+	for _, alreadyCommitted := range []bool{false, true} {
+		in := &repository.Input{ID: "rejected-cx-input", Text: "test input"}
+		state := &steering{}
+		fixture := &steeringStub{
+			claim: func(context.Context) (*repository.Input, error) { return in, nil },
+			send: func(context.Context, string) (string, error) {
+				if alreadyCommitted {
+					state.pending.Store(nil)
+				}
+				return "", codexlab.ErrSteerNotAdmitted
+			},
+		}
+		if err := (&Worker{}).steer(t.Context(), repository.Work{}, repository.Turn{}, fixture, state, fixture); err != nil {
+			t.Fatal(err)
+		}
+		if state.pending.Load() != nil || !state.settled.Load() || (len(fixture.requeued) == 0) != alreadyCommitted {
+			t.Fatalf("committed=%t returned=%v", alreadyCommitted, fixture.requeued)
+		}
 	}
 }

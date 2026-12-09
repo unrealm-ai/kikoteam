@@ -17,7 +17,7 @@ import { PORTRAIT_AVATAR_PRESETS } from '../types';
 import { activeWorkspaceId } from '../api/client';
 import { platformRequest } from '../api/platform';
 import { agentsApi, type Agent, type AgentConfiguration } from '../api/agents';
-import { modelProfilesApi, modelOptions, modelSelection, codexEffortOptions, choiceValue, canRunModel, harnessLabel, modelHarness, type ModelChoice } from '../api/models';
+import { modelProfilesApi, modelOptions, modelSelection, codexEffortOptions, choiceValue, canRunModel, harnessLabel, modelHarness, preferredPiModel, type ModelChoice } from '../api/models';
 
 const props = defineProps<{ selectedEmployeeId?: string | undefined }>();
 const emit = defineEmits<{ navigate: [target: string, param?: string, targetId?: string] }>();
@@ -105,7 +105,7 @@ const canSave = computed(() => canManage.value && !!form.value.name.trim() && (v
 function reset(agent?: Agent) {
   selected.value = agent;
   confirmBilling.value = false;
-  const preferred = models.value.find(m => canRunModel(m) && m.is_default) || models.value.find(m => canRunModel(m));
+  const preferred = preferredPiModel(models.value);
   form.value = agent ? { name: agent.name, role: agent.role, avatar: agent.avatar, instruction: agent.instruction, model_profile_id: initialChoice(agent), reasoning_effort: agent.reasoning_effort ?? '' } : { ...fresh(), model_profile_id: preferred ? choiceValue(preferred) : '' };
   baseline.value = JSON.stringify(form.value);
   detailError.value = ''; avatarPicker.value = false;
@@ -434,13 +434,13 @@ onUnmounted(() => { ++generation; ++detailGeneration; controller?.abort(); guard
               <h4 class="fb-title">2. 执行引擎与基座模型</h4>
               <NFormItem label="执行引擎">
                 <div class="engine-readonly-row">
-                  <span class="engine-label">{{ harnessLabel(selected?.harness ?? modelHarness(models.find(m => choiceValue(m) === form.model_profile_id) ?? {protocol:"chat_completions"})) }}</span>
+                  <span v-if="selected || form.model_profile_id" class="engine-label">{{ harnessLabel(selected?.harness ?? modelHarness(models.find(m => choiceValue(m) === form.model_profile_id) ?? {protocol:"chat_completions"})) }}</span>
                   <span class="field-note">随模型绑定，员工创建后不可更换</span>
                 </div>
               </NFormItem>
               <NFormItem label="员工模型（必填）">
                 <span v-if="selected?.model_locked">{{ selected.model_name || '本地 Codex' }}（创建后不可更换）</span>
-                <NSelect v-else v-model:value="form.model_profile_id" :options="options" placeholder="选择已通过测试且已启用的模型" />
+                <NSelect v-else :value="form.model_profile_id || null" :options="options" placeholder="选择已通过测试且已启用的模型" @update:value="v => form.model_profile_id = v || ''" />
               </NFormItem>
               <NFormItem v-if="selected?.codex_reasoning" label="推理强度">
                 <NSelect :value="selected.codex_reasoning.options.includes(form.reasoning_effort) ? form.reasoning_effort : ''"

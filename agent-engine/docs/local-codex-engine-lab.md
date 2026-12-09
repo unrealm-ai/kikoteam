@@ -1,11 +1,11 @@
-# 本机 Codex Engine 实验（不得用于部署）
+# Codex Engine：标准镜像与本机验证
 
 Pi 仍是默认执行引擎。同一个 Engine 可以同时运行 Pi 和 Codex 员工，不再有全局实验开关。普通模型（含 Responses）默认 Pi；本地登录 Codex 固定 Codex；新建兼容的 Responses 配置时可以选 Codex。员工创建时从模型继承且锁定引擎。API 模型只能换同引擎的 API 模型。本机登录 Codex 员工不能换任何模型，模型设置也不能改既有本机登录配置的 Model ID；需要其他模型时新建配置和员工。已有会话继续使用原快照，不迁移原生历史，不自动回退。
 
 | 执行引擎 | 可选协议或连接方式 | 状态 |
 | --- | --- | --- |
 | Pi | Chat Completions、Responses、Anthropic Messages | 默认 |
-| Codex | Responses API、本地 Codex 登录（无需模型 API Key） | 需连接经过隔离的本机 App Server |
+| Codex | Responses API、本地 Codex 登录（无需模型 API Key） | API 模式由标准镜像启动内部 App Server；本机登录使用独立的宿主 App Server |
 | Claude Code | Anthropic Messages | 预留，不开放 |
 
 兼容矩阵由 Backend 的 `harness_config.go` 维护。Event Hub 启动迁移 149–151 给现有模型和员工补上字段（148 仍是 main 的 Bash 回执队列）：已有正式模型和员工默认 Pi。迁移只执行一次，重启不覆盖。系统默认模型仍只从 Pi 选择。工作区 Responses 使用已授权 API 凭据，平台 Responses 经现有平台模型代理计费。本机登录仅能由工作区单独配置，不走积分代理；可以由多个工作区共用一个已登录的宿主 App Server，各自保留模型记录、原生 thread、Runner 项目及 MCP 授权。旧实验数据不作兼容，用新测试库。Codex 首版允许异步压缩与工具搜索降级，Pi 不变，不能降低工具授权。Responses 配置页的测试验证模型 API，不能替代 Codex 完整业务端到端测试。
@@ -15,19 +15,32 @@ Pi 仍是默认执行引擎。同一个 Engine 可以同时运行 Pi 和 Codex �
 在 Mac 上构建 Backend、Event Hub、Engine、Runner、Web 和 Runner builtin MCP，再用 `agent-engine/tools/start-local-codex-lab.sh` 启动。脚本绑定回环端口及独立 PostgreSQL，不重用 Pi 环境数据库；用受保护的临时 Codex home 和本机已有登录，退出时清除临时认证文件。不能把这个临时栈用于发布，也不能把 Mac 登录文件挂进容器。
 
 - `local-codex-engine-lab.cjs`：模型绑定、会话和工作区隔离、Runner 文件、Engine 重启、任务会话、停止。
-- `local-codex-workspace-e2e.cjs`：Chrome 工作区模型配置和真实主聊、任务卡、后台回告、附件和 Bash 完成回执。与上一个脚本使用相同的 `KIKO_LAB_DIR`、`KIKO_LAB_BASE`、`KIKO_PLAYWRIGHT`；可用 `KIKO_LAB_EXTENDED=1` 运行上传、续办和触发器扩展用例。
+- `local-codex-workspace-e2e.cjs`：Chrome 工作区模型配置和真实主聊、任务卡、后台回告、附件和 Bash 完成回执。与上一个脚本使用相同的 `KIKO_LAB_DIR`、`KIKO_LAB_BASE`、`KIKO_PLAYWRIGHT`；可用 `KIKO_LAB_EXTENDED=1` 运行上传、续办和触发器扩展用例。用 `KIKO_LAB_CASE=bash-steer` 验证在 Bash 回告进行中发送附件，当前轮须成功读取文件，不可等到另起一轮才成功。
 - Codex 主聊与 Pi 使用相同的静态 Runner 目录和获准的 Manager 业务工具；只有真的调用 Runner 工具才等沙箱并打开当前轮的窗口。Bash 完成照常走系统回执，不因需要唤醒原任务而提前依赖 Runner 就绪。只有 Manager 受理并关联到当前输入的回执，才会用当前固定版本的 App Server 将回执以 developer 角色写入原 thread。已在运行的 thread 重新连接未必应用新的线程指令，不能靠覆盖提示词标记来源。用户写出的同名标签不能改变来源或权限。
 
-针对 Responses，可用独立、无登录的 Codex App Server（配置 `KIKO_RESPONSES_CODEX_WS_URL/TOKEN`）运行 `go test ./internal/codexlab -run TestAppServerResponsesProvider -v`，它只请求本机模拟服务器，不调用真实提供商。MCP 仍限定当前已授权的本机目录；人工确认发起、跨员工经办/验收等未适配能力不开放。测试脚本此处只用于本地验证，不可用来部署。
+针对 Responses，可用独立、无登录的 Codex App Server（配置 `KIKO_RESPONSES_CODEX_WS_URL/TOKEN`）运行 `go test ./internal/codexlab -run TestAppServerResponsesProvider -v`，它只请求本机模拟服务器，不调用真实提供商。MCP 仍限定当前已授权的本机目录；旧事项的跨员工经办/验收仍不开放。测试脚本此处只用于本地验证，不可用来部署。
+
+## 镜像中的 API Codex
+
+- **安装与启动**：标准 Engine 镜像默认安装固定的 Codex CLI 0.175.0，容器入口独立启动 API App Server。App Server 使用镜像生成的私有 `config.toml`，不加载宿主机登录、设置或插件，不等待它就绪才启动 Engine。旧的私有 API 目录若已经放入自定义 `config.toml` 或登录文件，先保留并移出原文件再启用托管模式。Engine 的就绪探针仍只代表可接收分配；App Server 无法启动或退出时，Pi 仍可启动、处理任务，API CX 请求失败，不向 Pi 或本地订阅回退。
+- **连接与凭据**：自带 App Server 仅监听容器回环 `127.0.0.1:4187`；启动时生成仅内部使用的随机能力令牌，存放在 0600 临时文件，Engine 只接收路径 `KIKO_RESPONSES_CODEX_WS_TOKEN_FILE`，应用退出清理文件。受管子进程不继承这些连接变量；现有同 UID 的裸 Runner 仍不是系统级安全沙箱，不能将此理解为对任意不可信 shell 的隔离。工具桥默认仅监听容器回环 `127.0.0.1:4188`。两者都不向外发布。模型 API 凭据继续由现有工作区或平台模型配置按调用提供，不是这个连接令牌。
+- **已有连接／禁用**：部署端显式设置 `KIKO_RESPONSES_CODEX_WS_URL` 时，镜像不另启动 API App Server，Engine 使用该回环连接及其 `KIKO_RESPONSES_CODEX_WS_TOKEN` 或 `KIKO_RESPONSES_CODEX_WS_TOKEN_FILE`（只能提供其一）。`KIKO_CODEX_API_AUTOSTART=0` 可关闭镜像自带实例，不影响 Pi 与本地 Codex。
+- **历史**：标准本地 Compose 使用独立卷挂载 `/var/lib/kiko/codex-api`，按有效 UID 建 0700 的状态目录。生产 Compose 或直接使用镜像时，保留该挂载；对话历史需要跨容器重建或恢复时，使用该实例的固定持久卷并与应用数据一起备份。仅测试用的临时工作目录可以丢弃，不能以空卷冒充原生历史，也不能把 API Codex 状态放进 Runner 项目目录。容器必须以与原状态一致的 UID 运行。
 
 ## 本地 Docker 拓扑
 
-默认 Compose 不启动 Codex。要启用两条线路，使用 `docker compose -f compose.yaml -f deploy/local/compose.codex.yaml`，并沿用本地启动器的 Compose 环境变量和数据目录。只做本地开发，不用于公开部署。
+普通 `compose.yaml` 已自带 API Codex。只有连接宿主机登录的本地 Codex 时，才在本地开发机上增加 `-f deploy/local/compose.codex.yaml`，并沿用本地启动器的 Compose 环境变量和数据目录。无需挂载登录文件，不能把这个宿主机 overlay 公开部署。
 
-- **本机登录**：宿主机用独立的 `CODEX_HOME` 登录，启动带 capability-token 的 App Server（示例端口 4186），容器的 Backend 和 Engine 使用同一组 `KIKO_LOCAL_CODEX_WS_URL=ws://host.docker.internal:4186/` 和 `KIKO_LOCAL_CODEX_WS_TOKEN`。设置 `KIKO_LOCAL_CODEX_WORK_ROOT` 为宿主机上预先创建的空、私有目录。不要将宿主机登录文件挂进容器。
-- **Responses API**：overlay 在 Engine 容器的 loopback 启动独立 App Server（4187），使用容器自己的持久化目录 `KIKO_CODEX_API_STATE_DIR` 和独立随机 `KIKO_RESPONSES_CODEX_WS_TOKEN`。API 密钥通过现有模型配置按调用传递，不写入 Codex 登录文件。该 App Server 端口不对宿主机发布。没有配置该连接时，API 员工明确失败，不从宿主机订阅兜底。
-- **MCP**：overlay 把独立工具桥仅发布给宿主机 loopback（默认 4188）；对容器内使用 4188。桥只接收 Engine 已登记的不可猜测轮次地址，固定目标和原有授权，不开放通用转发；轮次结束注销地址。业务服务的原有权限复核保留。Docker Desktop 的宿主机连接依赖 `host.docker.internal`；不支持该路径的部署不能直接套用。
+- **本机登录**：宿主机用独立的 `CODEX_HOME` 登录，启动带 capability-token 的 App Server（示例端口 4186），容器 Backend 和 Engine 使用同一组 `KIKO_LOCAL_CODEX_WS_URL=ws://host.docker.internal:4186/` 和 `KIKO_LOCAL_CODEX_WS_TOKEN`。设置 `KIKO_LOCAL_CODEX_WORK_ROOT` 为宿主机预先创建的空、私有目录。不要把宿主机登录文件挂进容器。
+- **MCP**：overlay 仅将工具桥发布至宿主机 loopback（默认 4188），供 macOS App Server 调用。桥只接收 Engine 已登记的不可猜测轮次地址，固定目标和原有授权，不开放通用转发；轮次结束注销地址。Docker Desktop 的宿主机连接依赖 `host.docker.internal`。此前显式设置过 `KIKO_CODEX_API_STATE_DIR` 的本地部署，继续使用原私有绑定目录，以保留已保存 API Codex 历史；未设置时使用标准卷。
 - **历史**：已有会话使用原模型快照和对应 App Server。API 员工换模型后新会话使用新配置；不移动已有 thread，不在失败时切换线路。
+
+### 本机连接恢复（可选）
+
+- 手动环境变量模式：两项都不设时关闭本机连接；只设一项或格式错误时，仅本机 Codex 不可用，Backend、Pi 正常启动。变量来自进程环境（Compose 可以从项目 `.env` 导入）；进程不回写项目 `.env`。只修这套变量时，需要重启使用它们的进程。
+- 要在模型页点「测试连接」就恢复且不重启，给本地开发环境增加 `deploy/local/compose.codex-managed.yaml`（放在 Codex overlay 之后），将 `KIKO_LOCAL_CODEX_CONNECTION_HOST_DIR` 指向一个 Mac 上的专用目录（0700，必须在 Runner 工作区及仓库之外）。本机 App Server 启动后用 `agent-engine/tools/publish-local-codex-connection.sh <专用目录> <端口> <App Server 使用的令牌文件>` 发布可信的 `app-server.env`；测试启动脚本已经自动完成这一步。
+- 使用该模式时，模型管理员仍然只输入模型 ID。「测试连接」向可信来源核验账号、模型和完整推理，成功才把同一组配置写进专用目录的 `.env`（0600）；Engine 从下一个 CX 轮次读到。配置变化、文件被删或桥失效时不降到 Pi、不读取旧变量。重测能补回专用 `.env`，但如果本机 App Server 没起、退出登录或可信来源也没了，先由本机启动器恢复，网页不能生成匹配旧服务的口令。该目录不装载到 Runner，Engine 容器只读；本机开发仍不提供不可信租户的系统级隔离。地址和令牌均不由浏览器传入，也不回传。
+
 
 ## 逐轮权限：保留需求，建议简化实现（未在实验中改业务授权）
 
@@ -48,7 +61,10 @@ Pi 仍是默认执行引擎。同一个 Engine 可以同时运行 Pi 和 Codex �
 ## 当前兼容边界
 
 - 保留平台业务 MCP：普通主聊与后台执行任务卡、Runner 文件与 Bash、受当前轮范围约束的附件和主动回告。任务卡字段复用同一份 JSON 契约。只选已知平台工具及本轮签发的路径，不从 Pi 或 Codex 个人配置继承工具。
-- 暂不开放依赖 Pi 专用事务和停稳边界的发起人工确认、退回整改及跨员工交接；不给 Codex 原生审批弹窗或 Shell 代替。Pi 异步压缩、专用工具搜索、Skill / 三方插件自动装配暂不对齐。付费媒体和真实 IM 投递另测。
+- 任务卡人工确认、换单、整改重审和交接复用 Manager 的卡流程，CX 从当前 Input 获得的平台 MCP 不暴露停稳或执行授权操作。整改只有确认候选和重新发起审批；Pi 原生确认弹窗和旧事项验收不移植。支持 CX 交给具备兼容模型的 CX / Pi 员工、Pi → Pi 及 Pi → 本地 CX。按接手人配置和业务权限受理，不在交接前探测 App Server；Pi → API CX 仍保留原发布限制。交接提交后如果接手方的模型、环境或必要任务卡工具不可用，原卡显示执行受阻，当前接手人和卡版本不变；用户补充后可以继续。
+- 轮次 MCP 入口在确认／交接入口执行期间拦截同轮新调用；其他工具仍在途时，确认／交接不受理。受理后拦截 Runner、插件及非必要写操作；Manager 对各卡、身份、版本和结果状态仍是权威。Engine 根据内部 MCP 元数据核对持久回执、等待原轮和 Runner 停稳，未知结果不自动重放。App Server 可能串行派发同一模型响应里的调用，网关不伪造原生批次证据，不能宣称和 Pi 的整个同批拦截逐项等价。
+- App Server WebSocket 在执行中断开时，不重放原轮。重新使用同一个 native thread 前，只读检查旧轮已空闲，并在新连接第一次 resume 时重新绑定当前轮目录；工具未就绪不调用新模型轮。明确被原轮拒收的 CX 插话回到平台队列，等待下一轮；传输断开、超时或结果未知不能据此重发。已实测中断 WebSocket；不等于宿主机崩溃接管，也未覆盖恢复等候期间再次停止。
+- [已授权 Skill 和第三方 MCP](codex-resources.md) 复用 KIKO 的发布版本和 Backend 账号代理，按调用重验。不能加载本机个人插件、向模型发送上游密钥或绕开 Runner。Pi 异步压缩不移植，普通主聊工具不依赖专用搜索。付费媒体和真实 IM 投递另测。
 - 普通 Pi 员工及历史仍走 Pi，配置和权限不变化。CX 不自动回退 Pi，不读取 Pi 原生历史。共享 Mac 的本地目录/登录不能视为跨不可信租户的操作系统隔离。
 
 ## 前一版本实验实测结果

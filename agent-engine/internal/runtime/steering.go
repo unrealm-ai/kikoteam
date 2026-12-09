@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/codexlab"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
 )
@@ -124,6 +125,16 @@ func (w *Worker) steer(ctx context.Context, work repository.Work, turn repositor
 	}
 	state.pending.Store(input)
 	disposition, err := client.Steer(ctx, input.Text)
+	if errors.Is(err, codexlab.ErrSteerNotAdmitted) {
+		// An explicit App Server rejection or an already-cleared native
+		// turn is evidence this input was not admitted, unlike a disconnect.
+		// Do not try to steer again into this closing turn.
+		state.settled.Store(true)
+		if state.pending.CompareAndSwap(input, nil) {
+			return w.returnUnsubmittedSteering(ctx, work, turn, store, input.ID)
+		}
+		return nil // The prompt reader already saw a committed native item.
+	}
 	if errors.Is(err, pi.ErrCommandRejected) {
 		err = errors.Join(err, store.ContextReceipt(ctx, work, input.ID, "absent"))
 	}

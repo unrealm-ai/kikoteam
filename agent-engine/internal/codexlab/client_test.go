@@ -4,12 +4,15 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
+	"github.com/unrealm-ai/kikoteam/contracts/harness/localcodex"
 )
 
 func TestRejectsMissingModelOrNonLocalEndpoint(t *testing.T) {
@@ -77,6 +80,8 @@ func TestConfiguredEffortSentOnEveryTurn(t *testing.T) {
 				}
 			case "account/read":
 				result["account"] = map[string]string{"type": "chatgpt"}
+			case "thread/read":
+				result["thread"] = map[string]any{"id": "local-thread", "status": map[string]string{"type": "idle"}}
 			case "thread/start", "thread/resume":
 				config := req.Params["config"].(map[string]any)
 				servers := config["mcp_servers"].(map[string]any)
@@ -154,5 +159,137 @@ func TestProjectCompletedUserFacingMessages(t *testing.T) {
 	item["type"] = "reasoning"
 	if got := projectItem("item/completed", item); got != nil {
 		t.Fatalf("reasoning projected as a user reply: %v", got)
+	}
+}
+
+func TestManagedLocalCodexHotLoadsOnlyVerifiedConnection(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(localcodex.DirectoryEnv, dir)
+	t.Setenv(localcodex.AddressEnv, "ws://localhost:9999/")
+	t.Setenv(localcodex.TokenEnv, "must-not-fallback")
+	c := localcodex.Connection{Address: "ws://host.docker.internal:4186/", Token: "test-token"}
+	if err := os.WriteFile(filepath.Join(dir, localcodex.OfferedFile), []byte(localcodex.AddressEnv+"="+c.Address+"\n"+localcodex.TokenEnv+"="+c.Token+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := EndpointForProtocol("codex_local"); err == nil {
+		t.Fatal("unverified connection or legacy fallback became active")
+	}
+	if err := localcodex.Activate(dir, c); err != nil {
+		t.Fatal(err)
+	}
+	if u, token, err := EndpointForProtocol("codex_local"); err != nil || u.String() != c.Address || token != c.Token {
+		t.Fatalf("did not hot-load the tested connection: %v", err)
+	}
+	if err := os.Remove(filepath.Join(dir, localcodex.ActiveFile)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := EndpointForProtocol("codex_local"); err == nil {
+		t.Fatal("deleted verified file still active")
+	}
+	t.Setenv("KIKO_RESPONSES_CODEX_WS_URL", "ws://localhost:4187/")
+	t.Setenv("KIKO_RESPONSES_CODEX_WS_TOKEN", "separate-responses-token")
+	if u, token, err := EndpointForProtocol("openai_responses"); err != nil || u.Port() != "4187" || token != "separate-responses-token" {
+		t.Fatalf("local state affected API transport: %v", err)
+	}
+}
+
+func TestAPITokenFileIsPrivateAndExclusive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "capability")
+	if err := os.WriteFile(path, []byte("synthetic-api-capability\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KIKO_RESPONSES_CODEX_WS_URL", "ws://127.0.0.1:4187/")
+	t.Setenv("KIKO_RESPONSES_CODEX_WS_TOKEN", "")
+	t.Setenv("KIKO_RESPONSES_CODEX_WS_TOKEN_FILE", path)
+	if endpoint, token, err := EndpointForProtocol("openai_responses"); err != nil || endpoint.Port() != "4187" || token != "synthetic-api-capability" {
+		t.Fatalf("private file not used: %v", err)
+	}
+	t.Setenv("KIKO_RESPONSES_CODEX_WS_TOKEN", "conflicting-source")
+	if _, _, err := EndpointForProtocol("openai_responses"); err == nil {
+		t.Fatal("ambiguous API credential accepted")
+	}
+	t.Setenv("KIKO_RESPONSES_CODEX_WS_TOKEN", "")
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := EndpointForProtocol("openai_responses"); err == nil {
+		t.Fatal("group- or world-readable API credential accepted")
+	}
+}
+
+func TestCodexWaitsForOrphanedTurnAndRebindsWithoutSubmitting(t *testing.T) {
+	reads, resumes := make(chan int, 1), make(chan int, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u := websocket.Upgrader{}
+		socket, err := u.Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = socket.Close() }()
+		readCount, resumeCount := 0, 0
+		defer func() { reads <- readCount; resumes <- resumeCount }()
+		for {
+			var req struct {
+				ID     int
+				Method string
+				Params map[string]any
+			}
+			if socket.ReadJSON(&req) != nil {
+				return
+			}
+			state := func(kind string) any {
+				return map[string]any{"thread": map[string]any{"id": "owned-thread", "status": map[string]string{"type": kind}}}
+			}
+			var result any = map[string]any{}
+			switch req.Method {
+			case "initialized":
+				continue
+			case "initialize":
+			case "account/read":
+				result = map[string]any{"account": map[string]string{"type": "chatgpt"}}
+			case "thread/resume":
+				resumeCount++
+				if resumeCount != 1 || readCount != 2 || req.Params["threadId"] != "owned-thread" || req.Params["config"] == nil {
+					t.Error("first resume must wait for exact thread and apply the current tool config")
+				}
+				result = state("idle")
+			case "thread/read":
+				readCount++
+				if req.Params["threadId"] != "owned-thread" || req.Params["includeTurns"] != false {
+					t.Error("read must be scoped to thread status, not history")
+				}
+				if readCount == 1 {
+					result = state("active")
+				} else {
+					result = state("idle")
+				}
+			case "mcpServerStatus/list":
+				result = map[string]any{"data": []any{}}
+			default:
+				t.Errorf("unexpected %s before a newly admitted KIKO prompt", req.Method)
+				return
+			}
+			if socket.WriteJSON(map[string]any{"id": req.ID, "result": result}) != nil {
+				return
+			}
+		}
+	}))
+	defer server.Close()
+	t.Setenv(localcodex.DirectoryEnv, "")
+	t.Setenv(localcodex.AddressEnv, "ws"+strings.TrimPrefix(server.URL, "http"))
+	t.Setenv(localcodex.TokenEnv, "test")
+	c, err := Start(t.Context(), "fixture-sol", t.TempDir(), "", "owned-thread", nil, Provider{Protocol: "codex_local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if gotReads, gotResumes := <-reads, <-resumes; gotReads != 2 || gotResumes != 1 {
+		t.Fatalf("expected read until idle, one rebind, and no prompt: reads=%d resumes=%d", gotReads, gotResumes)
 	}
 }

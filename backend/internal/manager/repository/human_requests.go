@@ -220,6 +220,15 @@ func (s *Store) HumanTaskTool(ctx context.Context, scope service.HumanRuntimeSco
 	if err != nil {
 		return nil, err
 	}
+	if scope.CardBoundaryProfile != "" {
+		profile := scope.Mode
+		if scope.CorrectionRequestID != "" {
+			profile = "correction-" + profile
+		}
+		if scope.CardBoundaryProfile != profile {
+			return nil, service.Fail("human_tool_forbidden", 403, "当前执行不能使用这个确认流程")
+		}
+	}
 	if scope.Mode == "chat" && operation == "request" && question != nil && question.TaskID == "" && scope.CorrectionRequestID != "" {
 		if err = tx.QueryRowContext(ctx, `SELECT COALESCE(card_task_id::text,'') FROM manager_human_requests WHERE id=$1`, scope.CorrectionRequestID).Scan(&question.TaskID); err != nil {
 			return nil, err
@@ -284,6 +293,16 @@ func createHumanRequest(ctx context.Context, tx *sql.Tx, scope service.HumanRunt
 	}
 	if workPending {
 		return service.HumanRequest{}, service.Fail("work_boundary_conflict", 409, "本轮已提交事项结束动作")
+	}
+	if scope.CardBoundaryProfile != "" {
+		// CX must not prepare a confirmation and a handoff in the same
+		// turn. The shared session row is already locked by lockRuntimeActor.
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM manager_task_card_handoffs WHERE source_turn_id=$1)`, scope.Turn).Scan(&workPending); err != nil {
+			return service.HumanRequest{}, err
+		}
+		if workPending {
+			return service.HumanRequest{}, service.Fail("work_boundary_conflict", 409, "本轮已受理任务卡交接")
+		}
 	}
 	var out service.HumanRequest
 	if question == nil {

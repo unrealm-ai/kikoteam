@@ -35,6 +35,7 @@ type HarnessConfig struct {
 	WorkLocalToken             string       `json:"work_local_token"`
 	WorkMCPToken               string       `json:"work_mcp_token"`
 	HumanToolsToken            string       `json:"human_tools_token"`
+	CardBoundaryMCPToken       string       `json:"card_boundary_mcp_token,omitempty"`
 	HumanMCPToken              string       `json:"human_mcp_token"`
 	GroupHistoryToken          string       `json:"group_history_token"`
 	TaskSpaceHistoryToken      string       `json:"task_space_history_token"`

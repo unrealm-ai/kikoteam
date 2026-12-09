@@ -1,16 +1,23 @@
 package repository
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	managercontroller "github.com/unrealm-ai/kikoteam/backend/internal/manager/controller"
+	"github.com/unrealm-ai/kikoteam/backend/internal/manager/mcp/humanconfirmation"
+	workmcp "github.com/unrealm-ai/kikoteam/backend/internal/manager/mcp/workitems"
 	managerrepo "github.com/unrealm-ai/kikoteam/backend/internal/manager/repository"
 	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/integration/skillasset"
@@ -18,7 +25,7 @@ import (
 )
 
 func TestTaskCardConfirmationAfterExecutionEnds(t *testing.T) {
-	for _, mode := range []string{"inline", "background", "stopped", "control-stop", "replace-inline", "replace-background-form", "revise-inline", "revise-background"} {
+	for _, mode := range []string{"inline", "background", "stopped", "control-stop", "replace-inline", "replace-background-form", "revise-inline", "revise-background", "cx-revise-inline", "cx-revise-background"} {
 		t.Run(mode, func(t *testing.T) { testCardConfirmation(t, mode) })
 	}
 }
@@ -28,6 +35,25 @@ func testCardConfirmation(t *testing.T, mode string) {
 	db, m, _, w, owner, agent, _ := managerFixture(t)
 	store := m.Store.(*managerrepo.Store)
 	ctx := t.Context()
+	cx := strings.HasPrefix(mode, "cx-")
+	if cx {
+		mode = strings.TrimPrefix(mode, "cx-")
+		models := &service.ModelService{Store: NewModelStore(db), Secret: []byte(strings.Repeat("x", 40)), LocalCodex: localCodexFixture{}}
+		cfg := service.ModelConfig{Protocol: service.LocalCodexProtocol, ModelID: "gpt-test-sol", Name: "CX confirmation model"}
+		receipt, err := models.Test(ctx, w, owner, service.ModelTestRequest{ModelConfig: cfg})
+		if err != nil {
+			t.Fatal(err)
+		}
+		profile, err := models.Save(ctx, w, owner, "", service.ModelSaveRequest{ModelConfig: cfg, TestReceipt: receipt.Receipt})
+		if err != nil {
+			t.Fatal(err)
+		}
+		codex, err := (&service.AgentService{Store: NewAgentStore(db)}).Create(ctx, w, owner, service.AgentCreate{Name: "CX confirmation", ModelProfileID: profile.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		agent = codex.ID
+	}
 	rules, err := store.HumanRecipients(ctx, w, owner, agent, &manager.HumanRecipients{Version: 1, Recipients: []manager.HumanRecipient{{
 		Ref: service.SelectionRef{Provider: "web", Kind: "user", WorkspaceID: w, AgentID: agent, ExternalID: owner}, Scope: "复核", IsDefault: true,
 	}}})
@@ -197,7 +223,7 @@ func testCardConfirmation(t *testing.T, mode string) {
 		}
 	}
 	if strings.HasPrefix(mode, "revise-") {
-		testCardReapproval(t, store, w, owner, target, other, active, req, question)
+		testCardReapproval(t, store, w, owner, target, other, active, req, question, cx)
 		return
 	}
 	if strings.HasPrefix(mode, "replace-") {
@@ -301,7 +327,7 @@ func testCardConfirmation(t *testing.T, mode string) {
 	}
 }
 
-func testCardReapproval(t *testing.T, store *managerrepo.Store, workspace, owner, target, other string, active manager.DelegationIdentity, old manager.HumanRequest, question manager.HumanQuestion) {
+func testCardReapproval(t *testing.T, store *managerrepo.Store, workspace, owner, target, other string, active manager.DelegationIdentity, old manager.HumanRequest, question manager.HumanQuestion, cx bool) {
 	t.Helper()
 	ctx, db := t.Context(), store.DB
 	if _, err := store.AnswerHumanRequest(ctx, workspace, owner, old.ID, manager.HumanAnswer{Version: 1, Decision: "revise", Text: "仅保留本月数据"}); err != nil {
@@ -337,6 +363,10 @@ func testCardReapproval(t *testing.T, store *managerrepo.Store, workspace, owner
 	}
 	question.TaskID = ""
 	question.Goal = "仅保留本月数据，是否批准提交？"
+	if cx {
+		testCardReapprovalMCP(t, store, scope, workspace, owner, old.ID, target, other, question)
+		return
+	}
 	out, err := store.HumanTaskTool(ctx, scope, "request", "", &question)
 	if err != nil {
 		t.Fatal(err)
@@ -344,6 +374,157 @@ func testCardReapproval(t *testing.T, store *managerrepo.Store, workspace, owner
 	next := out.(manager.HumanRequest)
 	if next.ID == old.ID || next.Question.TaskID != target || next.Question.AnswerType != "decision" {
 		t.Fatalf("reapproval did not bind to the original card: %+v", next)
+	}
+}
+
+// Drive the actual Manager config and MCP entries; the native Engine seam is
+// exercised separately. The new approval must derive the original card from
+// the trusted input and keep settlement pending.
+func testCardReapprovalMCP(t *testing.T, store *managerrepo.Store, scope manager.HumanRuntimeScope, workspace, owner, old, target, other string, q manager.HumanQuestion) {
+	t.Helper()
+	engineSecret := strings.Repeat("x", 40)
+	mux := http.NewServeMux()
+	(&managercontroller.Server{Service: &manager.Service{Store: store}, Engines: store, EngineToken: engineSecret,
+		ResolveModelKey: func(context.Context, string, string, manager.Configuration) (string, error) { return "", nil },
+	}).Routes(mux)
+	query := url.Values{
+		"engine_id": {scope.Identity.EngineID}, "assignment_id": {scope.Identity.AssignmentID},
+		"generation": {fmt.Sprint(scope.Identity.Generation)}, "input_id": {scope.InputID},
+		"task_cards": {"1"}, "sub_sessions": {"1"}, "fixed_chat_catalog": {"1"},
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/internal/v1/sessions/"+scope.Identity.SessionID+"/harness-config?"+query.Encode(), nil)
+	req.Header.Set("Authorization", "Bearer "+engineSecret)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	var cfg manager.HarnessConfig
+	if err := json.Unmarshal(rec.Body.Bytes(), &cfg); rec.Code != http.StatusOK || err != nil || cfg.Configuration.Harness != "codex" ||
+		cfg.CardBoundaryMCPToken == "" || cfg.HumanToolsToken == "" {
+		t.Fatalf("CX correction config not complete: HTTP %d (%v)", rec.Code, err)
+	}
+	unwrapped, err := manager.VerifyCardBoundaryMCP(engineSecret, "correction-"+cfg.Mode, scope.InputID, cfg.CardBoundaryMCPToken)
+	if err != nil || unwrapped != scope.Identity {
+		t.Fatalf("incorrect correction identity: %v", err)
+	}
+	if _, err := manager.VerifyCardBoundaryMCP(engineSecret, cfg.Mode, scope.InputID, cfg.CardBoundaryMCPToken); err == nil {
+		t.Fatal("correction credential authorized an ordinary profile")
+	}
+	args := map[string]any{"type": "approval", "candidateId": q.CandidateID, "rules_version": fmt.Sprint(q.RulesVersion),
+		"goal": q.Goal, "knownFacts": q.KnownFacts, "background": q.Background, "completionCriteria": q.CompletionCriteria,
+		"proposedAction": q.ProposedAction, "ifNotConfirmed": q.IfNotConfirmed, "impactScope": q.ImpactScope,
+	}
+	if cfg.Mode == "chat" {
+		args["task_id"] = target
+	}
+	body, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req = httptest.NewRequest(http.MethodPost, humanconfirmation.BoundaryMCPPrefix+"correction-"+cfg.Mode, strings.NewReader(
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_card_confirmation_request","arguments":`+string(body)+`}}`))
+	req.Header.Set("Authorization", "Bearer "+cfg.CardBoundaryMCPToken)
+	req.Header.Set("X-Kiko-Human-Input", scope.InputID)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	var result struct {
+		Result struct {
+			IsError bool                                 `json:"isError"`
+			Meta    map[string]struct{ Kind, ID string } `json:"_meta"`
+		}
+	}
+	if err = json.Unmarshal(rec.Body.Bytes(), &result); rec.Code != http.StatusOK || err != nil ||
+		result.Result.IsError || result.Result.Meta["kiko_boundary"].Kind != "human" {
+		t.Fatalf("correction MCP rejected: HTTP %d %s (%v)", rec.Code, rec.Body, err)
+	}
+	next := result.Result.Meta["kiko_boundary"].ID
+	var card, state, kind string
+	var fenced bool
+	err = store.DB.QueryRowContext(t.Context(), `SELECT card_task_id,state,question->>'answer_type',fenced_at IS NOT NULL
+ FROM manager_human_requests WHERE id=$1 AND session_id=$2 AND input_id=$3`, next, scope.Identity.SessionID, scope.InputID).
+		Scan(&card, &state, &kind, &fenced)
+	if err != nil || next == old || card != target || state != "preparing" || kind != "decision" || fenced {
+		t.Fatalf("correction did not retain original card and honest pending fence: %s %s %s %t %v", card, state, kind, fenced, err)
+	}
+
+	// Simulate the native Engine's completed fence, then approve through
+	// the real Manager and read only the confirmed card via its MCP.
+	db := store.DB
+	reviewExec(t, db, `UPDATE manager_human_requests SET state='pending',fenced_at=now() WHERE id=$1`, next)
+	reviewExec(t, db, `UPDATE manager_turns SET status='interrupted',finished_at=now() WHERE input_id=$1`, scope.InputID)
+	reviewExec(t, db, `UPDATE manager_inputs SET status='processed',finished_at=now() WHERE id=$1`, scope.InputID)
+	reviewExec(t, db, `UPDATE manager_sessions SET active_turn_id=NULL WHERE id=$1`, scope.Identity.SessionID)
+	if _, err := store.AnswerHumanRequest(t.Context(), workspace, owner, next, manager.HumanAnswer{Version: 1, Decision: "approve"}); err != nil {
+		t.Fatal(err)
+	}
+	var resume string
+	if err := db.QueryRowContext(t.Context(), `SELECT resume_input_id FROM manager_human_requests WHERE id=$1`, next).Scan(&resume); err != nil {
+		t.Fatal(err)
+	}
+	resumeTurn := manager.NewID()
+	reviewExec(t, db, `INSERT INTO manager_turns(id,workspace_id,session_id,input_id,turn_no,assignment_id,generation,status)
+ VALUES($1,$2,$3,$4,3,$5,$6,'running')`, resumeTurn, workspace, scope.Identity.SessionID, resume, scope.Identity.AssignmentID, scope.Identity.Generation)
+	reviewExec(t, db, `UPDATE manager_inputs SET status='started',turn_id=$2 WHERE id=$1`, resume, resumeTurn)
+	reviewExec(t, db, `UPDATE manager_sessions SET active_turn_id=$2 WHERE id=$1`, scope.Identity.SessionID, resumeTurn)
+
+	if err := workmcp.Register(mux, store, engineSecret); err != nil {
+		t.Fatal(err)
+	}
+	bearer, err := manager.SignWorkTool(engineSecret, "mcp-task-cards", resume, scope.Identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workPath := "/mcp/work-items/task-cards"
+	argsJSON := fmt.Sprintf(`{"task_id":%q}`, target)
+	if cfg.Mode == "task" {
+		workPath += "?profile=task"
+		argsJSON = "{}"
+	}
+	call := func(name, args string) struct {
+		IsError bool           `json:"isError"`
+		Content map[string]any `json:"structuredContent"`
+	} {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, workPath, strings.NewReader(
+			fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":%q,"arguments":%s}}`, name, args)))
+		r.Header.Set("Authorization", "Bearer "+bearer)
+		r.Header.Set(manager.WorkInputHeader, resume)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		var response struct {
+			Result struct {
+				IsError bool           `json:"isError"`
+				Content map[string]any `json:"structuredContent"`
+			} `json:"result"`
+		}
+		err := json.Unmarshal(w.Body.Bytes(), &response)
+		if err != nil || w.Code != http.StatusOK || response.Result.Content == nil {
+			t.Fatalf("bad task-card MCP response for approval continuation: %d %s %v", w.Code, w.Body, err)
+		}
+		return response.Result
+	}
+	got := call("task_card_get", argsJSON)
+	if got.IsError || got.Content["task_id"] != target {
+		t.Fatalf("approved continuation could not read its original card: %+v", got)
+	}
+	resultArgs := `{"result":"已按复核批准的当月口径完成报表"}`
+	if cfg.Mode == "chat" {
+		if otherCard := call("task_card_get", fmt.Sprintf(`{"task_id":%q}`, other)); !otherCard.IsError || otherCard.Content["task_id"] != nil {
+			t.Fatalf("approved continuation read a different card in the same chat: %+v", otherCard)
+		}
+		if list := call("task_card_list", "{}"); !list.IsError || list.Content["items"] != nil {
+			t.Fatalf("approved continuation could browse sibling cards: %+v", list)
+		}
+		resultArgs = fmt.Sprintf(`{"task_id":%q,"result":"已按复核批准的当月口径完成报表"}`, target)
+	}
+	if result := call("task_card_submit_result", resultArgs); result.IsError {
+		t.Fatalf("after reading the correct card, the approved continuation could not finish it: %+v", result)
+	}
+	var finalState string
+	if err := db.QueryRowContext(t.Context(), `SELECT e.state FROM manager_task_card_editions e JOIN manager_tasks k ON k.id=e.task_id AND k.card_edition=e.edition WHERE k.id=$1`, target).Scan(&finalState); err != nil || finalState != "delivered" {
+		t.Fatalf("expected the approved card to finish: %s %v", finalState, err)
 	}
 }
 

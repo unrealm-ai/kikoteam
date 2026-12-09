@@ -137,6 +137,9 @@ func (e *eventWriter) update(u pi.Update) {
 }
 func (e *eventWriter) privateHumanTool(name string, update pi.Update, state *toolState) bool {
 	name, mcp := strings.CutPrefix(name, "mcp__"+humanMCPServer+"__")
+	if tool, ok := strings.CutPrefix(name, "mcp__kiko_card_boundary__"); ok {
+		name, mcp = tool, true
+	}
 	switch name {
 	case "task_card_confirmation_request":
 		raw, _ := update["result"].(map[string]any)
@@ -164,6 +167,9 @@ func (e *eventWriter) privateHumanTool(name string, update pi.Update, state *too
 func (e *eventWriter) privateWorkTool(name string, update pi.Update, state *toolState) bool {
 	server := workMCPServer
 	name, mcp := strings.CutPrefix(name, "mcp__"+server+"__")
+	if tool, ok := strings.CutPrefix(name, "mcp__kiko_card_boundary__"); ok {
+		name, mcp, server = tool, true, "kiko_card_boundary"
+	}
 	if tool, ok := strings.CutPrefix(name, "mcp__task_delegation__"); ok && (tool == "work_item_get_current" || tool == "work_item_amend_requirements") {
 		name, mcp, server = tool, true, "task_delegation"
 	}

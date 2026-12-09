@@ -204,6 +204,22 @@ func verifyWorkspaceMCP(t *testing.T, ctx context.Context, db *sql.DB, origin, t
 	if data["content_base64"] != "d29ya3NwYWNlIE1DUCB2ZXJpZmllZA==" {
 		t.Fatal("immutable artifact differs")
 	}
+	if part := m.tool("get_task_artifact_content", map[string]any{"task_id": id, "artifact_id": f["artifact_id"], "offset_bytes": 10}); part["content_base64"] != "TUNQIHZlcmlmaWVk" {
+		t.Fatal("task artifact range differs", part)
+	}
+	for _, pick := range []struct {
+		tool, key string
+	}{
+		{"get_session_artifact_content", "session_id"},
+		{"get_task_artifact_content", "task_id"},
+	} {
+		wrong, e := m.session.CallTool(ctx, &sdk.CallToolParams{Name: pick.tool, Arguments: map[string]any{
+			pick.key: manager.NewID(), "artifact_id": f["artifact_id"],
+		}})
+		if e != nil || !wrong.IsError {
+			t.Fatalf("%s resolved file without its session/task: %v", pick.tool, e)
+		}
+	}
 	c := browser("GET", "/conversations/"+receipt["conversation_id"].(string), "")
 	if c["workspace_mcp"] != true {
 		t.Fatal("web conversation missing")

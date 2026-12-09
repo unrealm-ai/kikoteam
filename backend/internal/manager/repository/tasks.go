@@ -8,16 +8,18 @@ import (
 	"time"
 
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
+	platform "github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 )
 
 // Keep execution filtering identical to scanSession, including unknown local
 // activity and outstanding stop acknowledgements.
 const taskExecutionSQL = `CASE WHEN ` + publicBlockReason + ` IS NOT NULL OR s.background_process_count IS NULL THEN 'blocked' WHEN s.stop_revision>s.applied_stop_revision THEN 'stopping' WHEN s.active_turn_id IS NOT NULL THEN 'running' WHEN EXISTS(SELECT 1 FROM manager_inputs q WHERE q.session_id=s.id AND q.status='queued') THEN 'queued' ELSE 'idle' END`
 const taskOwner = ` FROM manager_tasks k JOIN manager_sessions s ON s.id=COALESCE((SELECT ex.id FROM manager_sessions ex WHERE ex.task_id=k.id AND ex.card_released_at IS NULL),CASE WHEN k.card_title IS NOT NULL THEN k.source_chat_session_id END)` + sessionJoins
-const cardExecution = `CASE WHEN s.mode='chat' THEN CASE WHEN lt.value->>'status'='running' THEN 'running' WHEN li.value->>'status'='queued' THEN 'queued' ELSE 'idle' END ELSE ` + taskExecutionSQL + ` END`
-const taskFrom = taskOwner + ` LEFT JOIN manager_task_card_editions ed ON (ed.task_id,ed.edition)=(k.id,k.card_edition)
+const cardExecution = `CASE WHEN hb.reason IS NOT NULL THEN 'blocked' WHEN s.mode='chat' THEN CASE WHEN lt.value->>'status'='running' THEN 'running' WHEN li.value->>'status'='queued' THEN 'queued' ELSE 'idle' END ELSE ` + taskExecutionSQL + ` END`
+
+var taskFrom = taskOwner + ` LEFT JOIN manager_task_card_editions ed ON (ed.task_id,ed.edition)=(k.id,k.card_edition)
  LEFT JOIN LATERAL (SELECT to_jsonb(i)-'text' AS value FROM manager_inputs i WHERE i.session_id=s.id AND (s.mode<>'chat' OR EXISTS(SELECT FROM manager_task_card_inputs ci WHERE ci.input_id=i.id AND ci.task_id=k.id AND ci.edition=k.card_edition)) ORDER BY seq DESC LIMIT 1) li ON true
- LEFT JOIN LATERAL (SELECT (to_jsonb(t)-'result_summary'-'error'-'usage')||jsonb_build_object('turn_no',t.turn_no::text) AS value FROM manager_turns t WHERE t.session_id=s.id AND (s.mode<>'chat' OR EXISTS(SELECT FROM manager_task_card_inputs ci WHERE ci.input_id=t.input_id AND ci.task_id=k.id AND ci.edition=k.card_edition)) ORDER BY turn_no DESC LIMIT 1) lt ON true `
+ LEFT JOIN LATERAL (SELECT (to_jsonb(t)-'result_summary'-'error'-'usage')||jsonb_build_object('turn_no',t.turn_no::text) AS value FROM manager_turns t WHERE t.session_id=s.id AND (s.mode<>'chat' OR EXISTS(SELECT FROM manager_task_card_inputs ci WHERE ci.input_id=t.input_id AND ci.task_id=k.id AND ci.edition=k.card_edition)) ORDER BY turn_no DESC LIMIT 1) lt ON true ` + taskHandoffBlock("s", "k", "ed")
 
 // The task's trigger owns a business Space. A recipient Session may use a
 // different internal group, which is never a card's advertised association.
@@ -31,7 +33,7 @@ const taskColumns = publicSessionColumns + `,k.id,k.created_at,a.name,a.avatar,k
  'supporting_facts',COALESCE((SELECT jsonb_agg(entry-'turn_id') FROM jsonb_array_elements(COALESCE(ed.progress->'supporting_facts','[]')) entry),'[]'),
  'supporting_materials',COALESCE((SELECT jsonb_agg(entry-'digest'-'session_id') FROM jsonb_array_elements(COALESCE(ed.progress->'supporting_files','[]')) entry),'[]'),
  'files',COALESCE((SELECT jsonb_agg(` + fileFields + `||jsonb_build_object('edition',ca.edition) ORDER BY ca.edition DESC,f.created_at,f.id)
- FROM manager_task_card_artifacts ca JOIN manager_task_artifacts f ON f.id=ca.artifact_id JOIN manager_turns ft ON ft.id=f.turn_id WHERE ca.task_id=k.id),'[]'::jsonb)) END, (` + businessCardSpace + `), (k.trigger_id IS NOT NULL)`
+ FROM manager_task_card_artifacts ca JOIN manager_task_artifacts f ON f.id=ca.artifact_id JOIN manager_turns ft ON ft.id=f.turn_id WHERE ca.task_id=k.id),'[]'::jsonb)) END, (` + businessCardSpace + `), (k.trigger_id IS NOT NULL),hb.reason`
 const fileFields = `jsonb_build_object('artifact_id',f.id,'name',f.name,'version',f.version,'size_bytes',f.size_bytes,'media_type',f.media_type,'session_id',ft.session_id)`
 
 // scanSession remains the single implementation of execution/admission reads.
@@ -44,9 +46,9 @@ func (r appendedScanner) Scan(dest ...any) error { return r.scanner.Scan(append(
 func scanTask(row scanner) (service.Task, error) {
 	var out service.Task
 	var input, turn, progress, card []byte
-	var businessSpace *string
+	var businessSpace, handoffBlockReason *string
 	var fromTrigger bool
-	r := appendedScanner{scanner: row, extra: []any{&out.TaskID, &out.CreatedAt, &out.Agent.Name, &out.Agent.Avatar, &out.Source.ChatSessionID, &out.Source.ChatInputID, &input, &turn, &progress, &out.VideoGenerationStatus, &card, &businessSpace, &fromTrigger, &out.WorkItemID}}
+	r := appendedScanner{scanner: row, extra: []any{&out.TaskID, &out.CreatedAt, &out.Agent.Name, &out.Agent.Avatar, &out.Source.ChatSessionID, &out.Source.ChatInputID, &input, &turn, &progress, &out.VideoGenerationStatus, &card, &businessSpace, &fromTrigger, &handoffBlockReason, &out.WorkItemID}}
 	st, err := scanSession(r)
 	if err != nil {
 		return out, err
@@ -61,6 +63,9 @@ func scanTask(row scanner) (service.Task, error) {
 	out.Agent.ID = v.AgentID
 	out.Lifecycle = v.Lifecycle
 	out.Execution = v.Execution
+	if out.Execution.State == "idle" && handoffBlockReason != nil {
+		out.Execution.State, out.Execution.BlockReason = "blocked", handoffBlockReason
+	}
 	out.Revision = v.Revision
 	out.AcceptsInput = v.AcceptsInput
 	out.InputBlockReason = v.InputBlockReason
@@ -394,6 +399,17 @@ func (s *Store) TaskArtifactDownload(ctx context.Context, w, actor, taskID, arti
 		if found || err != nil {
 			return a, bytes, err
 		}
+	}
+	if machine, ok := platform.WorkspaceMCPFrom(ctx); ok && machine.ID == actor {
+		query := `SELECT f.id,f.version,f.name,f.media_type,f.size_bytes` + sessionFrom + `
+ JOIN manager_task_artifacts f ON f.id=$4
+ WHERE s.workspace_id=$1 AND s.mode='chat' AND c.workspace_mcp AND c.web_user_id=$2 AND ` + workspaceMCPInlineCardArtifact(true)
+		a, data, err := s.readPublishedArtifact(ctx, w, query, actor, taskID, artifactID)
+		var missing *service.Error
+		if !errors.As(err, &missing) || missing.Code != "resource_not_found" {
+			return a, data, err
+		}
+		// A real background publication still uses the existing task access path.
 	}
 	readSession := func() (string, error) {
 		var sessionID string

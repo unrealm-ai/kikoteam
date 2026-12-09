@@ -51,7 +51,9 @@ Go 实现，可多实例部署，主动向 backend 注册、心跳和对账。ba
 
 本地 `./start.sh` 会用仓库中的 Dockerfile 构建 Engine，挂载与 Backend 相同的持久目录，并通过 Compose 内部网络注册。Engine 的 `/healthz` 反映进程存活，`/readyz` 在 Backend 确认注册并接收心跳后返回 204。启动器等待后者就绪，再报告完整服务已启动。
 
-发布镜像 `ghcr.io/unrealm-ai/kikoteam/agent-engine` 同时打包 Pi、Go Runner、builtin MCP 及其原生依赖。容器以 UID 1000 运行，按会话在容器内启动子进程。提供 `DATABASE_URL`、容器可访问的 `KIKO_BACKEND_URL` 和与 Backend 相同的 `KIKO_ENGINE_TOKEN`。为每个实例设置稳定且唯一的 `KIKO_ENGINE_HOST_ID`，将该实例可写的持久卷挂到 `/mnt/kikoteam`，以便重建容器后继续使用原生历史和工作目录。构建上下文为仓库根目录，本地使用 `docker build -f agent-engine/Dockerfile -t kiko-agent-engine .`。镜像标签和发布入口见[仓库镜像说明](../README.md#容器镜像)。
+发布镜像 `ghcr.io/unrealm-ai/kikoteam/agent-engine` 同时打包 Pi、固定版本的 Codex CLI、Go Runner、builtin MCP 及其原生依赖。默认以 UID 1000 运行，按会话在容器内启动子进程。提供 `DATABASE_URL`、容器可访问的 `KIKO_BACKEND_URL` 和与 Backend 相同的 `KIKO_ENGINE_TOKEN`。为每个实例设置稳定且唯一的 `KIKO_ENGINE_HOST_ID`，将该实例可写的持久卷挂到 `/mnt/kikoteam`，以便重建容器后继续使用原生历史和工作目录。构建上下文为仓库根目录，本地使用 `docker build -f agent-engine/Dockerfile -t kiko-agent-engine .`。镜像标签和发布入口见[仓库镜像说明](../README.md#容器镜像)。
+
+标准镜像默认在容器回环网络启动独立的 Responses API Codex App Server，由容器生成连接凭据，Engine 不等待 App Server 才启动或注册。Pi 仍是默认引擎，模型管理员选择 Codex + Responses 时按现有规则配置模型，不需要设置 App Server。保存原生 CX 历史需保留专用持久卷，详见[镜像中的 API Codex](docs/local-codex-engine-lab.md#镜像中的-api-codex)。宿主机登录的本地 Codex 使用独立连接与登录，不继承这份镜像内配置。
 
 发布固定 Pi RPC 版本与工件摘要，核验原生会话创建/加载、prompt/abort 和 MCP 配置兼容性。每次 Engine 进程重启使用新 engine_id，完成对账后接单；注册的是单实例地址，不是负载均衡服务地址。
 

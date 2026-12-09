@@ -2,6 +2,7 @@ package codexlab
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -47,13 +48,19 @@ func NewMCPBridge(inner, host, backend string) (*MCPBridge, error) {
 }
 
 func (b *MCPBridge) Register(servers map[string]MCPServer, onHost bool) (map[string]MCPServer, func(), error) {
+	registered, _, cleanup, err := b.RegisterTurn(servers, onHost)
+	return registered, cleanup, err
+}
+
+func (b *MCPBridge) RegisterTurn(servers map[string]MCPServer, onHost bool) (map[string]MCPServer, *TurnGate, func(), error) {
 	origin := b.inner
 	if onHost {
 		origin = b.host
 	}
 	if origin == "" {
-		return nil, nil, errors.New("host Codex MCP bridge is not configured")
+		return nil, nil, nil, errors.New("host Codex MCP bridge is not configured")
 	}
+	gate := &TurnGate{}
 	var paths []string
 	cleanup := func() {
 		b.mu.Lock()
@@ -64,45 +71,76 @@ func (b *MCPBridge) Register(servers map[string]MCPServer, onHost bool) (map[str
 	}
 	result := make(map[string]MCPServer, len(servers))
 	for name, server := range servers {
-		target, err := url.Parse(server.URL)
-		if err != nil || target.Scheme != "http" || target.User != nil || target.Fragment != "" || target.Path == "" || (target.Hostname() != "localhost" && !net.ParseIP(target.Hostname()).IsLoopback() && (target.Host != b.backend.Host || target.Scheme != b.backend.Scheme)) {
-			cleanup()
-			return nil, nil, errors.New("untrusted Codex MCP destination")
+		var handler http.Handler
+		if server.LocalHandler != nil {
+			if name != "kiko_skills" || server.URL != "" || len(server.Headers) != 0 {
+				cleanup()
+				return nil, nil, nil, errors.New("untrusted local Codex MCP route")
+			}
+			handler = server.LocalHandler
+		} else {
+			var err error
+			handler, err = b.proxy(name, server)
+			if err != nil {
+				cleanup()
+				return nil, nil, nil, err
+			}
 		}
 		var entropy [32]byte
-		if _, err = rand.Read(entropy[:]); err != nil {
+		if _, err := rand.Read(entropy[:]); err != nil {
 			cleanup()
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		path := "/kiko-codex-mcp/" + hex.EncodeToString(entropy[:])
-		headers := server.Headers
-		proxy := &httputil.ReverseProxy{
-			Rewrite: func(r *httputil.ProxyRequest) {
-				r.Out.URL.Scheme, r.Out.URL.Host = target.Scheme, target.Host
-				r.Out.URL.Path, r.Out.URL.RawPath, r.Out.URL.RawQuery = target.Path, target.RawPath, target.RawQuery
-				r.Out.Host = target.Host
-				for _, key := range []string{"Authorization", "Cookie", "Origin", "X-Api-Key", "Proxy-Authorization"} {
-					r.Out.Header.Del(key)
-				}
-				for key, value := range headers {
-					r.Out.Header.Set(key, value)
-				}
-			},
-			Transport: mcpTransport,
-			ErrorLog:  log.New(io.Discard, "", 0),
-			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-				http.Error(w, "MCP unavailable", http.StatusBadGateway)
-			},
-			FlushInterval: -1,
-		}
 		b.mu.Lock()
-		b.routes[path] = limitMCPTools(proxy, server.Tools)
+		b.routes[path] = limitMCPTools(handler, server.Tools, gate, name)
 		b.mu.Unlock()
 		paths = append(paths, path)
-		server.URL, server.Headers = origin+path, nil
+		server.URL, server.Headers, server.LocalHandler = origin+path, nil, nil
 		result[name] = server
 	}
-	return result, cleanup, nil
+	return result, gate, cleanup, nil
+}
+
+func (b *MCPBridge) proxy(name string, server MCPServer) (http.Handler, error) {
+	target, err := url.Parse(server.URL)
+	if err != nil || target.Scheme != "http" || target.User != nil || target.Fragment != "" || target.Path == "" || (target.Hostname() != "localhost" && !net.ParseIP(target.Hostname()).IsLoopback() && (target.Host != b.backend.Host || target.Scheme != b.backend.Scheme)) {
+		return nil, errors.New("untrusted Codex MCP destination")
+	}
+	if name == "kiko_card_boundary" && (target.Host != b.backend.Host || target.Scheme != b.backend.Scheme || !strings.HasPrefix(target.Path, "/mcp/human-confirmations/boundary/") || server.Headers["Authorization"] == "") {
+		return nil, errors.New("untrusted task-card boundary MCP")
+	}
+	proxy := &httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.Out.URL.Scheme, r.Out.URL.Host = target.Scheme, target.Host
+			r.Out.URL.Path, r.Out.URL.RawPath, r.Out.URL.RawQuery = target.Path, target.RawPath, target.RawQuery
+			r.Out.Host = target.Host
+			for _, key := range []string{"Authorization", "Cookie", "Origin", "X-Api-Key", "Proxy-Authorization"} {
+				r.Out.Header.Del(key)
+			}
+			for key := range r.Out.Header {
+				if strings.HasPrefix(strings.ToLower(key), "x-kiko-") {
+					r.Out.Header.Del(key)
+				}
+			}
+			if name == "kiko_card_boundary" {
+				r.Out.Header.Set("Accept-Encoding", "identity")
+			}
+			for key, value := range server.Headers {
+				r.Out.Header.Set(key, value)
+			}
+		},
+		Transport: mcpTransport,
+		ErrorLog:  log.New(io.Discard, "", 0),
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+			http.Error(w, "MCP unavailable", http.StatusBadGateway)
+		},
+		FlushInterval: -1,
+	}
+	if name == "kiko_card_boundary" {
+		proxy.ModifyResponse = consumeBoundary
+	}
+	return proxy, nil
 }
 
 var mcpTransport = &http.Transport{DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext, ResponseHeaderTimeout: 45 * time.Second, IdleConnTimeout: 30 * time.Second}
@@ -127,7 +165,7 @@ func (b *MCPBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // Preserve the narrowed catalogue even if a client sends tools/call directly.
-func limitMCPTools(next http.Handler, allowed []string) http.Handler {
+func limitMCPTools(next http.Handler, allowed []string, gate *TurnGate, server string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<20))
@@ -156,6 +194,15 @@ func limitMCPTools(next http.Handler, allowed []string) http.Handler {
 				if !permitted {
 					http.Error(w, "tool not available", http.StatusForbidden)
 					return
+				}
+				boundary, release, ok := gate.admit(server, call.Params.Name)
+				if !ok {
+					http.Error(w, "此轮有尚未收尾的确认、交接或工具调用。不要并行执行该操作。", http.StatusConflict)
+					return
+				}
+				defer release()
+				if boundary != nil {
+					r = r.WithContext(context.WithValue(r.Context(), boundaryContextKey{}, boundary))
 				}
 			default:
 				http.Error(w, "MCP method not available", http.StatusForbidden)

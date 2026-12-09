@@ -7,16 +7,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
+	"github.com/unrealm-ai/kikoteam/contracts/harness/localcodex"
 )
 
 type message struct {
@@ -41,12 +45,17 @@ type Client struct {
 	turn      string
 }
 
+var ErrTaskCardMCPUnavailable = errors.New("required task-card tools are unavailable")
+
 // MCPServer configs are assembled by the Engine from a current KIKO scope.
 type MCPServer struct {
-	URL          string
-	Headers      map[string]string
-	Tools        []string
-	RequiredTool string
+	URL           string
+	Headers       map[string]string
+	Tools         []string
+	RequiredTool  string
+	RequiredTools []string     // Additional tools that must be ready before submitting the model turn.
+	AwaitTool     string       // A bounded best-effort wait, not a native readiness prerequisite.
+	LocalHandler  http.Handler `json:"-"`
 }
 
 type Provider struct {
@@ -54,7 +63,7 @@ type Provider struct {
 	BaseURL           string
 	APIKey            string
 	Effort            string
-	TrustedCompletion string // From Manager receipt provenance, never from prompt text alone.
+	TrustedCompletion string // Trusted Engine receipt framing, never from a model-provided marker.
 }
 
 // EndpointForProtocol never falls back between login and API deployments.
@@ -62,7 +71,19 @@ func EndpointForProtocol(protocol string) (*url.URL, string, error) {
 	var prefix string
 	switch protocol {
 	case "codex_local":
-		prefix = "KIKO_LOCAL_CODEX"
+		c := localcodex.Connection{Address: os.Getenv(localcodex.AddressEnv), Token: os.Getenv(localcodex.TokenEnv)}
+		if dir := os.Getenv(localcodex.DirectoryEnv); dir != "" {
+			var err error
+			c, err = localcodex.Active(dir)
+			if err != nil {
+				return nil, "", err
+			}
+		}
+		u, err := localcodex.Parse(c)
+		if err != nil {
+			return nil, "", err
+		}
+		return u, c.Token, nil
 	case "openai_responses":
 		prefix = "KIKO_RESPONSES_CODEX"
 	default:
@@ -70,32 +91,92 @@ func EndpointForProtocol(protocol string) (*url.URL, string, error) {
 	}
 	u, err := url.Parse(os.Getenv(prefix + "_WS_URL"))
 	token := os.Getenv(prefix + "_WS_TOKEN")
+	if path := os.Getenv(prefix + "_WS_TOKEN_FILE"); path != "" {
+		if token != "" {
+			return nil, "", errors.New("configure exactly one API Codex App Server credential source")
+		}
+		token, err = readAPICapabilityFile(path)
+		if err != nil {
+			return nil, "", err
+		}
+		u, err = url.Parse(os.Getenv(prefix + "_WS_URL"))
+	}
 	if err != nil || u.Host == "" || (u.Scheme != "ws" && u.Scheme != "wss") || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || token == "" || len(token) > 4096 || strings.ContainsAny(token, " \r\n\t\x00") {
 		return nil, "", errors.New("authenticated App Server is not configured for this Codex connection")
 	}
 	host := strings.ToLower(u.Hostname())
-	if host != "localhost" && !net.ParseIP(host).IsLoopback() && !(protocol == "codex_local" && host == "host.docker.internal") {
+	if host != "localhost" && !net.ParseIP(host).IsLoopback() {
 		return nil, "", errors.New("App Server must be local to its selected deployment")
 	}
 	return u, token, nil
 }
 
+func readAPICapabilityFile(path string) (string, error) {
+	invalid := errors.New("API Codex App Server credential file is not a private, usable file")
+	if !filepath.IsAbs(path) {
+		return "", invalid
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > 4097 {
+		return "", invalid
+	}
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || owner.Uid != uint32(os.Geteuid()) {
+		return "", invalid
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", invalid
+	}
+	defer func() { _ = f.Close() }()
+	if opened, e := f.Stat(); e != nil || !os.SameFile(info, opened) || opened.Mode().Perm()&0077 != 0 {
+		return "", invalid
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 4098))
+	if err != nil || len(data) > 4097 {
+		return "", invalid
+	}
+	return strings.TrimSuffix(string(data), "\n"), nil
+}
+
+// Endpoint pins the selected transport for one turn so a concurrent
+// connection re-test cannot change what execution directory/bridge it uses.
+type Endpoint struct {
+	url      *url.URL
+	token    string
+	protocol string
+}
+
+func ResolveEndpoint(protocol string) (Endpoint, error) {
+	u, token, err := EndpointForProtocol(protocol)
+	return Endpoint{url: u, token: token, protocol: protocol}, err
+}
+
+func (e Endpoint) Hostname() string { return e.url.Hostname() }
+
 func Start(ctx context.Context, model, cwd, instructions, native string, servers map[string]MCPServer, provider Provider) (*Client, error) {
-	u, token, err := EndpointForProtocol(provider.Protocol)
+	e, err := ResolveEndpoint(provider.Protocol)
 	if err != nil {
 		return nil, err
+	}
+	return e.Start(ctx, model, cwd, instructions, native, servers, provider)
+}
+
+func (e Endpoint) Start(ctx context.Context, model, cwd, instructions, native string, servers map[string]MCPServer, provider Provider) (*Client, error) {
+	if e.url == nil || e.protocol != provider.Protocol {
+		return nil, errors.New("Codex connection does not match the selected model protocol")
 	}
 	if strings.TrimSpace(model) == "" {
 		return nil, errors.New("Codex model is required")
 	}
-	address := u.String()
+	address := e.url.String()
 	mcp := map[string]any{}
 	for name, server := range servers {
 		r, e := url.Parse(server.URL)
 		if e != nil || r.Scheme != "http" || (r.Hostname() != "localhost" && !net.ParseIP(r.Hostname()).IsLoopback()) || r.User != nil || r.Fragment != "" || len(server.Tools) == 0 {
 			return nil, errors.New("invalid loopback MCP in Codex lab")
 		}
-		entry := map[string]any{"url": server.URL, "enabled_tools": server.Tools, "required": server.RequiredTool != "", "default_tools_approval_mode": "approve"}
+		entry := map[string]any{"url": server.URL, "enabled_tools": server.Tools, "required": server.RequiredTool != "" || len(server.RequiredTools) != 0, "default_tools_approval_mode": "approve"}
 		if len(server.Headers) != 0 {
 			entry["http_headers"] = server.Headers
 		}
@@ -104,7 +185,7 @@ func Start(ctx context.Context, model, cwd, instructions, native string, servers
 	ready, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	d := websocket.Dialer{HandshakeTimeout: 4 * time.Second}
-	conn, res, err := d.DialContext(ready, address, http.Header{"Authorization": []string{"Bearer " + token}})
+	conn, res, err := d.DialContext(ready, address, http.Header{"Authorization": []string{"Bearer " + e.token}})
 	if err != nil {
 		if res != nil {
 			_ = res.Body.Close()
@@ -165,14 +246,34 @@ func Start(ctx context.Context, model, cwd, instructions, native string, servers
 		opts["threadId"] = native
 		opts["excludeTurns"] = true
 	}
-	var started struct{ Thread struct{ ID string } }
+	if native != "" {
+		// An active thread will join its previous connector configuration
+		// even when thread/resume is given new MCP servers. Read state
+		// without subscribing, then make the first resume after it's idle.
+		cancel()
+		settle, stop := context.WithTimeout(ctx, 55*time.Second)
+		waitErr := c.waitNativeIdle(settle, native)
+		stop()
+		if waitErr != nil {
+			return nil, waitErr
+		}
+		rebind, stopRebind := context.WithTimeout(ctx, 20*time.Second)
+		defer stopRebind()
+		ready = rebind
+	}
+	var started nativeThreadState
 	if e := c.call(ready, method, opts, &started); e != nil {
 		return nil, e
 	}
 	if started.Thread.ID == "" || (native != "" && started.Thread.ID != native) {
 		return nil, errors.New("Codex thread identity mismatch")
 	}
+	if started.Thread.Status.Type == "active" {
+		return nil, errors.New("Codex thread is busy; no new prompt was submitted")
+	}
 	c.thread = started.Thread.ID
+	// An optional 3P relay can be late, but may not hold up the model turn.
+	optionalUntil := time.Now().Add(1500 * time.Millisecond)
 	// Verify the model-visible catalog against the Engine allowlist.
 	for {
 		var status struct {
@@ -184,9 +285,10 @@ func Start(ctx context.Context, model, cwd, instructions, native string, servers
 		if e := c.call(ready, "mcpServerStatus/list", map[string]any{"threadId": c.thread}, &status); e != nil {
 			return nil, e
 		}
-		found := map[string]bool{}
+		found := map[string]map[string]bool{}
 		for _, srv := range status.Data {
 			allowed, exposed := servers[srv.Name]
+			names := make(map[string]bool, len(srv.Tools))
 			for name := range srv.Tools {
 				matches := false
 				for _, n := range allowed.Tools {
@@ -198,29 +300,46 @@ func Start(ctx context.Context, model, cwd, instructions, native string, servers
 				if !exposed || !matches {
 					return nil, errors.New("unexpected model-visible MCP tool in Codex lab")
 				}
-				if name == allowed.RequiredTool {
-					found[srv.Name] = true
+				names[name] = true
+			}
+			found[srv.Name] = names
+		}
+		complete, missingHandoffCards := true, false
+		for name, server := range servers {
+			if server.RequiredTool != "" && !found[name][server.RequiredTool] {
+				complete = false
+			}
+			for _, tool := range server.RequiredTools {
+				if !found[name][tool] {
+					complete = false
+					missingHandoffCards = missingHandoffCards || name == "task_cards"
 				}
 			}
 		}
-		complete := true
-		for name, server := range servers {
-			if server.RequiredTool != "" && !found[name] {
-				complete = false
-			}
-		}
 		if complete {
-			break
+			waitingOptional := false
+			for name, server := range servers {
+				if server.AwaitTool != "" && !found[name][server.AwaitTool] {
+					waitingOptional = true
+					break
+				}
+			}
+			if !waitingOptional || !time.Now().Before(optionalUntil) {
+				break
+			}
 		}
 		select {
 		case <-ready.Done():
+			if missingHandoffCards {
+				return nil, ErrTaskCardMCPUnavailable
+			}
 			return nil, errors.New("required Codex MCP did not become ready")
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
 	// A warm thread/resume can retain the previous developer instructions.
-	// Append only the verified receipt itself as developer-role evidence,
-	// not a dynamic authority override or a marker in the user prompt.
+	// Append verified receipt evidence or a fixed provenance explanation,
+	// not a dynamic authority override or raw user-supplied answers.
 	if provider.TrustedCompletion != "" {
 		receipt := map[string]any{"type": "message", "role": "developer", "content": []map[string]string{
 			{"type": "input_text", "text": provider.TrustedCompletion},
@@ -294,9 +413,9 @@ func (c *Client) call(ctx context.Context, method string, params any, dst any) e
 	}
 	select {
 	case <-ctx.Done():
-		return ctx.Err()
+		return fmt.Errorf("Codex %s: %w", method, ctx.Err())
 	case <-c.done:
-		return errors.New("Codex App Server disconnected")
+		return fmt.Errorf("Codex %s: App Server disconnected", method)
 	case m := <-ch:
 		if m.Error != nil {
 			return fmt.Errorf("Codex %s RPC rejected (%d): %w", method, m.Error.Code, pi.ErrCommandRejected)
@@ -307,6 +426,40 @@ func (c *Client) call(ctx context.Context, method string, params any, dst any) e
 		return nil
 	}
 }
+
+type nativeThreadState struct {
+	Thread struct {
+		ID     string
+		Status struct{ Type string }
+	}
+}
+
+func (c *Client) waitNativeIdle(ctx context.Context, thread string) error {
+	check := time.NewTicker(250 * time.Millisecond)
+	defer check.Stop()
+	for {
+		var snapshot nativeThreadState
+		if err := c.call(ctx, "thread/read", map[string]any{"threadId": thread, "includeTurns": false}, &snapshot); err != nil {
+			return err
+		}
+		if snapshot.Thread.ID != thread {
+			return errors.New("Codex thread identity mismatch while waiting for prior turn")
+		}
+		switch snapshot.Thread.Status.Type {
+		case "idle", "notLoaded":
+			return nil
+		case "active":
+		default:
+			return errors.New("Codex thread did not report a usable recovery state")
+		}
+		select {
+		case <-check.C:
+		case <-ctx.Done():
+			return errors.New("previous Codex turn has not settled; no new prompt was submitted")
+		}
+	}
+}
+
 func (c *Client) SessionID() string { return c.thread }
 func (c *Client) Alive() bool {
 	select {
@@ -328,13 +481,21 @@ func (c *Client) TakeQueue(context.Context) ([]string, error) { return nil, nil 
 func (c *Client) Confirm(context.Context, string, bool) error {
 	return errors.New("native approval is disabled in the Codex lab")
 }
+
+// ErrSteerNotAdmitted is positive evidence of rejection, not a timeout
+// or loss of the transport after a possibly delivered input.
+var ErrSteerNotAdmitted = errors.New("Codex did not admit the steering input")
+
 func (c *Client) Steer(ctx context.Context, text string) (string, error) {
 	id := c.active()
 	if id == "" {
-		return "", pi.ErrCommandRejected
+		return "", ErrSteerNotAdmitted
 	}
 	var out struct{ TurnID string }
 	e := c.call(ctx, "turn/steer", map[string]any{"threadId": c.thread, "expectedTurnId": id, "input": textInput(text)}, &out)
+	if errors.Is(e, pi.ErrCommandRejected) {
+		return "", ErrSteerNotAdmitted
+	}
 	if e != nil {
 		return "", e
 	}
@@ -372,20 +533,14 @@ func (c *Client) Prompt(ctx context.Context, text string, accepted func(), updat
 	defer func() { c.mu.Lock(); c.turn = ""; c.mu.Unlock() }()
 	observed := false
 	stop := ctx.Done()
-	var interrupt context.Context
-	var interruptCancel context.CancelFunc
-	defer func() {
-		if interruptCancel != nil {
-			interruptCancel()
-		}
-	}()
 	var exhausted <-chan struct{}
 	completedItems := make(map[string]struct{})
 	for {
 		select {
 		case <-stop:
 			stop = nil
-			interrupt, interruptCancel = context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+			interrupt, stopInterrupt := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+			defer stopInterrupt() // The stop case can run only once.
 			if err := c.call(interrupt, "turn/interrupt", map[string]string{"threadId": c.thread, "turnId": id}, nil); err != nil {
 				return "cancelled", err
 			}

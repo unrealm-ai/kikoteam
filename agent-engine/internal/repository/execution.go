@@ -24,7 +24,7 @@ type Work struct {
 	EngineID, WorkspaceID, ConversationID, AgentID, Mode string
 	TriggerID                                            string
 	TaskSpaceID, TaskID                                  string
-	LegacyTaskSandbox                                    bool
+	LegacyTaskSandbox, CardHandoffExecution              bool
 	NativeSessionID                                      *string
 	Lifecycle, ParentLifecycle                           string
 	StopSeq, StopRevision, AppliedStopRevision           int64
@@ -59,11 +59,11 @@ type Store struct {
 
 func (s *Store) Refresh(ctx context.Context, a Assignment) (Work, error) {
 	v := Work{Assignment: a, EngineID: s.EngineID}
-	err := s.DB.QueryRowContext(ctx, `SELECT s.workspace_id,COALESCE(s.conversation_id::text,''),COALESCE(s.task_space_id::text,''),COALESCE(s.task_id::text,''),COALESCE(s.trigger_id::text,''),s.agent_id,s.mode,s.native_session_id,s.lifecycle,COALESCE(c.lifecycle,sp.lifecycle),s.stop_input_seq,s.stop_revision,s.applied_stop_revision,s.active_turn_id,s.background_process_count,s.block_reason,s.legacy_task_sandbox,(SELECT k.source_chat_session_id FROM manager_tasks k WHERE k.id=s.task_id),
+	err := s.DB.QueryRowContext(ctx, `SELECT s.workspace_id,COALESCE(s.conversation_id::text,''),COALESCE(s.task_space_id::text,''),COALESCE(s.task_id::text,''),COALESCE(s.trigger_id::text,''),s.agent_id,s.mode,s.native_session_id,s.lifecycle,COALESCE(c.lifecycle,sp.lifecycle),s.stop_input_seq,s.stop_revision,s.applied_stop_revision,s.active_turn_id,s.background_process_count,s.block_reason,s.legacy_task_sandbox,s.card_handoff_execution,(SELECT k.source_chat_session_id FROM manager_tasks k WHERE k.id=s.task_id),
  COALESCE((SELECT q.delivery_mode='steer' AND q.source_kind<>'task_report'
  FROM manager_inputs q WHERE q.session_id=s.id AND q.status='queued' AND q.trigger_agent_loop ORDER BY q.seq LIMIT 1),false),
  EXISTS(SELECT FROM manager_inputs q WHERE q.session_id=s.id AND q.status='queued')
- FROM manager_sessions s LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces sp ON sp.id=s.task_space_id WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4`, a.SessionID, s.EngineID, a.AssignmentID, a.Generation).Scan(&v.WorkspaceID, &v.ConversationID, &v.TaskSpaceID, &v.TaskID, &v.TriggerID, &v.AgentID, &v.Mode, &v.NativeSessionID, &v.Lifecycle, &v.ParentLifecycle, &v.StopSeq, &v.StopRevision, &v.AppliedStopRevision, &v.ActiveTurnID, &v.BackgroundCount, &v.BlockReason, &v.LegacyTaskSandbox, &v.ReportToChat, &v.SteeringQueued, &v.PendingInput)
+ FROM manager_sessions s LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces sp ON sp.id=s.task_space_id WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4`, a.SessionID, s.EngineID, a.AssignmentID, a.Generation).Scan(&v.WorkspaceID, &v.ConversationID, &v.TaskSpaceID, &v.TaskID, &v.TriggerID, &v.AgentID, &v.Mode, &v.NativeSessionID, &v.Lifecycle, &v.ParentLifecycle, &v.StopSeq, &v.StopRevision, &v.AppliedStopRevision, &v.ActiveTurnID, &v.BackgroundCount, &v.BlockReason, &v.LegacyTaskSandbox, &v.CardHandoffExecution, &v.ReportToChat, &v.SteeringQueued, &v.PendingInput)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, ErrStale
 	}
@@ -345,7 +345,7 @@ func (s *Store) completeTurn(ctx context.Context, w Work, t Turn, status, code, 
 		if active == nil || *active != t.ID {
 			return ErrStale
 		}
-		if stop > applied && t.Input.Seq <= stopSeq && (status == "completed" || code == "configuration_unusable" || code == "awaiting_confirmation" || code == "human_confirmation_unresolved" || code == "awaiting_work_commit" || code == "work_boundary_unresolved") {
+		if stop > applied && t.Input.Seq <= stopSeq && (status == "completed" || code == "configuration_unusable" || code == "task_card_mcp_unavailable" || code == "awaiting_confirmation" || code == "human_confirmation_unresolved" || code == "awaiting_work_commit" || code == "work_boundary_unresolved") {
 			status = "canceled"
 			code = ""
 		}
@@ -376,6 +376,9 @@ func (s *Store) completeTurn(ctx context.Context, w Work, t Turn, status, code, 
 		}
 		if code != "" {
 			message := "执行未正常完成，请查看会话状态并按需提交新输入"
+			if code == "task_card_mcp_unavailable" {
+				message = "接手员工暂时无法使用任务卡工具，本轮未开始"
+			}
 			if code == "human_confirmation_unresolved" {
 				message = "人工确认停稳需要核对"
 			}

@@ -1,14 +1,7 @@
-# Optional local topology. Use with compose.yaml. No login files are mounted.
+# Optional host-login topology. API CX is already in the standard image.
 services:
   agent-engine:
-    build:
-      args:
-        KIKO_CODEX_CLI_VERSION: "0.174.0"
-    entrypoint: ["/bin/bash", "/opt/kikoteam/agent-engine/scripts/with-codex.sh"]
     environment:
-      CODEX_HOME: /var/lib/kiko/codex-api
-      KIKO_RESPONSES_CODEX_WS_URL: ws://127.0.0.1:4187/
-      KIKO_RESPONSES_CODEX_WS_TOKEN: ${KIKO_RESPONSES_CODEX_WS_TOKEN:?set an independent random token}
       KIKO_LOCAL_CODEX_WS_URL: ${KIKO_LOCAL_CODEX_WS_URL:-}
       KIKO_LOCAL_CODEX_WS_TOKEN: ${KIKO_LOCAL_CODEX_WS_TOKEN:-}
       KIKO_LOCAL_CODEX_WORK_ROOT: ${KIKO_LOCAL_CODEX_WORK_ROOT:-}
@@ -18,8 +11,5 @@ services:
     ports:
       - "127.0.0.1:${KIKO_CODEX_MCP_HOST_PORT:-4188}:4188"
     volumes:
-      - type: bind
-        source: ${KIKO_CODEX_API_STATE_DIR:?create a private directory for API Codex state}
-        target: /var/lib/kiko/codex-api
-        bind:
-          create_host_path: false
+      # Preserve previously configured API thread history when using its private bind.
+      - "${KIKO_CODEX_API_STATE_DIR:-codex-api-state}:/var/lib/kiko/codex-api"

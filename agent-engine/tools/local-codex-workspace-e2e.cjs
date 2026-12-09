@@ -90,21 +90,123 @@ async function main() {
     const sessions = (await q('GET', path + '/sessions?agent_id=' + agent.id + '&mode=chat')).items;
     assert.equal(sessions.length, 1);
     const sid = sessions[0].id;
-    const caseName = ['trigger-only', 'bash-only', 'upload-only'].includes(process.env.KIKO_LAB_CASE) ? process.env.KIKO_LAB_CASE : 'full';
+    const caseName = ['trigger-only', 'bash-only', 'bash-steer', 'upload-only', 'connection-recovery', 'human-workflow', 'handoff-only'].includes(process.env.KIKO_LAB_CASE) ? process.env.KIKO_LAB_CASE : 'full';
     fs.writeFileSync(join(dir, 'workspace-e2e-' + caseName + '.json'), JSON.stringify({ w, agent: agent.id, sid }));
-    async function uploadFixture() {
+    async function stageFixture(name, contents) {
       await page.locator('.chat-column input[type="file"]').first().setInputFiles({
-        name: 'cx-upload.txt', mimeType: 'text/plain', buffer: Buffer.from('CX_UPLOAD_READ_781'),
+        name, mimeType: 'text/plain', buffer: Buffer.from(contents),
       });
-      await page.getByRole('button', { name: '移除 cx-upload.txt', exact: true }).waitFor();
+      await page.getByRole('button', { name: '移除 ' + name, exact: true }).waitFor();
+    }
+    async function uploadFixture() {
+      await stageFixture('cx-upload.txt', 'CX_UPLOAD_READ_781');
       await send('这是一次单次查询。用 file_materialize 取我刚上传的 cx-upload.txt，再用 KIKO Runner read 读返回路径。只回复文件的确切内容，不另建卡。');
       await text('CX_UPLOAD_READ_781').waitFor({ timeout: 95000 });
       const received = await events(sid);
       assert.ok(tool(received, 'file_materialize') && tool(received, 'read'), 'real attachment retrieval, not model guess');
       console.log('PASS: Chrome upload → authorized file materialization → Codex reads actual contents');
     }
+    if (process.env.KIKO_LAB_CASE === 'connection-recovery') {
+      const config = join(dir, 'codex-connection', '.env');
+      const engineBefore = fs.readFileSync(join(dir, 'engine.pid'), 'utf8');
+      fs.unlinkSync(config); // Simulate accidental deletion in the disposable lab, not the repository .env.
+      assert.ok((await ctx.request.get('/healthz')).ok(), 'Backend remains healthy');
+      await page.goto(base + '/#/?' + new URLSearchParams({ ws: w, view: 'resources', sub: 'models' }));
+      await button('编辑配置').first().click();
+      const retryPending = post('/model-profiles/');
+      await button('测试连接', drawer).click();
+      const retry = await retryPending;
+      assert.ok(retry.ok() && (await retry.json()).receipt, 'retest existing saved model');
+      assert.equal(fs.statSync(config).mode & 0o777, 0o600, 'retest restores a private connection file');
+      await page.goto(base + '/#/?' + new URLSearchParams({ ws: w, view: 'chat', emp: agent.id }));
+      await send('不要用工具，只回复上次让你记住的验收代号。');
+      await text(secret).waitFor({ timeout: 95000 });
+      assert.equal((await q('GET', path + '/sessions?agent_id=' + agent.id + '&mode=chat')).items[0].id, sid);
+      assert.equal(fs.readFileSync(join(dir, 'engine.pid'), 'utf8'), engineBefore, 'no Engine restart');
+      console.log('PASS: deleted deployment-local .env → Chrome retest on saved profile → same CX conversation without restart');
+      return;
+    }
+    if (['human-workflow', 'handoff-only'].includes(process.env.KIKO_LAB_CASE)) {
+      const settleChat = () => eventual('latest chat turn settles before next test action', async () => {
+        const turnList = (await q('GET', path + '/sessions/' + sid + '/turns')).items || [];
+        return turnList.length && turnList.every(turn => !['running', 'queued'].includes(turn.status));
+      });
+      const makeCard = async (title, instruction) => {
+        await send('这是隔离验收。先直接用 task_card_create 创建一张独立任务卡，标题严格为「' + title + '」，需求是「' + instruction + '」。这一轮只建卡，不推进，回复卡已建好。');
+        const card = await eventual('create ' + title, () => findCard(title));
+        await settleChat();
+        return card;
+      };
+      const suffix = randomUUID().slice(0, 5);
+      await settleChat();
+      if (process.env.KIKO_LAB_CASE !== 'handoff-only') {
+        const rules = path + '/agents/' + agent.id + '/human-recipients';
+        const oldRules = await q('GET', rules);
+        await q('PATCH', rules, { version: oldRules.version, recipients: [{
+          scope: '本地 CX 验收确认', is_default: true,
+          ref: { provider: 'web', kind: 'user', workspace_id: w, agent_id: agent.id, external_id: reg.user.id },
+        }] });
+        const inbox = () => q('GET', path + '/human-requests');
+        const approval = await makeCard('CX 确认 ' + suffix, '对测试文件名进行人工审批。通过前不执行项目或业务操作。');
+        const resumeTag = 'CX_APPROVED_RESUMED_' + suffix;
+        await send('只在任务卡 ' + approval.task_id + ' 上发起一条 type=approval 人工确认。先用 task_card_confirmation_list_candidates 取默认确认人和规则版本，标题写「批准测试文件名吗？」。不要在同批执行其他操作。若随后收到退回修改，请按指定新文件名发起新审批，不调用任何项目工具；真正通过后仅在当前会话回复 ' + resumeTag + '。');
+        const first = await eventual('first pending confirmation', async () => (await inbox()).items.find(item => item.state === 'pending'));
+        assert.equal(first.question.task_id, approval.task_id);
+        const revisionText = '请把拟用文件名改成 NEW-FILENAME-' + suffix + '，然后发起新的明确审批，别执行任何命令。收到通过后请只回复 ' + resumeTag + '。';
+        const revised = await q('POST', path + '/human-requests/' + first.id + '/answer', {
+          version: first.version, decision: 'revise', text: revisionText,
+        });
+        assert.equal(revised.state, 'revised');
+        const second = await eventual('pending reapproval', async () => (await inbox()).items.find(item => item.id !== first.id && item.state === 'pending'));
+        assert.equal(second.question.task_id, approval.task_id);
+        assert.match(JSON.stringify(second.question), new RegExp('NEW-FILENAME-' + suffix));
+        const approved = await q('POST', path + '/human-requests/' + second.id + '/answer', { version: second.version, decision: 'approve' });
+        assert.equal(approved.state, 'approved');
+        await text(resumeTag).waitFor({ timeout: 95000 });
+        await settleChat();
+        assert.equal((await q('GET', path + '/sessions?agent_id=' + agent.id + '&mode=chat')).items[0].id, sid);
+        console.log('PASS: real local CX confirmation → revise → same-card reapproval → same conversation resumes');
+      }
+
+      const marker = 'CX_HANDOFF_DONE_' + suffix;
+      const receiver = await q('POST', path + '/agents', {
+        name: 'CX 接手验收' + suffix, role: '本地合成交接验收', avatar: '',
+        instruction: '收到任务卡交接后，直接在当前卡调用 task_card_submit_result，结果摘要必须严格是 ' + marker + '。不另建卡，不需要外部工具。',
+        model_profile_id: profile.id,
+      });
+      const policyURL = path + '/agents/' + receiver.id + '/handoff-scope';
+      const policy = await q('GET', policyURL);
+      await q('PUT', policyURL, { version: policy.version, scope: { mode: 'all', employee_ids: [] } });
+      const transfer = await makeCard('CX 交接 ' + suffix, '由 CX 接手验收员工完成，结果记到原卡。');
+      await send('把任务卡 ' + transfer.task_id + ' 交接给「' + receiver.name + '」。使用 task_card_list_eligible_employees 查询，再单独用 task_card_handoff，不要创建后台子任务，不传附件。交接说明只写本地验收目标，明确接手人把结果 ' + marker + ' 提交到原卡。');
+      await eventual('same card committed to receiver', async () => {
+        const card = await detail(transfer.task_id);
+        return card.card?.state === 'delivered' && card.card.result?.includes(marker) &&
+          card.card.handoffs?.some(h => h.to === receiver.name && h.state === 'committed');
+      });
+      console.log('PASS: real local CX → CX handoff, result and assignment on the original card');
+      return;
+    }
     if (process.env.KIKO_LAB_CASE === 'upload-only') {
       await uploadFixture();
+      return;
+    }
+    if (caseName === 'bash-steer') {
+      const marker = 'CX_STEER_ATTACHMENT_' + randomUUID().slice(0, 8);
+      await send('这是本地回归。新建任务卡「CX 回告插话验收」，然后用 bash_start 执行 `sleep 12; printf CX_RECEIPT_ORIGIN`，yield_time_ms=1000。返回 running 后不用轮询。收到成功系统回告时，先立即用 bash_start 执行 `sleep 4; printf CX_RECEIPT_ACTIVE`，yield_time_ms=5000。若此时收到新用户消息，按最新消息操作。');
+      const start = await eventual('first Bash call actually returned running', async () => (await events(sid)).find(e =>
+        e.type === 'agent.tool_result' && e.name === 'bash_start' && e.output?.content?.structuredContent?.state === 'running'));
+      await stageFixture('cx-steered-upload.txt', marker);
+      const receipt = await eventual('the Bash callback takes a tool action', async () => (await events(sid)).find(e =>
+        e.type === 'agent.tool_use' && e.name === 'bash_start' && e.turn_id && e.turn_id !== start.turn_id &&
+        JSON.stringify(e.input).includes('CX_RECEIPT_ACTIVE')));
+      const sending = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/sessions/' + sid + '/inputs'));
+      await send('这是一次单次查询：用 file_materialize 获取我刚上传的 cx-steered-upload.txt，再用 Runner read 读取并原样回复实际内容。不另建卡。');
+      assert.equal((await sending).postDataJSON().attachment_ids?.length, 1, 'the browser sent the staged attachment');
+      await text(marker).waitFor({ timeout: 95000 });
+      const batch = (await events(sid)).filter(e => e.turn_id === receipt.turn_id);
+      assert.ok(tool(batch, 'file_materialize') && tool(batch, 'read'), 'file read must succeed inside the Bash callback turn, not a later turn');
+      console.log('PASS: Chrome upload steers into the active Bash callback and real local CX reads the authorized file');
       return;
     }
     async function scheduledTrigger() {

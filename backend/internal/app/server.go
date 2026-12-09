@@ -36,6 +36,7 @@ import (
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/videogen"
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/xiaohongshu"
 	workspacemcp "github.com/unrealm-ai/kikoteam/backend/internal/webgw/mcp"
+	"github.com/unrealm-ai/kikoteam/contracts/harness/localcodex"
 	"io"
 	"log/slog"
 	"net"
@@ -106,8 +107,7 @@ func Run(stderr io.Writer, version string) int {
 	proxyUpstream := mpintegration.Upstream{HTTP: mpintegration.Client()}
 	localCodex, err := configuredLocalCodexProbe()
 	if err != nil {
-		log.Error("Invalid local Codex configuration", "event", "startup.invalid_config", "error_code", "local_codex_config")
-		return 1
+		log.Warn("Local Codex disabled: invalid optional configuration", "event", "codex.local_unavailable", "error_code", "local_codex_config")
 	}
 	official := &mpservice.Models{Store: proxyStore, Secrets: proxySecrets, Upstream: proxyUpstream}
 	auth := &service.AuthService{Store: authStore, Mailer: mailer, Secret: []byte(secret), ReadMailPolicy: mailSettings.Policy}
@@ -436,7 +436,10 @@ func assistantToolDescriptions(key string) []service.AssistantToolDescription {
 
 // Leave the interface nil when the optional deployment feature is unconfigured.
 func configuredLocalCodexProbe() (service.LocalCodexVerifier, error) {
-	probe, err := integration.NewLocalCodexProbe(os.Getenv("KIKO_LOCAL_CODEX_WS_URL"), os.Getenv("KIKO_LOCAL_CODEX_WS_TOKEN"))
+	if dir := os.Getenv(localcodex.DirectoryEnv); dir != "" {
+		return integration.ManagedLocalCodexProbe{Directory: dir}, nil
+	}
+	probe, err := integration.NewLocalCodexProbe(os.Getenv(localcodex.AddressEnv), os.Getenv(localcodex.TokenEnv))
 	if probe == nil {
 		return nil, err
 	}

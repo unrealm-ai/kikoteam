@@ -63,7 +63,7 @@ func (s *Store) ClaimSteering(ctx context.Context, w Work, t Turn) (*Input, erro
 }
 
 // ReturnSteering requires positive evidence: either native submission was
-// never attempted, or native clear_queue confirmed removal before consumption.
+// never attempted, explicitly rejected, or removed before consumption.
 func (s *Store) ReturnSteering(ctx context.Context, w Work, t Turn, input string) error {
 	return s.transaction(ctx, w, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `UPDATE manager_inputs SET status='queued',turn_id=NULL,started_at=NULL,context_state='pending',batch_input_id=NULL WHERE (id=$1 OR batch_input_id=$1) AND turn_id=$2 AND status='started' AND context_state IS DISTINCT FROM 'committed' AND seq>(SELECT stop_input_seq FROM manager_sessions WHERE id=$3) RETURNING id`, input, t.ID, w.SessionID)

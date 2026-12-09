@@ -33,8 +33,6 @@ RUN npm run build && node dist/catalog.js --all >/tmp/generated-builtin-catalog.
     npm prune --omit=dev --no-audit --no-fund
 
 FROM node:24.18.1-trixie-slim
-ARG KIKO_CODEX_CLI_VERSION=""
-RUN if [ -n "$KIKO_CODEX_CLI_VERSION" ]; then npm install --global --no-audit --no-fund "@openai/codex@$KIKO_CODEX_CLI_VERSION"; fi
 RUN apt-get update && apt-get install -y --no-install-recommends \
     bash ca-certificates fd-find ffmpeg procps python3 ripgrep \
     python3-openpyxl python3-pandas python3-lxml python3-pil python3-venv \
@@ -43,18 +41,26 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 RUN python3 -m venv --system-site-packages /opt/office && \
     /opt/office/bin/pip install --no-cache-dir 'markitdown[pptx]==0.1.4'
+# Updating the CX version should not rebuild the common OS and office layers.
+ARG KIKO_CODEX_CLI_VERSION=0.175.0
+RUN npm install --global --no-audit --no-fund "@openai/codex@$KIKO_CODEX_CLI_VERSION" \
+    && test "$(codex --version)" = "codex-cli $KIKO_CODEX_CLI_VERSION" \
+    && npm cache clean --force
 ENV PATH=/opt/office/bin:$PATH \
     NODE_PATH=/opt/kikoteam/agent-engine/node_modules \
     KIKO_REPO_ROOT=/opt/kikoteam \
     KIKO_STORAGE_LOCAL_ROOT=/mnt/kikoteam \
     KIKO_CONTEXT_ROOT=/mnt/context \
     KIKO_RUNTIME_TEMP_ROOT=/var/tmp/kikoteam/temp
-RUN install -d -o node -g node /mnt/kikoteam && install -d -m 1777 /mnt/context /var/tmp/kikoteam/temp
+RUN install -d -o node -g node /mnt/kikoteam \
+    && install -d -m 1777 /mnt/context /var/tmp/kikoteam/temp /var/lib/kiko/codex-api
+# Keep API-native thread history separate from the Runner/storage mount.
+VOLUME ["/var/lib/kiko/codex-api"]
 WORKDIR /opt/kikoteam
 COPY --from=go-build /out/agent-engine ./agent-engine/bin/agent-engine
 COPY --from=go-build /out/sandbox-runner ./sandbox-runner/bin/sandbox-runner
 COPY --from=node-build /src/agent-engine/node_modules ./agent-engine/node_modules
-COPY agent-engine/scripts/pi.sh agent-engine/scripts/with-codex.sh ./agent-engine/scripts/
+COPY agent-engine/scripts/pi.sh agent-engine/scripts/with-codex.sh agent-engine/scripts/codex-app-server.toml ./agent-engine/scripts/
 COPY agent-engine/extensions/capability-policy.mjs agent-engine/extensions/human-tools.mjs agent-engine/extensions/turn-mcp-transport.mjs agent-engine/extensions/chat-context.mjs agent-engine/extensions/chat-compaction.mjs ./agent-engine/extensions/
 COPY contracts/harness/tool-boundary.json ./contracts/harness/
 COPY contracts/mcp/*.json ./contracts/mcp/
@@ -68,4 +74,4 @@ COPY --from=node-build /src/sandbox-runner/builtin-mcp/vendor/pi-tools/LICENSE .
 COPY --from=node-build /src/sandbox-runner/builtin-mcp/node_modules ./node_modules
 WORKDIR /opt/kikoteam
 USER node
-ENTRYPOINT ["/opt/kikoteam/agent-engine/bin/agent-engine"]
+ENTRYPOINT ["/bin/bash", "/opt/kikoteam/agent-engine/scripts/with-codex.sh"]

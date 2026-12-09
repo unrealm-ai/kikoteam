@@ -8,6 +8,7 @@ import D2EmployeeAvatar from '../D2EmployeeAvatar.vue';
 import { useWorkforcePorts } from '../../api/workforce-ports';
 import { activeWorkspaceId } from '../../api/client';
 import { realPlatform } from '../../api/platform';
+import { isPiEmployeeModel } from '../../api/models';
 import { EMPLOYEE_ROLE_PLACEHOLDER } from '../../utils/workforce';
 import {
   EXECUTION_ENGINE_OPTIONS,
@@ -61,12 +62,18 @@ function buildNextAvatarBatch(excludeList: string[] = []): string[] {
 
 const createAvatarBatch = ref<string[]>(PORTRAIT_AVATAR_PRESETS.slice(0, CREATE_AVATAR_BATCH_SIZE));
 
+function initialModelId(engine: ExecutionEngine = 'pi') {
+  return realPlatform
+    ? resolveCompatibleModelId(props.modelsCatalog.filter(isPiEmployeeModel), 'pi')
+    : resolveCompatibleModelId(props.modelsCatalog, engine);
+}
+
 const createForm = ref({
   name: '',
   role: '',
   avatar: PORTRAIT_AVATAR_PRESETS[0] || 'cn-v2-01',
   executionEngine: 'pi' as ExecutionEngine,
-  modelId: resolveCompatibleModelId(props.modelsCatalog, 'pi'),
+  modelId: initialModelId(),
   thinkingLevel: 'medium' as const
 });
 
@@ -126,7 +133,7 @@ function resetCreateFormState() {
     role: '',
     avatar: initialBatch[0] || 'cn-v2-01',
     executionEngine: 'pi',
-    modelId: resolveCompatibleModelId(props.modelsCatalog, 'pi'),
+    modelId: initialModelId(),
     thinkingLevel: 'medium'
   };
   createFormRef.value?.restoreValidation();
@@ -146,10 +153,7 @@ watch(
   compatibleModelsForCreate,
   () => {
     if (props.showCreateModal && !compatibleModelsForCreate.value.some(m => m.id === createForm.value.modelId)) {
-      createForm.value.modelId = resolveCompatibleModelId(
-        props.modelsCatalog,
-        createForm.value.executionEngine
-      );
+      createForm.value.modelId = initialModelId(createForm.value.executionEngine);
     }
   }
 );
@@ -255,14 +259,14 @@ function close() {
       </NFormItem>
       <NFormItem label="底层执行引擎" path="executionEngine">
         <div class="create-engine-field">
-          <span v-if="realPlatform">{{ createEngineMeta.shortLabel }} · 随模型绑定，创建后不可更换</span>
+          <span v-if="realPlatform">{{ createForm.modelId ? createEngineMeta.shortLabel + ' · ' : '' }}随模型绑定，创建后不可更换</span>
           <NSelect
             v-else
             :value="createForm.executionEngine"
             :options="EXECUTION_ENGINE_OPTIONS"
             @update:value="v => handleCreateEngineChange((v as ExecutionEngine) || 'pi')"
           />
-          <span class="create-engine-hint">{{ createEngineMeta.protocolHint }}</span>
+          <span v-if="!realPlatform || createForm.modelId" class="create-engine-hint">{{ createEngineMeta.protocolHint }}</span>
         </div>
       </NFormItem>
       <NFormItem label="基座模型" path="modelId">
@@ -271,7 +275,7 @@ function close() {
             :value="createForm.modelId || null"
             :disabled="canManage === false || !compatibleModelsForCreate.length"
             :options="createModelSelectOptions"
-            :placeholder="compatibleModelsForCreate.length ? '请选择与当前引擎兼容的已启用模型' : `暂无兼容 ${createEngineMeta.shortLabel} 的可用模型`"
+            :placeholder="realPlatform ? '选择已通过测试且已启用的模型' : compatibleModelsForCreate.length ? '请选择与当前引擎兼容的已启用模型' : `暂无兼容 ${createEngineMeta.shortLabel} 的可用模型`"
             @update:value="v => createForm.modelId = v || ''"
           />
           <span v-if="realPlatform" class="create-engine-hint">所选模型用于该员工的对话和任务执行。</span>
@@ -291,7 +295,7 @@ function close() {
       <div style="display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap;">
         <NButton v-if="realPlatform" :disabled="creating" @click="emit('load-models')">刷新模型选项</NButton>
         <NButton :disabled="creating" @click="close">取消</NButton>
-        <NButton type="primary" :disabled="creating || canManage === false || !compatibleModelsForCreate.length" :loading="creating" @click="handleCreateEmployee">创建并进入渠道配置</NButton>
+        <NButton type="primary" :disabled="creating || canManage === false || !compatibleModelsForCreate.length || (realPlatform && !createForm.modelId)" :loading="creating" @click="handleCreateEmployee">创建并进入渠道配置</NButton>
       </div>
     </template>
   </NModal>

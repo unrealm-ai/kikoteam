@@ -4,10 +4,13 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/gorilla/websocket"
+	"github.com/unrealm-ai/kikoteam/contracts/harness/localcodex"
 )
 
 func TestLocalCodexAuthenticatedEphemeralTurn(t *testing.T) {
@@ -95,6 +98,36 @@ func TestLocalCodexAuthenticatedEphemeralTurn(t *testing.T) {
 			}
 			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 				t.Fatalf("got %v; expected %q", err, tc.want)
+			}
+
+			dir := t.TempDir()
+			if err := os.Chmod(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			managed := ManagedLocalCodexProbe{Directory: dir}
+			if _, e := managed.Verify(t.Context(), tc.model); e == nil {
+				t.Fatal("probe without trusted host source was accepted")
+			}
+			if e := os.WriteFile(filepath.Join(dir, localcodex.OfferedFile), []byte(localcodex.AddressEnv+"=ws"+strings.TrimPrefix(server.URL, "http")+"/\n"+localcodex.TokenEnv+"="+tc.token+"\n"), 0600); e != nil {
+				t.Fatal(e)
+			}
+			if _, e := managed.Verify(t.Context(), tc.model); (e != nil) != (tc.want != "") {
+				t.Fatalf("managed model probe returned %v; expected %q", e, tc.want)
+			}
+			if _, e := localcodex.Active(dir); (e != nil) != (tc.want != "") {
+				t.Fatalf("shared file activation must match test result: %v", e)
+			}
+			if tc.want == "" {
+				if e := os.Remove(filepath.Join(dir, localcodex.ActiveFile)); e != nil {
+					t.Fatal(e)
+				}
+				// The same Backend verifier recovers the file without restarting.
+				if _, e := managed.Verify(t.Context(), tc.model); e != nil {
+					t.Fatal(e)
+				}
+				if _, e := localcodex.Active(dir); e != nil {
+					t.Fatalf("retest did not reactivate saved connection: %v", e)
+				}
 			}
 		})
 	}

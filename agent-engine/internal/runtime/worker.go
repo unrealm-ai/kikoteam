@@ -465,13 +465,18 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 		}
 	}
 	if err == nil && isCodex {
-		if turn.Input.CorrectionOnly || cfg.WorkRole == "assignee" || cfg.WorkRole == "review" {
+		if cfg.WorkRole == "assignee" || cfg.WorkRole == "review" || turn.Input.CorrectionOnly && cfg.CardBoundaryMCPToken == "" {
 			err = errors.New("Codex does not support this execution scope")
 		} else {
 			if !cfg.EmployeeResourcesAllowed() {
 				endpoint = integration.Endpoint{}
 			}
 			servers = labServers(prepared, endpoint, w.Backend.URL, current.Mode == "chat" && cfg.SubSessions && cfg.CardToken != "" && !cfg.ReportOnly)
+			if turn.Input.CorrectionOnly {
+				// Deliberately empty before mounting the restricted approval lane.
+				servers = map[string]codexlab.MCPServer{}
+			}
+			configureCodexBoundaries(servers, cfg, turn, w.Backend.URL)
 			instruction = prepared.Instruction + "\n" + prompts.Text("session/codex-tool-boundary")
 			if prepared.HumanTools.ChatTurnInstruction != "" {
 				instruction += "\n" + prepared.HumanTools.ChatTurnInstruction
@@ -479,7 +484,17 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 			if prepared.HumanTools.ChatClock != "" {
 				instruction += "\n" + prepared.HumanTools.ChatClock
 			}
-			signature = labSignature(cfg.Configuration.Protocol+"\x00"+cfg.Configuration.BaseURL+"\x00"+cfg.Configuration.ModelID+"\x00"+cfg.APIKey+"\x00"+cfg.ReasoningEffort, instruction, servers)
+			var skillPrompt string
+			skillPrompt, err = projectCodexResources(w.Root, w.Backend.URL, current, turn, cfg, servers)
+			if err == nil && current.CardHandoffExecution && !turn.Input.CorrectionOnly {
+				err = requireCodexHandoffCardTools(servers)
+			}
+			if err == nil {
+				if skillPrompt != "" {
+					instruction += "\n" + skillPrompt
+				}
+				signature = labSignature(cfg.Configuration.Protocol+"\x00"+cfg.Configuration.BaseURL+"\x00"+cfg.Configuration.ModelID+"\x00"+cfg.APIKey+"\x00"+cfg.ReasoningEffort, instruction, servers)
+			}
 		}
 	}
 	starting := err == nil && (client == nil || !client.Alive() || prior != signature)
@@ -537,6 +552,9 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 		}
 	}
 	status, code, summary := "failed", "configuration_unusable", ""
+	if errors.Is(err, codexlab.ErrTaskCardMCPUnavailable) {
+		code = "task_card_mcp_unavailable"
+	}
 	if err != nil && isCodex && w.Log != nil {
 		w.Log.Warn("Codex lab setup refused", "event", "codex.lab_setup_failed", "session_id", current.SessionID, "error", err)
 	}
@@ -573,7 +591,7 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 		w.logPromptFailure(ctx, current, turn, promptFailure(setupStage, err), nil)
 	}
 	if err == nil {
-		status, code, summary = w.prompt(ctx, current, turn, client, runner, phase, renderPromptInput(current, cfg, turn.Input), !isCodex && (prepared.HumanTools.Token != "" || prepared.HumanTools.CardConfirmationToken != ""), !isCodex && (prepared.HumanTools.WorkToken != "" || prepared.HumanTools.CardConfirmationToken != ""), cfg.ConfirmationOnly,
+		status, code, summary = w.prompt(ctx, current, turn, client, runner, phase, renderPromptInput(current, cfg, turn.Input), (!isCodex && (prepared.HumanTools.Token != "" || prepared.HumanTools.CardConfirmationToken != "")) || (isCodex && cfg.CardBoundaryMCPToken != ""), (!isCodex && (prepared.HumanTools.WorkToken != "" || prepared.HumanTools.CardConfirmationToken != "")) || (isCodex && cfg.CardBoundaryMCPToken != "" && !turn.Input.CorrectionOnly), cfg.ConfirmationOnly,
 			isCodex && cfg.EmployeeResourcesAllowed() && (turn.Input.PrincipalType == "web" || turn.Input.PrincipalType == "channel"))
 	}
 	// The bridge is bound to this turn's tool routes, not a lease
@@ -699,15 +717,34 @@ func (w *Worker) prompt(ctx context.Context, work repository.Work, turn reposito
 			}
 			pending[request.action.RequestID] = request
 		case err := <-done:
+			if cx, ok := client.(*bridgedCodex); ok {
+				sealCtx, sealCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+				receipt, uncertain, gateErr := cx.gate.Seal(sealCtx)
+				sealCancel()
+				writer.humanRequest, writer.workBoundary = "", ""
+				switch receipt.Kind {
+				case "human":
+					writer.humanRequest = receipt.ID
+				case "handoff":
+					writer.workBoundary = receipt.ID
+				}
+				writer.humanUnresolved = uncertain == "human"
+				writer.workUnresolved = uncertain == "handoff"
+				if gateErr != nil {
+					// No durable boundary can be released while any call from
+					// this native turn could still complete on the other side.
+					err = errors.Join(err, gateErr)
+					confirmErr = errors.Join(confirmErr, gateErr)
+				}
+			}
 			if phase != nil {
 				// A cached runner from an earlier turn does not prove this
 				// phase opened a window. seal returns its actual admission.
 				runner = phase.seal()
 			}
 			w.logChatMCPReadiness(ctx, work, turn)
-			// After Pi finishes naturally, settle durable card intents. Older
-			// no-card requests can still terminate the native tool batch.
-			// No assignee starts while activities from the original turn remain.
+			// After the runtime finishes naturally, settle durable card
+			// intents. No assignee starts while the original turn is active.
 			if !stopped && boundary.name == "" && confirmErr == nil && (humanEnabled || workEnabled) {
 				settleCtx, settleCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 				boundary, confirmErr = w.fenceBoundary(settleCtx, work, turn, client, steeringState, humanEnabled, workEnabled)

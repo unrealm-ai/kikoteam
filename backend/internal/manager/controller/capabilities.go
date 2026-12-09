@@ -11,6 +11,8 @@ import (
 )
 
 type capabilityRequest struct {
+	SkillID   string          `json:"skill_id"`
+	VersionID string          `json:"version_id"`
 	AccountID string          `json:"account_id"`
 	Phase     string          `json:"phase"`
 	CallID    string          `json:"call_id"`
@@ -42,6 +44,9 @@ func (s *Server) capabilityCall(r *http.Request) (any, int, error) {
 	var req capabilityRequest
 	if err = decode(r, &req); err != nil {
 		return nil, 400, err
+	}
+	if req.Phase == "skill_check" {
+		return s.checkRuntimeSkill(r, store, v, signedInput, req.SkillID, req.VersionID)
 	}
 	if req.Phase == "finish" {
 		if !service.ValidID(req.CallID) || req.Status != "succeeded" && req.Status != "failed" {

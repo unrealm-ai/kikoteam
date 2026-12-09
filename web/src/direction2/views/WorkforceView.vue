@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { supportsEmployeeHarness } from '../api/models';
+import { validateWorkforceModel } from '../utils/workforce-model';
 import { computed, inject, provide, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import {
   NAlert, NButton, NCheckbox, NDrawer, NDrawerContent, NInput, NModal, NSelect, NSkeleton, NTabs, NTabPane, NTag, useDialog, useMessage
@@ -467,32 +468,10 @@ function handlePersonaEngineChange(nextEngineRaw: ExecutionEngine) {
   }
 }
 
-function validatePersonaEngineAndModel(draft: DigitalEmployee): { ok: true; engine: ExecutionEngine; modelName: string } | { ok: false } {
-  const engine = normalizeExecutionEngine(draft.executionEngine);
-  const engineMeta = getExecutionEngineMeta(engine);
-  if (realPlatform && draft.modelLocked) {
-    if (draft.modelId === parsedSnapshot.value?.modelId && engine === normalizeExecutionEngine(parsedSnapshot.value?.executionEngine)) {
-      return { ok: true, engine, modelName: draft.modelName };
-    }
-    message.warning('本地登录 Codex 员工的模型固定，请新建员工');
-    return { ok: false };
-  }
-  const selectedModel = modelsCatalog.value.find(m => m.id === draft.modelId && m.enabled);
-  if (!draft.modelId || !selectedModel) {
-    message.warning(t('workforce.view.modelNotSelected', { engine: engineMeta.shortLabel }));
-    return { ok: false };
-  }
-  if (realPlatform ? !supportsEmployeeHarness(selectedModel.protocol,engine) || selectedModel.protocol === 'codex_local' : !isModelCompatibleWithEngine(selectedModel.protocol, engine)) {
-    message.warning(
-      t('workforce.view.modelIncompatible', {
-        model: selectedModel.name,
-        engine: engineMeta.shortLabel,
-        protocol: engineMeta.requiredProtocolLabel
-      })
-    );
-    return { ok: false };
-  }
-  return { ok: true, engine, modelName: selectedModel.name };
+function validatePersonaEngineAndModel(draft: DigitalEmployee) {
+  const validation = validateWorkforceModel(draft, parsedSnapshot.value, modelsCatalog.value, realPlatform);
+  if (!validation.ok) message.warning(validation.warning);
+  return validation;
 }
 
 const personaDirty = computed(() => {

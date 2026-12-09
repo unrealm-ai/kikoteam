@@ -74,7 +74,7 @@ export function taskCardState(task: TaskRecord) {
   }
 
   if (task.card && state === 'blocked' && execution.block_reason?.startsWith('handoff_')) {
-    return { label: '执行受阻', state, showProgress: !!progress, message: sessionStatus(execution.block_reason) };
+    return { label: t('chat.taskPhase.blocked'), state, showProgress: !!progress, message: sessionStatus(execution.block_reason) };
   }
   if (task.card && !pending && !['archived', 'planned', 'todo_canceled', 'stopping'].includes(state)) {
     const card = task.card;

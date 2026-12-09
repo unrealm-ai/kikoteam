@@ -297,7 +297,7 @@ function close() {
           </NAlert>
         </div>
       </NFormItem>
-      <NFormItem v-if="realPlatform && selectedProtocol" label="执行引擎">
+      <NFormItem v-if="realPlatform && selectedProtocol" :label="t('workforce.employees.engineLabel')">
         <EmployeeHarnessField :protocol="selectedProtocol" :value="createForm.executionEngine === 'codex' ? 'codex' : 'pi'" @update:value="engine=>createForm.executionEngine=engine" />
       </NFormItem>
     </NForm>

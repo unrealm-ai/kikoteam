@@ -197,7 +197,7 @@ onUnmounted(() => {listRequest?.abort(); editRequest?.abort(); clearInterval(clo
         <div class="drawer-stack">
           <NAlert v-if="formError" type="error">{{formError}}</NAlert>
           <NAlert v-if="probe && validReceipt" type="success">{{probe}}</NAlert>
-          <NAlert v-if="probe && !validReceipt && receipt?.stamp === stamp" type="warning">测试结果已过期，请重新测试后保存。</NAlert>
+          <NAlert v-if="probe && !validReceipt && receipt?.stamp === stamp" type="warning">{{ t('resources.models.test.expired') }}</NAlert>
           <NForm :disabled="busy" label-placement="top">
             <div class="drawer-section">
               <h3 class="drawer-section-title">{{ t('settings.models.sectionConnection') }}</h3>

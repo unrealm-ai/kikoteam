@@ -202,11 +202,9 @@ cd kikoteam
 ./start.sh
 ```
 
-On first run, `./start.sh` initializes `.env` with random secrets, launches PostgreSQL, Backend (with bundled Web frontend), Event Hub, and Agent Engine, runs database migrations, and syncs the official catalog automatically. Once ready, open **`http://localhost:18080`**:
+On the first run, `./start.sh` initializes `.env` and random secrets, starts the services, migrates the database, and syncs the official catalog. Only on a loopback deployment with no accounts does it create the `kiko` administrator and first workspace, open the browser, and sign in automatically. If no browser opens, visit **`http://localhost:18080`** and sign in as `kiko@localhost` with the initial password `kikoadmin`. That initial password is for local deployments only.
 
-1. **Register an account**: Fresh deployments open directly to the sign-up page. Register with your email and password—**the first registered account automatically becomes the platform administrator**.
-2. **Add a model**: Navigate to **Resources → Models**, add a model provider configuration, and run the connection test.
-3. **Create an AI employee**: Open the **AI Employee Market**, pick a built-in template, bind a model, and start chatting or delegating background tasks.
+If local Codex is signed in and available, the workbench asks whether KIKO Assistant should use it. Confirming adds the model to the workspace and binds it to the assistant; declining adds nothing. You can also add and test a model under **Resources → Models**, then create an employee in the **AI Employee Market**. If the database already has an account, `./start.sh` does not create an account, sign in automatically, or discover local Codex.
 
 <details>
 <summary>Common management commands (<code>./start.sh</code>)</summary>

@@ -14,10 +14,11 @@ const pause=async()=>{await new Promise(r=>setTimeout(r,40));await nextTick()};
 const profile={id:'p',name:'Existing',description:'',protocol:'chat_completions',base_url:'https://model.example/v1',model_id:'m',version:3,has_key:true,vision_status:'unknown',enabled:true,is_default:false};
 const result=(text='passed',image='unknown')=>({receipt:text==='passed'?'receipt':'',expires_at:new Date(Date.now()+60000).toISOString(),text:{status:text,output:'ACTUAL TEXT OUTPUT',duration_ms:4},image:{status:image,output:'ACTUAL IMAGE OUTPUT',issue:image==='unknown'?'timeout':'',duration_ms:8}});
 const button=(text)=>[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===text);
-async function mount({role='owner',items=[profile],testResponse=result(),testHandler,saveHandler,developerMode=true}={}){
+async function mount({role='owner',items=[profile],testResponse=result(),testHandler,saveHandler,developerMode=true,codexModels=[]}={}){
  const calls=[];
  globalThis.fetch=async(url,init={})=>{
   calls.push({url,init,body:init.body?JSON.parse(init.body):null});
+  if(url.endsWith('/local-codex/discover'))return Response.json({items:codexModels});
   if(url.endsWith('/test'))return testHandler?testHandler():Response.json(testResponse);
   if(init.method==='PATCH'||init.method==='POST')return saveHandler?saveHandler():Response.json(profile);
   if(url.includes('/model-profiles'))return Response.json({items,total:items.length,page:1,page_size:20,developer_mode_enabled:developerMode});
@@ -90,12 +91,9 @@ test('New and previously keyless models require a nonblank credential before pro
 });
 
 async function chooseLocalCodex(){
- const selection=document.querySelector('.n-base-selection');
- assert.ok(selection);
- selection.dispatchEvent(new window.MouseEvent('click',{bubbles:true})); await pause();
- const option=[...document.querySelectorAll('.n-base-select-option')].find(n=>n.textContent.trim()==='本地 Codex');
- assert.ok(option,'本地 Codex option');
- option.click(); await pause();
+ const tab=[...document.querySelectorAll('[role="tab"]')].find(t=>t.textContent.trim()==='本地 Codex');
+ assert.ok(tab,'本地 Codex tab');
+ tab.click(); await pause();
 }
 async function inputValue(id,value){
  const input=document.getElementById(id);
@@ -105,40 +103,53 @@ async function inputValue(id,value){
  await pause();
 }
 
-test('Workspace local Codex uses manual ID without endpoint or key, and requires a current probe', async()=>{
- const m=await mount({items:[],testResponse:{...result('passed','unsupported'),codex_reasoning:{options:['low','high','ultra'],default:'high'}}});
+test('Catalog discovery on add gives API-only and local Codex tabs; catalog save needs no separate probe', async()=>{
+ const models=[{id:'gpt-6-sol',is_default:true},{id:'gpt-6-astra',reasoning:{options:['low','high','ultra'],default:'high'}}];
+ const m=await mount({items:[],codexModels:models});
  try {
+  assert.equal(m.calls.filter(c=>c.url.endsWith('/local-codex/discover')).length,0);
   button('+ 添加模型配置').click(); await pause();
-  // Values from another transport in the same form must never reach the Codex probe.
+  assert.ok(document.querySelector('input[type=password]'));
   fillKey('discarded-provider-key');
+  const protocol=document.querySelector('.n-base-selection');
+  protocol.dispatchEvent(new window.MouseEvent('click',{bubbles:true})); await pause();
+  const options=[...document.querySelectorAll('.n-base-select-option')];
+  assert.equal(options.length,3);
+  assert.ok(!options.some(n=>n.textContent.includes('本地 Codex')));
   await chooseLocalCodex();
   assert.equal(document.querySelector('input[type=password]'),null);
-  assert.equal(button('保存配置').disabled,true);
-  await inputValue('workspace-model-name','Mac Codex');
-  await inputValue('workspace-model-id','gpt-6-sol');
-  button('测试连接').click(); await pause();
-  assert.match(document.body.textContent,/本地 Codex 连通性 · 通过/);
-  assert.match(document.body.textContent,/模型默认推理强度/);
-  assert.doesNotMatch(document.body.textContent,/图片测试 ·/);
+  assert.equal(document.getElementById('workspace-model-id'),null);
+  assert.equal(button('测试连接'),undefined);
   assert.equal(button('保存配置').disabled,false);
-  const probe=m.calls.find(c=>c.url.endsWith('/test'));
-  assert.deepEqual(probe.body,{name:'Mac Codex',description:'',protocol:'codex_local',model_id:'gpt-6-sol'});
-  await inputValue('workspace-model-id','gpt-6-astra');
-  assert.equal(button('保存配置').disabled,true);
-  button('测试连接').click(); await pause();
+  const select=document.querySelector('[data-testid="local-codex-model-select"] .n-base-selection');
+  select.dispatchEvent(new window.MouseEvent('click',{bubbles:true})); await pause();
+  const astra=[...document.querySelectorAll('.n-base-select-option')].find(n=>n.textContent.trim()==='gpt-6-astra');
+  assert.ok(astra); astra.click(); await pause();
   const effort=document.querySelector('[data-testid="codex-model-default-effort"] .n-base-selection');
   assert.ok(effort);
   effort.dispatchEvent(new window.MouseEvent('click',{bubbles:true})); await pause();
   const ultra=[...document.querySelectorAll('.n-base-select-option')].find(n=>n.textContent.trim()==='ultra');
-  assert.ok(ultra,'model supports ultra; options: '+[...document.querySelectorAll('.n-base-select-option')].map(n=>n.textContent.trim()).join(','));ultra.click();await pause();
-  assert.equal(button('保存配置').disabled,false,'selecting a verified option does not invalidate receipt');
+  assert.ok(ultra); ultra.click(); await pause();
   button('保存配置').click(); await pause();
-  const save=m.calls.find(c=>c.init.method==='POST'&&!c.url.endsWith('/test'));
-  assert.equal(save.body.model_id,'gpt-6-astra');
-  assert.equal(save.body.codex_default_effort,'ultra');
-  assert.equal(save.body.test_receipt,'receipt');
-  assert.equal('base_url' in save.body,false);
-  assert.equal('api_key' in save.body,false);
+  assert.equal(m.calls.filter(c=>c.url.endsWith('/local-codex/discover')).length,1);
+  assert.equal(m.calls.some(c=>c.url.endsWith('/test')),false);
+  assert.deepEqual(m.calls.find(c=>c.url.endsWith('/local-codex')).body, {
+    name:'', description:'', model_id:'gpt-6-astra', codex_default_effort:'ultra',
+  });
+  button('+ 添加模型配置').click(); await pause();
+  assert.equal(m.calls.filter(c=>c.url.endsWith('/local-codex/discover')).length,2);
+ } finally { await m.cleanup(); }
+});
+
+test('Unavailable local Codex leaves the API form unchanged without switching tabs',async()=>{
+ const m=await mount({items:[],codexModels:[]});
+ try {
+  button('+ 添加模型配置').click(); await pause();
+  assert.equal(document.querySelector('[role="tab"]'),null);
+  assert.ok(document.getElementById('workspace-model-id'));
+  assert.ok(document.querySelector('input[type=password]'));
+  assert.ok(button('测试连接'));
+  assert.equal(m.calls.filter(c=>c.url.endsWith('/local-codex/discover')).length,1);
  } finally { await m.cleanup(); }
 });
 
@@ -195,5 +206,6 @@ test('Switch off hides local Codex for new models and leaves saved profiles visi
   const options=[...document.querySelectorAll('.n-base-select-option')].map(n=>n.textContent.trim());
   assert.ok(options.includes('OpenAI Responses'));
   assert.ok(!options.includes('本地 Codex'));
+  assert.equal(m.calls.some(c=>c.url.endsWith('/local-codex/discover')),false);
  } finally { await m.cleanup(); }
 });

@@ -204,6 +204,9 @@ func versionCheck(p ModelProfile, v int64) error {
 	return nil
 }
 func (s *ModelService) Test(ctx context.Context, workspace, actor string, req ModelTestRequest) (ModelTestReceipt, error) {
+	return s.test(ctx, workspace, actor, req, false)
+}
+func (s *ModelService) test(ctx context.Context, workspace, actor string, req ModelTestRequest, catalogOnly bool) (ModelTestReceipt, error) {
 	var out ModelTestReceipt
 	c, e := s.normalize(req.ModelConfig)
 	if e != nil {
@@ -252,12 +255,16 @@ func (s *ModelService) Test(ctx context.Context, workspace, actor string, req Mo
 		}
 		start := time.Now()
 		result.Image = ProbeCase{Status: "unsupported", Issue: "此连接仅验证文字模型"}
-		reasoning, err := s.LocalCodex.Verify(ctx, c.ModelID)
+		reasoning, err := s.verifyLocalCodex(ctx, c.ModelID, catalogOnly)
 		if err != nil {
 			result.Text = ProbeCase{Status: "failed", Issue: err.Error(), DurationMS: time.Since(start).Milliseconds()}
 		} else {
 			result.CodexReasoning = reasoning
-			result.Text = ProbeCase{Status: "passed", Output: "本地 Codex 已完成文字测试", DurationMS: time.Since(start).Milliseconds()}
+			output := "本地 Codex 已完成文字测试"
+			if catalogOnly {
+				output = "本地 Codex 已确认模型在当前目录中"
+			}
+			result.Text = ProbeCase{Status: "passed", Output: output, DurationMS: time.Since(start).Milliseconds()}
 		}
 	} else {
 		if s.Prober == nil {

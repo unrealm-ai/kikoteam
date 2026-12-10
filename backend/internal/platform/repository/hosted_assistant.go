@@ -50,6 +50,11 @@ func (s *HostedAssistantStore) ProvisionNext(ctx context.Context) (bool, error) 
 }
 
 func (s *HostedAssistantStore) provision(ctx context.Context, tx *sql.Tx, w string) (string, error) {
+	return s.provisionWithModel(ctx, tx, w, "")
+}
+
+// The local first-run assistant chooses its harness at creation, just like any other employee.
+func (s *HostedAssistantStore) provisionWithModel(ctx context.Context, tx *sql.Tx, w, profile string) (string, error) {
 	var existing, owner string
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(assistant_agent_id::text,'') FROM platform_workspaces
  WHERE id=$1 FOR UPDATE`, w).Scan(&existing); err != nil || existing != "" {
@@ -65,6 +70,9 @@ func (s *HostedAssistantStore) provision(ctx context.Context, tx *sql.Tx, w stri
 	a := service.Agent{ID: service.NewID(), Name: "KIKO 助手", Role: "体验 AI 员工工作方式，帮你配置自己的 AI 员工。",
 		Instruction: "你是 KIKO 助手。根据用户需要推进任务；样例工具不代表真实业务操作。", IsAssistant: true,
 		Enabled: true, Version: 1, ConfigVersion: 1, AdmissionEpoch: 1}
+	if profile != "" {
+		a.ModelProfileID, a.Harness = profile, "codex"
+	}
 	if err = at.Create(ctx, a, owner); err != nil {
 		return "", err
 	}

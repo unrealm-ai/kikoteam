@@ -143,3 +143,65 @@ func TestLocalCodexEndpointConfigIsLocalOnly(t *testing.T) {
 		t.Fatalf("optional deployment config: %v %v", p, err)
 	}
 }
+
+func TestLocalCodexDiscoveryAndCatalogVerificationNeverStartTurns(t *testing.T) {
+	upgrader := websocket.Upgrader{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer catalog-fixture" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		for {
+			var req struct {
+				ID     int
+				Method string
+			}
+			if conn.ReadJSON(&req) != nil {
+				return
+			}
+			var result any
+			switch req.Method {
+			case "initialize":
+				result = map[string]any{}
+			case "initialized":
+				continue
+			case "account/read":
+				result = map[string]any{"account": map[string]any{"type": "chatgpt"}}
+			case "model/list":
+				result = map[string]any{"data": []map[string]any{
+					{"id": "sol", "model": "sol", "isDefault": true, "defaultReasoningEffort": "medium", "supportedReasoningEfforts": []map[string]string{{"reasoningEffort": "medium"}}},
+					{"id": "hidden", "model": "hidden", "hidden": true, "defaultReasoningEffort": "high", "supportedReasoningEfforts": []map[string]string{{"reasoningEffort": "high"}}},
+				}}
+			default:
+				t.Errorf("unexpected catalog RPC %q", req.Method)
+				return
+			}
+			if err = conn.WriteJSON(map[string]any{"id": req.ID, "result": result}); err != nil {
+				return
+			}
+		}
+	}))
+	defer server.Close()
+	p, err := NewLocalCodexProbe("ws"+strings.TrimPrefix(server.URL, "http"), "catalog-fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := p.Models(t.Context())
+	if err != nil || len(items) != 1 || items[0].ID != "sol" || !items[0].IsDefault || items[0].Reasoning == nil {
+		t.Fatal("unexpected public catalog", items, err)
+	}
+	for _, model := range []string{"hidden", "missing"} {
+		if _, err := p.VerifyCatalog(t.Context(), model); err == nil {
+			t.Fatal("catalog accepted an unavailable model", model)
+		}
+	}
+	if effort, err := p.VerifyCatalog(t.Context(), "sol"); err != nil || effort == nil || effort.Default != "medium" {
+		t.Fatal("catalog failed to verify selection", effort, err)
+	}
+}

@@ -46,6 +46,7 @@ type Server struct {
 	DeveloperMode             *service.DeveloperModeService
 	MarketOnboarding          *service.MarketOnboardingSettingsService
 	Assistants                hostedAssistantSettings
+	LocalFirstRun             *service.LocalFirstRun
 	AssistantToolDescriptions func(string) []service.AssistantToolDescription
 	WechatDrafts              wechatDraftSettings
 	TaskLinks                 *service.TaskLinkSettingsService
@@ -89,6 +90,7 @@ func (s *Server) Handler() http.Handler {
 	s.wechatDraftSettingsRoutes(m)
 	s.landingPageSettingsRoutes(m)
 	s.hostedAssistantRoutes(m)
+	s.localFirstRunRoutes(m)
 	s.referralRoutes(m)
 	s.channelRoutes(m)
 	s.wecomContactRoutes(m)
@@ -212,6 +214,9 @@ func (s *Server) wrap(route string, op operation) http.HandlerFunc {
 
 // requestPolicy keeps large file imports bounded without widening unrelated APIs.
 func requestPolicy(route string) (time.Duration, int64) {
+	if route == localFirstRunChoice || route == modelLocalCodexDiscover || route == modelLocalCodexCreate {
+		return 50 * time.Second, 4096
+	}
 	if strings.HasSuffix(route, "/assign") {
 		// One batch can contain 100 packages, each with its own fixed tool set.
 		return 60 * time.Second, 8 << 20
@@ -351,6 +356,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) (any, int, error)
 	}
 	if e := decode(r, &b); e != nil {
 		return nil, 0, e
+	}
+	if strings.EqualFold(strings.TrimSpace(b.Email), service.LocalFirstRunEmail) &&
+		b.Password == service.LocalFirstRunPassword && !s.localFirstRunBrowser(r) {
+		return nil, 0, service.Fail("invalid_credentials", 401, "邮箱或密码错误")
 	}
 	a, t, e := s.Auth.Login(r.Context(), b.Email, b.Method, b.Password, b.Code, b.Challenge, s.source(r))
 	var pending *service.PasswordVerificationPending

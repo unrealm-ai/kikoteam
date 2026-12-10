@@ -441,7 +441,7 @@ compose_exec() {
     while IFS= read -r item; do
         key=${item%%=*}
         case $key in
-            KIKO_LOCAL_STORAGE_HOST_ROOT|KIKO_LOCAL_UID|KIKO_LOCAL_GID|KIKO_HUB_TOKEN|KIKO_ENGINE_TOKEN) ;;
+            KIKO_LOCAL_STORAGE_HOST_ROOT|KIKO_LOCAL_UID|KIKO_LOCAL_GID|KIKO_HUB_TOKEN|KIKO_ENGINE_TOKEN|KIKO_LOCAL_FIRST_RUN) ;;
             KIKO_XHS_ACTIVATION_HOST_DIR)
                 if [ -z "$xhs_activation_dir" ]; then set -- -u "$key" "$@"; fi ;;
             KIKO_LOCAL_CODEX_DATA_ROOT|KIKO_LOCAL_CODEX_CONNECTION_HOST_DIR|KIKO_CODEX_MCP_HOST_PORT)
@@ -457,11 +457,12 @@ compose_exec() {
     KIKO_LOCAL_UID=$local_uid
     KIKO_LOCAL_GID=$local_gid
     export KIKO_LOCAL_STORAGE_HOST_ROOT KIKO_LOCAL_UID KIKO_LOCAL_GID
-    unset KIKO_HUB_TOKEN KIKO_ENGINE_TOKEN
+    unset KIKO_HUB_TOKEN KIKO_ENGINE_TOKEN KIKO_LOCAL_FIRST_RUN
     if [ "$command" = up ]; then
         KIKO_HUB_TOKEN=$hub_token
         KIKO_ENGINE_TOKEN=$engine_token
-        export KIKO_HUB_TOKEN KIKO_ENGINE_TOKEN
+        KIKO_LOCAL_FIRST_RUN=1
+        export KIKO_HUB_TOKEN KIKO_ENGINE_TOKEN KIKO_LOCAL_FIRST_RUN
     fi
     exec env "$@"
 }
@@ -512,6 +513,27 @@ retry_xhs_runtime() {
         die '小红书管理服务仍不可用；请检查 Docker 网络或镜像后重试 ./start.sh xhs。主服务未重启。'
 }
 
+local_first_run() {
+    if ! run_step '检查本地首次初始化' 45 compose_exec exec -T backend /app/backend local-first-run > "$scratch/first-run"; then
+        printf '%s\n' '本地首次初始化未完成，可正常打开工作台注册或登录。' >&2
+        return 0
+    fi
+    IFS= read -r login < "$scratch/first-run" || return 0
+    case $login in ''|*[!0123456789abcdef]*) return 0 ;; esac
+    [ "${#login}" -eq 64 ] || return 0
+    launch="$origin/#local-first-run=$login"
+    # Only a successful empty-database bootstrap emits a short-lived link.
+    # On headless hosts the administrator can sign in normally instead.
+    case $(uname -s) in
+        Darwin) open "$launch" >/dev/null 2>&1 && return 0 ;;
+        Linux)
+            if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null 2>&1; then
+                xdg-open "$launch" >/dev/null 2>&1 & return 0
+            fi ;;
+    esac
+    printf '%s\n' '无法自动打开浏览器。请打开工作台，用 kiko@localhost 和本地初始密码登录。' >&2
+}
+
 start_services() {
     revision='源码归档'
     if exists "$root/.git"; then
@@ -531,6 +553,7 @@ start_services() {
     start_xhs_watcher
     start_codex_watcher
     printf '已就绪 %s · Git %s\n' "$origin" "$revision"
+    local_first_run
 }
 
 argument_error() {

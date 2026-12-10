@@ -1,4 +1,11 @@
 const shell = {
+  'localFirstRun.title': '让 KIKO 助手使用本机 Codex？',
+  'localFirstRun.body': '你的电脑已登录 Codex。确认后，KIKO 会验证连接，把 {model} 加到当前工作区，并设为 KIKO 助手的模型。之后，助手会通过本机 Codex 处理请求，使用你已登录账号的 Codex 额度。KIKO 不会复制或上传你的登录凭据，也不会更改其他员工的模型。',
+  'localFirstRun.skipNote': '如果暂不使用，不会添加模型或绑定助手。你可以稍后在模型设置里手动配置。',
+  'localFirstRun.accept': '使用本机 Codex',
+  'localFirstRun.decline': '暂不使用',
+  'localFirstRun.failed': '暂未完成设置。你可以重试，或选择暂不使用。',
+
   // Navigation & view titles
   'nav.home': '首页',
   'nav.employees': 'AI 员工',

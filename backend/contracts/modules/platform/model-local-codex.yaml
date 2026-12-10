@@ -1,0 +1,56 @@
+discover:
+  post:
+    operationId: discoverWorkspaceLocalCodexModels
+    description: Workspace owner or admin only. With developer mode enabled, requests the configured host Codex catalog. Does not start an inference turn or save a model. No reachable signed-in Codex yields an empty catalog.
+    parameters:
+      - {name: workspace_id, in: path, required: true, schema: {type: string, format: uuid}}
+    responses:
+      '200':
+        description: Visible host model catalog
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [id]
+                    properties:
+                      id: {type: string}
+                      is_default: {type: boolean}
+                      reasoning:
+                        type: object
+                        properties:
+                          options: {type: array, items: {type: string}}
+                          default: {type: string}
+      '403': {description: Model management permission required}
+create:
+  post:
+    operationId: createWorkspaceDiscoveredLocalCodexModel
+    description: Workspace owner or admin only. Rechecks developer mode and the signed-in host catalog for the exact model and requested reasoning effort without submitting an inference turn. Creates a workspace Codex model only, not an assistant binding.
+    parameters:
+      - {name: workspace_id, in: path, required: true, schema: {type: string, format: uuid}}
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [model_id]
+            properties:
+              model_id: {type: string, maxLength: 256}
+              name: {type: string, maxLength: 100}
+              description: {type: string, maxLength: 2000}
+              codex_default_effort: {type: string}
+    responses:
+      '201':
+        description: Local Codex model saved
+        content:
+          application/json:
+            schema: {$ref: './model-schemas.yaml#/ModelProfile'}
+      '403': {description: Model management permission required or developer mode disabled}
+      '422': {description: The current host catalog does not verify the selection}

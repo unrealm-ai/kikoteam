@@ -185,8 +185,8 @@ func (t *authTx) RevokeSessions(ctx context.Context, id string) error {
 	_, e := t.tx.ExecContext(ctx, `DELETE FROM platform_sessions WHERE account_id=$1`, id)
 	return e
 }
-func createSession(ctx context.Context, q querier, hash, id string, expiry time.Time) error {
-	if _, e := q.ExecContext(ctx, `WITH claim AS (
+func claimInitialAdmin(ctx context.Context, q querier, id string) error {
+	_, err := q.ExecContext(ctx, `WITH claim AS (
 		UPDATE platform_admin_state
 		SET initialized_by=$1, initialized_at=now()
 		WHERE singleton AND initialized_at IS NULL
@@ -195,7 +195,12 @@ func createSession(ctx context.Context, q querier, hash, id string, expiry time.
 	)
 	UPDATE platform_accounts
 	SET is_platform_admin=true, platform_admin_version=platform_admin_version+1
-	WHERE id IN (SELECT initialized_by FROM claim) AND mcp_workspace_id IS NULL`, id); e != nil {
+	WHERE id IN (SELECT initialized_by FROM claim) AND mcp_workspace_id IS NULL`, id)
+	return err
+}
+
+func createSession(ctx context.Context, q querier, hash, id string, expiry time.Time) error {
+	if e := claimInitialAdmin(ctx, q, id); e != nil {
 		return e
 	}
 	_, e := q.ExecContext(ctx, `INSERT INTO platform_sessions(token_hash,account_id,expires_at) VALUES($1,$2,$3)`, hash, id, expiry)

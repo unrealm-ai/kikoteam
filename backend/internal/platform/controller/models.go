@@ -7,11 +7,16 @@ import (
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 )
 
+const modelLocalCodexDiscover = "POST /api/v1/workspaces/{workspace_id}/model-profiles/local-codex/discover"
+const modelLocalCodexCreate = "POST /api/v1/workspaces/{workspace_id}/model-profiles/local-codex"
+
 func (s *Server) modelRoutes(m *http.ServeMux) {
 	if s.Models == nil {
 		return
 	}
 	for pattern, op := range map[string]operation{
+		modelLocalCodexDiscover:                                                                s.modelDiscoverLocalCodex,
+		modelLocalCodexCreate:                                                                  s.modelCreateLocalCodex,
 		"GET /api/v1/workspaces/{workspace_id}/model-profiles":                                 s.modelsList,
 		"POST /api/v1/workspaces/{workspace_id}/model-profiles":                                s.modelCreate,
 		"POST /api/v1/workspaces/{workspace_id}/model-profiles/test":                           s.modelTest,
@@ -23,6 +28,28 @@ func (s *Server) modelRoutes(m *http.ServeMux) {
 		m.HandleFunc(pattern, s.wrap(pattern, op))
 	}
 }
+func (s *Server) modelDiscoverLocalCodex(_ http.ResponseWriter, r *http.Request) (any, int, error) {
+	a, err := s.actor(r)
+	if err != nil {
+		return nil, 0, err
+	}
+	models, err := s.Models.DiscoverLocalCodex(r.Context(), r.PathValue("workspace_id"), a.ID)
+	return map[string]any{"items": models}, 200, err
+}
+
+func (s *Server) modelCreateLocalCodex(_ http.ResponseWriter, r *http.Request) (any, int, error) {
+	a, err := s.actor(r)
+	if err != nil {
+		return nil, 0, err
+	}
+	var req service.DiscoveredLocalCodexModel
+	if err := decode(r, &req); err != nil {
+		return nil, 0, err
+	}
+	out, err := s.Models.SaveDiscoveredLocalCodex(r.Context(), r.PathValue("workspace_id"), a.ID, req)
+	return out, 201, err
+}
+
 func (s *Server) modelsList(_ http.ResponseWriter, r *http.Request) (any, int, error) {
 	a, e := s.actor(r)
 	if e != nil {

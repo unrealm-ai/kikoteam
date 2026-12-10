@@ -1,6 +1,12 @@
 import { t } from '../i18n';
 import type { AuthSessionResponse, UserProfile, WorkspaceInfo, SendEmailCodeResponse } from '../types';
 import { D2ApiError } from './client';
+export function takeLocalFirstRunToken(): string {
+  if (typeof location === 'undefined' || !location.hash.startsWith('#local-first-run=')) return '';
+  const token = location.hash.slice('#local-first-run='.length);
+  history.replaceState(null, '', location.pathname + location.search);
+  return /^[0-9a-f]{64}$/.test(token) ? token : '';
+}
 export function readInvitationToken(): string {
   const url = new URL(location.href);
   let token = url.searchParams.get('invitation_token') || '';
@@ -50,6 +56,7 @@ export type AuthConfig = {
   initial_admin_setup?: boolean;
 };
 export const platformAuth = {
+  redeemLocalFirstRun: (token: string) => platformRequest<void>('/auth/local-first-run', post({ token })),
   getConfig: () => platformRequest<AuthConfig>('/auth/options'),
   getMe: async () => userFromWire((await platformRequest<SessionWire>('/me')).user),
   getWorkspaces: async () => {

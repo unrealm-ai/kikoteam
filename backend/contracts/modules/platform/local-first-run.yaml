@@ -1,0 +1,42 @@
+login:
+  post:
+    operationId: redeemLocalFirstRun
+    description: Standard loopback launcher only. Exchanges the unexpired, single-use local launcher token for an HttpOnly session. Requires matching Host and Origin and the standard CSRF header. A second attempt cannot issue a session.
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [token]
+            properties:
+              token: {type: string, pattern: '^[0-9a-f]{64}$'}
+    responses:
+      '204': {description: Session issued}
+      '401': {description: Invalid, expired or already redeemed token}
+      '403': {description: CSRF rejected}
+      '404': {description: Local first-run endpoint disabled}
+choice:
+  post:
+    operationId: chooseLocalFirstRunCodex
+    description: Requires the original authenticated local setup administrator and matching origin. Accept verifies the discovered model and saves it with the assistant binding in a single transaction. Decline closes the offer without creating a model. A previously declined or bound offer cannot bind again.
+    parameters:
+      - {name: workspace_id, in: path, required: true, schema: {type: string, format: uuid}}
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [accept]
+            properties:
+              accept: {type: boolean}
+    responses:
+      '204': {description: Choice saved}
+      '401': {description: Not authenticated}
+      '403': {description: CSRF rejected or developer mode disabled}
+      '404': {description: Local first-run endpoint disabled}
+      '409': {description: Offer unavailable, changed or already handled}
+      '422': {description: Model verification failed}

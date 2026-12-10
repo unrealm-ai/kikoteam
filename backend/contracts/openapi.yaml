@@ -7,6 +7,10 @@ info:
     atomically creates an account, a personal workspace and a session; invitation acceptance is a separate authenticated step.
     Unexpected database errors fail only the current request.'
 paths:
+  /api/v1/auth/local-first-run:
+    $ref: ./modules/platform/local-first-run.yaml#/login
+  /api/v1/workspaces/{workspace_id}/local-first-run/codex:
+    $ref: ./modules/platform/local-first-run.yaml#/choice
   /api/v1/workspaces/{workspace_id}/agents/{agent_id}/maintainers:
     $ref: ./modules/platform/agent-maintainers.yaml#/item
   /mcp/workspace/{token}:
@@ -373,6 +377,10 @@ paths:
     $ref: ./modules/platform/github-oauth-app.yaml#/settings
   /api/v1/workspaces/{workspace_id}/model-profiles:
     $ref: ./modules/platform/model-profiles.yaml
+  /api/v1/workspaces/{workspace_id}/model-profiles/local-codex/discover:
+    $ref: ./modules/platform/model-local-codex.yaml#/discover
+  /api/v1/workspaces/{workspace_id}/model-profiles/local-codex:
+    $ref: ./modules/platform/model-local-codex.yaml#/create
   /api/v1/workspaces/{workspace_id}/model-profiles/test:
     $ref: ./modules/platform/model-test.yaml
   /api/v1/workspaces/{workspace_id}/model-profiles/{model_profile_id}:

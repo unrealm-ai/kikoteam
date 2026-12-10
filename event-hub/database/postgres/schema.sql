@@ -4900,6 +4900,24 @@ CREATE TABLE public.platform_landing_page_settings (
 
 
 --
+-- Name: platform_local_first_run; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_local_first_run (
+    singleton boolean DEFAULT true NOT NULL,
+    account_id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    login_hash text,
+    login_expires_at timestamp with time zone NOT NULL,
+    model_id text DEFAULT ''::text NOT NULL,
+    choice text DEFAULT 'pending'::text NOT NULL,
+    CONSTRAINT platform_local_first_run_choice_check CHECK ((choice = ANY (ARRAY['pending'::text, 'declined'::text, 'unavailable'::text, 'bound'::text]))),
+    CONSTRAINT platform_local_first_run_login_hash_check CHECK (((login_hash IS NULL) OR (length(login_hash) = 64))),
+    CONSTRAINT platform_local_first_run_singleton_check CHECK (singleton)
+);
+
+
+--
 -- Name: platform_mail_settings; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -7663,6 +7681,14 @@ ALTER TABLE ONLY public.platform_invitations
 
 ALTER TABLE ONLY public.platform_landing_page_settings
     ADD CONSTRAINT platform_landing_page_settings_pkey PRIMARY KEY (singleton);
+
+
+--
+-- Name: platform_local_first_run platform_local_first_run_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_local_first_run
+    ADD CONSTRAINT platform_local_first_run_pkey PRIMARY KEY (singleton);
 
 
 --
@@ -12330,6 +12356,22 @@ ALTER TABLE ONLY public.platform_invitations
 
 ALTER TABLE ONLY public.platform_landing_page_settings
     ADD CONSTRAINT platform_landing_page_settings_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.platform_accounts(id) ON DELETE SET NULL;
+
+
+--
+-- Name: platform_local_first_run platform_local_first_run_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_local_first_run
+    ADD CONSTRAINT platform_local_first_run_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.platform_accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_local_first_run platform_local_first_run_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_local_first_run
+    ADD CONSTRAINT platform_local_first_run_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.platform_workspaces(id) ON DELETE CASCADE;
 
 
 --

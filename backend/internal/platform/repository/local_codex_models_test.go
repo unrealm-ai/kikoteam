@@ -344,3 +344,61 @@ func TestPostgresLocalCodexEffortResolvedPerTurn(t *testing.T) {
 		reviewFinishTurn(t, db, session.ID, input.ID, turn)
 	}
 }
+
+type catalogFixture struct {
+	list, validate, infer int
+}
+
+func (f *catalogFixture) Models(context.Context) ([]service.LocalCodexModel, error) {
+	f.list++
+	return []service.LocalCodexModel{{ID: "gpt-test-sol", IsDefault: true}}, nil
+}
+func (f *catalogFixture) VerifyCatalog(ctx context.Context, id string) (*service.CodexReasoning, error) {
+	f.validate++
+	return (localCodexFixture{}).Verify(ctx, id)
+}
+func (f *catalogFixture) Verify(context.Context, string) (*service.CodexReasoning, error) {
+	f.infer++
+	return nil, errors.New("model creation must not use inference")
+}
+
+func TestExistingWorkspaceLocalCodexCatalogSaveWithoutInference(t *testing.T) {
+	db, models, workspace, actor := modelFixture(t)
+	ctx := t.Context()
+	catalog := &catalogFixture{}
+	models.LocalCodex = catalog
+	list, err := models.DiscoverLocalCodex(ctx, workspace, actor)
+	if err != nil || len(list) != 1 || !list[0].IsDefault {
+		t.Fatalf("catalog: %v, %v", list, err)
+	}
+	req := service.DiscoveredLocalCodexModel{ModelID: list[0].ID, CodexDefaultEffort: "high"}
+	saved, err := models.SaveDiscoveredLocalCodex(ctx, workspace, actor, req)
+	if err != nil || saved.Name != list[0].ID || saved.Protocol != service.LocalCodexProtocol ||
+		saved.IsDefault || saved.HasKey || saved.CodexReasoning == nil || saved.CodexReasoning.ConfiguredDefault != "high" {
+		t.Fatalf("catalog save: %+v, %v", saved, err)
+	}
+	req.ModelID = "missing"
+	if _, err := models.SaveDiscoveredLocalCodex(ctx, workspace, actor, req); err == nil {
+		t.Fatal("stale model ID saved")
+	}
+	if catalog.list != 1 || catalog.validate != 2 || catalog.infer != 0 {
+		t.Fatalf("unexpected probe activity: %+v", catalog)
+	}
+	other := service.NewID()
+	insertWorkspaceAccount(t, db, other, "catalog-member@example.test")
+	reviewExec(t, db, `INSERT INTO platform_members(workspace_id,user_id,status,role) VALUES($1,$2,'active','member')`, workspace, other)
+	if _, err := models.DiscoverLocalCodex(ctx, workspace, other); err == nil {
+		t.Fatal("member could discover the catalog")
+	}
+	if _, err := models.SaveDiscoveredLocalCodex(ctx, workspace, other, req); err == nil {
+		t.Fatal("member could create a model")
+	}
+	reviewExec(t, db, `UPDATE platform_developer_mode_settings SET enabled=false WHERE singleton`)
+	list, err = models.DiscoverLocalCodex(ctx, workspace, actor)
+	if err != nil || len(list) != 0 || catalog.list != 1 {
+		t.Fatalf("disabled developer mode reached Codex: %v, %v", list, err)
+	}
+	if _, err := models.SaveDiscoveredLocalCodex(ctx, workspace, actor, req); err == nil || catalog.validate != 2 {
+		t.Fatal("disabled developer mode reached catalog validation")
+	}
+}

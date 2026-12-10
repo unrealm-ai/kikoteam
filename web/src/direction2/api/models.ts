@@ -72,7 +72,12 @@ export interface ModelTestResult {
 }
 const base = (workspace: string) => `/workspaces/${encodeURIComponent(workspace)}/model-profiles`;
 const resource = (workspace: string, id: string) => `${base(workspace)}/${encodeURIComponent(id)}`;
+export interface LocalCodexModel { id: string; is_default?: boolean; reasoning?: CodexReasoning }
 export const modelProfilesApi = {
+  discoverLocalCodex: (workspace: string, signal: AbortSignal) =>
+    platformRequest<{items: LocalCodexModel[]}>(`${base(workspace)}/local-codex/discover`, { ...post({}), signal: AbortSignal.any([signal, AbortSignal.timeout(45000)]) }),
+  saveDiscoveredCodex: (workspace: string, model: { model_id: string; name: string; description: string; codex_default_effort?: string }) =>
+    platformRequest<ModelProfile>(`${base(workspace)}/local-codex`, { ...post(model), signal: AbortSignal.timeout(55000) }),
   choices: (workspace: string, page = 1, signal?: AbortSignal) => platformRequest<{ items: ModelChoice[]; total: number; page: number; page_size: number }>(
     `${base(workspace)}?include_platform=true&page=${page}&page_size=20`, signal ? { signal } : {}
   ),

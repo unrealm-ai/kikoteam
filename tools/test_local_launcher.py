@@ -63,6 +63,9 @@ case "$*" in
       *compose.xiaohongshu-backend.yaml*) sed -n 's/^KIKO_XHS_RUNTIME_TOKEN=//p' .env > home/xhs-backend-token ;;
     esac
     exit 0 ;;
+  *' exec -T backend /app/backend local-first-run'*)
+    [ "${FIRST_RUN_TOKEN:-}" = "" ] || printf '%s\n' "$FIRST_RUN_TOKEN"
+    exit 0 ;;
   *' exec -T backend sh -ec '*)
     IFS= read -r candidate && [ -f home/xhs-backend-token ] &&
         [ "$candidate" = "$(cat home/xhs-backend-token)" ]
@@ -142,6 +145,22 @@ exit 0
         self.assertIn(" ps", self.commands()[-1])
         self.launch("logs")
         self.assertIn(" logs", self.commands()[-1])
+
+    def test_first_run_opens_browser_only_with_bootstrap_token(self):
+        self.stub("open", 'printf "%s\\n" "$1" > "$HOME/opened"')
+        self.stub("xdg-open", 'printf "%s\\n" "$1" > "$HOME/opened"')
+        token = "b" * 64
+        opened = self.root / "home/opened"
+        result = self.launch(FIRST_RUN_TOKEN=token, DISPLAY="fixture:0")
+        for _ in range(50):
+            if opened.exists() and opened.stat().st_size:
+                break
+            time.sleep(0.02)
+        self.assertEqual(opened.read_text(), f"http://localhost:18080/#local-first-run={token}\n")
+        self.assertNotIn(token, result.stdout + result.stderr)
+        opened.unlink()
+        self.launch(OLD_VOLUME="yes", DISPLAY="fixture:0")
+        self.assertFalse(opened.exists())
 
     def test_xhs_web_wake_prepared_by_normal_start_and_removed_on_down(self):
         for name in ("tools/local-xhs-watcher.sh",

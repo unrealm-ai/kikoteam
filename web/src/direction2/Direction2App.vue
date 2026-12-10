@@ -24,7 +24,7 @@ import AuthView from './views/AuthView.vue';
 import InvitationView from './views/InvitationView.vue';
 import ReferralInvite from './views/ReferralInvite.vue';
 import { referralCodeFromPath } from './api/referrals';
-import { readInvitationToken, realPlatform, platformRequest, post, workspaceFromWire, type WorkspaceWire } from './api/platform';
+import { takeLocalFirstRunToken, platformAuth, readInvitationToken, realPlatform, platformRequest, post, workspaceFromWire, type WorkspaceWire } from './api/platform';
 import { activeWorkspaceId, pendingApprovalsCount, clearAuthToken, D2ApiError } from './api/client';
 import { authApi, dashboardApi } from './api';
 import type { UserProfile, WorkspaceInfo, GlobalSearchResultItem, AuthSessionResponse } from './types';
@@ -157,6 +157,35 @@ const shellError = ref('');
 const currentUser = ref<UserProfile | null>(null);
 const canOpenPlatformAdmin = computed(() => realPlatform && currentUser.value?.isPlatformAdmin === true);
 const assistantEntry = ref<AssistantEntry>();
+const localFirstRunToken = realPlatform ? takeLocalFirstRunToken() : '';
+const localCodexBusy = ref(false);
+const localCodexFailed = ref(false);
+const settledLocalCodex = ref('');
+const localCodexOffer = computed(() =>
+  settledLocalCodex.value === activeWorkspaceId.value ? '' : assistantEntry.value?.local_codex_offer || '',
+);
+async function chooseLocalCodex(accept: boolean) {
+  if (localCodexBusy.value || !localCodexOffer.value) return;
+  const ws = activeWorkspaceId.value;
+  const actor = currentUser.value?.id;
+  localCodexBusy.value = true;
+  localCodexFailed.value = false;
+  try {
+    await assistantApi.chooseLocalCodex(ws, accept, AbortSignal.timeout(55000));
+    if (activeWorkspaceId.value === ws && currentUser.value?.id === actor) {
+      settledLocalCodex.value = ws;
+      const updated = await assistantApi.entry(ws, AbortSignal.timeout(10000)).catch(() => undefined);
+      if (updated && activeWorkspaceId.value === ws && currentUser.value?.id === actor) {
+        assistantEntry.value = updated;
+        if (accept) openAssistant();
+      }
+    }
+  } catch {
+    if (activeWorkspaceId.value === ws && currentUser.value?.id === actor) localCodexFailed.value = true;
+  } finally {
+    localCodexBusy.value = false;
+  }
+}
 const assistantOpenRequest = ref(0);
 const assistantDemo = ref<{card: AssistantCard; workspace: string; agent: string; key: string}>();
 const assistantNavActive = computed(() => !!assistantEntry.value?.agent_id && currentView.value === 'chat' && !subParam.value && targetEmployeeId.value === assistantEntry.value.agent_id);
@@ -504,7 +533,12 @@ function handleViewportChange(e: MediaQueryListEvent) {
 }
 
 onMounted(() => {
-  bootstrapShell();
+  if (localFirstRunToken) {
+    // The fragment was stripped before any requests, and is only exchanged once.
+    void platformAuth.redeemLocalFirstRun(localFirstRunToken).catch(() => {}).then(() => bootstrapShell());
+  } else {
+    void bootstrapShell();
+  }
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
     mobileMq = window.matchMedia('(max-width: 960px)');
     isMobileViewport.value = mobileMq.matches;
@@ -1253,6 +1287,18 @@ function openApproval(id: string) {
         </div>
 
         <WorkspaceMcpDrawer v-if="showWorkspaceMcp && currentWorkspace" :key="currentWorkspace.id" :workspace-id="currentWorkspace.id" :workspace-name="currentWorkspace.name" :can-manage="['owner','admin'].includes(currentWorkspace.role)" @close="showWorkspaceMcp = false" />
+        <NModal :show="Boolean(localCodexOffer)" preset="card" :title="t('shell.localFirstRun.title')"
+          :closable="false" :mask-closable="false" :close-on-esc="false" style="width: min(460px, 94vw)">
+          <p>{{ t('shell.localFirstRun.body', { model: localCodexOffer }) }}</p>
+          <p>{{ t('shell.localFirstRun.skipNote') }}</p>
+          <NAlert v-if="localCodexFailed" type="error">{{ t('shell.localFirstRun.failed') }}</NAlert>
+          <template #footer>
+            <div style="display: flex; gap: 8px; justify-content: flex-end;">
+              <NButton :disabled="localCodexBusy" @click="chooseLocalCodex(false)">{{ t('shell.localFirstRun.decline') }}</NButton>
+              <NButton type="primary" :loading="localCodexBusy" @click="chooseLocalCodex(true)">{{ t('shell.localFirstRun.accept') }}</NButton>
+            </div>
+          </template>
+        </NModal>
         <NModal v-model:show="showCreateWorkspace" preset="card" :title="t('shell.account.createWorkspace')" style="width: min(460px, 94vw)">
           <NInput v-model:value="newWorkspaceName" maxlength="100" :placeholder="t('shell.workspace.namePlaceholder')" />
           <NAlert v-if="workspaceCreateError" type="error">{{ workspaceCreateError }}</NAlert>

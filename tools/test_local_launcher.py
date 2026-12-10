@@ -156,7 +156,7 @@ exit 0
             if opened.exists() and opened.stat().st_size:
                 break
             time.sleep(0.02)
-        self.assertEqual(opened.read_text(), f"http://localhost:18080/#local-first-run={token}\n")
+        self.assertEqual(opened.read_text(), f"http://localhost:18080/login#local-first-run={token}\n")
         self.assertNotIn(token, result.stdout + result.stderr)
         opened.unlink()
         self.launch(OLD_VOLUME="yes", DISPLAY="fixture:0")

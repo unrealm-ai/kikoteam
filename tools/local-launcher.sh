@@ -521,7 +521,7 @@ local_first_run() {
     IFS= read -r login < "$scratch/first-run" || return 0
     case $login in ''|*[!0123456789abcdef]*) return 0 ;; esac
     [ "${#login}" -eq 64 ] || return 0
-    launch="$origin/#local-first-run=$login"
+    launch="$origin/login#local-first-run=$login"
     # Only a successful empty-database bootstrap emits a short-lived link.
     # On headless hosts the administrator can sign in normally instead.
     case $(uname -s) in

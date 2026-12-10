@@ -6,8 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/unrealm-ai/kikoteam/agent-engine/internal/codexlab"
-	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/harness"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
 )
 
@@ -21,28 +20,12 @@ type steering struct {
 	removedDuringCancel atomic.Pointer[repository.Input]
 }
 
-func (s *steering) matchingUser(update pi.Update) *repository.Input {
-	if update["type"] != "message_end" {
+func (s *steering) matchingUser(update harness.Event) *repository.Input {
+	if update.Kind != harness.UserMessage || !update.UserTextKnown {
 		return nil
-	}
-	message, _ := update["message"].(map[string]any)
-	if message["role"] != "user" {
-		return nil
-	}
-	text, ok := message["content"].(string)
-	if !ok {
-		blocks, _ := message["content"].([]any)
-		if len(blocks) != 1 {
-			return nil
-		}
-		block, _ := blocks[0].(map[string]any)
-		if block["type"] != "text" {
-			return nil
-		}
-		text, ok = block["text"].(string)
 	}
 	input := s.pending.Load()
-	if !ok || input == nil || text != input.Text {
+	if input == nil || update.Text != input.Text {
 		return nil
 	}
 	return input
@@ -69,7 +52,7 @@ func earlierDeadline(a, b time.Time) time.Time {
 }
 
 type steeringClient interface {
-	GetState(context.Context) (pi.State, error)
+	GetState(context.Context) (harness.State, error)
 	Alive() bool
 	Steer(context.Context, string) (string, error)
 }
@@ -125,7 +108,7 @@ func (w *Worker) steer(ctx context.Context, work repository.Work, turn repositor
 	}
 	state.pending.Store(input)
 	disposition, err := client.Steer(ctx, input.Text)
-	if errors.Is(err, codexlab.ErrSteerNotAdmitted) {
+	if errors.Is(err, harness.ErrSteerNotAdmitted) {
 		// An explicit App Server rejection or an already-cleared native
 		// turn is evidence this input was not admitted, unlike a disconnect.
 		// Do not try to steer again into this closing turn.
@@ -135,7 +118,7 @@ func (w *Worker) steer(ctx context.Context, work repository.Work, turn repositor
 		}
 		return nil // The prompt reader already saw a committed native item.
 	}
-	if errors.Is(err, pi.ErrCommandRejected) {
+	if errors.Is(err, harness.ErrInputRejected) {
 		err = errors.Join(err, store.ContextReceipt(ctx, work, input.ID, "absent"))
 	}
 	if disposition == "handled" {

@@ -12,15 +12,16 @@ import (
 	"sort"
 
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/codexlab"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/harness"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
-	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
 	toolcontract "github.com/unrealm-ai/kikoteam/contracts/mcp"
+	"github.com/unrealm-ai/kikoteam/contracts/prompts"
 )
 
 // Codex uses the same signed Manager routes as Pi, never the Pi extension's
 // privileged endpoints. Only a grant for the current input can open a route.
-func labServers(c pi.Config, endpoint integration.Endpoint, backend string, allowStart bool) map[string]codexlab.MCPServer {
+func labServers(c harness.SessionConfig, taskSpaceHistory harness.AuthorizedRoute, endpoint integration.Endpoint, backend string, allowStart bool) map[string]codexlab.MCPServer {
 	out := map[string]codexlab.MCPServer{}
 	base, _ := url.Parse(backend)
 	permit := map[string]bool{}
@@ -114,9 +115,9 @@ func labServers(c pi.Config, endpoint integration.Endpoint, backend string, allo
 		headers, _ := entry["headers"].(map[string]string)
 		add(attachmentMCPServer, address, headers, []string{"file_materialize"}, 0)
 	}
-	if cfg := c.HumanTools; cfg.TaskSpaceHistoryToken != "" {
-		add("task_space_history", cfg.TaskSpaceHistoryURL, map[string]string{
-			"Authorization": "Bearer " + cfg.TaskSpaceHistoryToken, "X-Kiko-Task-Space-Input": cfg.Input,
+	if cfg := taskSpaceHistory; cfg.Token != "" {
+		add("task_space_history", cfg.URL, map[string]string{
+			"Authorization": "Bearer " + cfg.Token, "X-Kiko-Task-Space-Input": cfg.Input,
 		}, spaceHistoryTools, 0)
 	}
 	for name, entry := range c.RelayServers {
@@ -132,7 +133,7 @@ func labServers(c pi.Config, endpoint integration.Endpoint, backend string, allo
 	return out
 }
 
-func projectCodexGroupHistory(out map[string]codexlab.MCPServer, c pi.Config, backend string) {
+func projectCodexGroupHistory(out map[string]codexlab.MCPServer, c harness.SessionConfig, backend string) {
 	const name = "group_history"
 	managerURL := backend + "/mcp/group-history"
 	var address string
@@ -214,6 +215,69 @@ type bridgedCodex struct {
 
 func (c *bridgedCodex) Close() error { c.cleanup(); return c.Client.Close() }
 
+func (c *bridgedCodex) persistNativeReference() error {
+	return writeCodexSessionRecord(c.recordDirectory, c.SessionID(), c.protocol)
+}
+
+func (c *bridgedCodex) settleTools(ctx context.Context) (toolSettlement, error) {
+	receipt, uncertain, err := c.gate.Seal(ctx)
+	out := toolSettlement{humanUnresolved: uncertain == "human", workUnresolved: uncertain == "handoff"}
+	switch receipt.Kind {
+	case "human":
+		out.humanRequest = receipt.ID
+	case "handoff":
+		out.workBoundary = receipt.ID
+	}
+	return out, err
+}
+
+func (w *Worker) planCodex(current repository.Work, turn repository.Turn, cfg integration.HarnessConfig,
+	endpoint *integration.Endpoint, config harness.SessionConfig, turnContext harness.TurnContext, taskSpaceHistory harness.AuthorizedRoute, runtimeDir string, lane groupNativeLane) (turnLaunch, error) {
+	if cfg.WorkRole == "assignee" || cfg.WorkRole == "review" || turn.Input.CorrectionOnly && cfg.CardBoundaryMCPToken == "" {
+		return turnLaunch{}, errors.New("Codex does not support this execution scope")
+	}
+	if !cfg.EmployeeResourcesAllowed() {
+		*endpoint = integration.Endpoint{}
+	}
+	servers := labServers(config, taskSpaceHistory, *endpoint, w.Backend.URL,
+		current.Mode == "chat" && cfg.SubSessions && cfg.CardToken != "" && !cfg.ReportOnly)
+	if turn.Input.CorrectionOnly {
+		// Deliberately empty before mounting the restricted approval lane.
+		servers = map[string]codexlab.MCPServer{}
+	}
+	configureCodexBoundaries(servers, cfg, turn, w.Backend.URL)
+	instruction := codexTurnInstructions(config, turnContext, servers)
+	// The initial resource selection is common; this adapter projects it
+	// into the native Runner read path and the Codex MCP allowlist.
+	cfg.Resources.Skills = config.Skills
+	skillPrompt, err := projectCodexResources(w.Root, w.Backend.URL, current, turn, cfg, servers)
+	if err != nil {
+		return turnLaunch{}, err
+	}
+	if current.CardHandoffExecution && !turn.Input.CorrectionOnly {
+		if err = requireCodexHandoffCardTools(servers); err != nil {
+			return turnLaunch{}, err
+		}
+	}
+	if skillPrompt != "" {
+		instruction += "\n" + skillPrompt
+	}
+	model := config.Model
+	signature := labSignature(model.Protocol+"\x00"+model.BaseURL+"\x00"+model.ID+"\x00"+model.Key+"\x00"+cfg.ReasoningEffort, instruction, servers)
+	if lane.persistent {
+		signature = digest([]byte(signature + "\x00" + lane.key))
+	}
+	return turnLaunch{
+		signature: signature, nativeRuntimeDirectory: runtimeDir,
+		humanBoundary:   cfg.CardBoundaryMCPToken != "",
+		workBoundary:    cfg.CardBoundaryMCPToken != "" && !turn.Input.CorrectionOnly,
+		allowCommentary: cfg.EmployeeResourcesAllowed() && (turn.Input.PrincipalType == "web" || turn.Input.PrincipalType == "channel"),
+		start: func(ctx context.Context, native string, _ *harness.StartupTimings) (harness.Client, error) {
+			return w.startCodex(ctx, current, turn.Input, cfg, instruction, native, servers)
+		},
+	}, nil
+}
+
 func (w *Worker) startCodex(ctx context.Context, current repository.Work, input repository.Input, cfg integration.HarnessConfig, instruction, nativeID string, servers map[string]codexlab.MCPServer) (harnessClient, error) {
 	protocol := cfg.Configuration.Protocol
 	target, err := codexlab.ResolveTurnEndpoint(ctx, protocol)
@@ -292,4 +356,20 @@ func writeCodexSessionRecord(dir, nativeID, protocol string) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), file)
+}
+
+func codexTurnInstructions(prepared harness.SessionConfig, turn harness.TurnContext, servers map[string]codexlab.MCPServer) string {
+	instruction := prepared.Instruction
+	if !prepared.Chat || !prepared.ChatPromptManaged {
+		instruction += "\n\n" + prompts.Text("session/input-source")
+	}
+	runnerGuidance := ""
+	if _, runnerAvailable := servers["kiko_runner"]; runnerAvailable {
+		runnerGuidance = "\n" + prompts.Text("session/runner-tool-boundary")
+	}
+	instruction += "\n\n" + prompts.Fill("session/kiko-tool-boundary", map[string]string{"runner_guidance": runnerGuidance})
+	if reminder := renderChatSystemReminder(turn.ChatClock, turn.ChatTurnInstruction); reminder != "" {
+		instruction += "\n\n" + reminder
+	}
+	return instruction
 }

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/harness"
 	"github.com/unrealm-ai/kikoteam/contracts/prompts"
 )
 
@@ -18,13 +19,7 @@ const (
 	taskMaxOutputTokens = 64 * 1024
 )
 
-type Model struct {
-	Vision   bool   `json:"supports_images,omitempty"`
-	Protocol string `json:"protocol"`
-	BaseURL  string `json:"base_url"`
-	ID       string `json:"model_id"`
-	Key      string `json:"-"`
-}
+type Model = harness.Model
 
 type Config struct {
 	Lifetime              *os.File `json:"-"`
@@ -52,13 +47,7 @@ type Config struct {
 	ChatMCP               map[string]ChatMCPServer     `json:"-"`
 }
 
-type RelayServer struct {
-	Tools        []MCPDefinition   `json:"tools,omitempty"`
-	Revision     string            `json:"revision,omitempty"`
-	Timeout      int               `json:"timeout,omitempty"`
-	URL          string            `json:"url"`
-	ToolExposure map[string]string `json:"toolExposure"`
-}
+type RelayServer = harness.RelayServer
 
 func (c Config) maxOutputTokens() int {
 	if c.Chat {

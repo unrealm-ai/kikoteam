@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/harness"
 )
 
 type commandResult struct {
@@ -17,20 +19,21 @@ type inputAck struct {
 	Disposition string `json:"disposition"`
 }
 
-type State struct {
-	SessionID           string `json:"sessionId"`
-	SessionFile         string `json:"sessionFile"`
-	IsStreaming         bool   `json:"isStreaming"`
-	PendingMessageCount int    `json:"pendingMessageCount"`
-}
+type State = harness.State
 
 func (c *Client) GetState(ctx context.Context) (State, error) {
 	data, err := c.call(ctx, "get_state", nil)
-	var state State
+	var state struct {
+		SessionID           string `json:"sessionId"`
+		SessionFile         string `json:"sessionFile"`
+		IsStreaming         bool   `json:"isStreaming"`
+		PendingMessageCount int    `json:"pendingMessageCount"`
+	}
 	if err == nil {
 		err = json.Unmarshal(data, &state)
 	}
-	return state, err
+	return State{SessionID: state.SessionID, SessionFile: state.SessionFile,
+		IsStreaming: state.IsStreaming, PendingMessageCount: state.PendingMessageCount}, err
 }
 
 // Abort acknowledges the native command; the Prompt owner still waits for
@@ -130,12 +133,12 @@ func (c *Client) waitPrompt(ctx context.Context, result <-chan commandResult, on
 
 // ErrToolBatchSettled distinguishes Pi ending after tool results from a
 // completed assistant reply. A platform tool must prove its own boundary.
-var ErrToolBatchSettled = errors.New("pi settled after a terminal tool batch")
+var ErrToolBatchSettled = harness.ErrTerminalToolBatch
 
 var (
-	ErrPromptAborted   = errors.New("pi execution aborted")
-	ErrPromptTruncated = errors.New("pi model output truncated")
-	ErrPromptModel     = errors.New("pi model execution failed")
+	ErrPromptAborted   = harness.ErrTurnAborted
+	ErrPromptTruncated = harness.ErrOutputTruncated
+	ErrPromptModel     = harness.ErrModelFailed
 )
 
 func promptOutcome(stop string, aborted bool) (string, error) {

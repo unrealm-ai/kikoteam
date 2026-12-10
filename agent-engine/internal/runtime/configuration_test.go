@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"errors"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/harness"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -301,7 +302,7 @@ func TestNegotiatedTaskVocabulary(t *testing.T) {
 	w := Worker{Backend: &integration.Backend{URL: "http://manager.invalid"}}
 	for _, modern := range []bool{false, true} {
 		cfg := integration.HarnessConfig{Mode: "chat", CardToken: "card", DelegationToken: "delegate", SubSessions: modern, FixedChatCatalog: true, ChatCatalogTaskCards: modern}
-		out := pi.Config{ChatMCP: map[string]pi.ChatMCPServer{}}
+		out := preparedSession{SessionConfig: harness.SessionConfig{ChatMCP: map[string]pi.ChatMCPServer{}}}
 		w.configureChatDelegation(&out, "input", cfg)
 		w.configureCardTools(&out, cfg)
 		cards := out.ChatMCP["task_cards"]
@@ -329,7 +330,7 @@ func TestMainChatMaterializerUsesOneToolNamespace(t *testing.T) {
 	for _, hasCards := range []bool{false, true} {
 		cfg := integration.HarnessConfig{Mode: "chat", FixedChatCatalog: true, ChatCatalogTaskCards: hasCards,
 			CardToken: "card", AttachmentToken: "input-only"}
-		out := pi.Config{Chat: true, ChatMCP: map[string]pi.ChatMCPServer{}}
+		out := preparedSession{SessionConfig: harness.SessionConfig{Chat: true, ChatMCP: map[string]pi.ChatMCPServer{}}}
 		w.configureFixedChatWorkCatalogue(&out, cfg)
 		w.configureConversationFiles(&out, repository.Work{Mode: "chat", ConversationID: "conversation"}, cfg)
 		spec, ok := out.ChatMCP["task_cards"]
@@ -349,7 +350,7 @@ func TestCardDelegationVisibleInOrdinaryIM(t *testing.T) {
 	w := Worker{Backend: &integration.Backend{URL: "http://manager.invalid"}}
 	channel := true
 	cfg := integration.HarnessConfig{Mode: "chat", CardToken: "card", DelegationToken: "delegate", SubSessions: true, ChatCatalogChannel: &channel, ChatDelegationCatalogToken: "schema", FixedChatCatalog: true, ChatCatalogTaskCards: true}
-	out := pi.Config{ChatMCP: map[string]pi.ChatMCPServer{}}
+	out := preparedSession{SessionConfig: harness.SessionConfig{ChatMCP: map[string]pi.ChatMCPServer{}}}
 	w.configureChatDelegation(&out, "input", cfg)
 	m := out.ChatMCP["task_delegation"]
 	if !strings.Contains(m.URL, "profile=conversation") ||
@@ -438,11 +439,13 @@ func TestAssistantTurnCredentialsNotExposedToChatOrCorrection(t *testing.T) {
 }
 
 func TestAssistantTurnSetupErrorIsNotSuccessfulModelTurn(t *testing.T) {
-	e := promptSetupFailure(map[string]any{"type": "extension_error", "event": "before_agent_start", "error": "[kiko_assistant_mcp_unavailable]"})
+	event, _ := pi.ProjectUpdate(pi.Update{"type": "extension_error", "event": "before_agent_start", "error": "[kiko_assistant_mcp_unavailable]"})
+	e := promptSetupFailure(event)
 	if !errors.Is(e, promptSetupError("assistant_mcp_unavailable")) || promptErrorKind(e) != "assistant_mcp_unavailable" {
 		t.Fatalf("wrong Assistant startup outcome: %v", e)
 	}
-	if e := promptSetupFailure(map[string]any{"type": "message_update", "event": "before_agent_start", "error": "[kiko_assistant_mcp_unavailable]"}); e != nil {
+	event, _ = pi.ProjectUpdate(pi.Update{"type": "message_update", "event": "before_agent_start", "error": "[kiko_assistant_mcp_unavailable]"})
+	if e := promptSetupFailure(event); e != nil {
 		t.Fatal("ordinary message content was treated as a trusted failure marker")
 	}
 }
@@ -598,7 +601,7 @@ func TestScopedChatInstructionDoesNotChangePiSignature(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out.Instruction != cfg.Configuration.Instruction || !out.ChatPromptManaged || out.HumanTools.ChatTurnInstruction != tc.prompt {
+		if out.Instruction != cfg.Configuration.Instruction || !out.ChatPromptManaged || out.TurnContext.ChatTurnInstruction != tc.prompt {
 			t.Fatalf("misplaced per-turn prompting for %s", tc.input)
 		}
 		if initial == "" {
@@ -628,7 +631,7 @@ func TestFixedChatTaskAndHumanDirectoryKeepsShapeAcrossRounds(t *testing.T) {
 			if !cfg.ReportOnly {
 				cfg.HumanMCPToken = kind + "-answer"
 			}
-			out := pi.Config{}
+			out := preparedSession{}
 			w.configureChatTurnMCP(&out, kind, cfg)
 			w.configureFixedChatWorkCatalogue(&out, cfg)
 			if len(out.ChatMCP) != 5 {

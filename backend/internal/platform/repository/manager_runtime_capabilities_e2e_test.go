@@ -80,8 +80,7 @@ func publishRuntimeDirectory(t *testing.T, ctx context.Context, s *service.Skill
 func runtimeCapabilityAcceptance(t *testing.T, ctx context.Context, db *sql.DB, runtime *service.RuntimeService, w, actor, agent, temp string, call func(string, string, any, string) map[string]any, wait func(func() bool), restart func()) {
 	t.Helper()
 	var calls, forbidden atomic.Int64
-	var pack service.CapabilityPackage
-	var packMu sync.Mutex
+	revokeConnection := make(chan service.PluginAccount, 1)
 	hanging := make(chan struct{}, 1)
 	hangingStopped := make(chan struct{})
 	release := make(chan struct{})
@@ -115,13 +114,15 @@ func runtimeCapabilityAcceptance(t *testing.T, ctx context.Context, db *sql.DB, 
 			}
 		}
 		if in.Query == "revoke" {
-			packMu.Lock()
-			defer packMu.Unlock()
-			off := false
-			var err error
-			pack, err = runtime.Packages.Update(ctx, w, actor, agent, pack.ID, service.PackagePatch{Version: pack.Version, Enabled: &off})
-			if err != nil {
-				return nil, nil, err
+			// A package edit affects later admissions. To stop an actual
+			// call within this admitted turn, revoke its pinned connection.
+			select {
+			case account := <-revokeConnection:
+				if err := runtime.Plugins.RevokeAccount(ctx, w, actor, agent, account.PluginID, account.Version, account.PluginVersionID); err != nil {
+					return nil, nil, err
+				}
+			case <-ctx.Done():
+				return nil, nil, ctx.Err()
 			}
 		}
 		return nil, map[string]string{"value": "plugin-ok"}, nil
@@ -168,6 +169,7 @@ func runtimeCapabilityAcceptance(t *testing.T, ctx context.Context, db *sql.DB, 
 	if err != nil {
 		t.Fatal(err)
 	}
+	revokeConnection <- account
 	var tool service.MCPTool
 	for _, v := range account.Tools {
 		if v.Name == "lookup" {
@@ -179,10 +181,7 @@ func runtimeCapabilityAcceptance(t *testing.T, ctx context.Context, db *sql.DB, 
 	}
 	source := publishRuntimeDirectory(t, ctx, runtime.Skills, w, actor, service.Skill{}, "v1")
 	v1 := publish("skill", "", source.ID, source.CurrentVersionID, 0).(service.Skill)
-	packMu.Lock()
-	pack, err = runtime.Packages.Create(ctx, w, actor, agent, service.PackageCreate{Name: "Runtime package", Skills: []service.PackageSkill{{SkillID: v1.ID, VersionID: v1.CurrentVersion.ID}}, Plugins: []service.PackagePlugin{{PluginID: p.ID, VersionID: p.VersionID}}})
-	packID := pack.ID
-	packMu.Unlock()
+	_, err = runtime.Packages.Create(ctx, w, actor, agent, service.PackageCreate{Name: "Runtime package", Skills: []service.PackageSkill{{SkillID: v1.ID, VersionID: v1.CurrentVersion.ID}}, Plugins: []service.PackagePlugin{{PluginID: p.ID, VersionID: p.VersionID}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,9 +211,10 @@ func runtimeCapabilityAcceptance(t *testing.T, ctx context.Context, db *sql.DB, 
 	finishUpgrade()
 	await(id, 1)
 	project := filepath.Join(temp, "state", "workspaces", w, "projects", "conv-"+c)
+	resultPath := filepath.Join(project, "skill-result.txt")
 	checkFile := func(want string) {
 		t.Helper()
-		data, e := os.ReadFile(filepath.Join(project, "skill-result.txt"))
+		data, e := os.ReadFile(resultPath)
 		if e != nil || string(data) != want {
 			t.Fatalf("packaged script result=%q err=%v want=%q", data, e, want)
 		}
@@ -232,15 +232,15 @@ func runtimeCapabilityAcceptance(t *testing.T, ctx context.Context, db *sql.DB, 
  (SELECT count(*) FROM manager_capability_calls WHERE session_id=$2 AND tool_name='lookup' AND status='succeeded')`, c, chat).Scan(&taskCount, &chatCalls); err != nil || taskCount != 1 || chatCalls != 1 || calls.Load() != 2 {
 		t.Fatalf("shared chat lookup: tasks=%d calls=%d upstream=%d err=%v", taskCount, chatCalls, calls.Load(), err)
 	}
-	packMu.Lock()
-	pack, err = runtime.Packages.Get(ctx, w, actor, agent, packID)
-	packMu.Unlock()
-	if err != nil {
+	// An explicit Skill invocation on the original execution still uses its
+	// admitted version. Require this turn to produce a fresh v1 result.
+	if err = os.Remove(resultPath); err != nil {
 		t.Fatal(err)
 	}
 	call("POST", base+"/sessions/"+id+"/inputs", map[string]string{"text": "/skill:report-skill capability-explicit"}, "cap-explicit")
 	await(id, 2)
-	checkFile("reference-v2")
+	checkFile("reference-v1")
+	// Only the execution admitted after the upgrade should use v2.
 	newID := create("capability-auto", "cap-v2")
 	await(newID, 1)
 	checkFile("reference-v2")
@@ -262,12 +262,17 @@ func runtimeCapabilityAcceptance(t *testing.T, ctx context.Context, db *sql.DB, 
 	if bytes.Contains(encoded, []byte(credential)) {
 		t.Fatal("plugin credential entered public events")
 	}
-	current, err := runtime.Packages.Get(ctx, w, actor, agent, packID)
+	revoked, err := runtime.Plugins.GetAccount(ctx, w, actor, agent, p.ID, p.VersionID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	on := true
-	if _, err = runtime.Packages.Update(ctx, w, actor, agent, packID, service.PackagePatch{Version: current.Version, Enabled: &on}); err != nil {
+	if revoked.Enabled || revoked.Version <= account.Version {
+		t.Fatal("plugin connection was not revoked during the turn")
+	}
+	// Restore a connection for the independent unknown-outcome scenario.
+	if _, err = runtime.Plugins.PutAccount(ctx, w, actor, agent, p.ID, service.PluginAccountPut{
+		Name: revoked.Name, PluginVersionID: p.VersionID, Secret: &credential, Version: revoked.Version,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	unknown := create("capability-unknown", "cap-unknown")
@@ -409,8 +414,8 @@ func runtimeCapabilityReply(t *testing.T, w http.ResponseWriter, body runtimeReq
 			if strings.Contains(text, "capability-auto") && (strings.Contains(all, "body-v1-only") || strings.Contains(all, "body-v2-only")) {
 				t.Error("automatic Skill body was eagerly injected")
 			}
-			if strings.Contains(text, "capability-explicit") && !strings.Contains(text, "body-v2-only") {
-				t.Error("resumed task did not expand the upgraded Skill body")
+			if strings.Contains(text, "capability-explicit") && (!strings.Contains(text, "body-v1-only") || strings.Contains(text, "body-v2-only")) {
+				t.Error("resumed task did not expand only the admitted Skill body")
 			}
 			arguments = map[string]any{"path": match[1]}
 		case 1:

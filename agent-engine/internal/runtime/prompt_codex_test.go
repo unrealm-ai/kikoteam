@@ -12,8 +12,8 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/codexlab"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/harness"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
-	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
 	"github.com/unrealm-ai/kikoteam/contracts/prompts"
 	"github.com/unrealm-ai/kikoteam/shared/localcodex"
@@ -148,7 +148,7 @@ func TestCodexWarmResumeKeepsProvenanceAndUserInputSeparate(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = client.Close() }()
-			if _, err := client.Prompt(ctx, expectedInput, nil, func(pi.Update) {}); err != nil {
+			if _, err := client.RunTurn(ctx, expectedInput, nil, func(harness.Event) {}); err != nil {
 				t.Fatal(err)
 			}
 		})

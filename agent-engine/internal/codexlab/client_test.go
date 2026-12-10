@@ -2,6 +2,7 @@ package codexlab
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,7 +12,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/harness"
 	"github.com/unrealm-ai/kikoteam/shared/localcodex"
 )
 
@@ -30,12 +31,12 @@ func TestRejectsMissingModelOrNonLocalEndpoint(t *testing.T) {
 }
 func TestProjectMCPItem(t *testing.T) {
 	item := map[string]any{"type": "mcpToolCall", "id": "synthetic", "tool": "read", "server": "kiko_runner", "status": "completed", "result": "synthetic result"}
-	got := projectItem("item/completed", item)
-	if got["type"] != "tool_execution_end" || got["isError"] != false || got["toolCallId"] != "synthetic" {
+	got, ok := projectItem("item/completed", item)
+	if !ok || got.Kind != harness.ToolFinished || got.Tool.Failed || got.Tool.ID != "synthetic" {
 		t.Fatalf("bad normalized MCP result: %#v", got)
 	}
 	item["status"] = "failed"
-	if got := projectItem("item/completed", item); got["isError"] != true {
+	if got, ok := projectItem("item/completed", item); !ok || !got.Tool.Failed {
 		t.Fatalf("failed native result not visible: %#v", got)
 	}
 }
@@ -136,7 +137,7 @@ func TestConfiguredEffortSentOnEveryTurn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = c.Prompt(t.Context(), "synthetic", nil, func(pi.Update) {})
+		_, err = c.RunTurn(t.Context(), "synthetic", nil, func(harness.Event) {})
 		_ = c.Close()
 		if err != nil {
 			t.Fatal(err)
@@ -157,13 +158,13 @@ func TestProjectCompletedUserFacingMessages(t *testing.T) {
 		{"partial_answer", "item/completed", false, false},
 	} {
 		item["phase"] = tt.phase
-		got := projectItem(tt.method, item)
-		if (got != nil) != tt.visible || tt.visible && (got["type"] != "message_end" || got["intermediate"] != tt.intermediate) {
+		got, ok := projectItem(tt.method, item)
+		if ok != tt.visible || tt.visible && (got.Kind != harness.AssistantMessage || got.Commentary != tt.intermediate) {
 			t.Fatalf("phase %s %s: %v", tt.phase, tt.method, got)
 		}
 	}
 	item["type"] = "reasoning"
-	if got := projectItem("item/completed", item); got != nil {
+	if got, ok := projectItem("item/completed", item); ok {
 		t.Fatalf("reasoning projected as a user reply: %v", got)
 	}
 }
@@ -320,5 +321,138 @@ func TestCodexWaitsForOrphanedTurnAndRebindsWithoutSubmitting(t *testing.T) {
 	}
 	if gotReads, gotResumes := <-reads, <-resumes; gotReads != 2 || gotResumes != 1 {
 		t.Fatalf("expected read until idle, one rebind, and no prompt: reads=%d resumes=%d", gotReads, gotResumes)
+	}
+}
+
+func TestRunTurnSteeringAckIsNotAUserEventAndStopSettles(t *testing.T) {
+	const thread, turn = "fixture-thread", "fixture-turn"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upgrader := websocket.Upgrader{}
+		ws, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer ws.Close()
+		notify := func(method string, params map[string]any) error {
+			params["threadId"] = thread
+			params["turnId"] = turn
+			return ws.WriteJSON(map[string]any{"method": method, "params": params})
+		}
+		for {
+			var req struct {
+				ID     int
+				Method string
+				Params map[string]any
+			}
+			if ws.ReadJSON(&req) != nil {
+				return
+			}
+			result := map[string]any{}
+			switch req.Method {
+			case "initialized":
+				continue
+			case "initialize", "mcpServerStatus/list":
+			case "account/read":
+				result["account"] = map[string]string{"type": "chatgpt"}
+			case "thread/start":
+				result["thread"] = map[string]string{"id": thread}
+			case "turn/start":
+				result["turn"] = map[string]string{"id": turn}
+			case "turn/steer", "turn/interrupt":
+				if req.Params["threadId"] != thread {
+					t.Error("request targeted the wrong native thread")
+				}
+				if req.Method == "turn/steer" && req.Params["expectedTurnId"] != turn {
+					t.Error("steer lacked the active turn identity")
+				}
+				result["turnId"] = turn
+			default:
+				t.Errorf("unexpected method: %s", req.Method)
+				return
+			}
+			if ws.WriteJSON(map[string]any{"id": req.ID, "result": result}) != nil {
+				return
+			}
+			switch req.Method {
+			case "turn/start":
+				if notify("item/completed", map[string]any{"item": map[string]any{
+					"id": "root", "type": "userMessage", "content": textInput("root"),
+				}}) != nil {
+					return
+				}
+			case "turn/steer":
+				// No user item is issued for the queued input. Commentary can
+				// still be delivered before the turn settles.
+				if notify("item/completed", map[string]any{"item": map[string]string{
+					"id": "comment", "type": "agentMessage", "phase": "commentary", "text": "working",
+				}}) != nil {
+					return
+				}
+			case "turn/interrupt":
+				if notify("turn/completed", map[string]any{"turn": map[string]string{"id": turn, "status": "interrupted"}}) != nil {
+					return
+				}
+			}
+		}
+	}))
+	defer server.Close()
+	t.Setenv("KIKO_LOCAL_CODEX_WS_URL", "ws"+strings.TrimPrefix(server.URL, "http"))
+	t.Setenv("KIKO_LOCAL_CODEX_WS_TOKEN", "fixture-token")
+	t.Setenv("KIKO_LOCAL_CODEX_CONNECTION_DIR", "")
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	c, err := Start(ctx, "fixture", t.TempDir(), "", "", nil, Provider{Protocol: "codex_local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	accepted := make(chan struct{})
+	events := make(chan harness.Event, 8)
+	done := make(chan error, 1)
+	run, stop := context.WithCancel(ctx)
+	defer stop()
+	go func() {
+		_, err := c.RunTurn(run, "root", func() { close(accepted) }, func(e harness.Event) { events <- e })
+		done <- err
+	}()
+	select {
+	case <-accepted:
+	case <-ctx.Done():
+		t.Fatal("root input not accepted")
+	}
+	if got, err := c.Steer(ctx, "follow-up"); err != nil || got != "accepted" {
+		t.Fatalf("steer result=%q, error=%v", got, err)
+	}
+	if q, err := c.TakeQueue(ctx); err != nil || len(q) != 0 {
+		t.Fatalf("fabricated removal proof: %v %v", q, err)
+	}
+	for _, want := range []harness.EventKind{harness.UserMessage, harness.AssistantMessage} {
+		select {
+		case event := <-events:
+			if event.Kind != want || (want == harness.UserMessage && event.Text != "root") ||
+				(want == harness.AssistantMessage && (!event.Commentary || event.Text != "working")) {
+				t.Fatalf("unexpected event %#v, kind %v expected", event, want)
+			}
+		case <-ctx.Done():
+			t.Fatal("native event missing")
+		}
+	}
+	stop()
+	select {
+	case event := <-events:
+		if event.Kind != harness.TurnSettled {
+			t.Fatalf("unexpected event after stop: %#v", event)
+		}
+	case <-ctx.Done():
+		t.Fatal("stop did not settle")
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, harness.ErrTurnAborted) {
+			t.Fatalf("wrong terminal status: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("stopped turn did not return")
 	}
 }

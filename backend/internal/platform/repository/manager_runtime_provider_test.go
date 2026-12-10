@@ -50,10 +50,12 @@ func employeePromptModelReply(t *testing.T, w http.ResponseWriter, body runtimeR
 		if !strings.Contains(fmt.Sprint(body.Messages), "remember amber") {
 			t.Error("employee rename lost chat history")
 		}
-	case strings.Contains(input, "task-package-before-edit"):
+	case strings.Contains(input, "task-package-before-edit"),
+		strings.Contains(input, "task-existing-after-edit"),
+		strings.Contains(input, "task-first-turn-after-edit"):
+		// Both executions were admitted before the edit, even though one
+		// had not run its first turn yet.
 		description, stale = original, updated
-	case strings.Contains(input, "task-existing-after-edit"), strings.Contains(input, "task-first-turn-after-edit"):
-		description, stale = updated, original
 	case strings.Contains(input, "task-new-package"):
 		name, description, stale = `名称 "Runtime renamed"`, updated, original
 	default:

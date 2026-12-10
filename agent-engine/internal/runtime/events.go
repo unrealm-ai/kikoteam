@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/harness"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
 )
 
@@ -52,31 +52,27 @@ type eventWriter struct {
 	allowNativeCommentary bool
 }
 
-func (e *eventWriter) update(u pi.Update) {
+func (e *eventWriter) update(u harness.Event) {
 	if e.err != nil {
 		return
 	}
-	kind, _ := u["type"].(string)
-	if kind == "message_update" {
-		if delta, ok := u["assistantMessageEvent"].(map[string]any); ok && delta["type"] == "text_delta" {
-			if text, ok := delta["delta"].(string); ok {
-				e.text.WriteString(text)
-			}
-		}
+	kind := u.Kind
+	switch kind {
+	case harness.AssistantDelta:
+		e.text.WriteString(u.Text)
 		return
-	}
-	if kind == "message_end" {
+	case harness.AssistantMessage:
 		e.endMessage(u)
 		return
-	}
-	if kind != "tool_execution_start" && kind != "tool_execution_update" && kind != "tool_execution_end" {
+	case harness.ToolStarted, harness.ToolUpdated, harness.ToolFinished:
+	default:
 		return
 	}
 	e.flush("completed")
 	if e.err != nil {
 		return
 	}
-	id, _ := u["toolCallId"].(string)
+	id := u.Tool.ID
 	if id == "" {
 		return
 	}
@@ -88,24 +84,24 @@ func (e *eventWriter) update(u pi.Update) {
 	if state.Terminal {
 		return
 	}
-	if name, ok := u["toolName"].(string); ok {
+	if name := u.Tool.Name; u.Tool.NameKnown {
 		state.Name, state.Title = &name, &name
 	}
 	state.Status = "running"
-	if kind == "tool_execution_end" {
+	if kind == harness.ToolFinished {
 		state.Status = "completed"
-		if failed, _ := u["isError"].(bool); failed {
+		if u.Tool.Failed {
 			state.Status = "failed"
 		}
 	}
-	if input, ok := u["args"]; ok {
+	if input := u.Tool.Args; u.Tool.ArgsKnown {
 		state.Input = input
 		state.InputKnown = true
 	}
-	if output, ok := u["result"]; ok {
+	if output := u.Tool.Result; u.Tool.ResultKnown {
 		state.Output = output
 		state.OutputKnown = true
-	} else if output, ok := u["partialResult"]; ok {
+	} else if output := u.Tool.PartialResult; u.Tool.PartialResultKnown {
 		state.Output = output
 		state.OutputKnown = true
 	}
@@ -135,14 +131,14 @@ func (e *eventWriter) update(u pi.Update) {
 	}
 	e.publishTool(state)
 }
-func (e *eventWriter) privateHumanTool(name string, update pi.Update, state *toolState) bool {
+func (e *eventWriter) privateHumanTool(name string, update harness.Event, state *toolState) bool {
 	name, mcp := strings.CutPrefix(name, "mcp__"+humanMCPServer+"__")
 	if tool, ok := strings.CutPrefix(name, "mcp__kiko_card_boundary__"); ok {
 		name, mcp = tool, true
 	}
 	switch name {
 	case "task_card_confirmation_request":
-		raw, _ := update["result"].(map[string]any)
+		raw, _ := update.Tool.Result.(map[string]any)
 		details, _ := raw["details"].(map[string]any)
 		if id, ok := details["human_request_id"].(string); ok && id != "" && state.Status == "completed" {
 			e.humanRequest = id
@@ -164,7 +160,7 @@ func (e *eventWriter) privateHumanTool(name string, update pi.Update, state *too
 	return true
 }
 
-func (e *eventWriter) privateWorkTool(name string, update pi.Update, state *toolState) bool {
+func (e *eventWriter) privateWorkTool(name string, update harness.Event, state *toolState) bool {
 	server := workMCPServer
 	name, mcp := strings.CutPrefix(name, "mcp__"+server+"__")
 	if tool, ok := strings.CutPrefix(name, "mcp__kiko_card_boundary__"); ok {
@@ -175,7 +171,7 @@ func (e *eventWriter) privateWorkTool(name string, update pi.Update, state *tool
 	}
 	switch name {
 	case "work_item_handoff", "work_item_submit_result", "task_card_handoff":
-		raw, _ := update["result"].(map[string]any)
+		raw, _ := update.Tool.Result.(map[string]any)
 		details, _ := raw["details"].(map[string]any)
 		if id, ok := details["work_boundary_id"].(string); ok && id != "" && state.Status == "completed" {
 			e.workBoundary = id
@@ -196,30 +192,17 @@ func (e *eventWriter) privateWorkTool(name string, update pi.Update, state *tool
 	return true
 }
 
-func (e *eventWriter) endMessage(u pi.Update) {
-	message, ok := u["message"].(map[string]any)
-	if !ok || message["role"] != "assistant" {
-		return
-	}
-	// The finalized native message is authoritative; replacing the buffer avoids
-	// duplicating streamed text and also handles messages without text deltas.
+func (e *eventWriter) endMessage(u harness.Event) {
+	// The finalized native message is authoritative, not its streamed deltas.
 	e.text.Reset()
-	if blocks, ok := message["content"].([]any); ok {
-		for _, raw := range blocks {
-			if block, ok := raw.(map[string]any); ok && block["type"] == "text" {
-				if text, ok := block["text"].(string); ok {
-					e.text.WriteString(text)
-				}
-			}
-		}
-	}
+	e.text.WriteString(u.Text)
 	status := "completed"
-	if stop, _ := message["stopReason"].(string); stop == "error" || stop == "aborted" || stop == "length" {
+	if u.Interrupted {
 		status = "interrupted"
 	}
 	// Pi closes the assistant message before starting its tool calls. Only
 	// finalized user-facing text with a native continuation is eligible.
-	if intermediate, _ := u["intermediate"].(bool); intermediate {
+	if u.Commentary {
 		// Codex explicitly marks completed commentary. Only a user chat
 		// can deliver it; task, restricted-confirmation and report turns
 		// must not publish this as a final response.
@@ -230,25 +213,11 @@ func (e *eventWriter) endMessage(u pi.Update) {
 		}
 		return
 	}
-	if e.work.Mode == "chat" && !e.turn.Input.CorrectionOnly && status == "completed" && continuesWithTool(message) {
+	if e.work.Mode == "chat" && !e.turn.Input.CorrectionOnly && status == "completed" && u.ContinuesWithTool {
 		e.flushMessage(status, true)
 		return
 	}
 	e.flush(status)
-}
-
-func continuesWithTool(message map[string]any) bool {
-	stop, _ := message["stopReason"].(string)
-	if stop == "toolUse" {
-		return true
-	}
-	blocks, _ := message["content"].([]any)
-	for _, raw := range blocks {
-		if block, ok := raw.(map[string]any); ok && block["type"] == "toolCall" {
-			return true
-		}
-	}
-	return false
 }
 
 func (e *eventWriter) publishTool(state *toolState) {

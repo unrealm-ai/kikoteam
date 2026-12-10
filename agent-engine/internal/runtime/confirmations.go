@@ -6,8 +6,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/harness"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
-	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
 )
 
@@ -17,16 +17,16 @@ type nativeConfirmation struct {
 	opened   time.Time
 }
 
-func openConfirmation(ctx context.Context, store *repository.Store, work repository.Work, turn string, update pi.Update) (nativeConfirmation, error) {
+func openConfirmation(ctx context.Context, store *repository.Store, work repository.Work, turn string, update harness.Confirmation) (nativeConfirmation, error) {
 	now := time.Now()
-	nativeID, _ := update["id"].(string)
-	title, titleOK := update["title"].(string)
-	message, messageOK := update["message"].(string)
+	nativeID := update.ID
+	title, titleOK := update.Title, update.TitleKnown
+	message, messageOK := update.Message, update.MessageKnown
 	if nativeID == "" || !titleOK || !messageOK || utf8.RuneCountInString(title)+utf8.RuneCountInString(message) > 65000 {
 		return nativeConfirmation{}, errors.New("invalid Pi confirmation")
 	}
 	action := repository.RequiredAction{Type: "confirmation", RequestID: NewID(), TurnID: turn, Title: title, Message: message}
-	if timeout, ok := update["timeout"].(float64); ok && timeout > 0 {
+	if timeout := update.TimeoutMillis; timeout > 0 {
 		expires := now.Add(time.Duration(timeout) * time.Millisecond).UTC()
 		action.ExpiresAt = &expires
 	}

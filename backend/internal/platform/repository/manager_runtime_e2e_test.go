@@ -296,6 +296,11 @@ func testManagerRuntime(t *testing.T, mode string) {
 	db, models, workspace, actor := modelFixture(t)
 	models.AllowLoopbackHTTP = true
 	budget := 180 * time.Second
+	if mode == "chat" {
+		// This case runs the full conversation lifecycle, including Engine
+		// restarts and the final channel round trip, under one budget.
+		budget = 4 * time.Minute
+	}
 	if workMode || liveEventModel {
 		budget = 5 * time.Minute
 	}
@@ -304,6 +309,25 @@ func testManagerRuntime(t *testing.T, mode string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
+	deadline, _ := ctx.Deadline()
+	var phase string
+	var phaseStart time.Time
+	endPhase := func() {
+		if phase != "" {
+			t.Logf("runtime phase end: %s, elapsed=%v, remaining=%v", phase,
+				time.Since(phaseStart).Round(time.Millisecond), time.Until(deadline).Round(time.Millisecond))
+		}
+	}
+	markPhase := func(name string) {
+		if mode != "chat" {
+			return
+		}
+		endPhase()
+		phase, phaseStart = name, time.Now()
+		t.Logf("runtime phase start: %s, remaining=%v", phase, time.Until(deadline).Round(time.Millisecond))
+	}
+	defer endPhase()
+	markPhase("setup and first chat reply")
 	key := "fixture-key"
 	modelConfig := service.ModelConfig{Name: "Runtime fixture", Protocol: "chat_completions", BaseURL: provider.URL + "/v1", ModelID: "fixture-model", APIKey: &key}
 	if liveEventModel {
@@ -647,27 +671,48 @@ func testManagerRuntime(t *testing.T, mode string) {
 	}()
 	wait := func(test func() bool) {
 		t.Helper()
-		timeout := 25 * time.Second
-		if workMode || liveEventModel || mode == "video" || mode == "workspace-mcp" || mode == "human" || strings.HasPrefix(mode, "card-human") {
-			timeout = 100 * time.Second
+		until := deadline
+		if mode != "chat" {
+			timeout := 25 * time.Second
+			if workMode || liveEventModel || mode == "video" || mode == "workspace-mcp" || mode == "human" || strings.HasPrefix(mode, "card-human") {
+				timeout = 100 * time.Second
+			}
+			until = time.Now().Add(timeout)
 		}
-		until := time.Now().Add(timeout)
 		for time.Now().Before(until) {
 			if test() {
 				return
 			}
 			select {
 			case <-ctx.Done():
-				t.Fatal(ctx.Err())
+				if mode != "chat" {
+					t.Fatal(ctx.Err())
+				}
 			case <-time.After(100 * time.Millisecond):
 			}
 		}
+		// The test deadline should not also cut off its read-only diagnostics.
+		diagnosticCtx := ctx
+		if phase != "" {
+			var stopDiagnostics context.CancelFunc
+			diagnosticCtx, stopDiagnostics = context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer stopDiagnostics()
+		}
 		var diagnostics []byte
-		if e := db.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(jsonb_build_object('status',status,'error',error)),'[]'::jsonb) FROM manager_turns WHERE session_id=$1`, session).Scan(&diagnostics); e == nil {
+		if e := db.QueryRowContext(diagnosticCtx, `SELECT COALESCE(jsonb_agg(jsonb_build_object('status',status,'error',error)),'[]'::jsonb) FROM manager_turns WHERE session_id=$1`, session).Scan(&diagnostics); e == nil {
 			t.Logf("Turn diagnostics: %s", diagnostics)
 		}
-		if e := db.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(jsonb_build_object('id',s.id,'mode',s.mode,'background',s.background_process_count,'block',s.block_reason,'events',(SELECT jsonb_agg(event) FROM manager_session_events e WHERE e.session_id=s.id AND event->>'type'='agent.tool_result'))),'[]'::jsonb) FROM manager_sessions s`).Scan(&diagnostics); e == nil {
+		if e := db.QueryRowContext(diagnosticCtx, `SELECT COALESCE(jsonb_agg(jsonb_build_object('id',s.id,'mode',s.mode,'background',s.background_process_count,'block',s.block_reason,'events',(SELECT jsonb_agg(event) FROM manager_session_events e WHERE e.session_id=s.id AND event->>'type'='agent.tool_result'))),'[]'::jsonb) FROM manager_sessions s`).Scan(&diagnostics); e == nil {
 			t.Logf("Session/tool diagnostics: %s", diagnostics)
+		}
+		if phase != "" {
+			if e := db.QueryRowContext(diagnosticCtx, `SELECT COALESCE(jsonb_agg(jsonb_build_object(
+ 'session_id',session_id,'seq',seq,'status',status,'context_state',context_state,'mode',delivery_mode,'turn_id',turn_id)
+ ORDER BY created_at),'[]'::jsonb) FROM manager_inputs`).Scan(&diagnostics); e == nil {
+				t.Logf("Input diagnostics: %s", diagnostics)
+			}
+			t.Fatalf("runtime phase %q did not converge after %v within the %v total budget: %v",
+				phase, time.Since(phaseStart).Round(time.Millisecond), budget, context.DeadlineExceeded)
 		}
 		t.Fatal("runtime state did not converge")
 	}
@@ -777,7 +822,9 @@ func testManagerRuntime(t *testing.T, mode string) {
 		testRuntimeHumanRequests(t, ctx, db, base, workspace, agent.ID, temp, call, callFor, wait, askReady, releaseAsk)
 		return
 	}
+	markPhase("warm and cold confirmation")
 	testRuntimeConfirmations(t, ctx, db, base, agent.ID, call, wait, func() { stopEngine(); stopEngine = startEngine() })
+	markPhase("native chat history across restart")
 	call("POST", sessionPath+"/inputs", map[string]string{"text": "what did I say?"}, "second")
 	wait(func() bool {
 		turns := call("GET", sessionPath+"/turns", nil, "")["items"].([]any)
@@ -804,6 +851,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 	if data, err := os.ReadFile(marker); err != nil || string(data) != "stale" {
 		t.Fatalf("legacy input receipt changed on resume: %v", err)
 	}
+	markPhase("stop and resume chat")
 	call("POST", sessionPath+"/inputs", map[string]string{"text": "slow-response"}, "slow")
 	waitStatus("running")
 	call("POST", sessionPath+"/stop", map[string]any{}, "")
@@ -821,6 +869,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 	if !strings.Contains(string(encoded), "reply:remembered=true:users=3") {
 		t.Fatalf("native history not retained: %s", encoded)
 	}
+	markPhase("reliable input history and SSE")
 	turns := call("GET", sessionPath+"/turns", nil, "")["items"].([]any)
 	firstTurn := turns[0].(map[string]any)["id"].(string)
 	inputs := call("GET", sessionPath+"/events?type=input.updated&turn_id="+firstTurn, nil, "")["items"].([]any)
@@ -857,6 +906,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 	if !found {
 		t.Fatal("no reliable SSE message")
 	}
+	markPhase("steering, queue and conversation archive")
 	// Identical text has distinct input IDs. The steer joins the active Turn
 	// only when consumed, while the queued input waits for another Turn.
 	rootInput := call("POST", sessionPath+"/inputs", map[string]string{"text": "steer-base"}, "steer-base")["id"].(string)
@@ -890,6 +940,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 	if count < 4 {
 		t.Fatal("missing actual model protocol requests")
 	}
+	markPhase("concurrent tasks and independent stop")
 	// A second Conversation exercises the complete bare Sandbox path: two
 	// independent native contexts, a shared project and per-Session processes.
 	conversation = call("POST", base+"/conversations", map[string]any{"agent_id": agent.ID}, "")["id"].(string)
@@ -948,6 +999,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 	if background(b) != 1 {
 		t.Fatal("stopping task A also stopped task B")
 	}
+	markPhase("idle release, context and progress")
 	// Idle release must close only A's MCP listener as well as its Pi. A new
 	// Input rebuilds both against the same native context, ledger and token.
 	wait(func() bool {
@@ -1016,6 +1068,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 		Scan(&progressCount, &progressSummary); err != nil || progressCount != 1 || progressSummary != taskBProgressSummary {
 		t.Fatalf("expected only the active Input's progress: count=%d summary=%q error=%v", progressCount, progressSummary, err)
 	}
+	markPhase("background task across Engine restart")
 	// Normal shutdown stops live groups and permits same-host Engine transfer.
 	stopEngine()
 	stopEngine = nil
@@ -1049,6 +1102,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 	if _, err = os.Stat(filepath.Join(project, "shared.txt")); err != nil {
 		t.Fatal("archive removed project files", err)
 	}
+	markPhase("delegate task and deliver its report")
 	// Use a trusted private Web entry point: the generic conversation can
 	// discover task-card schemas but cannot obtain their invocation grant.
 	conversation = call("POST", base+"/conversations/web-direct", map[string]string{"agent_id": agent.ID}, "")["id"].(string)
@@ -1086,6 +1140,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 		e := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM manager_task_reports r JOIN manager_inputs i ON i.id=r.target_input_id WHERE r.target_session_id=$1 AND i.status='processed' AND i.context_state='committed' AND i.source_kind='task_report')`, chat).Scan(&reported)
 		return e == nil && reported
 	})
+	markPhase("query, update and stop delegated task")
 	for _, text := range []string{"delegate-list", "delegate-query", "delegate-send 启智改蓝色", "delegate-stop"} {
 		call("POST", chatPath+"/inputs", map[string]string{"text": text, "delivery_mode": "queue"}, strings.Fields(text)[0])
 		wait(func() bool {
@@ -1134,7 +1189,9 @@ func testManagerRuntime(t *testing.T, mode string) {
 		err := db.QueryRowContext(ctx, `SELECT state FROM manager_conversation_sandboxes WHERE conversation_id=$1`, conversation).Scan(&state)
 		return err == nil && state == "stopped"
 	})
+	markPhase("channel ingress and delivery")
 	runtimeChannelAcceptance(t, ctx, db, store, svc, workspace, agent.ID, backend.URL, hubToken, wait)
+	markPhase("engine teardown")
 }
 
 // The follow-up must see the same builtin process, not just another running

@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/codexlab"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/harness"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
-	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
 	"github.com/unrealm-ai/kikoteam/contracts/prompts"
 )
@@ -217,7 +217,7 @@ func TestCorrectionPolicyAppearsOnceForEitherHarness(t *testing.T) {
 					if strings.Contains(instructions, plan) {
 						t.Fatal("Codex duplicated the revision policy in reusable instructions")
 					}
-					instructions = codexTurnInstructions(prepared, nil) + trustedSceneInstruction(input)
+					instructions = codexTurnInstructions(prepared.SessionConfig, prepared.TurnContext, nil) + trustedSceneInstruction(input)
 				}
 				data := renderPromptInput(work, cfg, input)
 				if strings.Count(instructions, plan) != 1 || strings.Contains(instructions, answer) ||
@@ -233,10 +233,9 @@ func TestCodexUsesCommonInputSourceAndChatReminder(t *testing.T) {
 	const stable = "STABLE_POLICY"
 	source := prompts.Text("session/input-source")
 	runner := prompts.Text("session/runner-tool-boundary")
-	config := pi.Config{Instruction: stable, Chat: true, ChatPromptManaged: true}
-	config.HumanTools.ChatClock = "  fixed clock "
-	config.HumanTools.ChatTurnInstruction = "  one exception "
-	got := codexTurnInstructions(config, map[string]codexlab.MCPServer{"kiko_runner": {}})
+	config := harness.SessionConfig{Instruction: stable, Chat: true, ChatPromptManaged: true}
+	turn := harness.TurnContext{ChatClock: "  fixed clock ", ChatTurnInstruction: "  one exception "}
+	got := codexTurnInstructions(config, turn, map[string]codexlab.MCPServer{"kiko_runner": {}})
 	const want = "<system-reminder>\nfixed clock\n\none exception\n</system-reminder>"
 	if strings.Count(got, want) != 1 || !strings.Contains(got, runner) || strings.Contains(got, source) {
 		t.Fatalf("managed main chat has unexpected prompt additions: %q", got)
@@ -247,8 +246,8 @@ func TestCodexUsesCommonInputSourceAndChatReminder(t *testing.T) {
 	if got := renderChatSystemReminder("", "only exception"); got != "<system-reminder>\nonly exception\n</system-reminder>" {
 		t.Fatalf("exception-only reminder was malformed: %q", got)
 	}
-	for _, config := range []pi.Config{{Instruction: stable}, {Instruction: stable, Chat: true}} {
-		got := codexTurnInstructions(config, nil)
+	for _, config := range []harness.SessionConfig{{Instruction: stable}, {Instruction: stable, Chat: true}} {
+		got := codexTurnInstructions(config, harness.TurnContext{}, nil)
 		if !strings.Contains(got, source) || strings.Contains(got, runner) || strings.Contains(got, "<system-reminder>") ||
 			!strings.Contains(got, "不使用引擎自带的文件或命令工具") {
 			t.Fatalf("task or legacy main chat lost input source or gave guidance for a missing Runner: %q", got)

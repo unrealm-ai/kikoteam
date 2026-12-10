@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/codexlab"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/harness"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
-	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
 	toolcontract "github.com/unrealm-ai/kikoteam/contracts/mcp"
 )
@@ -98,7 +98,7 @@ func TestCodexGroupHistoryThroughBridge(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				servers := labServers(out, integration.Endpoint{}, manager.URL, false)
+				servers := labServers(out.SessionConfig, out.TaskSpaceHistory, integration.Endpoint{}, manager.URL, false)
 				registered, cleanup, err := bridge.Register(servers, onHost)
 				if err != nil {
 					t.Fatal(err)
@@ -151,14 +151,14 @@ func TestCodexGroupHistoryRequiresManagerGrant(t *testing.T) {
 	const backend = "http://backend:8080"
 	for _, tc := range []struct {
 		name  string
-		entry pi.ChatMCPServer
+		entry harness.ChatMCPServer
 	}{
-		{"no authorization", pi.ChatMCPServer{URL: backend + "/mcp/group-history"}},
-		{"not Manager group history", pi.ChatMCPServer{URL: "http://127.0.0.1:9999/mcp/group-history", Headers: map[string]string{"Authorization": "Bearer fixture"}}},
+		{"no authorization", harness.ChatMCPServer{URL: backend + "/mcp/group-history"}},
+		{"not Manager group history", harness.ChatMCPServer{URL: "http://127.0.0.1:9999/mcp/group-history", Headers: map[string]string{"Authorization": "Bearer fixture"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := pi.Config{Chat: true, ChatMCP: map[string]pi.ChatMCPServer{"group_history": tc.entry}}
-			if _, ok := labServers(c, integration.Endpoint{}, backend, false)["group_history"]; ok {
+			c := harness.SessionConfig{Chat: true, ChatMCP: map[string]harness.ChatMCPServer{"group_history": tc.entry}}
+			if _, ok := labServers(c, harness.AuthorizedRoute{}, integration.Endpoint{}, backend, false)["group_history"]; ok {
 				t.Fatal("registered group history without a Manager grant")
 			}
 		})

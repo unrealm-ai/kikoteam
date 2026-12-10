@@ -7,7 +7,6 @@ import (
 
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/harness"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
-	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
 )
 
@@ -65,13 +64,13 @@ func (b executionBoundary) kind(writer *eventWriter, stopped bool) string {
 	return ""
 }
 
-func nativeTerminalTool(mode string, update pi.Update) bool {
-	name, _ := update["toolName"].(string)
+func nativeTerminalTool(mode string, update harness.Event) bool {
+	name := update.Tool.Name
 	return harness.ClosesTurn(mode, name)
 }
 
 func boundaryError(promptErr, confirmationErr error) error {
-	if errors.Is(promptErr, pi.ErrToolBatchSettled) {
+	if errors.Is(promptErr, harness.ErrTerminalToolBatch) {
 		promptErr = nil
 	}
 	return errors.Join(promptErr, confirmationErr)

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/harness"
 )
 
 // Run against an isolated, otherwise unconfigured Codex App Server. The
@@ -112,17 +112,9 @@ func TestAppServerResponsesProvider(t *testing.T) {
 	}
 	nativeID = c.SessionID()
 	var output strings.Builder
-	_, err = c.Prompt(ctx, fixtureInput, nil, func(u pi.Update) {
-		message, _ := u["message"].(map[string]any)
-		if u["type"] != "message_end" || message["role"] != "assistant" || u["intermediate"] == true {
-			return
-		}
-		blocks, _ := message["content"].([]any)
-		for _, raw := range blocks {
-			block, _ := raw.(map[string]any)
-			if text, ok := block["text"].(string); block["type"] == "text" && ok {
-				output.WriteString(text)
-			}
+	_, err = c.RunTurn(ctx, fixtureInput, nil, func(u harness.Event) {
+		if u.Kind == harness.AssistantMessage && !u.Commentary {
+			output.WriteString(u.Text)
 		}
 	})
 	if err != nil || requests.Load() != 1 || !strings.Contains(output.String(), "KIKO_RESPONSES_OK") {

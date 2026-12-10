@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/harness"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
 )
 
@@ -115,18 +115,7 @@ func readPiPromptTiming(dir, input string, submitted, finished time.Time) (tm pi
 	return tm, true
 }
 
-func firstPiOutput(u pi.Update) bool {
-	if u["type"] != "message_update" {
-		return false
-	}
-	delta, _ := u["assistantMessageEvent"].(map[string]any)
-	switch delta["type"] {
-	case "text_delta", "thinking_delta", "toolcall_delta":
-		return true
-	default:
-		return false
-	}
-}
+func firstPiOutput(u harness.Event) bool { return u.Kind == harness.AssistantDelta }
 
 func (w *Worker) logPiPromptTiming(ctx context.Context, work repository.Work, turn repository.Turn, dir string, entered, submitted, accepted, firstOutput time.Time, refresh time.Duration) {
 	if w.Log == nil {
@@ -177,13 +166,13 @@ func promptErrorKind(err error) string {
 	switch {
 	case errors.As(err, &setupFailure):
 		return string(setupFailure)
-	case errors.Is(err, pi.ErrPromptAborted):
+	case errors.Is(err, harness.ErrTurnAborted):
 		return "pi_aborted"
-	case errors.Is(err, pi.ErrPromptModel):
+	case errors.Is(err, harness.ErrModelFailed):
 		return "model_error"
-	case errors.Is(err, pi.ErrPromptTruncated):
+	case errors.Is(err, harness.ErrOutputTruncated):
 		return "model_output_truncated"
-	case errors.Is(err, pi.ErrToolBatchSettled):
+	case errors.Is(err, harness.ErrTerminalToolBatch):
 		return "unexpected_tool_batch_end"
 	case errors.Is(err, repository.ErrStale):
 		return "stale_assignment"

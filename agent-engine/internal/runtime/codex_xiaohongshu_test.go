@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/harness"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
-	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
 )
 
 func TestCodexXiaohongshuKeepsTheManagerGrantedToolsAndBudget(t *testing.T) {
@@ -25,10 +25,10 @@ func TestCodexXiaohongshuKeepsTheManagerGrantedToolsAndBudget(t *testing.T) {
 			if tc.signed {
 				cfg.XiaohongshuToken = "fixture"
 			}
-			prepared := pi.Config{Chat: tc.chat, ChatMCP: map[string]pi.ChatMCPServer{},
-				RelayServers: map[string]pi.RelayServer{}, RelayHeaders: map[string]map[string]string{}}
+			prepared := preparedSession{SessionConfig: harness.SessionConfig{Chat: tc.chat, ChatMCP: map[string]harness.ChatMCPServer{},
+				RelayServers: map[string]harness.RelayServer{}, RelayHeaders: map[string]map[string]string{}}}
 			(&Worker{Backend: &integration.Backend{URL: backend}}).configureBusinessTools(&prepared, cfg)
-			got := labServers(prepared, integration.Endpoint{}, backend, false)["xiaohongshu"]
+			got := labServers(prepared.SessionConfig, prepared.TaskSpaceHistory, integration.Endpoint{}, backend, false)["xiaohongshu"]
 			if !slices.Equal(got.Tools, tc.want) {
 				t.Fatalf("tool set = %v, want %v", got.Tools, tc.want)
 			}
@@ -42,28 +42,28 @@ func TestCodexXiaohongshuKeepsTheManagerGrantedToolsAndBudget(t *testing.T) {
 
 func TestCodexXiaohongshuRejectsUnsignedOrMismatchedRoute(t *testing.T) {
 	const backend = "http://manager.internal:8080"
-	base := pi.ChatMCPServer{
+	base := harness.ChatMCPServer{
 		URL: backend + "/mcp/platform-plugins/xiaohongshu", Headers: map[string]string{"Authorization": "Bearer fixture"},
 		Timeout: 465, RequiredTools: []string{"list_accounts", "task_card_create"},
 	}
 	for _, tc := range []struct {
 		name string
-		edit func(*pi.ChatMCPServer)
+		edit func(*harness.ChatMCPServer)
 	}{
-		{"other destination", func(s *pi.ChatMCPServer) { s.URL = "http://127.0.0.1:9001/mcp/platform-plugins/xiaohongshu" }},
-		{"other Manager endpoint", func(s *pi.ChatMCPServer) { s.URL = backend + "/mcp/other" }},
-		{"no grant", func(s *pi.ChatMCPServer) { s.Headers = nil }},
+		{"other destination", func(s *harness.ChatMCPServer) { s.URL = "http://127.0.0.1:9001/mcp/platform-plugins/xiaohongshu" }},
+		{"other Manager endpoint", func(s *harness.ChatMCPServer) { s.URL = backend + "/mcp/other" }},
+		{"no grant", func(s *harness.ChatMCPServer) { s.Headers = nil }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := base
 			tc.edit(&cfg)
-			servers := labServers(pi.Config{ChatMCP: map[string]pi.ChatMCPServer{"xiaohongshu": cfg}}, integration.Endpoint{}, backend, false)
+			servers := labServers(harness.SessionConfig{ChatMCP: map[string]harness.ChatMCPServer{"xiaohongshu": cfg}}, harness.AuthorizedRoute{}, integration.Endpoint{}, backend, false)
 			if _, ok := servers["xiaohongshu"]; ok {
 				t.Fatal("CX mounted an unauthorized Xiaohongshu endpoint")
 			}
 		})
 	}
-	got := labServers(pi.Config{ChatMCP: map[string]pi.ChatMCPServer{"xiaohongshu": base}}, integration.Endpoint{}, backend, false)
+	got := labServers(harness.SessionConfig{ChatMCP: map[string]harness.ChatMCPServer{"xiaohongshu": base}}, harness.AuthorizedRoute{}, integration.Endpoint{}, backend, false)
 	if !slices.Equal(got["xiaohongshu"].Tools, []string{"list_accounts"}) {
 		t.Fatalf("Xiaohongshu acquired another platform tool: %v", got["xiaohongshu"].Tools)
 	}

@@ -1,14 +1,11 @@
 package integration
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/harness"
+)
 
-type Skill struct {
-	SkillID     string `json:"skill_id"`
-	VersionID   string `json:"version_id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Scope       string `json:"scope"`
-}
+type Skill = harness.Skill
 type PluginTool struct {
 	Name         string          `json:"name"`
 	Description  string          `json:"description"`

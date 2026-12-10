@@ -11,7 +11,7 @@ import (
 	"net/url"
 	"strconv"
 
-	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/harness"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
 )
 
@@ -88,8 +88,8 @@ type WebhookFile struct {
 	Body    []byte `json:"body"`
 }
 
-func (c HarnessConfig) Model() pi.Model {
-	return pi.Model{Vision: c.Configuration.Vision, Protocol: c.Configuration.Protocol, BaseURL: c.Configuration.BaseURL, ID: c.Configuration.ModelID, Key: c.APIKey}
+func (c HarnessConfig) Model() harness.Model {
+	return harness.Model{Vision: c.Configuration.Vision, Protocol: c.Configuration.Protocol, BaseURL: c.Configuration.BaseURL, ID: c.Configuration.ModelID, Key: c.APIKey}
 }
 
 func (b *Backend) Call(ctx context.Context, method, path string, body, out any) error {

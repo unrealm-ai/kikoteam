@@ -102,7 +102,8 @@ func TestPiPromptTimingRejectsStaleAndInvalidMeasurements(t *testing.T) {
 
 func TestFirstPiOutputRequiresStreamDelta(t *testing.T) {
 	for kind, want := range map[string]bool{"start": false, "text_delta": true, "thinking_delta": true, "toolcall_delta": true} {
-		got := firstPiOutput(pi.Update{"type": "message_update", "assistantMessageEvent": map[string]any{"type": kind}})
+		event, _ := pi.ProjectUpdate(pi.Update{"type": "message_update", "assistantMessageEvent": map[string]any{"type": kind}})
+		got := firstPiOutput(event)
 		if got != want {
 			t.Errorf("%s: got %t, want %t", kind, got, want)
 		}

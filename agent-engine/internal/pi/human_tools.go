@@ -10,24 +10,9 @@ import (
 )
 
 // ChatMCPServer is a turn snapshot, not a startup definition.
-type ChatMCPServer struct {
-	SchemaOnly    bool              `json:"schema_only,omitempty"`
-	Tools         []MCPDefinition   `json:"tools,omitempty"`
-	Revision      string            `json:"revision,omitempty"`
-	Timeout       int               `json:"timeout,omitempty"`
-	URL           string            `json:"url"`
-	Headers       map[string]string `json:"headers"`
-	RequiredTools []string          `json:"required_tools"`
-	Exposure      string            `json:"exposure,omitempty"`
-	ToolExposure  map[string]string `json:"tool_exposure,omitempty"`
-	Description   string            `json:"description,omitempty"`
-}
+type ChatMCPServer = harness.ChatMCPServer
 
-type MCPDefinition struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	InputSchema json.RawMessage `json:"inputSchema"`
-}
+type MCPDefinition = harness.MCPDefinition
 
 type HumanToolsConfig struct {
 	harness.TurnContext

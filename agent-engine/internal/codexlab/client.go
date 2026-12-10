@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/harness"
 	"github.com/unrealm-ai/kikoteam/shared/localcodex"
 )
 
@@ -446,7 +446,7 @@ func (c *Client) call(ctx context.Context, method string, params any, dst any) e
 		return fmt.Errorf("Codex %s: App Server disconnected", method)
 	case m := <-ch:
 		if m.Error != nil {
-			return fmt.Errorf("Codex %s RPC rejected (%d): %w", method, m.Error.Code, pi.ErrCommandRejected)
+			return fmt.Errorf("Codex %s RPC rejected (%d): %w", method, m.Error.Code, harness.ErrInputRejected)
 		}
 		if dst != nil {
 			return json.Unmarshal(m.Result, dst)
@@ -502,8 +502,8 @@ func (c *Client) Close() error {
 	return nil
 }
 func (c *Client) active() string { c.mu.Lock(); defer c.mu.Unlock(); return c.turn }
-func (c *Client) GetState(context.Context) (pi.State, error) {
-	return pi.State{IsStreaming: c.active() != ""}, nil
+func (c *Client) GetState(context.Context) (harness.State, error) {
+	return harness.State{IsStreaming: c.active() != ""}, nil
 }
 func (c *Client) TakeQueue(context.Context) ([]string, error) { return nil, nil } // No fabricated unconsumed-input evidence.
 func (c *Client) Confirm(context.Context, string, bool) error {
@@ -512,7 +512,7 @@ func (c *Client) Confirm(context.Context, string, bool) error {
 
 // ErrSteerNotAdmitted is positive evidence of rejection, not a timeout
 // or loss of the transport after a possibly delivered input.
-var ErrSteerNotAdmitted = errors.New("Codex did not admit the steering input")
+var ErrSteerNotAdmitted = harness.ErrSteerNotAdmitted
 
 func (c *Client) Steer(ctx context.Context, text string) (string, error) {
 	id := c.active()
@@ -521,7 +521,7 @@ func (c *Client) Steer(ctx context.Context, text string) (string, error) {
 	}
 	var out struct{ TurnID string }
 	e := c.call(ctx, "turn/steer", map[string]any{"threadId": c.thread, "expectedTurnId": id, "input": textInput(text)}, &out)
-	if errors.Is(e, pi.ErrCommandRejected) {
+	if errors.Is(e, harness.ErrInputRejected) {
 		return "", ErrSteerNotAdmitted
 	}
 	if e != nil {
@@ -536,7 +536,7 @@ func textInput(text string) []map[string]string {
 	return []map[string]string{{"type": "text", "text": text}}
 }
 
-func (c *Client) Prompt(ctx context.Context, text string, accepted func(), update func(pi.Update)) (string, error) {
+func (c *Client) RunTurn(ctx context.Context, text string, accepted func(), update func(harness.Event)) (string, error) {
 	var started struct{ Turn struct{ ID string } }
 	// Leave enough time to learn the id and interrupt if KIKO cancels during submit.
 	startup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 12*time.Second)
@@ -603,7 +603,7 @@ func (c *Client) Prompt(ctx context.Context, text string, accepted func(), updat
 						accepted()
 					}
 				}
-				if u := projectItem(m.Method, item); u != nil {
+				if u, ok := projectItem(m.Method, item); ok && update != nil {
 					update(u)
 				}
 			case "turn/completed":
@@ -611,9 +611,11 @@ func (c *Client) Prompt(ctx context.Context, text string, accepted func(), updat
 				if turn["id"] != id {
 					continue
 				}
-				update(pi.Update{"type": "agent_settled"})
+				if update != nil {
+					update(harness.Event{Kind: harness.TurnSettled})
+				}
 				if ctx.Err() != nil || turn["status"] == "interrupted" {
-					return "cancelled", pi.ErrPromptAborted
+					return "cancelled", harness.ErrTurnAborted
 				}
 				if turn["status"] != "completed" {
 					return "", errors.New("Codex turn failed")
@@ -639,30 +641,35 @@ func userText(item map[string]any) string {
 	}
 	return b.String()
 }
-func projectItem(method string, item map[string]any) pi.Update {
+func projectItem(method string, item map[string]any) (e harness.Event, ok bool) {
 	switch item["type"] {
-	case "userMessage", "agentMessage":
+	case "userMessage":
 		if method != "item/completed" {
-			return nil
+			return e, false
 		}
-		role, text := "assistant", item["text"]
-		if item["type"] == "userMessage" {
-			role, text = "user", userText(item)
+		return harness.Event{Kind: harness.UserMessage, Text: userText(item), UserTextKnown: true}, true
+	case "agentMessage":
+		if method != "item/completed" || item["phase"] == "partial_answer" {
+			return e, false
 		}
-		if role == "assistant" && item["phase"] == "partial_answer" {
-			return nil
-		}
-		return pi.Update{"type": "message_end", "intermediate": role == "assistant" && item["phase"] == "commentary",
-			"message": map[string]any{"role": role, "content": []any{map[string]any{"type": "text", "text": text}}}}
+		text, _ := item["text"].(string)
+		return harness.Event{Kind: harness.AssistantMessage, Text: text, Commentary: item["phase"] == "commentary"}, true
 	case "mcpToolCall":
-		e := pi.Update{"type": "tool_execution_start", "toolCallId": item["id"], "toolName": item["tool"], "args": item["arguments"]}
+		e.Kind = harness.ToolStarted
+		e.Tool.ID, _ = item["id"].(string)
+		e.Tool.Name, e.Tool.NameKnown = item["tool"].(string)
+		e.Tool.Args, e.Tool.ArgsKnown = item["arguments"], true
 		if method == "item/completed" {
-			e["type"] = "tool_execution_end"
+			e.Kind = harness.ToolFinished
 			result, _ := item["result"].(map[string]any)
-			e["isError"] = item["status"] != "completed" || result["isError"] == true
-			e["result"] = map[string]any{"content": item["result"], "details": map[string]any{"server": item["server"], "tool": item["tool"]}}
+			e.Tool.Failed = item["status"] != "completed" || result["isError"] == true
+			e.Tool.Result = map[string]any{"content": item["result"], "details": map[string]any{"server": item["server"], "tool": item["tool"]}}
+			e.Tool.ResultKnown = true
 		}
-		return e
+		return e, true
+	default:
+		return e, false
 	}
-	return nil
 }
+
+var _ harness.Client = (*Client)(nil)

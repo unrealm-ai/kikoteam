@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/harness"
 	"io"
 	"os"
 	"os/exec"
@@ -46,9 +47,7 @@ type Client struct {
 }
 
 // StartupTimings partitions the local Pi startup; it never carries provider or user data.
-type StartupTimings struct {
-	Config, History, Spawn, RPCState, SessionMetadata time.Duration
-}
+type StartupTimings = harness.StartupTimings
 
 func Start(ctx context.Context, cfg Config, session string) (*Client, error) {
 	return StartObserved(ctx, cfg, session, nil)
@@ -213,7 +212,7 @@ func (c *Client) sendCommand(ctx context.Context, v any) error {
 	}
 }
 
-var ErrCommandRejected = errors.New("pi rejected RPC command")
+var ErrCommandRejected = harness.ErrInputRejected
 
 func (c *Client) call(ctx context.Context, command string, params map[string]any) (json.RawMessage, error) {
 	if err := ctx.Err(); err != nil {

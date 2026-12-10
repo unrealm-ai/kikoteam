@@ -248,7 +248,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 				}
 			}
 		}
-		if runtimeDelegationReply(t, w, body) {
+		if runtimeDelegationReply(t, r.Context(), w, body) {
 			return
 		}
 		requestsMu.Lock()
@@ -1160,13 +1160,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 		t.Fatal("the original task card was not amended and stopped with its initial restriction intact", err)
 	}
 	events = call("GET", chatPath+"/events?type=agent.tool_result", nil, "")
-	encoded, err = json.Marshal(events)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(encoded), `"status":"failed"`) {
-		t.Fatalf("delegation tool failed: %s", encoded)
-	}
+	var stopped, busyStops int
 	for _, raw := range events["items"].([]any) {
 		event := raw.(map[string]any)
 		for _, field := range []string{"tool_use_id", "call_no", "name", "title", "source", "status", "input", "output", "input_state", "output_state", "summary", "error", "started_at", "finished_at"} {
@@ -1174,6 +1168,19 @@ func testManagerRuntime(t *testing.T, mode string) {
 				t.Fatalf("tool result snapshot missing %s: %v", field, event)
 			}
 		}
+		isStop := event["name"] == "task_card_stop" || event["name"] == runtimeDelegationStopTool
+		if event["status"] == "failed" {
+			if !isStop || !runtimeDelegationCardBusy(event["output"]) {
+				t.Fatalf("delegation tool failed: %v", event)
+			}
+			busyStops++
+		}
+		if isStop && event["status"] == "completed" {
+			stopped++
+		}
+	}
+	if stopped != 1 || busyStops > runtimeDelegationMaxRetries {
+		t.Fatalf("expected one successful stop within retry budget: completed=%d busy=%d", stopped, busyStops)
 	}
 	uses := call("GET", chatPath+"/events?type=agent.tool_use", nil, "")["items"].([]any)
 	for _, raw := range uses {

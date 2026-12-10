@@ -7,14 +7,16 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 )
 
 type runtimeRequest struct {
 	Messages []struct {
-		Role    string `json:"role"`
-		Content any    `json:"content"`
+		Role       string `json:"role"`
+		Content    any    `json:"content"`
+		ToolCallID string `json:"tool_call_id"`
 	} `json:"messages"`
 	Tools []struct {
 		Function struct {
@@ -232,17 +234,87 @@ func runtimeTaskReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) 
 	}
 }
 
-const runtimeDelegationChange = "启智改蓝色"
+const (
+	runtimeDelegationChange     = "启智改蓝色"
+	runtimeDelegationStopTool   = "mcp__task_cards__task_card_stop"
+	runtimeDelegationStopPrefix = "fixture-card-stop-"
+	runtimeDelegationMaxRetries = 3
+)
 
-func runtimeDelegationReply(t *testing.T, w http.ResponseWriter, body runtimeRequest) bool {
+func runtimeDelegationCardBusy(result any) bool {
+	switch value := result.(type) {
+	case string:
+		var body struct {
+			Error struct{ Code string }
+		}
+		return json.Unmarshal([]byte(value), &body) == nil && body.Error.Code == "card_busy"
+	case map[string]any:
+		if failure, ok := value["error"].(map[string]any); ok {
+			return failure["code"] == "card_busy"
+		}
+		if value["type"] == "text" {
+			return runtimeDelegationCardBusy(value["text"])
+		}
+		return runtimeDelegationCardBusy(value["content"])
+	case []any:
+		return len(value) == 1 && runtimeDelegationCardBusy(value[0])
+	default:
+		return false
+	}
+}
+
+func TestRuntimeDelegationCardBusy(t *testing.T) {
+	busy := `{"error":{"code":"card_busy","message":"任务正在更新，请重试"}}`
+	for _, tc := range []struct {
+		name   string
+		result any
+		want   bool
+	}{
+		{"provider tool output", busy, true},
+		{"recorded tool result", map[string]any{"content": []any{map[string]any{"type": "text", "text": busy}}}, true},
+		{"authorization error", `{"error":{"code":"work_tool_forbidden","message":"card_busy"}}`, false},
+		{"unknown outcome", `{"error":{"code":"tool_outcome_unknown"}}`, false},
+		{"not an error", `{"status":"card_busy"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := runtimeDelegationCardBusy(tc.result); got != tc.want {
+				t.Fatalf("retryable=%t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func runtimeDelegationStopReply(t *testing.T, w http.ResponseWriter, body runtimeRequest, taskID string, attempt int) {
+	t.Helper()
+	if reportToolCatalog(body)[runtimeDelegationStopTool] == "" {
+		t.Error("task-card stop tool missing")
+		humanTextStream(t, w, "任务卡停止工具未配置。")
+		return
+	}
+	args, err := json.Marshal(map[string]string{"task_id": taskID})
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	call := map[string]any{"index": 0, "id": fmt.Sprintf("%s%d", runtimeDelegationStopPrefix, attempt), "type": "function",
+		"function": map[string]string{"name": runtimeDelegationStopTool, "arguments": string(args)}}
+	humanCompletion(t, w, map[string]any{"role": "assistant", "tool_calls": []any{call}}, "tool_calls")
+}
+
+func runtimeDelegationReply(t *testing.T, ctx context.Context, w http.ResponseWriter, body runtimeRequest) bool {
 	t.Helper()
 	text, cardID := "", ""
 	retainRestriction := false
+	stopAttempts := 0
 	for _, m := range body.Messages {
 		raw := fmt.Sprint(m.Content)
 		if m.Role == "user" {
 			text = raw
+			stopAttempts = 0
 			retainRestriction = retainRestriction || strings.Contains(text, "不回滚")
+		}
+		if m.Role == "tool" && strings.HasPrefix(m.ToolCallID, runtimeDelegationStopPrefix) {
+			stopAttempts++
 		}
 		if m.Role == "tool" && cardID == "" {
 			if id := cardFieldID.FindStringSubmatch(strings.ReplaceAll(raw, `\"`, `"`)); id != nil {
@@ -272,6 +344,18 @@ func runtimeDelegationReply(t *testing.T, w http.ResponseWriter, body runtimeReq
 	}
 	last := body.Messages[len(body.Messages)-1]
 	if last.Role == "tool" {
+		// A busy result proves this stop was rejected before its write.
+		// Retry only that transient conflict in the same admitted turn.
+		if strings.Contains(text, "delegate-stop") && strings.HasPrefix(last.ToolCallID, runtimeDelegationStopPrefix) &&
+			runtimeDelegationCardBusy(last.Content) && stopAttempts > 0 && stopAttempts <= runtimeDelegationMaxRetries {
+			select {
+			case <-ctx.Done():
+				return true
+			case <-time.After(time.Duration(1<<(stopAttempts-1)) * 100 * time.Millisecond):
+			}
+			runtimeDelegationStopReply(t, w, body, cardID, stopAttempts)
+			return true
+		}
 		result := strings.ReplaceAll(fmt.Sprint(last.Content), `\"`, `"`)
 		id := cardFieldID.FindStringSubmatch(result)
 		if id == nil || id[1] != cardID || strings.Contains(result, `"error"`) ||
@@ -279,6 +363,10 @@ func runtimeDelegationReply(t *testing.T, w http.ResponseWriter, body runtimeReq
 			t.Errorf("task-card command %q did not return the original card: %.550s", text, result)
 		}
 		humanTextStream(t, w, "任务卡操作已处理。")
+		return true
+	}
+	if strings.Contains(text, "delegate-stop") {
+		runtimeDelegationStopReply(t, w, body, cardID, 0)
 		return true
 	}
 	var name string
@@ -290,8 +378,6 @@ func runtimeDelegationReply(t *testing.T, w http.ResponseWriter, body runtimeReq
 		name = "task_card_get"
 	case strings.Contains(text, "delegate-send"):
 		name, args["changes"] = "task_card_supplement", runtimeDelegationChange
-	case strings.Contains(text, "delegate-stop"):
-		name = "task_card_stop"
 	}
 	tool := "mcp__task_cards__" + name
 	if name == "" || reportToolCatalog(body)[tool] == "" {

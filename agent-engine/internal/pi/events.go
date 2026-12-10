@@ -33,10 +33,12 @@ func ProjectUpdate(u Update) (e harness.Event, ok bool) {
 	case "message_end":
 		return projectMessage(u)
 	case "tool_execution_start", "tool_execution_update", "tool_execution_end":
-		e.Kind = harness.ToolStarted
-		if u["type"] == "tool_execution_update" {
+		switch u["type"] {
+		case "tool_execution_start":
+			e.Kind = harness.ToolStarted
+		case "tool_execution_update":
 			e.Kind = harness.ToolUpdated
-		} else if u["type"] == "tool_execution_end" {
+		case "tool_execution_end":
 			e.Kind = harness.ToolFinished
 		}
 		e.Tool.ID, _ = u["toolCallId"].(string)

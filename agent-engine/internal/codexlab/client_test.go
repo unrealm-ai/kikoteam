@@ -333,7 +333,11 @@ func TestRunTurnSteeringAckIsNotAUserEventAndStopSettles(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		defer ws.Close()
+		defer func() {
+			if err := ws.Close(); err != nil {
+				t.Errorf("close fixture WebSocket: %v", err)
+			}
+		}()
 		notify := func(method string, params map[string]any) error {
 			params["threadId"] = thread
 			params["turnId"] = turn
@@ -406,7 +410,11 @@ func TestRunTurnSteeringAckIsNotAUserEventAndStopSettles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	defer func() {
+		if err := c.Close(); err != nil {
+			t.Errorf("close fixture Codex client: %v", err)
+		}
+	}()
 	accepted := make(chan struct{})
 	events := make(chan harness.Event, 8)
 	done := make(chan error, 1)

@@ -6,7 +6,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/codexlab"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
+	"github.com/unrealm-ai/kikoteam/shared/localcodex"
 )
 
 func TestCodexWorkDirectoriesSharePiDataLayout(t *testing.T) {
@@ -32,9 +35,9 @@ func TestCodexWorkDirectoriesSharePiDataLayout(t *testing.T) {
 	}
 }
 
-func TestCodexMacMountContainsOnlyWorkspaces(t *testing.T) {
+func TestCodexHostMountContainsOnlyWorkspaces(t *testing.T) {
 	root := t.TempDir()
-	hostRoot := filepath.Join(t.TempDir(), "mac-data")
+	hostRoot := filepath.Join(t.TempDir(), "host-data")
 	mount := filepath.Join(t.TempDir(), "workspaces-mount")
 	for _, path := range []string{hostRoot, mount} {
 		if err := os.Mkdir(path, 0700); err != nil {
@@ -51,7 +54,7 @@ func TestCodexMacMountContainsOnlyWorkspaces(t *testing.T) {
 			got, err := prepareCodexSessionDirectories(root, workspace, session, true, true)
 			want := codexSessionDirectories{work: filepath.Join(hostRoot, relative, "work"), record: filepath.Join(mount, workspace, "sessions", session, "cx")}
 			if err != nil || got != want {
-				t.Fatalf("Mac CX directory = %+v, %v; want %+v", got, err, want)
+				t.Fatalf("Host CX directory = %+v, %v; want %+v", got, err, want)
 			}
 			if err := requirePrivateDir(filepath.Join(got.record, "work")); err != nil {
 				t.Fatal(err)
@@ -64,25 +67,95 @@ func TestCodexMacMountContainsOnlyWorkspaces(t *testing.T) {
 	}
 }
 
+// Exercise the actual turn start, not just the Backend model probe. It must
+// prepare the mount before reaching the host bridge, with no network I/O.
+func TestCodexHostAliasesUseMountedWorkspacesAndHostBridge(t *testing.T) {
+	for _, alias := range []string{"host.docker.internal", "kiko-local-codex.invalid"} {
+		t.Run(alias, func(t *testing.T) {
+			engineRoot := t.TempDir()
+			mount := filepath.Join(t.TempDir(), "workspaces")
+			if err := os.Mkdir(mount, 0700); err != nil {
+				t.Fatal(err)
+			}
+			hostRoot := filepath.Join(t.TempDir(), "visible-only-on-host")
+			t.Setenv("KIKO_LOCAL_CODEX_DATA_ROOT", hostRoot)
+			t.Setenv("KIKO_ENGINE_DATA_HOST_ROOT", engineRoot)
+			t.Setenv("KIKO_LOCAL_CODEX_WORKSPACES_MOUNT", mount)
+			t.Setenv(localcodex.DirectoryEnv, "")
+			t.Setenv(localcodex.ActivationEnv, "")
+			t.Setenv(localcodex.AddressEnv, "ws://"+alias+":4186/")
+			t.Setenv(localcodex.TokenEnv, "fixture-capability")
+
+			// Only the inside address is configured. Reaching the missing
+			// host address proves the inside route was not used.
+			bridge, err := codexlab.NewMCPBridge("http://127.0.0.1:4188", "", "http://127.0.0.1:8080")
+			if err != nil {
+				t.Fatal(err)
+			}
+			work := repository.Work{WorkspaceID: NewID(), Assignment: repository.Assignment{SessionID: NewID()}}
+			worker := &Worker{Root: engineRoot, CodexMCP: bridge}
+			var cfg integration.HarnessConfig
+			cfg.Configuration.Protocol = "codex_local"
+			client, err := worker.startCodex(t.Context(), work, repository.Input{}, cfg, "", "", nil)
+			if client != nil {
+				_ = client.Close()
+			}
+			if err == nil || err.Error() != "host Codex MCP bridge is not configured" {
+				t.Fatalf("wanted host route after directory preparation, got %v", err)
+			}
+			if err := requirePrivateDir(filepath.Join(mount, work.WorkspaceID, "sessions", work.SessionID, "cx", "work")); err != nil {
+				t.Fatalf("mounted session cwd was not prepared: %v", err)
+			}
+			if _, err := os.Lstat(hostRoot); !os.IsNotExist(err) {
+				t.Fatalf("Engine accessed the host-only directory: %v", err)
+			}
+		})
+	}
+}
+
 func TestCodexRejectsUnsafeSessionPaths(t *testing.T) {
-	root, workspace, session := t.TempDir(), NewID(), NewID()
-	if err := os.MkdirAll(filepath.Dir(sessionDataDirectory(root, workspace, session)), 0700); err != nil {
-		t.Fatal(err)
+	engineRoot := t.TempDir()
+	hostRoot := filepath.Join(t.TempDir(), "host-data")
+	mount := filepath.Join(t.TempDir(), "workspaces-mount")
+	for _, path := range []string{hostRoot, mount} {
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.Symlink(t.TempDir(), sessionDataDirectory(root, workspace, session)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := prepareCodexSessionDirectories(root, workspace, session, true, false); err == nil {
-		t.Fatal("symlinked Session directory was accepted")
-	}
-	if _, err := prepareCodexSessionDirectories(root, "../invalid", NewID(), true, false); err == nil {
-		t.Fatal("invalid Workspace ID was accepted")
-	}
-	if _, err := prepareCodexSessionDirectories(root, workspace, "../invalid", true, false); err == nil {
-		t.Fatal("invalid Session ID was accepted")
+	t.Setenv("KIKO_LOCAL_CODEX_DATA_ROOT", hostRoot)
+	t.Setenv("KIKO_ENGINE_DATA_HOST_ROOT", engineRoot)
+	t.Setenv("KIKO_LOCAL_CODEX_WORKSPACES_MOUNT", mount)
+
+	for _, tc := range []struct {
+		name, workspaces string
+		local, onHost    bool
+	}{
+		{"builtin", filepath.Join(engineRoot, "workspaces"), false, false},
+		{"localNative", filepath.Join(hostRoot, "workspaces"), true, false},
+		{"localMounted", mount, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			workspace, session := NewID(), NewID()
+			dir := filepath.Join(tc.workspaces, workspace, "sessions", session)
+			if err := os.MkdirAll(filepath.Dir(dir), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(t.TempDir(), dir); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := prepareCodexSessionDirectories(engineRoot, workspace, session, tc.local, tc.onHost); err == nil {
+				t.Fatal("symlinked Session directory was accepted")
+			}
+			if _, err := prepareCodexSessionDirectories(engineRoot, "../invalid", NewID(), tc.local, tc.onHost); err == nil {
+				t.Fatal("invalid Workspace ID was accepted")
+			}
+			if _, err := prepareCodexSessionDirectories(engineRoot, workspace, "../invalid", tc.local, tc.onHost); err == nil {
+				t.Fatal("invalid Session ID was accepted")
+			}
+		})
 	}
 	t.Setenv("KIKO_LOCAL_CODEX_DATA_ROOT", "relative")
-	if _, err := prepareCodexSessionDirectories(root, workspace, NewID(), true, true); err == nil {
+	if _, err := prepareCodexSessionDirectories(engineRoot, NewID(), NewID(), true, true); err == nil {
 		t.Fatal("invalid host path was accepted")
 	}
 }
@@ -108,7 +181,7 @@ func TestCodexRecordIsPrivateAndHasNoHistoryOrCredentials(t *testing.T) {
 	}
 }
 
-func TestCodexMacStateRootCannotOverlapEngineData(t *testing.T) {
+func TestCodexHostStateRootCannotOverlapEngineData(t *testing.T) {
 	engine := filepath.Join(t.TempDir(), "engine")
 	for _, root := range []string{engine, filepath.Join(engine, "local"), filepath.Dir(engine)} {
 		if err := validateSeparateCodexRoots(engine, root); err == nil {

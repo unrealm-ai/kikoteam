@@ -71,10 +71,10 @@ Go Engine ── 私有 App Server RPC ── Codex（会话、模型、工具�
 
 ## 会话工作目录对齐
 
-**状态：** 已确认实施。沿用 Pi 既有目录且不改 Pi；API Codex 使用 `<Engine 会话临时根>/<session_id>/work`；连接 Mac 宿主 App Server 时，使用 `<宿主机专用工作根>/sessions/<session_id>/work`，容器仅挂载 `sessions/` 以创建每个目录。Engine 和 App Server 分别使用各自命名空间内的绝对路径。默认 Compose 不增加挂载。原生 thread、登录、Runner 项目和持久历史不迁移。
+**状态：** 已实施，以[会话目录规范](../spec/harness-work-directories.md)为准。API Codex 使用 Engine 会话临时根下的 `<session_id>/work`；本机 Codex 使用宿主机数据根下的 `workspaces/<workspace_id>/sessions/<session_id>/cx/work`。Engine 通过挂载的 `workspaces/` 建目录，App Server 使用宿主机绝对路径（macOS 和 Linux 一致）。普通 Compose 不依赖宿主机 Codex 挂载。原生 thread、Runner 项目和持久历史不自动迁移。
 
 验收：两种 CX 新会话使用独立工作目录、普通 Compose 保持不依赖宿主机挂载。此次不加旧目录兼容和迁移，也不承诺宿主机强隔离。
 
 ## 会话目录收口（已确认）
 
-按[会话目录规范](../spec/harness-work-directories.md)共用相对目录布局。内置 Pi 与 API CX 共享 Engine 持久根，本机 CX 使用独立的 Mac 数据根。保留 Pi 路径及 Runner、Skill 行为。内置和本机 App Server 各自管理自己根下的 `codex/`，本机登录用 Keychain。Engine 不搬单个原生历史文件，也不重置旧 thread。
+按[会话目录规范](../spec/harness-work-directories.md)共用相对目录布局。内置 Pi 与 API CX 共享 Engine 持久根，本机 CX 使用独立的宿主机数据根。保留 Pi 路径及 Runner、Skill 行为。内置和本机 App Server 各自管理自己根下的 `codex/`，标准启动复用宿主机 Codex 已有的文件型登录，不复制凭据。Engine 不搬单个原生历史文件，也不重置旧 thread。

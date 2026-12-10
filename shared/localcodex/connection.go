@@ -32,6 +32,18 @@ type Connection struct {
 	Token   string
 }
 
+// IsHostAlias recognizes supported container-to-host Codex endpoints.
+// Loopback is deliberately excluded: that App Server uses paths visible
+// to the Engine without the host workspace mount.
+func IsHostAlias(host string) bool {
+	switch strings.ToLower(host) {
+	case "host.docker.internal", "kiko-local-codex.invalid":
+		return true
+	default:
+		return false
+	}
+}
+
 // Parse restricts connections to the deployment host, never a model-supplied URL.
 func Parse(c Connection) (*url.URL, error) {
 	u, err := url.Parse(c.Address)
@@ -41,7 +53,7 @@ func Parse(c Connection) (*url.URL, error) {
 		return nil, ErrInvalid
 	}
 	host := strings.ToLower(u.Hostname())
-	if host != "localhost" && host != "host.docker.internal" && host != "kiko-local-codex.invalid" && !net.ParseIP(host).IsLoopback() {
+	if host != "localhost" && !IsHostAlias(host) && !net.ParseIP(host).IsLoopback() {
 		return nil, ErrInvalid
 	}
 	return u, nil

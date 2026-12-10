@@ -202,6 +202,29 @@ func TestManagedLocalCodexHotLoadsOnlyVerifiedConnection(t *testing.T) {
 	}
 }
 
+func TestCodexHostAliasesKeepLoopbackLocal(t *testing.T) {
+	t.Setenv(localcodex.DirectoryEnv, "")
+	t.Setenv(localcodex.TokenEnv, "fixture-local-capability")
+	t.Setenv("KIKO_RESPONSES_CODEX_WS_TOKEN", "fixture-api-capability")
+	t.Setenv("KIKO_RESPONSES_CODEX_WS_TOKEN_FILE", "")
+	for _, tc := range []struct {
+		protocol, env, address string
+		onHost                 bool
+	}{
+		{"codex_local", localcodex.AddressEnv, "ws://HOST.DOCKER.INTERNAL:4186/", true},
+		{"codex_local", localcodex.AddressEnv, "ws://kiko-local-codex.invalid:4186/", true},
+		{"codex_local", localcodex.AddressEnv, "ws://127.0.0.1:4186/", false},
+		{"codex_local", localcodex.AddressEnv, "ws://[::1]:4186/", false},
+		{"openai_responses", "KIKO_RESPONSES_CODEX_WS_URL", "ws://127.0.0.1:4187/", false},
+	} {
+		t.Setenv(tc.env, tc.address)
+		endpoint, err := ResolveEndpoint(tc.protocol)
+		if err != nil || endpoint.OnHost() != tc.onHost {
+			t.Errorf("%s at %s: OnHost = %v, err = %v", tc.protocol, tc.address, endpoint.OnHost(), err)
+		}
+	}
+}
+
 func TestAPITokenFileIsPrivateAndExclusive(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "capability")
 	if err := os.WriteFile(path, []byte("synthetic-api-capability\n"), 0600); err != nil {

@@ -220,7 +220,7 @@ func (w *Worker) startCodex(ctx context.Context, current repository.Work, input 
 	if err != nil {
 		return nil, err
 	}
-	onHost := target.Hostname() == "host.docker.internal"
+	onHost := target.OnHost()
 	if w.CodexMCP == nil {
 		return nil, errors.New("Codex requires a per-turn MCP bridge")
 	}

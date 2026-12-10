@@ -167,7 +167,10 @@ func ResolveTurnEndpoint(ctx context.Context, protocol string) (Endpoint, error)
 	return ResolveEndpoint(protocol)
 }
 
-func (e Endpoint) Hostname() string { return e.url.Hostname() }
+// OnHost indicates that paths and tools must be mapped across the container boundary.
+func (e Endpoint) OnHost() bool {
+	return e.url != nil && e.protocol == "codex_local" && localcodex.IsHostAlias(e.url.Hostname())
+}
 
 func Start(ctx context.Context, model, cwd, instructions, native string, servers map[string]MCPServer, provider Provider) (*Client, error) {
 	e, err := ResolveEndpoint(provider.Protocol)

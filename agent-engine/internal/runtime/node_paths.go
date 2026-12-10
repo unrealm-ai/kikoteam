@@ -126,7 +126,7 @@ func prepareCodexSessionDirectories(root, workspaceID, sessionID string, local, 
 		}
 		dataRoot, workspaces = hostRoot, filepath.Join(hostRoot, "workspaces")
 		if onHost {
-			// The Engine can create Mac session directories but never mounts
+			// The Engine can create host session directories but never mounts
 			// its Codex Home, which is a sibling of this workspace subtree.
 			workspaces = os.Getenv("KIKO_LOCAL_CODEX_WORKSPACES_MOUNT")
 			if !filepath.IsAbs(workspaces) || requirePrivateDir(workspaces) != nil {
@@ -175,13 +175,13 @@ func prepareCodexSessionDirectories(root, workspaceID, sessionID string, local, 
 
 func validateSeparateCodexRoots(engineRoot, hostRoot string) error {
 	if !filepath.IsAbs(engineRoot) || !filepath.IsAbs(hostRoot) {
-		return errors.New("Codex requires absolute Engine and Mac data roots")
+		return errors.New("Codex requires absolute Engine and host Codex data roots")
 	}
 	if rel, err := filepath.Rel(engineRoot, hostRoot); err != nil || filepath.IsLocal(rel) {
-		return errors.New("Mac Codex data root must be outside the Engine data root")
+		return errors.New("Host Codex data root must be outside the Engine data root")
 	}
 	if rel, err := filepath.Rel(hostRoot, engineRoot); err != nil || filepath.IsLocal(rel) {
-		return errors.New("Engine data root must be outside the Mac Codex data root")
+		return errors.New("Engine data root must be outside the Host Codex data root")
 	}
 	return nil
 }

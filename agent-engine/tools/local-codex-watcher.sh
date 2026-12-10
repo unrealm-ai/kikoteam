@@ -1,5 +1,5 @@
 #!/bin/sh
-# Mac-only local launcher adapter. Start only the fixed host App Server job.
+# Shared host launcher adapter. Start only the fixed host App Server job.
 set -eu
 umask 077
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
@@ -10,15 +10,26 @@ lock=$data/.activation-watcher
 child=
 ready=no
 
+case "$(uname -s)" in
+    Darwin)
+        ownership() { stat -f '%Lp %u' "$1"; }
+        modified() { stat -f %m "$1"; }
+        ;;
+    Linux)
+        ownership() { stat -c '%a %u' "$1"; }
+        modified() { stat -c %Y "$1"; }
+        ;;
+    *) exit 0 ;;
+esac
 private_dir() {
-    [ -d "$1" ] && [ ! -L "$1" ] && [ "$(stat -f '%Lp %u' "$1")" = "700 $(id -u)" ]
+    [ -d "$1" ] && [ ! -L "$1" ] && [ "$(ownership "$1")" = "700 $(id -u)" ]
 }
 regular() { [ -f "$1" ] && [ ! -L "$1" ]; }
 clear() { rmdir "$mail/$1" 2>/dev/null || :; }
 mark() { mkdir -m 700 "$mail/$1" 2>/dev/null || :; }
 fresh_request() {
     regular "$mail/requested" && [ ! -s "$mail/requested" ] || return 1
-    mtime=$(stat -f %m "$mail/requested" 2>/dev/null) || return 1
+    mtime=$(modified "$mail/requested" 2>/dev/null) || return 1
     case $mtime in ''|*[!0123456789]*) return 1 ;; esac
     age=$(($(date +%s) - mtime))
     [ "$age" -ge 0 ] && [ "$age" -le 25 ]

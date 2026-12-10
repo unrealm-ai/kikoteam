@@ -338,9 +338,12 @@ start_xhs_watcher() {
 
 prepare_local_codex() {
     managed_codex=no
-    # The host-login overlay uses Docker Desktop's host routing and the
-    # macOS credential store. API Codex does not need this overlay.
-    [ "$command" = up ] && [ "$(uname -s)" = Darwin ] || return 0
+    cx_linux_network=
+    [ "$command" = up ] || return 0
+    cx_host_os=$(uname -s)
+    case $cx_host_os in Darwin|Linux) ;; *) return 0 ;; esac
+    # Explicitly managed installations keep their own connection and topology.
+    # API Codex does not use these overlays.
     [ -z "$codex_ws_url$codex_ws_token" ] || return 0
     [ -f "$root/agent-engine/tools/local-codex-paths.sh" ] || return 0
     case $codex_bridge_port in
@@ -360,11 +363,23 @@ prepare_local_codex() {
             return 0
         fi
     fi
-    if cx_data_root=$(/bin/sh "$root/agent-engine/tools/local-codex-paths.sh" prepare "$root" "$storage"); then
-        managed_codex=yes
-    else
+    if ! cx_data_root=$(/bin/sh "$root/agent-engine/tools/local-codex-paths.sh" prepare "$root" "$storage"); then
         printf '%s\n' '本地 Codex 未装配：无法准备私有连接目录，其他服务照常启动。' >&2
+        return 0
     fi
+    if [ "$cx_host_os" = Linux ]; then
+        # Native Docker has a host-owned gateway. If the daemon lives in
+        # another network namespace or on another host, do not bind a public IP.
+        if ! command -v ip >/dev/null 2>&1 ||
+            ! run_step '准备本地 Codex 私有连接网络' 20 /bin/sh \
+                "$root/agent-engine/tools/local-codex-linux-network.sh" prepare "$cx_data_root" "$DOCKER" > "$scratch/cx-network"; then
+            printf '%s\n' '本地 Codex 未装配：需要本机 Linux Docker 的私有网桥，其他服务照常启动。' >&2
+            return 0
+        fi
+        read -r cx_linux_network cx_linux_address < "$scratch/cx-network" || return 0
+        [ -n "$cx_linux_network" ] && [ -n "$cx_linux_address" ] || return 0
+    fi
+    managed_codex=yes
 }
 
 start_codex_watcher() {
@@ -375,7 +390,6 @@ start_codex_watcher() {
 }
 
 stop_codex_watcher() {
-    [ "$(uname -s)" = Darwin ] || return 0
     [ -f "$root/agent-engine/tools/local-codex-paths.sh" ] || return 0
     data=$(/bin/sh "$root/agent-engine/tools/local-codex-paths.sh" resolve "$root" 2>/dev/null) || return 0
     rmdir "$data/activation/enabled" 2>/dev/null || :
@@ -391,6 +405,12 @@ compose_exec() {
         KIKO_LOCAL_CODEX_CONNECTION_HOST_DIR=$cx_data_root/connection
         KIKO_CODEX_MCP_HOST_PORT=$codex_bridge_port
         export KIKO_LOCAL_CODEX_DATA_ROOT KIKO_LOCAL_CODEX_CONNECTION_HOST_DIR KIKO_CODEX_MCP_HOST_PORT
+        if [ -n "$cx_linux_network" ]; then
+            KIKO_LOCAL_CODEX_LINUX_NETWORK=$cx_linux_network
+            KIKO_LOCAL_CODEX_LINUX_IP=$cx_linux_address
+            export KIKO_LOCAL_CODEX_LINUX_NETWORK KIKO_LOCAL_CODEX_LINUX_IP
+            set -- -f "$root/deploy/local/compose.codex-linux.yaml" "$@"
+        fi
         set -- -f "$root/deploy/local/compose.codex.yaml" -f "$root/deploy/local/compose.codex-managed.yaml" \
             -f "$root/deploy/local/compose.codex-activation.yaml" "$@"
     fi
@@ -423,6 +443,8 @@ compose_exec() {
                 if [ -z "$xhs_activation_dir" ]; then set -- -u "$key" "$@"; fi ;;
             KIKO_LOCAL_CODEX_DATA_ROOT|KIKO_LOCAL_CODEX_CONNECTION_HOST_DIR|KIKO_CODEX_MCP_HOST_PORT)
                 if [ "$managed_codex" != yes ]; then set -- -u "$key" "$@"; fi ;;
+            KIKO_LOCAL_CODEX_LINUX_NETWORK|KIKO_LOCAL_CODEX_LINUX_IP)
+                if [ -z "$cx_linux_network" ]; then set -- -u "$key" "$@"; fi ;;
             COMPOSE_IGNORE_ORPHANS|COMPOSE_REMOVE_ORPHANS)
                 if [ -z "$xhs_token" ] || [ "$compose_include_xhs" = yes ]; then set -- -u "$key" "$@"; fi ;;
             *) set -- -u "$key" "$@" ;;

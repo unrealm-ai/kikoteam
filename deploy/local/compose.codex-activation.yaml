@@ -1,10 +1,10 @@
-# Standard macOS launcher only. Neither Runner nor the public frontend mounts this.
+# Standard local launcher only. Neither Runner nor the public frontend mounts this.
 x-activation: &activation
   environment:
     KIKO_LOCAL_CODEX_ACTIVATION_DIR: /run/kiko-local-codex-activation
   volumes:
     - type: bind
-      source: ${KIKO_LOCAL_CODEX_DATA_ROOT:?set a private Mac Codex data root}/activation
+      source: ${KIKO_LOCAL_CODEX_DATA_ROOT:?set a private host Codex data root}/activation
       target: /run/kiko-local-codex-activation
       bind:
         create_host_path: false

@@ -41,7 +41,7 @@ func Parse(c Connection) (*url.URL, error) {
 		return nil, ErrInvalid
 	}
 	host := strings.ToLower(u.Hostname())
-	if host != "localhost" && host != "host.docker.internal" && !net.ParseIP(host).IsLoopback() {
+	if host != "localhost" && host != "host.docker.internal" && host != "kiko-local-codex.invalid" && !net.ParseIP(host).IsLoopback() {
 		return nil, ErrInvalid
 	}
 	return u, nil

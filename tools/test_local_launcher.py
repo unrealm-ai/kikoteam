@@ -67,6 +67,14 @@ case "$*" in
     IFS= read -r candidate && [ -f home/xhs-backend-token ] &&
         [ "$candidate" = "$(cat home/xhs-backend-token)" ]
     exit $? ;;
+  'context inspect --format '*)
+    printf 'unix:///var/run/docker.sock\n'; exit 0 ;;
+  'network inspect --format '*kikoteam-local-cx-*)
+    [ "${CX_FIXTURE:-}" = yes ] || exit 1
+    for d in "$HOME"/.kiko-codex/checkouts/*; do key=${d##*/}; break; done
+    short=$(printf '%s' "$key" | cut -c1-12)
+    printf 'bridge true %s kcx%s 172.28.244.1\n' "$key" "$short"
+    exit 0 ;;
   'network inspect kikoteam-local-xhs-instances'|'image inspect xpzouying/xiaohongshu-mcp@'*)
     [ "${NEW_XHS_RESOURCES:-}" != yes ]; exit $? ;;
   *' up -d --no-build --no-deps --wait --wait-timeout 60 xhs-runtime')
@@ -162,9 +170,11 @@ exit 0
         self.assertFalse((mail / "enabled").exists())
 
     def host_codex_fixture(self):
-        home = Path(self.tmp.name) / "private mac home"
+        home = Path(self.tmp.name) / "private host home"
         home.mkdir()
         for name in ("agent-engine/tools/local-codex-paths.sh",
+                     "agent-engine/tools/local-codex-linux-network.sh",
+                     "deploy/local/compose.codex-linux.yaml",
                      "deploy/local/compose.codex.yaml",
                      "deploy/local/compose.codex-managed.yaml",
                      "deploy/local/compose.codex-activation.yaml"):
@@ -221,12 +231,32 @@ exit 0
         self.assertTrue(any(c.endswith("up -d --no-build --wait --wait-timeout 180 --no-deps agent-engine")
                             for c in actions))
 
-    def test_linux_does_not_prepare_macos_codex(self):
+    def linux_codex_fixture(self, gateway="172.28.244.1"):
         home = self.host_codex_fixture()
         self.stub("uname", 'if [ "${1:-}" = -s ]; then echo Linux; else echo x86_64; fi')
-        self.launch(HOME=str(home))
-        self.assertFalse((home / ".kiko-codex").exists())
+        self.stub("ip", f'printf "5: %s inet {gateway}/24 scope global\\n" "$6"')
+        return home
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "native Linux file and network tools")
+    def test_linux_first_start_uses_private_host_bridge_without_starting_codex(self):
+        home = self.linux_codex_fixture()
+        self.launch(HOME=str(home), CX_FIXTURE="yes")
+        root, = (home / ".kiko-codex/checkouts").iterdir()
+        self.assertEqual((root / "linux-bind.ip").read_text(), "172.28.244.1\n")
+        self.assertEqual((root / "linux-bind.ip").stat().st_mode & 0o777, 0o600)
+        self.assertEqual(list((root / "connection").iterdir()), [])
+        config = next(c for c in self.commands() if "build backend event-hub agent-engine" in c)
+        self.assertLess(config.index("compose.codex-activation.yaml"), config.index("compose.codex-linux.yaml"))
+        self.assertNotIn("codex-invoked", self.commands())
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "native Linux file and network tools")
+    def test_linux_unreachable_gateway_does_not_block_core_services(self):
+        home = self.linux_codex_fixture(gateway="172.28.245.1")
+        result = self.launch(HOME=str(home), CX_FIXTURE="yes")
+        self.assertIn("本机 Linux Docker", result.stderr)
         self.assertFalse(any("compose.codex-managed.yaml" in c for c in self.commands()))
+        root, = (home / ".kiko-codex/checkouts").iterdir()
+        self.assertFalse((root / "linux-bind.ip").exists())
 
     def test_dirty_checkout_keeps_revision_diagnostic_in_utf8_locale(self):
         (self.root / ".git").mkdir()

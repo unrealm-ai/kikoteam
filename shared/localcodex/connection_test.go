@@ -14,6 +14,17 @@ func writeOffer(t *testing.T, dir, address, token string, mode os.FileMode) {
 	}
 }
 
+func TestParseManagedLinuxHostAlias(t *testing.T) {
+	valid := Connection{Address: "ws://kiko-local-codex.invalid:4186/", Token: "fixture-token"}
+	if u, err := Parse(valid); err != nil || u.Hostname() != "kiko-local-codex.invalid" {
+		t.Fatalf("managed Linux host alias: %v", err)
+	}
+	valid.Address = "ws://other.invalid:4186/"
+	if _, err := Parse(valid); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("other DNS names must not be accepted, got %v", err)
+	}
+}
+
 func TestActivationRequiresCurrentPrivateLocalOffer(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {

@@ -56,6 +56,7 @@ jobs:
         run: |
           sh -n agent-engine/tools/local-codex-paths.sh
           sh -n agent-engine/tools/local-codex-watcher.sh
+          sh -n agent-engine/tools/local-codex-linux-network.sh
           bash -n agent-engine/tools/local-codex.sh
           python3 agent-engine/tools/test_local_codex_onboarding.py -v
   local-stack:

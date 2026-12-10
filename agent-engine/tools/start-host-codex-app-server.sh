@@ -1,9 +1,15 @@
 #!/bin/bash
-# Start KIKO's dedicated Mac App Server without moving a personal Codex home.
+# Start KIKO's dedicated host App Server without moving a personal Codex home.
 set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd -P)
 root=${KIKO_LOCAL_CODEX_DATA_ROOT:-"$HOME/.kiko-codex"}
+host_os=$(uname -s)
+case "$host_os" in
+  Darwin) marker='# KIKO managed Mac Codex App Server config' ;;
+  Linux) marker='# KIKO managed Linux Codex App Server config' ;;
+  *) echo 'Managed local Codex requires macOS or Linux' >&2; exit 2 ;;
+esac
 case "$root" in
   '~') root=$HOME ;;
   '~/'*) root=$HOME/${root#\~/} ;;
@@ -15,19 +21,19 @@ root=${root%/}
 private_dir() {
   [[ -d "$1" && ! -L "$1" && -O "$1" && -n "$(find "$1" -prune -perm 700 -print)" ]]
 }
-private_dir "$root" || { echo "Mac Codex data root must be a private directory" >&2; exit 2; }
+private_dir "$root" || { echo "Host Codex data root must be a private directory" >&2; exit 2; }
 for dir in "$root/workspaces" "$root/codex" "$root/codex/process-home"; do
   mkdir -m 700 "$dir" 2>/dev/null || private_dir "$dir" || { echo "Unsafe Codex state directory" >&2; exit 2; }
 done
 export CODEX_HOME="$root/codex"
-# The Mac state is not mounted in Engine. Keep the account token in macOS
-# Keychain anyway, not in a file copied from a different Codex Home.
+# Host history is not mounted in Engine. Use an OS credential store on both
+# hosts, never another Codex Home or a file containing account credentials.
 for file in "$CODEX_HOME/auth.json" "$CODEX_HOME/config.toml"; do
   [[ ! -L "$file" ]] || { echo "Unsafe Codex state file" >&2; exit 2; }
 done
-[[ ! -e "$CODEX_HOME/auth.json" ]] || { echo "File-based Codex credentials are not allowed in the Mac data root" >&2; exit 2; }
+[[ ! -e "$CODEX_HOME/auth.json" ]] ||
+  { echo 'File-based credentials are not allowed in the managed Codex data root' >&2; exit 2; }
 config="$CODEX_HOME/config.toml"
-marker='# KIKO managed Mac Codex App Server config'
 if [[ -e "$config" ]]; then
   [[ -f "$config" && -O "$config" && "$(head -n 1 "$config")" == "$marker" ]] ||
     { echo "Refusing to replace a non-KIKO Codex config" >&2; exit 2; }
@@ -41,6 +47,9 @@ trap 'rm -f "$pending"' EXIT
 mv -f "$pending" "$config"
 export HOME="$CODEX_HOME/process-home"
 unset OPENAI_API_KEY OPENAI_ACCESS_TOKEN CODEX_API_KEY KIKO_MODEL_KEY
+if [[ "$host_os" == Linux ]]; then
+  unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME
+fi
 case "${1:-}" in
   login)
     shift
@@ -59,8 +68,12 @@ case "${1:-}" in
       exit 2
     fi
     token_file="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
+    bind=127.0.0.1
+    if [[ "$host_os" == Linux ]]; then
+      bind=$(/bin/sh "$here/local-codex-linux-network.sh" bind "$root") || exit 2
+    fi
     cd "$HOME"
-    exec codex app-server --strict-config --listen "ws://127.0.0.1:$1" --ws-auth capability-token --ws-token-file "$token_file"
+    exec codex app-server --strict-config --listen "ws://$bind:$1" --ws-auth capability-token --ws-token-file "$token_file"
     ;;
   *) echo "Usage: $0 login | login-status | start PORT CAPABILITY_TOKEN_FILE" >&2; exit 2 ;;
 esac

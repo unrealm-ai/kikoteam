@@ -48,11 +48,11 @@ func (p ManagedLocalCodexProbe) Verify(ctx context.Context, modelID string) (*pl
 	}
 	switch {
 	case errors.Is(err, localcodex.ErrLoginRequired):
-		return nil, errors.New("请在 Mac 上运行 ./start.sh codex login 登录一次，然后重新测试 / Sign in once on the Mac, then retry")
+		return nil, errors.New("请在宿主机运行 ./start.sh codex login 登录一次，然后重新测试 / Sign in once on the host, then retry")
 	case errors.Is(err, localcodex.ErrCLIMissing):
-		return nil, errors.New("请先在 Mac 上安装 Codex CLI，然后重新测试 / Install the Codex CLI on the Mac, then retry")
+		return nil, errors.New("请先在宿主机安装 Codex CLI，然后重新测试 / Install the Codex CLI on the host, then retry")
 	case errors.Is(err, localcodex.ErrStartFailed):
-		return nil, errors.New("Mac 上的 Codex 启动失败，请检查本地启动日志 / Codex could not start; check the Mac launcher log")
+		return nil, errors.New("宿主机 Codex 启动失败，请检查本地启动日志 / Codex could not start; check the host launcher log")
 	case err != nil:
 		return nil, errors.New("本机 Codex 启动器尚未提供可用连接，请检查本机服务后重新测试")
 	}

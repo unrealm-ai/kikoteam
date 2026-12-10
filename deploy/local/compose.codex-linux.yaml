@@ -1,0 +1,17 @@
+# Native Linux Docker does not map the host loopback into a container.
+# The private, per-checkout bridge carries only the host CX ingress.
+x-host-cx: &host-cx
+  extra_hosts:
+    - "kiko-local-codex.invalid=${KIKO_LOCAL_CODEX_LINUX_IP:?set by the local launcher}"
+  networks:
+    - default
+    - host-cx
+
+services:
+  backend: *host-cx
+  agent-engine: *host-cx
+
+networks:
+  host-cx:
+    name: ${KIKO_LOCAL_CODEX_LINUX_NETWORK:?set by the local launcher}
+    external: true

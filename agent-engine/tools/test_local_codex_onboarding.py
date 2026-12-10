@@ -15,6 +15,8 @@ import unittest
 
 
 TOOLS = Path(__file__).resolve().parent
+SUPPORTED_HOST = sys.platform.startswith(("darwin", "linux"))
+HOST_ALIAS = "host.docker.internal" if sys.platform == "darwin" else "kiko-local-codex.invalid"
 FAKE_CODEX = r'''
 import http.server
 import os
@@ -87,6 +89,11 @@ class Onboarding(unittest.TestCase):
                      "start-host-codex-app-server.sh"]:
             shutil.copy2(TOOLS / name, self.tools)
         shutil.copy2(TOOLS.parent / "scripts" / "codex-app-server.toml", scripts)
+        if sys.platform.startswith("linux"):
+            # Fast lifecycle tests use a loopback listener. Linux deployment
+            # tests exercise the real bridge-discovery helper separately.
+            (self.tools / "local-codex-linux-network.sh").write_text(
+                '[ "$1" = bind ] && printf "%s\\n" "127.0.0.1"\n')
         code = self.bin / "codex"
         code.write_text(f"#!{sys.executable}\n" + FAKE_CODEX)
         code.chmod(0o700)
@@ -142,7 +149,7 @@ class Onboarding(unittest.TestCase):
         self.assertNotEqual(self.paths(check=False).returncode, 0)
         self.assertEqual(list(self.storage.iterdir()), [])
 
-    @unittest.skipUnless(sys.platform == "darwin", "Mac host CLI and Keychain topology")
+    @unittest.skipUnless(SUPPORTED_HOST, "managed host Codex")
     def test_host_waits_for_explicit_login(self):
         root = Path(self.paths().stdout.strip())
         result = self.host("start", env={**self.env, "FAKE_CODEX_AUTHORIZED": "no"})
@@ -169,9 +176,14 @@ class Onboarding(unittest.TestCase):
             deadline = time.monotonic() + 8
             while not offer.exists() and proc.poll() is None and time.monotonic() < deadline:
                 time.sleep(0.1)
-            self.assertIsNone(proc.poll())
+            if proc.poll() is not None or not offer.is_file():
+                if proc.poll() is None:
+                    proc.terminate()
+                stdout, stderr = proc.communicate(timeout=8)
+                self.fail(f"host did not publish a connection: exit={proc.returncode}; "
+                          f"stderr={stderr!r}; stdout={stdout!r}")
             self.assertEqual(
-                offer.read_text(), f"KIKO_LOCAL_CODEX_WS_URL=ws://host.docker.internal:{self.port}/\n"
+                offer.read_text(), f"KIKO_LOCAL_CODEX_WS_URL=ws://{HOST_ALIAS}:{self.port}/\n"
                 "KIKO_LOCAL_CODEX_WS_TOKEN=" + before)
             self.assertEqual(stat.S_IMODE(offer.stat().st_mode), 0o600)
             self.assertEqual(self.calls.read_text(), "login\napp-server\n")
@@ -195,21 +207,23 @@ class Onboarding(unittest.TestCase):
         self.assert_no_listener()
         self.assertFalse((root / ".host-app-server").exists())
 
-    @unittest.skipUnless(sys.platform == "darwin", "Mac host CLI and Keychain topology")
+    @unittest.skipUnless(SUPPORTED_HOST, "managed host Codex")
     def test_managed_start_and_stop_touch_only_own_host_app_server(self):
         self.check_managed_start_and_stop(depth=0)
 
-    @unittest.skipUnless(sys.platform == "darwin", "Mac host CLI and Keychain topology")
+    @unittest.skipUnless(SUPPORTED_HOST, "managed host Codex")
     def test_wrapped_app_server_ready_and_its_descendants_stopped(self):
         self.check_managed_start_and_stop(depth=2)
 
-    def wait_until(self, func, seconds=9):
+    def wait_until(self, func, seconds=9, host_log=None):
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
             if func():
                 return
             time.sleep(0.05)
-        self.assertTrue(func(), "expected host watcher state was not reached")
+        if not func():
+            diagnostic = host_log.read_text()[-1200:] if host_log and host_log.is_file() else ""
+            self.fail(f"expected host watcher state was not reached; {diagnostic}")
 
     def watcher(self, root, **env):
         mail = root / "activation"
@@ -226,7 +240,7 @@ class Onboarding(unittest.TestCase):
         self.wait_until(lambda: (root / ".activation-watcher" / "pid").is_file())
         return mail, proc
 
-    @unittest.skipUnless(sys.platform == "darwin", "Mac host CLI and Keychain topology")
+    @unittest.skipUnless(SUPPORTED_HOST, "managed host Codex")
     def test_watcher_starts_only_on_request_and_recovers_next_request(self):
         root = Path(self.paths().stdout.strip())
         offer = root / "connection" / "app-server.env"
@@ -237,7 +251,8 @@ class Onboarding(unittest.TestCase):
         self.wait_until(lambda: not request.exists())
         self.assertFalse(self.calls.exists())
         request.touch(0o600)
-        self.wait_until(lambda: offer.exists() and not (mail / "starting").exists())
+        self.wait_until(lambda: offer.exists() and not (mail / "starting").exists(),
+                        host_log=root / "last-auto-start.log")
         first_record = offer.read_bytes()
         self.assertEqual(self.calls.read_text(), "login\napp-server\n")
         old_pid = int(self.pids.read_text().strip())
@@ -245,7 +260,8 @@ class Onboarding(unittest.TestCase):
         self.wait_until(lambda: not offer.exists())
         self.assertEqual(self.calls.read_text(), "login\napp-server\n")
         request.touch(0o600)
-        self.wait_until(lambda: offer.exists() and not (mail / "starting").exists())
+        self.wait_until(lambda: offer.exists() and not (mail / "starting").exists(),
+                        host_log=root / "last-auto-start.log")
         self.assertEqual(offer.read_bytes(), first_record)
         self.assertEqual(self.calls.read_text(), "login\napp-server\nlogin\napp-server\n")
         (mail / "enabled").rmdir()
@@ -253,7 +269,7 @@ class Onboarding(unittest.TestCase):
         self.assertFalse(offer.exists())
         self.assert_no_listener()
 
-    @unittest.skipUnless(sys.platform == "darwin", "Mac host CLI and Keychain topology")
+    @unittest.skipUnless(SUPPORTED_HOST, "managed host Codex")
     def test_watcher_never_opens_login(self):
         root = Path(self.paths().stdout.strip())
         mail, _ = self.watcher(root, FAKE_CODEX_AUTHORIZED="no")
@@ -262,7 +278,7 @@ class Onboarding(unittest.TestCase):
         self.assertEqual(self.calls.read_text(), "login\n")  # login status, not interactive login
         self.assertFalse((root / "connection" / "app-server.env").exists())
 
-    @unittest.skipUnless(sys.platform == "darwin", "Mac host CLI and Keychain topology")
+    @unittest.skipUnless(SUPPORTED_HOST, "managed host Codex")
     def test_watcher_stalled_login_check_is_bounded(self):
         root = Path(self.paths().stdout.strip())
         mail, _ = self.watcher(root, FAKE_CODEX_LOGIN_STALL="yes")
@@ -271,7 +287,7 @@ class Onboarding(unittest.TestCase):
         self.assertEqual(self.calls.read_text(), "login\n")
         self.assertFalse((root / ".host-app-server").exists())
 
-    @unittest.skipUnless(sys.platform == "darwin", "Mac host CLI and Keychain topology")
+    @unittest.skipUnless(SUPPORTED_HOST, "managed host Codex")
     def test_unrelated_listener_appearing_after_launch_is_not_probed_or_stopped(self):
         root = Path(self.paths().stdout.strip())
         env = {**self.env, "FAKE_CODEX_WRAPPER_DEPTH": "1", "FAKE_CODEX_DONT_BIND": "yes"}
@@ -298,7 +314,9 @@ class Onboarding(unittest.TestCase):
                 t.start()
                 try:
                     time.sleep(1)
-                    self.assertIsNone(proc.poll())
+                    if proc.poll() is not None:
+                        _, stderr = proc.communicate(timeout=8)
+                        self.fail(f"host exited while a foreign listener was present: {stderr}")
                     self.assertFalse((root / "connection" / "app-server.env").exists())
                     proc.terminate()
                     stdout, _ = proc.communicate(timeout=8)

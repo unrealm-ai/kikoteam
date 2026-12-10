@@ -16,7 +16,7 @@ var (
 	ErrStartFailed   = errors.New("host Codex App Server did not start")
 )
 
-// AwaitConnection is used only for explicitly managed local macOS launches.
+// AwaitConnection is used only for explicitly managed local host launches.
 // A new runtime turn may wake the host but never activate a different offer.
 // The Backend's authenticated model test remains the only way to verify one.
 func AwaitConnection(ctx context.Context, connectionDir, activationDir string, verifiedOnly bool) (Connection, error) {

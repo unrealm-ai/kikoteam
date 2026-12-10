@@ -38,10 +38,10 @@ cd kikoteam
 
 ### 可选服务按需启动 / Optional local services
 
-首次启动会准备小红书令牌和 Mac 本地 Codex 连接，但不启动这两个服务。产品内首次使用时按需启动，不重启 KIKO：
+首次启动会准备小红书令牌和本地 Codex 连接，但不启动这两个服务。产品内首次使用时按需启动，不重启 KIKO：
 
 - 小红书：点「扫码添加账号」或使用已绑定的小红书账号时，启动器会自动准备服务。只浏览插件列表不启动。
-- 本地 Codex（Mac）：在模型页填写 Model ID 并点「测试连接」，或使用已验证的本地 Codex 员工时，启动器会自动拉起 App Server。首次未登录或登录失效时才需执行 `./start.sh codex login`。内置 API Codex 不需要这些步骤。
+- 本地 Codex（macOS 或 Linux 原生 Docker）：在模型页填写 Model ID 并点「测试连接」，或使用已验证的本地 Codex 员工时，启动器会自动拉起 App Server。首次未登录或登录失效时才需执行 `./start.sh codex login`。内置 API Codex 不需要这些步骤。Linux 宿主机还需 `iproute2`、`lsof` 和可用的系统密钥环；内置 API Codex 不受影响。
 
 `./start.sh xhs` 和 `./start.sh codex` 只留作排障。
 
@@ -49,8 +49,8 @@ cd kikoteam
 
 The first startup prepares credentials but leaves both optional services stopped.
 Start Xiaohongshu by requesting a QR code or using an already bound account.
-On macOS, testing a local Codex model or using an employee with a verified local
-Codex model starts the App Server. Only sign-in may need `./start.sh codex login`.
+On macOS and Linux with native Docker, testing a local Codex model or using an employee with a verified local
+Codex model starts the App Server. Only sign-in may need `./start.sh codex login`. Linux host Codex requires `iproute2`, `lsof`, and a working OS keyring; hosted/API Codex does not.
 `./start.sh xhs` and `./start.sh codex` are troubleshooting commands, not setup steps.
 These actions do not restart KIKO or affect hosted/API Codex. An existing local installation
 that was not configured for an optional service needs its initial wiring on a

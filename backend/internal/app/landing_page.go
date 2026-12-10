@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 )
+
+const defaultRootLandingRelPath = "_landing/index.html"
 
 type landingPageResolver interface {
 	ResolvePublic(context.Context, string) (service.PublicLandingPage, bool, error)
@@ -69,9 +72,13 @@ func webFilesWithLanding(dir string, resolver landingPageResolver, isAuthenticat
 	})
 }
 
+func isInternalStaticPath(cleanURL string) bool {
+	return cleanURL == "/_landing" || strings.HasPrefix(cleanURL, "/_landing/")
+}
+
 func tryServeStaticFileOrIndex(w http.ResponseWriter, r *http.Request, dir string, files http.Handler) bool {
 	cleanURL := urlpath.Clean("/" + r.URL.Path)
-	if cleanURL == "/" {
+	if cleanURL == "/" || isInternalStaticPath(cleanURL) {
 		return false
 	}
 	diskPath := filepath.Join(dir, filepath.FromSlash(cleanURL))
@@ -157,17 +164,46 @@ func serveSPAEntry(w http.ResponseWriter, r *http.Request, dir string) {
 	http.ServeFile(w, r, filepath.Join(dir, "index.html"))
 }
 
+func resolveRootLandingHTML(ctx context.Context, r *http.Request, dir string, resolver landingPageResolver, log *slog.Logger) ([]byte, bool, bool) {
+	if resolver != nil {
+		page, found, err := resolver.ResolveRoot(ctx)
+		if err != nil {
+			if log != nil {
+				log.ErrorContext(r.Context(), "Root landing page lookup failed", "event", "landing_page.root_lookup_failed", "error_code", "database_unavailable")
+			}
+			return nil, false, true
+		}
+		if found {
+			return []byte(page.HTML), true, false
+		}
+	}
+	if dir == "" {
+		return nil, false, false
+	}
+	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(defaultRootLandingRelPath)))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, false
+	}
+	if err != nil {
+		if log != nil {
+			log.ErrorContext(r.Context(), "Default landing page read failed", "event", "landing_page.default_read_failed", "error_code", "io_error")
+		}
+		return nil, false, true
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, false, false
+	}
+	return data, true, false
+}
+
 func tryServeRootLandingPage(w http.ResponseWriter, r *http.Request, dir string, resolver landingPageResolver, isAuthenticated sessionValidator, log *slog.Logger) bool {
-	if resolver == nil || r.URL.Query().Has("invitation_token") {
+	if r.URL.Query().Has("invitation_token") {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	page, found, err := resolver.ResolveRoot(ctx)
-	if err != nil {
-		if log != nil {
-			log.ErrorContext(r.Context(), "Root landing page lookup failed", "event", "landing_page.root_lookup_failed", "error_code", "database_unavailable")
-		}
+	html, found, failed := resolveRootLandingHTML(ctx, r, dir, resolver, log)
+	if failed {
 		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return true
 	}
@@ -200,7 +236,7 @@ func tryServeRootLandingPage(w http.ResponseWriter, r *http.Request, dir string,
 		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	http.ServeContent(w, r, "landing.html", time.Time{}, strings.NewReader(page.HTML))
+	http.ServeContent(w, r, "landing.html", time.Time{}, bytes.NewReader(html))
 	return true
 }
 

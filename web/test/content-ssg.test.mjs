@@ -51,6 +51,7 @@ test('buildContent emits complete HTML, .md mirrors, valid JSON-LD, hreflang, RS
     assert.equal(res.counts.enDocs, res.counts.zhDocs, `expected enDocs (${res.counts.enDocs}) === zhDocs (${res.counts.zhDocs})`);
     assert.equal(res.counts.enPosts, res.counts.zhPosts, `expected enPosts (${res.counts.enPosts}) === zhPosts (${res.counts.zhPosts})`);
     assert.equal(res.counts.templates, 7, `expected 7 official templates, got ${res.counts.templates}`);
+    assert.equal(res.counts.hasZhLanding, true, 'expected web/content/zh/landing.html to be emitted');
     assert.equal(res.counts.hasEnLanding, true, 'expected web/content/en/landing.html to be emitted');
 
     // Verify essential files exist.
@@ -61,6 +62,7 @@ test('buildContent emits complete HTML, .md mirrors, valid JSON-LD, hreflang, RS
       'content-assets/media/cover-rpa-vs-ai.webp',
       'content-assets/media/cover-team-shift.webp',
       'content-assets/media/cover-openclaw-cloud.webp',
+      '_landing/index.html',
       'docs/index.html',
       'docs/index.md',
       'docs/overview/index.html',
@@ -112,14 +114,15 @@ test('buildContent emits complete HTML, .md mirrors, valid JSON-LD, hreflang, RS
       }
     }
     await walk(tmpOut);
-    // 4 docs/blog indexes + 2 template indexes + 2*templates detail pages + en/index.html + all articles
-    const expectedHtmlCount = res.pagesCount + 4 + 2 + res.counts.templates * 2 + 1;
+    // 4 docs/blog indexes + 2 template indexes + 2*templates detail pages + _landing/index.html + en/index.html + all articles
+    const expectedHtmlCount = res.pagesCount + 4 + 2 + res.counts.templates * 2 + 2;
     assert.equal(htmlFiles.length, expectedHtmlCount);
 
+    const zhLandingPath = path.join(tmpOut, '_landing', 'index.html');
     const enLandingPath = path.join(tmpOut, 'en', 'index.html');
     for (const file of htmlFiles) {
       const html = await fs.readFile(file, 'utf8');
-      assert.match(html, /<link rel="canonical" href="https:\/\/www\.kikoteam\.com\/[^"]*\/"\s*\/?>/, file);
+      assert.match(html, /<link rel="canonical" href="https:\/\/www\.kikoteam\.com\/(?:[^"]*\/)?"\s*\/?>/, file);
       assert.match(html, /<meta name="description" content="[^"]+"\s*\/?>/, file);
       assert.match(html, /<meta name="robots" content="index, follow[^"]*"\s*\/?>/, file);
       assert.equal(/<meta name="robots"[^>]*noindex/i.test(html), false, `unexpected noindex meta in ${file}`);
@@ -129,7 +132,14 @@ test('buildContent emits complete HTML, .md mirrors, valid JSON-LD, hreflang, RS
       const parsed = JSON.parse(jsonLdMatch[1]);
       assert.equal(parsed['@context'], 'https://schema.org', file);
       assert.ok(Array.isArray(parsed['@graph']) && parsed['@graph'].length >= 3, file);
-      if (file === enLandingPath) {
+      if (file === zhLandingPath) {
+        assert.match(html, /<html lang="zh-CN">/, file);
+        assert.match(html, /<link rel="canonical" href="https:\/\/www\.kikoteam\.com\/"\s*\/?>/, file);
+        assert.match(html, /hreflang="zh-CN" href="https:\/\/www\.kikoteam\.com\/"/, file);
+        assert.match(html, /hreflang="en" href="https:\/\/www\.kikoteam\.com\/en\/"/, file);
+        assert.match(html, /href="\/login"/, file);
+        assert.match(html, /href="\/en\/"/, file);
+      } else if (file === enLandingPath) {
         assert.match(html, /<html lang="en">/, file);
         assert.match(html, /hreflang="zh-CN" href="https:\/\/www\.kikoteam\.com\/"/, file);
         assert.match(html, /hreflang="en" href="https:\/\/www\.kikoteam\.com\/en\/"/, file);
@@ -156,14 +166,19 @@ test('buildContent emits complete HTML, .md mirrors, valid JSON-LD, hreflang, RS
     assert.match(enTplDetail, /Business Data Analyst/);
     assert.match(enTplDetail, /href="\/login\?lang=en"/);
 
-    // If running inside full repo checkout (not Docker web-only build), verify landing.en.html matches web/content/en/landing.html.
-    const repoEnLanding = path.resolve(webRoot, '..', 'landing.en.html');
-    try {
-      const rootCopy = await fs.readFile(repoEnLanding, 'utf8');
-      const webCopy = await fs.readFile(path.join(webRoot, 'content', 'en', 'landing.html'), 'utf8');
-      assert.equal(webCopy, rootCopy, 'web/content/en/landing.html is out of sync with landing.en.html');
-    } catch (err) {
-      if (!err || err.code !== 'ENOENT') throw err;
+    // If running inside full repo checkout (not Docker web-only build), verify root landing pages match web/content copies.
+    for (const [rootName, webRel] of [
+      ['landing.html', path.join('content', 'zh', 'landing.html')],
+      ['landing.en.html', path.join('content', 'en', 'landing.html')],
+    ]) {
+      const repoLanding = path.resolve(webRoot, '..', rootName);
+      try {
+        const rootCopy = await fs.readFile(repoLanding, 'utf8');
+        const webCopy = await fs.readFile(path.join(webRoot, webRel), 'utf8');
+        assert.equal(webCopy, rootCopy, `web/${webRel} is out of sync with ${rootName}`);
+      } catch (err) {
+        if (!err || err.code !== 'ENOENT') throw err;
+      }
     }
 
     // Verify bidirectional hreflang on paired zh/en quickstart pages & HowTo + FAQPage schemas.

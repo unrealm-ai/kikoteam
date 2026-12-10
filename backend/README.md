@@ -183,5 +183,5 @@ Manager 在迁移 25 中持久化群/成员证据、核验租约和解散墓碑�
 
 - **官方员工模板**：`internal/platform/service/template_cards.go`（`BuiltinTemplateCard`、`MatchingTemplateKeys`），在 `internal/platform/repository/agent_templates.go` 的 `scanTemplate` 挂载并在 `List` 纳入英文检索；新增或修改 `catalog/templates/*.json` 时须同步更新并对齐参数/能力包/样例 key 与 `{{placeholder}}`，同时同步 `web/content/templates.json`。
 - **官方 Skill / MCP**：`internal/platform/service/resource_cards.go` 同步维护 `SummaryZH`/`SummaryEN` 与 `Highlights`/`HighlightsEN` 并纳入 `MatchingCardKeys`。
-- **落地页保留路径**：新增对外静态路径前缀须同步加入 `internal/platform/service/landing_page_settings.go` 的 `reservedLandingPageSegments`（与前端 `PlatformLandingPageSettings.vue` 一致）。
+- **默认落地页与保留路径**：未登录访问 `/`（无 `invitation_token`）时，优先返回「平台管理 → 落地页」已启用且勾选主域名生效的自定义 HTML；未配置或未启用时默认返回 `web/dist/_landing/index.html`（与仓库根 `landing.html` 一致，`_landing/*` 内部路径对外 404）；已登录会话访问 `/` 直接进入工作区 SPA。新增对外静态路径前缀须同步加入 `internal/platform/service/landing_page_settings.go` 的 `reservedLandingPageSegments`（与前端 `PlatformLandingPageSettings.vue` 一致）。
 - **验收命令**：`go test -count=1 ./internal/platform/service/... ./internal/app/...`（含 `template_cards_test.go`、`landing_page_settings_test.go` 与 `landing_page_test.go`）。

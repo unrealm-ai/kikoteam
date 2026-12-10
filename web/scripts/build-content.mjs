@@ -1525,6 +1525,8 @@ export async function buildContent({
   const configPath = path.join(webRoot, 'content', 'site.config.json');
   const config = JSON.parse(await fs.readFile(configPath, 'utf8'));
   const templateCatalog = await loadTemplatesCatalog(webRoot);
+  const zhLandingHtml = await loadOptionalFile(path.join(webRoot, 'content', 'zh', 'landing.html'));
+  const hasZhLanding = Boolean(zhLandingHtml && zhLandingHtml.trim());
   const enLandingHtml = await loadOptionalFile(path.join(webRoot, 'content', 'en', 'landing.html'));
   const hasEnLanding = Boolean(enLandingHtml && enLandingHtml.trim());
   const pages = await loadAllContent(webRoot, config, templateCatalog);
@@ -1559,6 +1561,11 @@ export async function buildContent({
     await writeFileEnsured(path.join(outDir, 'content-assets', 'site.js'), jsRaw);
     await copyMediaDir(path.join(assetsRoot, 'media'), path.join(outDir, 'content-assets', 'media'));
     written.push('content-assets/site.css', 'content-assets/site.js');
+
+    if (hasZhLanding) {
+      await writeFileEnsured(path.join(outDir, '_landing', 'index.html'), zhLandingHtml);
+      written.push('_landing/index.html');
+    }
 
     if (hasEnLanding) {
       await writeFileEnsured(path.join(outDir, 'en', 'index.html'), enLandingHtml);
@@ -2515,6 +2522,7 @@ export async function buildContent({
       enDocs: byLocale.en.docs.length,
       enPosts: byLocale.en.posts.length,
       templates: templateCatalog.templates.length,
+      hasZhLanding,
       hasEnLanding,
     },
     writtenCount: written.length,

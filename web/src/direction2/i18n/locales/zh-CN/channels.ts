@@ -276,6 +276,7 @@ const channels = {
 
   // PlatformXiaohongshuAccount.vue
   'xhs.maxAccountsError': '一个能力包最多绑定 10 个小红书账号。',
+  'xhs.startTimeout': '小红书服务启动超时，请重试。',
   'xhs.qrFetchFailed': '获取二维码失败，请重试。',
   'xhs.label': '小红书账号',
   'xhs.refreshQr': '重新取码',

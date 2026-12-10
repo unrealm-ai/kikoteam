@@ -36,11 +36,24 @@ func NewLocalCodexProbe(address, token string) (*LocalCodexProbe, error) {
 }
 
 // ManagedLocalCodexProbe resolves the deployment-owned source at test time.
-type ManagedLocalCodexProbe struct{ Directory string }
+type ManagedLocalCodexProbe struct{ Directory, ActivationDirectory string }
 
 func (p ManagedLocalCodexProbe) Verify(ctx context.Context, modelID string) (*platform.CodexReasoning, error) {
-	connection, err := localcodex.Offered(p.Directory)
-	if err != nil {
+	var connection localcodex.Connection
+	var err error
+	if p.ActivationDirectory == "" {
+		connection, err = localcodex.Offered(p.Directory)
+	} else {
+		connection, err = localcodex.AwaitConnection(ctx, p.Directory, p.ActivationDirectory, false)
+	}
+	switch {
+	case errors.Is(err, localcodex.ErrLoginRequired):
+		return nil, errors.New("请在 Mac 上运行 ./start.sh codex login 登录一次，然后重新测试 / Sign in once on the Mac, then retry")
+	case errors.Is(err, localcodex.ErrCLIMissing):
+		return nil, errors.New("请先在 Mac 上安装 Codex CLI，然后重新测试 / Install the Codex CLI on the Mac, then retry")
+	case errors.Is(err, localcodex.ErrStartFailed):
+		return nil, errors.New("Mac 上的 Codex 启动失败，请检查本地启动日志 / Codex could not start; check the Mac launcher log")
+	case err != nil:
 		return nil, errors.New("本机 Codex 启动器尚未提供可用连接，请检查本机服务后重新测试")
 	}
 	probe, err := NewLocalCodexProbe(connection.Address, connection.Token)

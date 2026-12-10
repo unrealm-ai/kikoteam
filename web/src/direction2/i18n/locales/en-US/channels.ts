@@ -278,6 +278,7 @@ const channels: Record<keyof typeof zh, string> = {
 
   // PlatformXiaohongshuAccount.vue
   'xhs.maxAccountsError': 'A capability package can bind up to 10 Xiaohongshu accounts.',
+  'xhs.startTimeout': 'The Xiaohongshu service took too long to start. Please try again.',
   'xhs.qrFetchFailed': 'Failed to load QR code. Please try again.',
   'xhs.label': 'Xiaohongshu accounts',
   'xhs.refreshQr': 'Get new QR code',

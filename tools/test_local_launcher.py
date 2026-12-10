@@ -30,7 +30,10 @@ class Launcher(unittest.TestCase):
         self.bin.mkdir()
         self.trace = self.root / "trace"
         for name in ("start.sh", ".env.example", "compose.yaml",
-                     "tools/local-launcher.sh", "tools/docker-support.sh"):
+                     "tools/local-launcher.sh", "tools/docker-support.sh",
+                     "deploy/local/compose.xiaohongshu-backend.yaml",
+                     "deploy/local/compose.xiaohongshu.yaml"):
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, self.root / name)
         # Keep real Docker Desktop out of the mocked CLI test even when the
         # local Mac has installed the app at the production fallback location.
@@ -55,6 +58,19 @@ case "$*" in
   'volume ls'*) [ "${OLD_VOLUME:-}" != yes ] || printf '%s\n' kikoteam-local-postgres-data; exit 0 ;;
   'volume inspect '*) [ "${OLD_VOLUME:-}" = yes ]; exit $? ;;
   *' build backend event-hub agent-engine'*) [ "${FAIL_BUILD:-}" != yes ]; exit $? ;;
+  *' up -d --no-build --wait --wait-timeout 180 backend event-hub')
+    case "$*" in
+      *compose.xiaohongshu-backend.yaml*) sed -n 's/^KIKO_XHS_RUNTIME_TOKEN=//p' .env > home/xhs-backend-token ;;
+    esac
+    exit 0 ;;
+  *' exec -T backend sh -ec '*)
+    IFS= read -r candidate && [ -f home/xhs-backend-token ] &&
+        [ "$candidate" = "$(cat home/xhs-backend-token)" ]
+    exit $? ;;
+  'network inspect kikoteam-local-xhs-instances'|'image inspect xpzouying/xiaohongshu-mcp@'*)
+    [ "${NEW_XHS_RESOURCES:-}" != yes ]; exit $? ;;
+  *' up -d --no-build --no-deps --wait --wait-timeout 60 xhs-runtime')
+    [ "${FAIL_XHS_UP:-}" != yes ]; exit $? ;;
 esac
 exit 0
 """)
@@ -119,6 +135,99 @@ exit 0
         self.launch("logs")
         self.assertIn(" logs", self.commands()[-1])
 
+    def test_xhs_web_wake_prepared_by_normal_start_and_removed_on_down(self):
+        for name in ("tools/local-xhs-watcher.sh",
+                     "deploy/local/compose.xiaohongshu-activation.yaml"):
+            shutil.copy2(ROOT / name, self.root / name)
+        (self.bin / "nohup").symlink_to(shutil.which("nohup"))
+        mail = self.root / ".kiko-local/xhs-activation"
+        lock = self.root / ".kiko-local/xhs-watcher.lock"
+        def stop_watcher():
+            if (mail / "enabled").is_dir():
+                (mail / "enabled").rmdir()
+            end = time.monotonic() + 5
+            while lock.exists() and time.monotonic() < end:
+                time.sleep(0.05)
+        self.addCleanup(stop_watcher)
+        self.launch()
+        self.assertTrue((mail / "enabled").is_dir())
+        end = time.monotonic() + 5
+        while not (lock / "pid").exists() and time.monotonic() < end:
+            time.sleep(0.05)
+        self.assertTrue((lock / "pid").is_file())
+        commands = self.commands()
+        self.assertTrue(any("compose.xiaohongshu-activation.yaml" in c for c in commands))
+        self.assertFalse(any(" build xhs-runtime" in c for c in commands))
+        self.launch("down")
+        self.assertFalse((mail / "enabled").exists())
+
+    def host_codex_fixture(self):
+        home = Path(self.tmp.name) / "private mac home"
+        home.mkdir()
+        for name in ("agent-engine/tools/local-codex-paths.sh",
+                     "deploy/local/compose.codex.yaml",
+                     "deploy/local/compose.codex-managed.yaml",
+                     "deploy/local/compose.codex-activation.yaml"):
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / name, self.root / name)
+        self.stub("uname", 'if [ "${1:-}" = -s ]; then echo Darwin; else echo arm64; fi')
+        self.stub("codex", 'echo codex-invoked >> "$TRACE"; exit 98')
+        return home
+
+    def test_mac_first_start_prepares_codex_without_launching_or_logging_in(self):
+        home = self.host_codex_fixture()
+        result = self.launch(HOME=str(home))
+        roots = list((home / ".kiko-codex/checkouts").iterdir())
+        self.assertEqual(len(roots), 1)
+        token = roots[0] / "app-server.capability"
+        self.assertEqual(token.stat().st_mode & 0o777, 0o600)
+        saved = token.read_text()
+        self.assertRegex(saved, r"^[0-9a-f]{64}\n$")
+        self.assertNotIn(saved.strip(), result.stdout + result.stderr + "\n".join(self.commands()))
+        connection = roots[0] / "connection"
+        self.assertEqual(connection.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(list(connection.iterdir()), [])
+        engine_config = next(c for c in self.commands() if "build backend event-hub agent-engine" in c)
+        self.assertLess(engine_config.index("compose.codex.yaml"), engine_config.index("compose.codex-managed.yaml"))
+        self.assertLess(engine_config.index("compose.codex-managed.yaml"), engine_config.index("compose.codex-activation.yaml"))
+        self.assertNotIn("codex-invoked", self.commands())
+        self.launch(HOME=str(home))
+        self.assertEqual(token.read_text(), saved)
+        self.assertNotIn("codex-invoked", self.commands())
+
+    def test_codex_subcommand_skips_docker_and_delegates(self):
+        home = self.host_codex_fixture()
+        script = self.root / "agent-engine/tools/local-codex.sh"
+        script.write_text('#!/bin/bash\nprintf "host-codex %s\\n" "$*" >> "$TRACE"\n')
+        self.launch("codex", "start", HOME=str(home))
+        self.assertEqual(self.commands(), ["host-codex start"])
+
+    def test_mac_explicit_cx_connection_does_not_get_shadowed(self):
+        home = self.host_codex_fixture()
+        self.launch("init", HOME=str(home))
+        self.cfg.write_text(self.cfg.read_text().replace(
+            "KIKO_LOCAL_CODEX_WS_URL=\n", "KIKO_LOCAL_CODEX_WS_URL=ws://host.docker.internal:4444/\n"))
+        self.launch(HOME=str(home))
+        self.assertFalse((home / ".kiko-codex").exists())
+        self.assertFalse(any("compose.codex-managed.yaml" in c for c in self.commands()))
+
+    def test_mac_busy_codex_port_does_not_block_standard_start(self):
+        home = self.host_codex_fixture()
+        self.stub("lsof", "exit 0")
+        result = self.launch(HOME=str(home))
+        self.assertIn("工具桥端口被占用", result.stderr)
+        actions = self.commands()
+        self.assertFalse(any("compose.codex-managed.yaml" in c for c in actions))
+        self.assertTrue(any(c.endswith("up -d --no-build --wait --wait-timeout 180 --no-deps agent-engine")
+                            for c in actions))
+
+    def test_linux_does_not_prepare_macos_codex(self):
+        home = self.host_codex_fixture()
+        self.stub("uname", 'if [ "${1:-}" = -s ]; then echo Linux; else echo x86_64; fi')
+        self.launch(HOME=str(home))
+        self.assertFalse((home / ".kiko-codex").exists())
+        self.assertFalse(any("compose.codex-managed.yaml" in c for c in self.commands()))
+
     def test_dirty_checkout_keeps_revision_diagnostic_in_utf8_locale(self):
         (self.root / ".git").mkdir()
         result = self.launch("up", LC_ALL=UTF8_LOCALE, DIRTY_GIT="yes")
@@ -138,6 +247,61 @@ exit 0
         self.launch("down")
         self.launch("up")
         self.assertEqual((self.cfg.read_bytes(), self.runtime.read_bytes()), before)
+
+    def test_xhs_first_start_wires_backend_without_starting_broker(self):
+        self.launch()
+        token = next(line.split("=", 1)[1] for line in self.cfg.read_text().splitlines()
+                     if line.startswith("KIKO_XHS_RUNTIME_TOKEN="))
+        self.assertRegex(token, r"^[0-9a-f]{64}$")
+        self.assertNotIn(token, self.trace.read_text())
+        backend_up = next(line for line in self.commands()
+                          if line.endswith(" up -d --no-build --wait --wait-timeout 180 backend event-hub"))
+        self.assertIn("compose.xiaohongshu-backend.yaml", backend_up)
+        self.assertNotIn("compose.xiaohongshu.yaml", backend_up)
+        self.assertFalse(any(line.startswith("network ") or " xhs-runtime" in line
+                             for line in self.commands()))
+
+    def test_xhs_retry_touches_only_broker_and_keeps_the_same_token(self):
+        self.launch()
+        env_before = self.cfg.read_bytes()
+        token = (self.root / "home/xhs-backend-token").read_text().strip()
+        self.trace.unlink()
+        failed = self.launch("xhs", success=False, NEW_XHS_RESOURCES="yes", FAIL_XHS_UP="yes")
+        self.assertIn("主服务未重启", failed.stderr)
+        self.launch("xhs", NEW_XHS_RESOURCES="yes")
+        composition = [line for line in self.commands() if line.startswith("compose --project-name")]
+        self.assertEqual(len(composition), 6)
+        for check, build, up in (composition[:3], composition[3:]):
+            self.assertIn(" exec -T backend sh -ec ", check)
+            self.assertTrue(build.endswith(" build xhs-runtime"))
+            self.assertTrue(up.endswith(" up -d --no-build --no-deps --wait --wait-timeout 60 xhs-runtime"))
+        self.assertIn("network create kikoteam-local-xhs-instances", self.commands())
+        self.assertNotIn(token, self.trace.read_text())
+        self.assertEqual(self.cfg.read_bytes(), env_before)
+
+    def test_xhs_retry_does_not_enable_or_restart_unwired_legacy_backend(self):
+        self.launch("init")
+        # Preserve the remaining old configuration, just as a pre-upgrade
+        # installation without an explicit XHS token would.
+        current = self.cfg.read_text()
+        token_line = next(line for line in current.splitlines()
+                          if line.startswith("KIKO_XHS_RUNTIME_TOKEN="))
+        legacy = current.replace(token_line, "KIKO_XHS_RUNTIME_TOKEN=", 1)
+        self.cfg.write_text(legacy)
+        self.launch("up", OLD_VOLUME="yes")
+        self.assertEqual(self.cfg.read_text(), legacy)
+        self.trace.unlink()
+        self.launch("xhs", success=False)
+        self.assertFalse(any(line.startswith("network ") for line in self.commands()))
+        self.assertNotIn(" xhs-runtime", self.trace.read_text())
+        configured = legacy.replace("KIKO_XHS_RUNTIME_TOKEN=", "KIKO_XHS_RUNTIME_TOKEN=" + "d" * 64, 1)
+        self.cfg.write_text(configured)
+        self.trace.unlink()
+        failed = self.launch("xhs", success=False)
+        self.assertIn("未接入当前小红书配置", failed.stderr)
+        self.assertFalse(any(" stop " in line or " build " in line or " up " in line
+                             for line in self.commands()))
+        self.assertEqual(self.cfg.read_text(), configured)
 
     def test_existing_lock_never_gets_taken_over_automatically(self):
         self.launch("init")

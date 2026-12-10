@@ -153,6 +153,20 @@ func ResolveEndpoint(protocol string) (Endpoint, error) {
 	return Endpoint{url: u, token: token, protocol: protocol}, err
 }
 
+// ResolveTurnEndpoint waits for the optional host service only for a local
+// Codex turn. Built-in API Codex and manually managed connections are unchanged.
+func ResolveTurnEndpoint(ctx context.Context, protocol string) (Endpoint, error) {
+	if dir, activation := os.Getenv(localcodex.DirectoryEnv), os.Getenv(localcodex.ActivationEnv); protocol == "codex_local" && dir != "" && activation != "" {
+		c, err := localcodex.AwaitConnection(ctx, dir, activation, true)
+		if err != nil {
+			return Endpoint{}, err
+		}
+		u, err := localcodex.Parse(c)
+		return Endpoint{url: u, token: c.Token, protocol: protocol}, err
+	}
+	return ResolveEndpoint(protocol)
+}
+
 func (e Endpoint) Hostname() string { return e.url.Hostname() }
 
 func Start(ctx context.Context, model, cwd, instructions, native string, servers map[string]MCPServer, provider Provider) (*Client, error) {

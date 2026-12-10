@@ -1,0 +1,319 @@
+"""Managed local CX contract tests without Docker, a real Codex login or a provider."""
+
+import http.server
+import os
+from pathlib import Path
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+
+TOOLS = Path(__file__).resolve().parent
+FAKE_CODEX = r'''
+import http.server
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+from urllib.parse import urlsplit
+
+assert "OPENAI_API_KEY" not in os.environ
+assert not (Path(os.environ["CODEX_HOME"]) / "auth.json").exists()
+assert 'cli_auth_credentials_store = "keyring"' in (
+    Path(os.environ["CODEX_HOME"]) / "config.toml").read_text()
+depth = int(os.environ.get("FAKE_CODEX_WRAPPER_DEPTH", "0"))
+if "FAKE_CODEX_WRAPPED_CHILD" not in os.environ:
+    with open(os.environ["FAKE_CODEX_CALLS"], "a") as calls:
+        calls.write(sys.argv[1] + "\n")
+if sys.argv[1:] == ["login", "status"]:
+    if os.environ.get("FAKE_CODEX_LOGIN_STALL"):
+        time.sleep(60)
+    sys.exit(0 if os.environ["FAKE_CODEX_AUTHORIZED"] == "yes" else 1)
+if sys.argv[1:] == ["login"]:
+    sys.exit(0)
+assert sys.argv[1] == "app-server"
+assert sys.argv[sys.argv.index("--ws-auth") + 1] == "capability-token"
+assert Path(sys.argv[sys.argv.index("--ws-token-file") + 1]).name == "app-server.capability"
+address = urlsplit(sys.argv[sys.argv.index("--listen") + 1])
+assert address.hostname == "127.0.0.1"
+
+# Model a package shim plus an optional extra wrapper. They do not forward
+# signals when killed; the launcher must supervise the whole isolated job.
+with open(os.environ["FAKE_CODEX_PIDS"], "a") as children:
+    children.write(str(os.getpid()) + "\n")
+if depth:
+    child = subprocess.Popen([sys.executable, __file__, *sys.argv[1:]], env={
+        **os.environ, "FAKE_CODEX_WRAPPER_DEPTH": str(depth - 1),
+        "FAKE_CODEX_WRAPPED_CHILD": "yes",
+    })
+    sys.exit(child.wait())
+if os.environ.get("FAKE_CODEX_DONT_BIND"):
+    while True:
+        time.sleep(1)
+if os.environ.get("FAKE_CODEX_IGNORE_TERM"):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200 if self.path == "/readyz" else 404)
+        self.end_headers()
+
+http.server.HTTPServer((address.hostname, address.port), Handler).serve_forever()
+'''
+
+
+class Onboarding(unittest.TestCase):
+    def setUp(self):
+        cleanup = tempfile.TemporaryDirectory(prefix="kiko-codex-test-")
+        self.addCleanup(cleanup.cleanup)
+        base = Path(cleanup.name).resolve()
+        self.checkout = base / "checkout with space"
+        self.home = base / "home"
+        self.storage = base / "runner"
+        self.bin = base / "bin"
+        self.tools = self.checkout / "agent-engine" / "tools"
+        scripts = self.tools.parent / "scripts"
+        for path in [self.tools, self.home, self.storage, self.bin, scripts]:
+            path.mkdir(parents=True)
+        for name in ["local-codex-paths.sh", "local-codex.sh", "local-codex-watcher.sh", "publish-local-codex-connection.sh",
+                     "start-host-codex-app-server.sh"]:
+            shutil.copy2(TOOLS / name, self.tools)
+        shutil.copy2(TOOLS.parent / "scripts" / "codex-app-server.toml", scripts)
+        code = self.bin / "codex"
+        code.write_text(f"#!{sys.executable}\n" + FAKE_CODEX)
+        code.chmod(0o700)
+        self.calls = base / "calls"
+        self.pids = base / "pids"
+        self.env = {
+            **os.environ,
+            "HOME": str(self.home),
+            "PATH": f"{self.bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+            "OPENAI_API_KEY": "synthetic-credential-that-must-not-reach-the-child",
+            "FAKE_CODEX_CALLS": str(self.calls),
+            "FAKE_CODEX_PIDS": str(self.pids),
+            "FAKE_CODEX_AUTHORIZED": "yes",
+        }
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.port = probe.getsockname()[1]
+        self.env["KIKO_LOCAL_CODEX_APP_SERVER_PORT"] = str(self.port)
+
+    def paths(self, action="prepare", storage=None, checkout=None, check=True):
+        return subprocess.run(
+            ["/bin/sh", self.tools / "local-codex-paths.sh", action, checkout or self.checkout,
+             storage or self.storage],
+            env=self.env, capture_output=True, text=True, check=check, timeout=8)
+
+    def host(self, *args, env=None):
+        return subprocess.run([self.tools / "local-codex.sh", *args], env=env or self.env,
+                              capture_output=True, text=True, timeout=8)
+
+    def test_prepare_is_stable_without_launch_or_offer(self):
+        out = self.paths().stdout.strip()
+        root = Path(out)
+        cap = root / "app-server.capability"
+        original = cap.read_bytes()
+        self.assertRegex(original, rb"^[a-f0-9]{64}\n$")
+        self.assertNotIn(original.strip().decode(), out)
+        self.assertEqual(stat.S_IMODE(cap.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE((root / "connection").stat().st_mode), 0o700)
+        self.assertEqual(list((root / "connection").iterdir()), [])
+        self.assertEqual(list((root / "workspaces").iterdir()), [])
+        self.assertFalse(self.calls.exists())
+        self.assertEqual(self.paths().stdout.strip(), out)
+        self.assertEqual(self.paths("resolve").stdout.strip(), out)
+        self.assertEqual(cap.read_bytes(), original)
+        another = self.checkout.parent / "second checkout"
+        another.mkdir()
+        self.assertNotEqual(self.paths(checkout=another).stdout.strip(), out)
+
+    def test_reject_overlap_and_symlink(self):
+        self.assertNotEqual(self.paths(storage=self.home, check=False).returncode, 0)
+        self.assertFalse((self.home / ".kiko-codex").exists())
+        (self.home / ".kiko-codex").symlink_to(self.storage)
+        self.assertNotEqual(self.paths(check=False).returncode, 0)
+        self.assertEqual(list(self.storage.iterdir()), [])
+
+    @unittest.skipUnless(sys.platform == "darwin", "Mac host CLI and Keychain topology")
+    def test_host_waits_for_explicit_login(self):
+        root = Path(self.paths().stdout.strip())
+        result = self.host("start", env={**self.env, "FAKE_CODEX_AUTHORIZED": "no"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("login once", result.stderr)
+        self.assertEqual(self.calls.read_text(), "login\n")
+        self.assertEqual(list((root / "connection").iterdir()), [])
+        self.assertEqual(self.host("login").returncode, 0)
+        self.assertEqual(self.calls.read_text(), "login\nlogin\n")
+
+    def assert_no_listener(self):
+        with socket.socket() as probe:
+            self.assertNotEqual(probe.connect_ex(("127.0.0.1", self.port)), 0)
+
+    def check_managed_start_and_stop(self, depth):
+        root = Path(self.paths().stdout.strip())
+        capability = root / "app-server.capability"
+        before = capability.read_text()
+        offer = root / "connection" / "app-server.env"
+        env = {**self.env, "FAKE_CODEX_WRAPPER_DEPTH": str(depth), "FAKE_CODEX_IGNORE_TERM": "yes"}
+        proc = subprocess.Popen([self.tools / "local-codex.sh", "start"], env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            deadline = time.monotonic() + 8
+            while not offer.exists() and proc.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.1)
+            self.assertIsNone(proc.poll())
+            self.assertEqual(
+                offer.read_text(), f"KIKO_LOCAL_CODEX_WS_URL=ws://host.docker.internal:{self.port}/\n"
+                "KIKO_LOCAL_CODEX_WS_TOKEN=" + before)
+            self.assertEqual(stat.S_IMODE(offer.stat().st_mode), 0o600)
+            self.assertEqual(self.calls.read_text(), "login\napp-server\n")
+            pids = [int(line) for line in self.pids.read_text().splitlines()]
+            self.assertEqual(len(pids), depth + 1)
+            self.assertTrue(all(os.getpgid(pid) == pids[0] for pid in pids))
+            verified = root / "connection" / ".env"
+            self.assertFalse(verified.exists())  # Backend owns verification.
+            verified.write_text("managed Record from Backend")
+            self.assertNotEqual(self.host("start").returncode, 0)
+            self.assertEqual(self.calls.read_text(), "login\napp-server\n")
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+            stdout, stderr = proc.communicate(timeout=8)
+        self.assertIn("Local Codex is ready", stdout)
+        self.assertNotIn(before.strip(), stdout + stderr)
+        self.assertFalse(offer.exists())
+        self.assertEqual(verified.read_text(), "managed Record from Backend")
+        self.assertEqual(capability.read_text(), before)
+        self.assert_no_listener()
+        self.assertFalse((root / ".host-app-server").exists())
+
+    @unittest.skipUnless(sys.platform == "darwin", "Mac host CLI and Keychain topology")
+    def test_managed_start_and_stop_touch_only_own_host_app_server(self):
+        self.check_managed_start_and_stop(depth=0)
+
+    @unittest.skipUnless(sys.platform == "darwin", "Mac host CLI and Keychain topology")
+    def test_wrapped_app_server_ready_and_its_descendants_stopped(self):
+        self.check_managed_start_and_stop(depth=2)
+
+    def wait_until(self, func, seconds=9):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if func():
+                return
+            time.sleep(0.05)
+        self.assertTrue(func(), "expected host watcher state was not reached")
+
+    def watcher(self, root, **env):
+        mail = root / "activation"
+        (mail / "enabled").mkdir(mode=0o700)
+        proc = subprocess.Popen(["/bin/sh", self.tools / "local-codex-watcher.sh"],
+                                env={**self.env, **env}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def stop():
+            if (mail / "enabled").is_dir():
+                (mail / "enabled").rmdir()
+            self.assertEqual(proc.wait(timeout=8), 0)
+
+        self.addCleanup(stop)
+        self.wait_until(lambda: (root / ".activation-watcher" / "pid").is_file())
+        return mail, proc
+
+    @unittest.skipUnless(sys.platform == "darwin", "Mac host CLI and Keychain topology")
+    def test_watcher_starts_only_on_request_and_recovers_next_request(self):
+        root = Path(self.paths().stdout.strip())
+        offer = root / "connection" / "app-server.env"
+        mail, proc = self.watcher(root)
+        self.assertFalse(self.calls.exists())
+        request = mail / "requested"
+        request.write_text("not a command")
+        self.wait_until(lambda: not request.exists())
+        self.assertFalse(self.calls.exists())
+        request.touch(0o600)
+        self.wait_until(lambda: offer.exists() and not (mail / "starting").exists())
+        first_record = offer.read_bytes()
+        self.assertEqual(self.calls.read_text(), "login\napp-server\n")
+        old_pid = int(self.pids.read_text().strip())
+        os.kill(old_pid, 15)
+        self.wait_until(lambda: not offer.exists())
+        self.assertEqual(self.calls.read_text(), "login\napp-server\n")
+        request.touch(0o600)
+        self.wait_until(lambda: offer.exists() and not (mail / "starting").exists())
+        self.assertEqual(offer.read_bytes(), first_record)
+        self.assertEqual(self.calls.read_text(), "login\napp-server\nlogin\napp-server\n")
+        (mail / "enabled").rmdir()
+        self.assertEqual(proc.wait(timeout=8), 0)
+        self.assertFalse(offer.exists())
+        self.assert_no_listener()
+
+    @unittest.skipUnless(sys.platform == "darwin", "Mac host CLI and Keychain topology")
+    def test_watcher_never_opens_login(self):
+        root = Path(self.paths().stdout.strip())
+        mail, _ = self.watcher(root, FAKE_CODEX_AUTHORIZED="no")
+        (mail / "requested").touch(0o600)
+        self.wait_until(lambda: (mail / "login-required").is_dir())
+        self.assertEqual(self.calls.read_text(), "login\n")  # login status, not interactive login
+        self.assertFalse((root / "connection" / "app-server.env").exists())
+
+    @unittest.skipUnless(sys.platform == "darwin", "Mac host CLI and Keychain topology")
+    def test_watcher_stalled_login_check_is_bounded(self):
+        root = Path(self.paths().stdout.strip())
+        mail, _ = self.watcher(root, FAKE_CODEX_LOGIN_STALL="yes")
+        (mail / "requested").touch(0o600)
+        self.wait_until(lambda: (mail / "failed").is_dir())
+        self.assertEqual(self.calls.read_text(), "login\n")
+        self.assertFalse((root / ".host-app-server").exists())
+
+    @unittest.skipUnless(sys.platform == "darwin", "Mac host CLI and Keychain topology")
+    def test_unrelated_listener_appearing_after_launch_is_not_probed_or_stopped(self):
+        root = Path(self.paths().stdout.strip())
+        env = {**self.env, "FAKE_CODEX_WRAPPER_DEPTH": "1", "FAKE_CODEX_DONT_BIND": "yes"}
+        requests = []
+
+        class ForeignHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                requests.append(self.path)
+                self.send_response(200)
+                self.end_headers()
+
+        proc = subprocess.Popen([self.tools / "local-codex.sh", "start"], env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            # Ensure the impostor listener appears only after the initial free-port check.
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline and proc.poll() is None:
+                if self.pids.exists() and len(self.pids.read_text().splitlines()) == 2:
+                    break
+                time.sleep(0.025)
+            self.assertEqual(len(self.pids.read_text().splitlines()), 2)
+            with http.server.HTTPServer(("127.0.0.1", self.port), ForeignHandler) as foreign:
+                t = threading.Thread(target=foreign.serve_forever)
+                t.start()
+                try:
+                    time.sleep(1)
+                    self.assertIsNone(proc.poll())
+                    self.assertFalse((root / "connection" / "app-server.env").exists())
+                    proc.terminate()
+                    stdout, _ = proc.communicate(timeout=8)
+                    self.assertNotIn("Local Codex is ready", stdout)
+                    self.assertEqual(requests, [])
+                    with socket.create_connection(("127.0.0.1", self.port), timeout=1):
+                        pass
+                finally:
+                    foreign.shutdown()
+                    t.join()
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+            proc.communicate(timeout=8)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -217,6 +217,9 @@ func Run(stderr io.Writer, version string) int {
 		return account.ID, err
 	}, Origin: origin, Logger: log}
 	configureXiaohongshuManager(managerAPI, xhsAccounts, xhsRuntime)
+	if xhs != nil {
+		managerAPI.XiaohongshuWake = xhs.Wake
+	}
 	managerAPI.Routes(mux)
 	err = registerManagerMCP(mux, managerStore, managerService, secret, engineToken, log)
 	if err != nil {
@@ -349,7 +352,11 @@ func configureXiaohongshu(db *sql.DB, url, token string) (*service.XiaohongshuBi
 		return nil, nil, nil, err
 	}
 	accounts := &repository.XiaohongshuBindingStore{DB: db}
-	return &service.XiaohongshuBindingService{Store: accounts, Runtime: runtime}, accounts, runtime, nil
+	binding := &service.XiaohongshuBindingService{Store: accounts, Runtime: runtime}
+	if wake := xiaohongshu.NewLocalRuntimeWake(os.Getenv("KIKO_XHS_RUNTIME_WAKE_DIR"), runtime); wake != nil {
+		binding.Wake = wake
+	}
+	return binding, accounts, runtime, nil
 }
 
 func closeXiaohongshu(runtime *xiaohongshu.RuntimeClient) {
@@ -437,7 +444,7 @@ func assistantToolDescriptions(key string) []service.AssistantToolDescription {
 // Leave the interface nil when the optional deployment feature is unconfigured.
 func configuredLocalCodexProbe() (service.LocalCodexVerifier, error) {
 	if dir := os.Getenv(localcodex.DirectoryEnv); dir != "" {
-		return integration.ManagedLocalCodexProbe{Directory: dir}, nil
+		return integration.ManagedLocalCodexProbe{Directory: dir, ActivationDirectory: os.Getenv(localcodex.ActivationEnv)}, nil
 	}
 	probe, err := integration.NewLocalCodexProbe(os.Getenv(localcodex.AddressEnv), os.Getenv(localcodex.TokenEnv))
 	if probe == nil {

@@ -47,6 +47,11 @@ case "${1:-}" in
     [[ $# == 0 ]] || exit 2
     exec codex login
     ;;
+  login-status)
+    shift
+    [[ $# == 0 ]] || exit 2
+    exec codex login status
+    ;;
   start)
     shift
     if [[ $# != 2 || ! "$1" =~ ^[0-9]{1,5}$ || ! -f "$2" || ! -r "$2" || -L "$2" ]]; then
@@ -57,5 +62,5 @@ case "${1:-}" in
     cd "$HOME"
     exec codex app-server --strict-config --listen "ws://127.0.0.1:$1" --ws-auth capability-token --ws-token-file "$token_file"
     ;;
-  *) echo "Usage: $0 login | start PORT CAPABILITY_TOKEN_FILE" >&2; exit 2 ;;
+  *) echo "Usage: $0 login | login-status | start PORT CAPABILITY_TOKEN_FILE" >&2; exit 2 ;;
 esac

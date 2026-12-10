@@ -115,12 +115,16 @@ function retryVerification() {
   void poll(attempt.signal, true);
 }
 
-async function scan() {
+function scan() {
   if (pending.value || props.disabled || selected.value.length >= maxAccounts) return;
   stop();
   attempt = new AbortController();
-  const signal = attempt.signal;
   setPhase('preparing');
+  void requestScan(attempt.signal, Date.now() + 300_000);
+}
+
+async function requestScan(signal: AbortSignal, readyDeadline: number) {
+  if (signal.aborted) return;
   try {
     const value = await platformRequest<{img?: string; is_logged_in?: boolean; expires_in_seconds: number; draft_id: string}>(url() + '/scan', {
       ...post({}), signal: AbortSignal.any([signal, AbortSignal.timeout(72000)])
@@ -132,10 +136,19 @@ async function scan() {
     setPhase(value.is_logged_in ? 'verifying_account' : 'waiting_scan');
     void poll(signal);
   } catch (e) {
-    if (!signal.aborted) {
+    if (signal.aborted) return;
+    if (e instanceof D2ApiError && e.code === 'xhs_starting') {
+      // Backend has not allocated a scan draft while the broker is cold.
+      if (Date.now() < readyDeadline) {
+        timer = setTimeout(() => void requestScan(signal, readyDeadline), 1500);
+        return;
+      }
       setPhase('idle');
-      error.value = e instanceof Error ? e.message : t('channels.xhs.qrFetchFailed');
+      error.value = t('channels.xhs.startTimeout');
+      return;
     }
+    setPhase('idle');
+    error.value = e instanceof Error ? e.message : t('channels.xhs.qrFetchFailed');
   }
 }
 

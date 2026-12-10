@@ -1,0 +1,6 @@
+# Configure Backend without requiring the optional broker or its network to start.
+services:
+  backend:
+    environment:
+      KIKO_XHS_RUNTIME_URL: http://xhs-runtime:18160
+      KIKO_XHS_RUNTIME_TOKEN: ${KIKO_XHS_RUNTIME_TOKEN:?configure a private runtime token}

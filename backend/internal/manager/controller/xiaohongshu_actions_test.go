@@ -51,6 +51,40 @@ type xhsWriteFixture struct {
 	err         error
 }
 
+type xhsActionWake struct {
+	ready    bool
+	requests int
+}
+
+func (w *xhsActionWake) Ready(context.Context) bool { return w.ready }
+func (w *xhsActionWake) Request() error             { w.requests++; return nil }
+
+func TestXiaohongshuColdStartDoesNotConsumeApprovedProposal(t *testing.T) {
+	store := &xhsDispatchFixture{}
+	id := manager.NewID()
+	writer, wake := &xhsWriteFixture{wantBinding: id}, &xhsActionWake{}
+	op := xiaohongshuOperation{store: store, server: &Server{XiaohongshuRuntime: writer, XiaohongshuWake: wake},
+		accounts: []platform.XiaohongshuBinding{{ID: id, AccountID: "test-account"}}}
+	preview, err := op.comment(t.Context(), xiaohongshuCommentInput{Text: "test", NoteURL: "https://www.xiaohongshu.com/explore/123456789012345678901234?xsec_token=fixture"})
+	if err != nil || wake.requests != 1 || writer.sends != 0 {
+		t.Fatalf("proposal should request startup, not send: %v", err)
+	}
+	input := xiaohongshuCommentInput{Proposal: preview.ID}
+	var failure *manager.Error
+	if _, err = op.comment(t.Context(), input); !errors.As(err, &failure) || failure.Code != "xiaohongshu_starting" || store.claimed || writer.sends != 0 {
+		t.Fatalf("cold start consumed or sent the approved proposal: %v", err)
+	}
+	wake.ready = true
+	for range 2 {
+		if result, err := op.comment(t.Context(), input); err != nil || result.Status != "succeeded" {
+			t.Fatalf("ready dispatch or receipt failed: %+v %v", result, err)
+		}
+	}
+	if writer.sends != 1 {
+		t.Fatal("proposal was sent more than once")
+	}
+}
+
 func (s *xhsWriteFixture) Write(_ context.Context, id string, p xhs.Write) error {
 	s.sends++
 	s.got = p

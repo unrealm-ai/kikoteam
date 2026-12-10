@@ -1,0 +1,12 @@
+# Local development only. Backend can write a fixed request marker, not run
+# commands or access Docker. The host launcher consumes it.
+services:
+  backend:
+    environment:
+      KIKO_XHS_RUNTIME_WAKE_DIR: /run/kiko-xhs-wake
+    volumes:
+      - type: bind
+        source: ${KIKO_XHS_ACTIVATION_HOST_DIR:?use start.sh to prepare the XHS activation directory}
+        target: /run/kiko-xhs-wake
+        bind:
+          create_host_path: false

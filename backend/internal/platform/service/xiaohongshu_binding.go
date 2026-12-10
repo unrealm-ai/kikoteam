@@ -27,9 +27,15 @@ type XiaohongshuRuntime interface {
 	ScanProgress(context.Context, string, bool) (xiaohongshu.ScanProgress, error)
 }
 
+type XiaohongshuRuntimeWake interface {
+	Ready(context.Context) bool
+	Request() error
+}
+
 type XiaohongshuBindingService struct {
 	Store   XiaohongshuBindingStore
 	Runtime XiaohongshuRuntime
+	Wake    XiaohongshuRuntimeWake
 }
 
 type XiaohongshuScan struct {
@@ -42,6 +48,17 @@ func (s *XiaohongshuBindingService) List(ctx context.Context, workspace, employe
 }
 
 func (s *XiaohongshuBindingService) Scan(ctx context.Context, workspace, employee, actor string) (XiaohongshuScan, error) {
+	if s.Wake != nil && !s.Wake.Ready(ctx) {
+		// List checks employee management without allocating a scan draft.
+		// Cold-start retries must not consume the user's three draft slots.
+		if _, err := s.Store.List(ctx, workspace, employee, actor); err != nil {
+			return XiaohongshuScan{}, err
+		}
+		if err := s.Wake.Request(); err != nil {
+			return XiaohongshuScan{}, Fail("xhs_unavailable", 503, "小红书服务暂未启动，请稍后重试")
+		}
+		return XiaohongshuScan{}, Fail("xhs_starting", 503, "正在启动小红书服务")
+	}
 	id := NewID()
 	if err := s.Store.BeginScan(ctx, workspace, employee, actor, id); err != nil {
 		return XiaohongshuScan{}, err

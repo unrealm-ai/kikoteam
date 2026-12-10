@@ -36,6 +36,26 @@ cd kikoteam
 
 同一个 Docker 引擎默认只管理一套本地实例；已有实例从原目录运行。启动器不会替另一个克隆创建或接管同名数据卷。
 
+### 可选服务按需启动 / Optional local services
+
+首次启动会准备小红书令牌和 Mac 本地 Codex 连接，但不启动这两个服务。产品内首次使用时按需启动，不重启 KIKO：
+
+- 小红书：点「扫码添加账号」或使用已绑定的小红书账号时，启动器会自动准备服务。只浏览插件列表不启动。
+- 本地 Codex（Mac）：在模型页填写 Model ID 并点「测试连接」，或使用已验证的本地 Codex 员工时，启动器会自动拉起 App Server。首次未登录或登录失效时才需执行 `./start.sh codex login`。内置 API Codex 不需要这些步骤。
+
+`./start.sh xhs` 和 `./start.sh codex` 只留作排障。
+
+已有安装若还没接入可选服务，在下次计划升级时补齐配置，之后再按需启动。
+
+The first startup prepares credentials but leaves both optional services stopped.
+Start Xiaohongshu by requesting a QR code or using an already bound account.
+On macOS, testing a local Codex model or using an employee with a verified local
+Codex model starts the App Server. Only sign-in may need `./start.sh codex login`.
+`./start.sh xhs` and `./start.sh codex` are troubleshooting commands, not setup steps.
+These actions do not restart KIKO or affect hosted/API Codex. An existing local installation
+that was not configured for an optional service needs its initial wiring on a
+planned upgrade before that service can be started on demand.
+
 当终端输出访问地址与 Git 版本号后，在浏览器打开：
 
 ```text

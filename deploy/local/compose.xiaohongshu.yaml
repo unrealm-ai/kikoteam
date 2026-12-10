@@ -1,9 +1,5 @@
-# Optional local overlay. Only the private broker receives the Docker socket.
+# Local XHS broker overlay. Only this private broker receives the Docker socket.
 services:
-  backend:
-    environment:
-      KIKO_XHS_RUNTIME_URL: http://xhs-runtime:18160
-      KIKO_XHS_RUNTIME_TOKEN: ${KIKO_XHS_RUNTIME_TOKEN:?configure a private runtime token}
   xhs-runtime:
     build:
       context: .

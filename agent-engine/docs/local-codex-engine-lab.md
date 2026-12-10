@@ -30,18 +30,23 @@ Pi 仍是默认执行引擎。同一个 Engine 可以同时运行 Pi 和 Codex �
 
 ## 本地 Docker 拓扑
 
-普通 `compose.yaml` 已自带 API Codex。只有连接宿主机登录的本地 Codex 时，才在本地开发机上增加 `-f deploy/local/compose.codex.yaml`，并沿用本地启动器的 Compose 环境变量和数据目录。无需挂载登录文件，不能把这个宿主机 overlay 公开部署。
+普通 `compose.yaml` 已自带 API Codex。Mac 上标准 `./start.sh` 为托管本地 CX 准备隔离的连接、会话和工具桥配置，**不会启动宿主机 Codex，也不要求提前安装 CLI 或登录**。已有实例在下次正常启动加载新挂载；不为启用本地 CX 停掉正在运行的实例。
 
-- **本机登录**：在 Mac 上用独立的 `KIKO_LOCAL_CODEX_DATA_ROOT`（默认 `~/.kiko-codex`，不与 Engine 数据根重合），第一次执行 `agent-engine/tools/start-host-codex-app-server.sh login`，随后执行 `agent-engine/tools/start-host-codex-app-server.sh start 4186 /绝对路径/令牌文件`。App Server 的原生状态在Mac CX 数据根的 `codex/`，登录使用 macOS Keychain，不读取或迁移默认 `~/.codex`。令牌文件放在数据根外。容器 Backend 和 Engine 使用同一组 `KIKO_LOCAL_CODEX_WS_URL=ws://host.docker.internal:4186/` 和 `KIKO_LOCAL_CODEX_WS_TOKEN`。
-- **会话目录**：本机 CX 当前目录是 Mac 上的 `<Mac CX 数据根>/workspaces/<workspace_id>/sessions/<session_id>/cx/work`；`compose.codex.yaml` 只额外挂载 Mac CX 根下的 `workspaces/`，不挂它的 `codex/`。自管 Mac App Server 需要用这份本机数据根，并创建权限为 0700 的 `workspaces/`；KIKO 不从容器中改写正在运行的 Mac App Server 设置。
+1. 在 KIKO 模型页选本地 Codex，填入 Model ID 后点「测试连接」。Mac 启动器只在收到首次测试或已验证员工的实际请求时按需启动回环 App Server。只配置不测试不会启动。若提示未登录，显式运行 `./start.sh codex login`，再重新测试。登录只用 macOS Keychain，不复制默认 `~/.codex` 的登录文件。
+2. 只有宿主 App Server 就绪才发布可信连接；Backend 验证账号与模型后，Engine 从下一轮使用。已验证员工的请求可以拉起已退出的 App Server，但若连接变更仍要重新测试。无需编辑项目根 `.env`，也不重启 KIKO。仅排障时用 `./start.sh codex`。
+
+**Local macOS quick start.** The standard `./start.sh` prepares the private mounts without running or requiring the host Codex CLI. Test a local Codex model by ID or use a previously verified employee to start the App Server on demand. Run `./start.sh codex login` only if prompted. The plain `./start.sh codex` command is for troubleshooting. No project `.env` edit or KIKO restart is needed once the initial mounts are in place. Previously running installations get the mounts on their next normal start.
+
+- **私有目录**：按真实 checkout 路径生成独立的 `~/.kiko-codex/checkouts/<checkout-key>/`，不能和 KIKO Runner 数据根重叠。原始令牌文件在准备目录时一次生成（0600），不挂进容器；宿主服务就绪后才向连接目录发布凭据记录。连接目录仅给 Backend 写入验证结果，Engine 只读；不挂给 Runner。Mac CX 的 `codex/` 历史留在宿主机。
+- **会话目录**：本机 CX 当前目录是 Mac 上的 `<Mac CX 数据根>/workspaces/<workspace_id>/sessions/<session_id>/cx/work`；`compose.codex.yaml` 额外挂载 Mac CX 根下的 `workspaces/`，不挂它的 `codex/`。自管 Mac App Server 仍可使用单独的本机数据根，并创建权限为 0700 的 `workspaces/`；KIKO 不从容器中改写正在运行的 Mac App Server 设置。
 - **MCP**：overlay 仅将工具桥发布至宿主机 loopback（默认 4188），供 macOS App Server 调用。桥只接收 Engine 已登记的轮次地址，固定目标和原有授权，不开放通用转发；轮次结束注销地址。Docker Desktop 的宿主机连接依赖 `host.docker.internal`。
 - **历史**：已有会话使用原模型快照和对应 App Server。API 员工换模型后新会话使用新配置；不移动已有 thread，不在失败时切换线路。
 
-### 本机连接恢复（可选）
+### 本机连接恢复与手动拓扑
 
-- 手动环境变量模式：两项都不设时关闭本机连接；只设一项或格式错误时，仅本机 Codex 不可用，Backend、Pi 正常启动。变量来自进程环境（Compose 可以从项目 `.env` 导入）；进程不回写项目 `.env`。只修这套变量时，需要重启使用它们的进程。
-- 要在模型页点「测试连接」就恢复且不重启，给本地开发环境增加 `deploy/local/compose.codex-managed.yaml`（放在 Codex overlay 之后），将 `KIKO_LOCAL_CODEX_CONNECTION_HOST_DIR` 指向一个 Mac 上的专用目录（0700，必须在 Runner 工作区及仓库之外）。本机 App Server 启动后用 `agent-engine/tools/publish-local-codex-connection.sh <专用目录> <端口> <App Server 使用的令牌文件>` 发布可信的 `app-server.env`；测试启动脚本已经自动完成这一步。
-- 使用该模式时，模型管理员仍然只输入模型 ID。「测试连接」向可信来源核验账号、模型和完整推理，成功才把同一组配置写进专用目录的 `.env`（0600）；Engine 从下一个 CX 轮次读到。配置变化、文件被删或桥失效时不降到 Pi、不读取旧变量。重测能补回专用 `.env`，但如果本机 App Server 没起、退出登录或可信来源也没了，先由本机启动器恢复，网页不能生成匹配旧服务的口令。该目录不装载到 Runner，Engine 容器只读；本机开发仍不提供不可信租户的系统级隔离。地址和令牌均不由浏览器传入，也不回传。
+- **托管恢复**：「测试连接」成功才将连接保存为专用目录的 `.env`（0600）。宿主服务退出时撤掉 `app-server.env`；仅重新就绪且地址与令牌仍匹配才可复用，不回退到 Pi。首次正常启动后安装的宿主监听器只响应一份空的请求标记，不执行容器提供的数据。通过 `./start.sh down` 停完主服务时，仅停止启动器自己管理的 App Server。默认宿主端口 4186；需要排查端口冲突时可查看数据根 `last-auto-start.log`，手动用 `KIKO_LOCAL_CODEX_APP_SERVER_PORT` 更换端口并重新测试。
+- **手动模式仍支持**：操作者可用 `agent-engine/tools/start-host-codex-app-server.sh login` 和 `start 4186 /绝对路径/令牌文件` 启动，并在部署中显式传入 `KIKO_LOCAL_CODEX_WS_URL/TOKEN`。改这套环境变量要重启消费者。非标准 Compose 也可依序加 `compose.codex.yaml` 与 `compose.codex-managed.yaml`，并沿用 `publish-local-codex-connection.sh` 提交可信候选连接。
+- **范围**：这套宿主机配置仅供本地开发，不公开部署，也不构成对不可信租户的系统级隔离。地址和令牌均不由浏览器传入，也不回传。
 
 
 ## 逐轮权限：保留需求，建议简化实现（未在实验中改业务授权）

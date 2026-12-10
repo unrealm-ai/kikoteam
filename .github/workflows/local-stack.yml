@@ -13,6 +13,8 @@ on:
       - 'tools/local-launcher.sh'
       - 'tools/docker-support.sh'
       - 'tools/test_local_launcher.py'
+      - 'tools/local-xhs-watcher.sh'
+      - 'tools/test_local_xhs_watcher.py'
       - 'backend/**'
       - 'event-hub/**'
       - 'agent-engine/**'
@@ -32,7 +34,9 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
+    # Cold/repeated launcher checks include real step scheduling and cleanup.
+    # Leave room on macOS for those checks plus the mocked host-server test.
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v6
         with:
@@ -46,6 +50,14 @@ jobs:
           sh -n tools/local-launcher.sh
           sh -n tools/docker-support.sh
           python3 -m unittest discover -s tools -p test_local_launcher.py -v
+          sh -n tools/local-xhs-watcher.sh
+          python3 tools/test_local_xhs_watcher.py -v
+      - name: Managed local Codex onboarding contract
+        run: |
+          sh -n agent-engine/tools/local-codex-paths.sh
+          sh -n agent-engine/tools/local-codex-watcher.sh
+          bash -n agent-engine/tools/local-codex.sh
+          python3 agent-engine/tools/test_local_codex_onboarding.py -v
   local-stack:
     needs: launcher-contract
     runs-on: ubuntu-24.04

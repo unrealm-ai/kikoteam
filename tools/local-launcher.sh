@@ -18,9 +18,12 @@ owns_lock=no
 command=up
 command_seen=no
 update=no
+compose_include_xhs=no
 
 usage() {
-    printf '%s\n' '用法：./start.sh [init|up|restart|down|status|logs] [--update]' \
+    printf '%s\n' '用法：./start.sh [init|up|restart|down|status|logs|xhs] [--update]' \
+        '小红书和本地 Codex 按需自动启动；xhs、codex start 仅用于排障。' \
+        '用法：./start.sh codex login（仅在首次登录或登录失效时使用）' \
         '默认执行 up，使用当前本地源码。restart 或 --update 先快进更新再启动。'
 }
 
@@ -114,6 +117,9 @@ parse_env() {
 load_config() {
     parse_env "$config" '.env' > "$scratch/config" || exit 1
     db= db_user= db_password= auth= origin= storage= xhs_token=
+    codex_ws_url=${KIKO_LOCAL_CODEX_WS_URL:-}
+    codex_ws_token=${KIKO_LOCAL_CODEX_WS_TOKEN:-}
+    codex_bridge_port=${KIKO_CODEX_MCP_HOST_PORT:-4188}
     port=18080
     while IFS= read -r item; do
         value=${item#*=}
@@ -126,6 +132,9 @@ load_config() {
             KIKO_PUBLIC_ORIGIN) origin=$value ;;
             KIKO_STORAGE_LOCAL_ROOT) storage=$value ;;
             KIKO_XHS_RUNTIME_TOKEN) xhs_token=$value ;;
+            KIKO_LOCAL_CODEX_WS_URL) codex_ws_url=$value ;;
+            KIKO_LOCAL_CODEX_WS_TOKEN) codex_ws_token=$value ;;
+            KIKO_CODEX_MCP_HOST_PORT) codex_bridge_port=${value:-4188} ;;
         esac
     done < "$scratch/config"
     if [ -n "$xhs_token" ]; then
@@ -207,16 +216,18 @@ initialize_config() {
             die 'existing local database/state detected without .env; restore .env from backup'
         fi
         pending=$(mktemp "$state/.env-pending.XXXXXXXX") || die '无法准备本地配置。'
-        new_password=$(random_hex 24) && new_auth=$(random_hex 32) || die '无法生成安全的本地凭据。'
+        new_password=$(random_hex 24) && new_auth=$(random_hex 32) && new_xhs=$(random_hex 32) ||
+            die '无法生成安全的本地凭据。'
         while IFS= read -r line || [ -n "$line" ]; do
             case $line in
                 POSTGRES_PASSWORD=) line="POSTGRES_PASSWORD=$new_password" ;;
                 KIKO_AUTH_SECRET=) line="KIKO_AUTH_SECRET=$new_auth" ;;
+                KIKO_XHS_RUNTIME_TOKEN=) line="KIKO_XHS_RUNTIME_TOKEN=$new_xhs" ;;
             esac
             printf '%s\n' "$line"
         done < "$root/.env.example" > "$pending"
         publish_file "$config"
-        unset new_password new_auth
+        unset new_password new_auth new_xhs
     fi
     load_config
     fingerprint_config
@@ -303,12 +314,104 @@ prepare_storage() {
     local_gid=$(id -g)
 }
 
+prepare_xhs_activation() {
+    xhs_activation_dir=
+    [ "$command" = up ] && [ -n "$xhs_token" ] || return 0
+    [ -f "$root/tools/local-xhs-watcher.sh" ] || return 0
+    [ -f "$root/deploy/local/compose.xiaohongshu-activation.yaml" ] || return 0
+    activation=$state/xhs-activation
+    actual_storage=$(CDPATH= cd -- "$storage" && pwd -P) || return 0
+    case "$activation/" in "$actual_storage/"*) return 0 ;; esac
+    case "$actual_storage/" in "$activation/"*) return 0 ;; esac
+    if ! exists "$activation"; then mkdir -m 700 "$activation" 2>/dev/null || :; fi
+    if [ -d "$activation" ] && [ ! -L "$activation" ] && owner_only "$activation"; then
+        xhs_activation_dir=$activation
+    fi
+}
+
+start_xhs_watcher() {
+    [ -n "$xhs_activation_dir" ] || return 0
+    # Atomic creation, never follow an entry in the writable mailbox.
+    mkdir -m 700 "$xhs_activation_dir/enabled" 2>/dev/null || :
+    nohup /bin/sh "$root/tools/local-xhs-watcher.sh" </dev/null >/dev/null 2>&1 &
+}
+
+prepare_local_codex() {
+    managed_codex=no
+    # The host-login overlay uses Docker Desktop's host routing and the
+    # macOS credential store. API Codex does not need this overlay.
+    [ "$command" = up ] && [ "$(uname -s)" = Darwin ] || return 0
+    [ -z "$codex_ws_url$codex_ws_token" ] || return 0
+    [ -f "$root/agent-engine/tools/local-codex-paths.sh" ] || return 0
+    case $codex_bridge_port in
+        ''|0*|*[!0123456789]*)
+            printf '%s\n' '本地 Codex 未装配：工具桥端口无效，其他服务照常启动。' >&2
+            return 0 ;;
+    esac
+    if [ "${#codex_bridge_port}" -gt 5 ] || [ "$codex_bridge_port" -lt 1024 ] || [ "$codex_bridge_port" -gt 65535 ]; then
+        printf '%s\n' '本地 Codex 未装配：工具桥端口无效，其他服务照常启动。' >&2
+        return 0
+    fi
+    if command -v lsof >/dev/null 2>&1 && lsof -nP -tiTCP:"$codex_bridge_port" -sTCP:LISTEN >/dev/null 2>&1; then
+        if ! "$DOCKER" ps --filter label=com.docker.compose.project=kikoteam-local \
+                --filter label=com.docker.compose.service=agent-engine --format '{{.Ports}}' |
+                grep -Fq "127.0.0.1:$codex_bridge_port->4188/tcp"; then
+            printf '%s\n' '本地 Codex 未装配：工具桥端口被占用，其他服务照常启动。' >&2
+            return 0
+        fi
+    fi
+    if cx_data_root=$(/bin/sh "$root/agent-engine/tools/local-codex-paths.sh" prepare "$root" "$storage"); then
+        managed_codex=yes
+    else
+        printf '%s\n' '本地 Codex 未装配：无法准备私有连接目录，其他服务照常启动。' >&2
+    fi
+}
+
+start_codex_watcher() {
+    [ "$managed_codex" = yes ] || return 0
+    [ -f "$root/agent-engine/tools/local-codex-watcher.sh" ] || return 0
+    mkdir -m 700 "$cx_data_root/activation/enabled" 2>/dev/null || :
+    nohup /bin/sh "$root/agent-engine/tools/local-codex-watcher.sh" </dev/null >/dev/null 2>&1 &
+}
+
+stop_codex_watcher() {
+    [ "$(uname -s)" = Darwin ] || return 0
+    [ -f "$root/agent-engine/tools/local-codex-paths.sh" ] || return 0
+    data=$(/bin/sh "$root/agent-engine/tools/local-codex-paths.sh" resolve "$root" 2>/dev/null) || return 0
+    rmdir "$data/activation/enabled" 2>/dev/null || :
+    rm -f -- "$data/activation/requested"
+}
+
 # Env -u is shared by macOS and Linux. Only the child loses inherited values for
 # keys supplied by dotenv; setting/unsetting these in the shell could overwrite
 # its own PATH, readonly variables, or supervisor state.
 compose_exec() {
+    if [ "$managed_codex" = yes ]; then
+        KIKO_LOCAL_CODEX_DATA_ROOT=$cx_data_root
+        KIKO_LOCAL_CODEX_CONNECTION_HOST_DIR=$cx_data_root/connection
+        KIKO_CODEX_MCP_HOST_PORT=$codex_bridge_port
+        export KIKO_LOCAL_CODEX_DATA_ROOT KIKO_LOCAL_CODEX_CONNECTION_HOST_DIR KIKO_CODEX_MCP_HOST_PORT
+        set -- -f "$root/deploy/local/compose.codex.yaml" -f "$root/deploy/local/compose.codex-managed.yaml" \
+            -f "$root/deploy/local/compose.codex-activation.yaml" "$@"
+    fi
+    if [ -n "$xhs_activation_dir" ]; then
+        KIKO_XHS_ACTIVATION_HOST_DIR=$xhs_activation_dir
+        export KIKO_XHS_ACTIVATION_HOST_DIR
+        set -- -f "$root/deploy/local/compose.xiaohongshu-activation.yaml" "$@"
+    fi
     if [ -n "$xhs_token" ]; then
-        set -- -f "$root/deploy/local/compose.xiaohongshu.yaml" "$@"
+        # Core Compose operations do not load the XHS runtime network. A missing
+        # or inaccessible external network must not block the core stack.
+        if [ "$compose_include_xhs" = yes ]; then
+            set -- -f "$root/deploy/local/compose.xiaohongshu.yaml" "$@"
+        else
+            # A previously started on-demand broker is deliberately absent
+            # from the core service list, not an orphan to remove on up.
+            COMPOSE_IGNORE_ORPHANS=true
+            COMPOSE_REMOVE_ORPHANS=false
+            export COMPOSE_IGNORE_ORPHANS COMPOSE_REMOVE_ORPHANS
+        fi
+        set -- -f "$root/deploy/local/compose.xiaohongshu-backend.yaml" "$@"
     fi
     set -- "$DOCKER" compose --project-name kikoteam-local --project-directory "$root" \
         --env-file "$config" -f "$root/compose.yaml" "$@"
@@ -316,6 +419,12 @@ compose_exec() {
         key=${item%%=*}
         case $key in
             KIKO_LOCAL_STORAGE_HOST_ROOT|KIKO_LOCAL_UID|KIKO_LOCAL_GID|KIKO_HUB_TOKEN|KIKO_ENGINE_TOKEN) ;;
+            KIKO_XHS_ACTIVATION_HOST_DIR)
+                if [ -z "$xhs_activation_dir" ]; then set -- -u "$key" "$@"; fi ;;
+            KIKO_LOCAL_CODEX_DATA_ROOT|KIKO_LOCAL_CODEX_CONNECTION_HOST_DIR|KIKO_CODEX_MCP_HOST_PORT)
+                if [ "$managed_codex" != yes ]; then set -- -u "$key" "$@"; fi ;;
+            COMPOSE_IGNORE_ORPHANS|COMPOSE_REMOVE_ORPHANS)
+                if [ -z "$xhs_token" ] || [ "$compose_include_xhs" = yes ]; then set -- -u "$key" "$@"; fi ;;
             *) set -- -u "$key" "$@" ;;
         esac
     done < "$scratch/config"
@@ -332,12 +441,50 @@ compose_exec() {
     exec env "$@"
 }
 
+compose_xhs_exec() (
+    compose_include_xhs=yes
+    compose_exec "$@"
+)
+
 compose_step() {
     label=$1
     budget=$2
     shift 2
     run_step "$label" "$budget" compose_exec "$@" ||
         die 'Local startup failed. Check Docker Compose availability, ports and service logs; no data was deleted.'
+}
+
+start_xhs_runtime() {
+    network=kikoteam-local-xhs-instances
+    if ! run_step '检查小红书私有连接网络' 15 "$DOCKER" network inspect "$network" >/dev/null; then
+        run_step '准备小红书私有连接网络' 15 "$DOCKER" network create "$network" >/dev/null ||
+            return $?
+    fi
+    xhs_image='xpzouying/xiaohongshu-mcp@sha256:4fd9e4d0e8ca0005209df8c88325f31b061e353395b8cf77672902b721734550'
+    if ! run_step '检查小红书连接器镜像' 15 "$DOCKER" image inspect "$xhs_image" >/dev/null; then
+        run_step '下载锁定版本的小红书连接器' 240 "$DOCKER" pull "$xhs_image" || return $?
+    fi
+    run_step '构建小红书连接管理服务' 900 compose_xhs_exec build xhs-runtime || return $?
+    run_step '启动小红书连接管理服务' 80 compose_xhs_exec up -d --no-build --no-deps --wait --wait-timeout 60 xhs-runtime
+}
+
+retry_xhs_runtime() {
+    [ -n "$xhs_token" ] ||
+        die '此安装尚未配置小红书。可在下次计划中的正常启停配置；此命令不会改 .env 或重启主服务。'
+    # Compare with the running Backend. Do not put a token on the command line,
+    # print it, or accept a .env edit as evidence of active runtime wiring.
+    printf '%s\n' "$xhs_token" > "$scratch/xhs-token"
+    run_step '核对运行中的 Backend 已接入小红书' 15 compose_exec exec -T backend sh -ec '
+        IFS= read -r expected
+        [ "${KIKO_XHS_RUNTIME_URL:-}" = http://xhs-runtime:18160 ]
+        [ "${KIKO_XHS_RUNTIME_TOKEN:-}" = "$expected" ]
+    ' < "$scratch/xhs-token" ||
+        die '运行中的 Backend 未接入当前小红书配置。请在下次计划中的正常启停使配置生效；未重启主服务。'
+    if [ "$("$DOCKER" inspect -f '{{.State.Health.Status}}' kikoteam-local-xhs-runtime-1 2>/dev/null)" = healthy ]; then
+        return 0
+    fi
+    start_xhs_runtime ||
+        die '小红书管理服务仍不可用；请检查 Docker 网络或镜像后重试 ./start.sh xhs。主服务未重启。'
 }
 
 start_services() {
@@ -351,25 +498,13 @@ start_services() {
         if [ -s "$scratch/git-status" ]; then revision="${revision}（含本地改动）"; fi
     fi
     compose_step '构建 Web、Backend、Event Hub 和 Engine' 1800 build backend event-hub agent-engine
-    if [ -n "$xhs_token" ]; then
-        network=kikoteam-local-xhs-instances
-        if ! run_step '检查小红书私有连接网络' 15 "$DOCKER" network inspect "$network" >/dev/null; then
-            run_step '准备小红书私有连接网络' 15 "$DOCKER" network create "$network" >/dev/null ||
-                die '无法准备小红书私有连接网络，当前服务未被停止。'
-        fi
-        xhs_image='xpzouying/xiaohongshu-mcp@sha256:4fd9e4d0e8ca0005209df8c88325f31b061e353395b8cf77672902b721734550'
-        if ! run_step '检查小红书连接器镜像' 15 "$DOCKER" image inspect "$xhs_image" >/dev/null; then
-            run_step '下载锁定版本的小红书连接器' 240 "$DOCKER" pull "$xhs_image" ||
-                die '小红书连接器镜像无法下载，当前服务未被停止。'
-        fi
-        compose_step '构建小红书连接管理服务' 900 build xhs-runtime
-        compose_step '启动小红书连接管理服务' 80 up -d --no-build --wait --wait-timeout 60 xhs-runtime
-    fi
     compose_step '等待旧 Engine 停稳' 110 stop --timeout 90 agent-engine
     compose_step '等待旧 Event Hub 退出' 45 stop --timeout 25 event-hub
     compose_step '启动 Backend、Event Hub 并等待迁移' 360 up -d --no-build --wait --wait-timeout 180 backend event-hub
     compose_step '同步官方资源和员工模板' 90 run --pull never --rm --no-deps template-catalog
     compose_step '启动 Engine 并等待注册' 210 up -d --no-build --wait --wait-timeout 180 --no-deps agent-engine
+    start_xhs_watcher
+    start_codex_watcher
     printf '已就绪 %s · Git %s\n' "$origin" "$revision"
 }
 
@@ -387,7 +522,7 @@ for argument do
         yes:--) options=no; continue ;;
     esac
     case $argument in
-        init|up|restart|down|status|logs)
+        init|up|restart|down|status|logs|xhs)
             [ "$command_seen" = no ] || argument_error '只接受一个启动命令。'
             command=$argument
             command_seen=yes ;;
@@ -401,7 +536,7 @@ case $command in
 esac
 
 case $command in
-    init|up|down|restart) acquire_lock ;;
+    init|up|down|restart|xhs) acquire_lock ;;
 esac
 
 if [ "$update" = yes ] || [ "$command" = restart ]; then
@@ -425,7 +560,7 @@ case $command in
 esac
 
 case $command in
-    init|up|down) scratch_base=$state ;;
+    init|up|down|xhs) scratch_base=$state ;;
     *) scratch_base=/tmp ;;
 esac
 scratch=$(mktemp -d "$scratch_base/.kiko-launch.XXXXXXXX") || die '无法准备启动器临时目录。'
@@ -440,9 +575,18 @@ if [ "$command" = init ]; then
 fi
 
 prepare_storage
+prepare_local_codex
+prepare_xhs_activation
 case $command in
     up) start_services ;;
-    down) compose_step 'Compose down' 180 --profile maintenance down ;;
-    status) compose_step 'Compose status' 180 ps ;;
-    logs) compose_step 'Compose logs' 180 logs --tail 100 ;;
+    xhs) retry_xhs_runtime ;;
+    down)
+        if [ -d "$state/xhs-activation" ] && [ ! -L "$state/xhs-activation" ]; then
+            rmdir "$state/xhs-activation/enabled" 2>/dev/null || :
+            rm -f "$state/xhs-activation/requested"
+        fi
+        compose_include_xhs=yes compose_step 'Compose down' 180 --profile maintenance down
+        stop_codex_watcher ;;
+    status) compose_include_xhs=yes compose_step 'Compose status' 180 ps ;;
+    logs) compose_include_xhs=yes compose_step 'Compose logs' 180 logs --tail 100 ;;
 esac

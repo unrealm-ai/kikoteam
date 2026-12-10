@@ -216,7 +216,7 @@ func (c *bridgedCodex) Close() error { c.cleanup(); return c.Client.Close() }
 
 func (w *Worker) startCodex(ctx context.Context, current repository.Work, input repository.Input, cfg integration.HarnessConfig, instruction, nativeID string, servers map[string]codexlab.MCPServer) (harnessClient, error) {
 	protocol := cfg.Configuration.Protocol
-	target, err := codexlab.ResolveEndpoint(protocol)
+	target, err := codexlab.ResolveTurnEndpoint(ctx, protocol)
 	if err != nil {
 		return nil, err
 	}

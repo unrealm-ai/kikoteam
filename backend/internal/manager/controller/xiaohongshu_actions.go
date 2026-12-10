@@ -242,7 +242,22 @@ func (op xiaohongshuOperation) propose(ctx context.Context, binding, action, rev
 	if err != nil {
 		return manager.XiaohongshuProposal{}, err
 	}
-	return op.store.ProposeXiaohongshu(ctx, op.scope, binding, action, review, encoded)
+	out, err := op.store.ProposeXiaohongshu(ctx, op.scope, binding, action, review, encoded)
+	if err == nil {
+		op.prepareLocalXiaohongshu(ctx) // Warm up while the proposed action waits for review.
+	}
+	return out, err
+}
+
+func (op xiaohongshuOperation) prepareLocalXiaohongshu(ctx context.Context) bool {
+	wake := op.server.XiaohongshuWake
+	if wake == nil || wake.Ready(ctx) {
+		return true
+	}
+	if len(op.accounts) != 0 {
+		_ = wake.Request()
+	}
+	return false
 }
 
 func (op xiaohongshuOperation) dispatch(ctx context.Context, id, action string) (manager.XiaohongshuProposal, error) {
@@ -252,6 +267,11 @@ func (op xiaohongshuOperation) dispatch(ctx context.Context, id, action string) 
 	allowed := make([]string, 0, len(op.accounts))
 	for _, a := range op.accounts {
 		allowed = append(allowed, a.ID)
+	}
+	if !op.prepareLocalXiaohongshu(ctx) {
+		// Nothing was claimed or sent: unlike an unknown write, the same
+		// approved proposal can be looked up and submitted once ready.
+		return manager.XiaohongshuProposal{}, manager.Fail("xiaohongshu_starting", 503, "小红书服务还未就绪，本次未发送；就绪后可用原提案重试")
 	}
 	record, claimed, err := op.store.ClaimXiaohongshu(ctx, op.scope, id, action, allowed)
 	if err != nil {

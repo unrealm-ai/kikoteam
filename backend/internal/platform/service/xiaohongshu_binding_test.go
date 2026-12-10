@@ -74,3 +74,47 @@ func (f *xhsFixture) ScanProgress(ctx context.Context, id string, _ bool) (xiaoh
 	}
 	return xiaohongshu.ScanProgress{Phase: phase, Account: a}, err
 }
+
+type xhsWakeFixture struct {
+	ready    bool
+	requests int
+	err      error
+}
+
+func (w *xhsWakeFixture) Ready(context.Context) bool { return w.ready }
+
+func (w *xhsWakeFixture) Request() error {
+	w.requests++
+	return w.err
+}
+
+type blockedXHSBinding struct{ *xhsFixture }
+
+func (b blockedXHSBinding) List(context.Context, string, string, string) ([]XiaohongshuBinding, error) {
+	return nil, Fail("workspace_forbidden", 403, "forbidden")
+}
+
+func TestXiaohongshuScanWakesOnlyForAuthorizedColdRequests(t *testing.T) {
+	ctx := context.Background()
+	w, agent, actor := NewID(), NewID(), NewID()
+	store := &xhsFixture{drafts: map[string]string{}}
+	wake := &xhsWakeFixture{}
+	s := XiaohongshuBindingService{Store: blockedXHSBinding{store}, Runtime: store, Wake: wake}
+	if _, err := s.Scan(ctx, w, agent, actor); err == nil || wake.requests != 0 || len(store.drafts) != 0 {
+		t.Fatalf("unauthorized request woke runtime: %v", err)
+	}
+	s.Store = store
+	for i := 0; i < 6; i++ {
+		if _, err := s.Scan(ctx, w, agent, actor); err == nil {
+			t.Fatal("cold scan returned a draft")
+		}
+	}
+	if wake.requests != 6 || store.scans != 0 || len(store.drafts) != 0 {
+		t.Fatal("warming allocated a draft or attempted to fetch a QR code")
+	}
+	wake.ready = true
+	qr, err := s.Scan(ctx, w, agent, actor)
+	if err != nil || qr.DraftID == "" || store.scans != 1 || len(store.drafts) != 1 || wake.requests != 6 {
+		t.Fatalf("ready scan did not run exactly once: %v", err)
+	}
+}

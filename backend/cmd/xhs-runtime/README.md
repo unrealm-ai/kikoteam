@@ -6,9 +6,15 @@ KIKO 在员工能力包抽屉中配置小红书账号。一个员工可以有多
 
 同一个 `publish_note` 支持图文或视频：图文用 `image_paths`（1–9 张，每张最多 32 MB），视频用 `video_path`（当前会话项目内单个 MP4，最多 500 MB），不能混传。提案只保存路径和内容指纹，提交时重新核对文件；文件流式传到隔离容器并再次校验内容指纹，上游只收到容器内的临时路径，不接收用户提供的 URL。
 
-## 本地 Compose（可选）
+## 本地 Compose：按需启动
 
-在已存在的本地 `.env` 写入一条 `KIKO_XHS_RUNTIME_TOKEN=<高熵 32+ 字符>`，建议使用 `openssl rand -hex 32` 生成一次，不提交。没有配置时不会启动连接管理服务，也不增加小红书扫码入口。运行项目根目录的 `./start.sh up`。启动器会检查或拉取锁定镜像，启动内部管理服务并准备专用 Docker 网络；不会预建账号容器。点击扫码才创建独立容器与数据卷。
+全新安装首次运行 `./start.sh` 时，会生成并保存一次 `KIKO_XHS_RUNTIME_TOKEN`，让 Backend 预先接入小红书；正常启动不会下载小红书镜像、创建专用网络或启动管理服务。在员工插件里点「扫码添加账号」后，Backend 通过本地专用目录发出启动信号；宿主启动器只准备并启动小红书管理服务，不重启 Backend、Engine 或 PostgreSQL。服务就绪后才创建扫码草稿、独立账号容器和数据卷。仅浏览插件不启动服务；`./start.sh xhs` 保留为排障兜底。
+
+已绑定账号的授权发布或评论提案也会准备服务。服务还没起来时，提交原提案不会领取发送权或实际发送，可以在就绪后用原提案重试；已领取而结果未知的发送仍不重试。
+
+Local startup leaves the broker stopped until a QR scan or authorized account use. A cold broker does not consume a submission before it is ready; unknown outcomes after a send is claimed are never retried automatically.
+
+已有安装不自动重写 `.env`，也不轮换已有令牌。若旧 Backend 还没接入，在下次计划中的正常启停前，在本地 `.env` 设置一次 `KIKO_XHS_RUNTIME_TOKEN=<高熵 32+ 字符>`（可用 `openssl rand -hex 32`，勿提交），由正常启动加载。已完成接入后，单独启动或重试不需要再改配置。
 
 - 上游镜像锁定 `xpzouying/xiaohongshu-mcp:v2.7.6` 的 digest。它不是小红书官方 API。KIKO 只对接原项目的 REST，不引入其源码，也不直通其 MCP。
 - Compose 模式下，账号容器只加入小红书专用网络，没有宿主机发布端口。Backend 和 Agent 都不挂 Docker socket。只有独立管理服务有 Docker 权限；部署方应把它和管理凭据限制在可信环境，不给用户或模型。
@@ -18,3 +24,9 @@ KIKO 在员工能力包抽屉中配置小红书账号。一个员工可以有多
 - 运行服务对调用端只开放固定功能，不是通用代理。关联 ID 是账号连接或扫码草稿的 UUID；外部登录凭证不会经过浏览器或模型。短期限频不能完全代替运行资源回收，部署方需要监控容器与待绑定数据卷。不要将当前本地配置直接作为多租户托管部署。
 
 上游来源：[v2.7.6 REST 契约](https://github.com/xpzouying/xiaohongshu-mcp/blob/v2.7.6/docs/API.md)、[Apache-2.0 项目许可证](https://github.com/xpzouying/xiaohongshu-mcp/blob/v2.7.6/LICENSE)。镜像其他组件的许可证不由此文档推定。
+
+## Local Compose: start on demand
+
+On a fresh install, the first run of `./start.sh` generates and saves a stable `KIKO_XHS_RUNTIME_TOKEN` and configures Backend to use it. The standard startup does not pull XHS images, create its network, or start its broker. Click the QR-code binding button. After authorization, Backend signals the local host launcher to start only that broker. After it is ready, the scan creates the account draft, container and volume. Browsing plugins does not start the broker. `./start.sh xhs` is a troubleshooting fallback; neither path restarts Backend, Engine, or PostgreSQL.
+
+Existing installations keep their `.env` and any existing token. If Backend was never configured for XHS, set a stable private token in `.env` (e.g., with `openssl rand -hex 32`; never commit it) and let the next planned normal startup load it once. You can then start or retry the broker independently.

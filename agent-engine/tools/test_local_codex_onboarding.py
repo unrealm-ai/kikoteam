@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import socketserver
 import stat
 import subprocess
 import sys
@@ -17,8 +18,15 @@ import unittest
 TOOLS = Path(__file__).resolve().parent
 SUPPORTED_HOST = sys.platform.startswith(("darwin", "linux"))
 HOST_ALIAS = "host.docker.internal" if sys.platform == "darwin" else "kiko-local-codex.invalid"
+# HTTPServer.server_bind does a reverse DNS lookup before listen().
+# These loopback fixtures are only testing the launcher, not host DNS.
+class LoopbackHTTPServer(socketserver.TCPServer):
+    allow_reuse_address = True
+
+
 FAKE_CODEX = r'''
 import http.server
+import socketserver
 import os
 from pathlib import Path
 import signal
@@ -68,7 +76,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(200 if self.path == "/readyz" else 404)
         self.end_headers()
 
-http.server.HTTPServer((address.hostname, address.port), Handler).serve_forever()
+class LoopbackHTTPServer(socketserver.TCPServer):
+    allow_reuse_address = True
+
+LoopbackHTTPServer((address.hostname, address.port), Handler).serve_forever()
 '''
 
 
@@ -309,7 +320,7 @@ class Onboarding(unittest.TestCase):
                     break
                 time.sleep(0.025)
             self.assertEqual(len(self.pids.read_text().splitlines()), 2)
-            with http.server.HTTPServer(("127.0.0.1", self.port), ForeignHandler) as foreign:
+            with LoopbackHTTPServer(("127.0.0.1", self.port), ForeignHandler) as foreign:
                 t = threading.Thread(target=foreign.serve_forever)
                 t.start()
                 try:

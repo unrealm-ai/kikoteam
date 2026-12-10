@@ -2,6 +2,7 @@ package repository
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -12,6 +13,75 @@ import (
 	managerrepo "github.com/unrealm-ai/kikoteam/backend/internal/manager/repository"
 	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 )
+
+func TestInputAttachmentOnBashReceiptSteer(t *testing.T) {
+	db, m, _, scope := plannedFixture(t)
+	store := m.Store.(*managerrepo.Store)
+	ctx := t.Context()
+	sid := scope.Identity.SessionID
+	var originTurn string
+	if err := db.QueryRowContext(ctx, `SELECT active_turn_id FROM manager_sessions WHERE id=$1`, sid).Scan(&originTurn); err != nil {
+		t.Fatal(err)
+	}
+	reviewExec(t, db, `UPDATE manager_conversations SET web_user_id=$2 WHERE id=$1`, scope.ConversationID, scope.ActorID)
+	reserve := func(name string) string {
+		t.Helper()
+		a, _, err := m.ReserveWebAttachment(ctx, scope.WorkspaceID, scope.ActorID, scope.ConversationID, "reserve-"+strings.TrimSuffix(name, ".txt"), name, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.ID
+	}
+	history, current, other := reserve("history.txt"), reserve("current.txt"), reserve("other.txt")
+	reviewExec(t, db, `UPDATE manager_inputs SET status='processed',attachments=jsonb_build_array(jsonb_build_object('id',$2::text)) WHERE id=$1`, scope.InputID, history)
+	reviewExec(t, db, `UPDATE manager_turns SET status='completed',finished_at=now() WHERE id=$1`, originTurn)
+	proc, root, turn, steered, unmatched := manager.NewID(), manager.NewID(), manager.NewID(), manager.NewID(), manager.NewID()
+	reviewExec(t, db, `INSERT INTO manager_process_completions(workspace_id,session_id,process_id,origin_turn_id)
+ VALUES($1,$2,$3,$4)`, scope.WorkspaceID, sid, proc, originTurn)
+	reviewExec(t, db, `INSERT INTO manager_inputs(id,workspace_id,session_id,submitted_by,admission_epoch,seq,text,source_kind,delivery_mode,status,process_completion_id)
+ SELECT $2,workspace_id,session_id,submitted_by,admission_epoch,2,'Bash finished','system','queue','started',$3 FROM manager_inputs WHERE id=$1`, scope.InputID, root, proc)
+	reviewExec(t, db, `INSERT INTO manager_turns(id,workspace_id,session_id,input_id,turn_no,assignment_id,generation,status)
+ VALUES($1,$2,$3,$4,2,$5,$6,'running')`, turn, scope.WorkspaceID, sid, root, scope.Identity.AssignmentID, scope.Identity.Generation)
+	reviewExec(t, db, `UPDATE manager_inputs SET turn_id=$2 WHERE id=$1`, root, turn)
+	reviewExec(t, db, `UPDATE manager_sessions SET active_turn_id=$2,last_turn_no=2,last_input_seq=4 WHERE id=$1`, sid, turn)
+	otherActor := manager.NewID()
+	reviewExec(t, db, `INSERT INTO platform_accounts(id,email,name) VALUES($1,'steer-other@example.test','Other')`, otherActor)
+	addSteer := func(id, attachment string, seq int, actor string) {
+		t.Helper()
+		reviewExec(t, db, `INSERT INTO manager_inputs(id,workspace_id,session_id,submitted_by,admission_epoch,seq,text,source_kind,delivery_mode,status,turn_id,context_state,attachments)
+ SELECT $2,workspace_id,session_id,$6,admission_epoch,$3,'Read file','user','steer','started',$4,'pending',
+ jsonb_build_array(jsonb_build_object('id',$5::text)) FROM manager_inputs WHERE id=$1`, root, id, seq, turn, attachment, actor)
+	}
+	addSteer(steered, current, 3, scope.ActorID)
+	addSteer(unmatched, other, 4, otherActor)
+	identity := scope.Identity
+	identity.InputID = root
+	check := func(id string, want bool) {
+		t.Helper()
+		status, _, err := store.ReadInputAttachment(ctx, identity, id)
+		if want {
+			if err != nil || status.Name != "current.txt" {
+				t.Fatalf("authorized steer attachment: %+v, %v", status, err)
+			}
+			return
+		}
+		var failure *manager.Error
+		if !errors.As(err, &failure) || failure.Code != "attachment_forbidden" {
+			t.Fatalf("out-of-scope attachment: %+v, %v", status, err)
+		}
+	}
+	check(current, false)
+	reviewExec(t, db, `UPDATE manager_inputs SET context_state='committed',context_committed_at=now() WHERE id IN ($1,$2)`, steered, unmatched)
+	check(current, true)
+	check(history, false)
+	check(other, false)
+	stale := identity
+	identity.InputID = scope.InputID
+	check(current, false)
+	identity = stale
+	reviewExec(t, db, `UPDATE manager_sessions SET stop_revision=stop_revision+1 WHERE id=$1`, sid)
+	check(current, false)
+}
 
 func TestInputAttachmentLiveStatusThroughManagerMCP(t *testing.T) {
 	db, m, delegate, scope := plannedFixture(t)

@@ -8,19 +8,19 @@ const window=new Window({url:'http://127.0.0.1:5173/'});
 for(const name of ['window','document','navigator','HTMLElement','Element','SVGElement','Node','Text','Comment','Image','InputEvent','MouseEvent','KeyboardEvent','HTMLInputElement','Document','MutationObserver','ResizeObserver','getComputedStyle','requestAnimationFrame','cancelAnimationFrame']){
  if(name==='window')globalThis.window=window;else if(window[name]!==undefined)Object.defineProperty(globalThis,name,{configurable:true,writable:true,value:typeof window[name]==='function'&&['getComputedStyle','requestAnimationFrame','cancelAnimationFrame'].includes(name)?window[name].bind(window):window[name]});
 }
-const built=await esbuild.build({stdin:{contents:"export {default as PlatformModelsPanel} from './src/direction2/views/PlatformModelsPanel.vue'; export {activeWorkspaceId} from './src/direction2/api/client'; export {createApp,h,nextTick} from 'vue'; export {NMessageProvider} from 'naive-ui';",resolveDir:process.cwd(),loader:'ts'},bundle:true,write:false,format:'esm',platform:'node',define:{'import.meta.env.VITE_PLATFORM_REAL':'true','import.meta.env.DEV':'false'},plugins:[{name:'vue-test',setup(build){build.onLoad({filter:/\.vue$/},async({path})=>{const source=await fs.readFile(path,'utf8');const {descriptor}=parse(source);return {contents:compileScript(descriptor,{id:path,inlineTemplate:true}).content,loader:'ts'};});}}]});
-const {PlatformModelsPanel,activeWorkspaceId,createApp,h,NMessageProvider,nextTick}=await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
+const built=await esbuild.build({stdin:{contents:"export {default as PlatformModelsPanel} from './src/direction2/views/PlatformModelsPanel.vue'; export {default as OfficialModelsView} from './src/direction2/views/OfficialModelsView.vue'; export {modelOptions} from './src/direction2/api/models'; export {activeWorkspaceId} from './src/direction2/api/client'; export {createApp,h,nextTick} from 'vue'; export {NMessageProvider} from 'naive-ui';",resolveDir:process.cwd(),loader:'ts'},bundle:true,write:false,format:'esm',platform:'node',define:{'import.meta.env.VITE_PLATFORM_REAL':'true','import.meta.env.DEV':'false'},plugins:[{name:'vue-test',setup(build){build.onLoad({filter:/\.vue$/},async({path})=>{const source=await fs.readFile(path,'utf8');const {descriptor}=parse(source);return {contents:compileScript(descriptor,{id:path,inlineTemplate:true}).content,loader:'ts'};});}}]});
+const {PlatformModelsPanel,OfficialModelsView,modelOptions,activeWorkspaceId,createApp,h,NMessageProvider,nextTick}=await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 const pause=async()=>{await new Promise(r=>setTimeout(r,40));await nextTick()};
 const profile={id:'p',name:'Existing',description:'',protocol:'chat_completions',base_url:'https://model.example/v1',model_id:'m',version:3,has_key:true,vision_status:'unknown',enabled:true,is_default:false};
 const result=(text='passed',image='unknown')=>({receipt:text==='passed'?'receipt':'',expires_at:new Date(Date.now()+60000).toISOString(),text:{status:text,output:'ACTUAL TEXT OUTPUT',duration_ms:4},image:{status:image,output:'ACTUAL IMAGE OUTPUT',issue:image==='unknown'?'timeout':'',duration_ms:8}});
 const button=(text)=>[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===text);
-async function mount({role='owner',items=[profile],testResponse=result(),testHandler,saveHandler}={}){
+async function mount({role='owner',items=[profile],testResponse=result(),testHandler,saveHandler,developerMode=true}={}){
  const calls=[];
  globalThis.fetch=async(url,init={})=>{
   calls.push({url,init,body:init.body?JSON.parse(init.body):null});
   if(url.endsWith('/test'))return testHandler?testHandler():Response.json(testResponse);
   if(init.method==='PATCH'||init.method==='POST')return saveHandler?saveHandler():Response.json(profile);
-  if(url.includes('/model-profiles'))return Response.json({items,total:items.length,page:1,page_size:20});
+  if(url.includes('/model-profiles'))return Response.json({items,total:items.length,page:1,page_size:20,developer_mode_enabled:developerMode});
   return Response.json({role});
  };
  activeWorkspaceId.value='w';
@@ -87,4 +87,113 @@ test('New and previously keyless models require a nonblank credential before pro
    assert.equal(button('保存配置').disabled, true);
   } finally { await m.cleanup(); }
  }
+});
+
+async function chooseLocalCodex(){
+ const selection=document.querySelector('.n-base-selection');
+ assert.ok(selection);
+ selection.dispatchEvent(new window.MouseEvent('click',{bubbles:true})); await pause();
+ const option=[...document.querySelectorAll('.n-base-select-option')].find(n=>n.textContent.trim()==='本地 Codex');
+ assert.ok(option,'本地 Codex option');
+ option.click(); await pause();
+}
+async function inputValue(id,value){
+ const input=document.getElementById(id);
+ assert.ok(input,id);
+ input.value=value;
+ input.dispatchEvent(new window.Event('input',{bubbles:true}));
+ await pause();
+}
+
+test('Workspace local Codex uses manual ID without endpoint or key, and requires a current probe', async()=>{
+ const m=await mount({items:[],testResponse:{...result('passed','unsupported'),codex_reasoning:{options:['low','high','ultra'],default:'high'}}});
+ try {
+  button('+ 添加模型配置').click(); await pause();
+  // Values from another transport in the same form must never reach the Codex probe.
+  fillKey('discarded-provider-key');
+  await chooseLocalCodex();
+  assert.equal(document.querySelector('input[type=password]'),null);
+  assert.equal(button('保存配置').disabled,true);
+  await inputValue('workspace-model-name','Mac Codex');
+  await inputValue('workspace-model-id','gpt-6-sol');
+  button('测试连接').click(); await pause();
+  assert.match(document.body.textContent,/本地 Codex 连通性 · 通过/);
+  assert.match(document.body.textContent,/模型默认推理强度/);
+  assert.doesNotMatch(document.body.textContent,/图片测试 ·/);
+  assert.equal(button('保存配置').disabled,false);
+  const probe=m.calls.find(c=>c.url.endsWith('/test'));
+  assert.deepEqual(probe.body,{name:'Mac Codex',description:'',protocol:'codex_local',model_id:'gpt-6-sol'});
+  await inputValue('workspace-model-id','gpt-6-astra');
+  assert.equal(button('保存配置').disabled,true);
+  button('测试连接').click(); await pause();
+  const effort=document.querySelector('[data-testid="codex-model-default-effort"] .n-base-selection');
+  assert.ok(effort);
+  effort.dispatchEvent(new window.MouseEvent('click',{bubbles:true})); await pause();
+  const ultra=[...document.querySelectorAll('.n-base-select-option')].find(n=>n.textContent.trim()==='ultra');
+  assert.ok(ultra,'model supports ultra; options: '+[...document.querySelectorAll('.n-base-select-option')].map(n=>n.textContent.trim()).join(','));ultra.click();await pause();
+  assert.equal(button('保存配置').disabled,false,'selecting a verified option does not invalidate receipt');
+  button('保存配置').click(); await pause();
+  const save=m.calls.find(c=>c.init.method==='POST'&&!c.url.endsWith('/test'));
+  assert.equal(save.body.model_id,'gpt-6-astra');
+  assert.equal(save.body.codex_default_effort,'ultra');
+  assert.equal(save.body.test_receipt,'receipt');
+  assert.equal('base_url' in save.body,false);
+  assert.equal('api_key' in save.body,false);
+ } finally { await m.cleanup(); }
+});
+
+test('Official models offer API protocols only and keep usage receipt and prices',async()=>{
+ const calls=[];
+ globalThis.fetch=async(url,init={})=>{
+  calls.push({url,method:init.method,body:init.body?JSON.parse(init.body):null});
+  if(url.endsWith('/test'))return Response.json({connected:true,usage_available:true,receipt:'api-verified',expires_at:new Date(Date.now()+60000).toISOString()});
+  if(init.method==='POST')return Response.json({});
+  return Response.json({items:[],total:0});
+ };
+ const host=document.createElement('div'); document.body.appendChild(host);
+ const app=createApp({render:()=>h(OfficialModelsView)});
+ app.mount(host);
+ try {
+  await pause();
+  button('添加官方模型').click(); await pause();
+  const selection=document.querySelector('.n-base-selection');
+  assert.ok(selection);
+  selection.dispatchEvent(new window.MouseEvent('click',{bubbles:true})); await pause();
+  const options=[...document.querySelectorAll('.n-base-select-option')];
+  assert.equal(options.length,3);
+  assert.ok(!options.some(n=>n.textContent.includes('本地 Codex')));
+  const responses=options.find(n=>n.textContent.includes('Responses'));
+  assert.ok(responses);
+  responses.click(); await pause();
+  assert.ok(document.querySelector('input[type=password]'));
+  await inputValue('official-model-name','Hosted Responses');
+  await inputValue('official-model-id','gpt-model');
+  await inputValue('official-model-input-price','120');
+  await inputValue('official-model-output-price','450');
+  button('测试连接').click(); await pause();
+  assert.match(document.body.textContent,/已收到流式计费用量/);
+  assert.equal(calls.find(c=>c.url.endsWith('/test')).body.protocol,'openai_responses');
+  button('保存').click(); await pause();
+  const save=calls.find(c=>c.method==='POST'&&c.url.endsWith('/platform-models'));
+  assert.equal(save.body.test_receipt,'api-verified');
+  assert.equal('harness' in save.body,false);
+  assert.doesNotMatch(document.body.textContent,/执行引擎/);
+  assert.equal(save.body.prices.input,'120');
+  assert.equal(save.body.prices.output,'450');
+ } finally { app.unmount(); host.remove(); await pause(); }
+});
+
+
+test('Switch off hides local Codex for new models and leaves saved profiles visible', async () => {
+ const stored={...profile,id:'local',name:'Saved local profile',protocol:'codex_local',base_url:'',has_key:false,validated:true};
+ const m=await mount({items:[profile,stored],developerMode:false});
+ try {
+  assert.match(document.body.textContent,/Saved local profile/);
+  assert.match(document.body.textContent,/开发者模式已关闭/);
+  button('+ 添加模型配置').click(); await pause();
+  document.querySelector('.n-base-selection').dispatchEvent(new window.MouseEvent('click',{bubbles:true})); await pause();
+  const options=[...document.querySelectorAll('.n-base-select-option')].map(n=>n.textContent.trim());
+  assert.ok(options.includes('OpenAI Responses'));
+  assert.ok(!options.includes('本地 Codex'));
+ } finally { await m.cleanup(); }
 });

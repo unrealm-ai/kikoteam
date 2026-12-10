@@ -1,0 +1,55 @@
+settings:
+  get:
+    operationId: getPlatformDeveloperModeSettings
+    summary: Read the instance developer mode as a platform administrator
+    security:
+    - sessionCookie: []
+    responses:
+      '200':
+        $ref: '#/settingsResponse'
+      default:
+        $ref: '#/error'
+  patch:
+    operationId: updatePlatformDeveloperModeSettings
+    summary: Update the instance developer mode as a platform administrator
+    description: A stale expected version returns 409. A disabled setting blocks local Codex configuration, not ordinary API models.
+    security:
+    - sessionCookie: []
+    parameters:
+    - name: X-CSRF-Protection
+      in: header
+      required: true
+      schema: { type: string, const: '1' }
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [expected_version, enabled]
+            properties:
+              expected_version: { type: integer, minimum: 0 }
+              enabled: { type: boolean }
+    responses:
+      '200':
+        $ref: '#/settingsResponse'
+      default:
+        $ref: '#/error'
+settingsResponse:
+  description: Effective instance developer mode, initially enabled at version zero.
+  content:
+    application/json:
+      schema:
+        type: object
+        additionalProperties: false
+        required: [version, enabled]
+        properties:
+          version: { type: integer, minimum: 0 }
+          enabled: { type: boolean, default: true }
+error:
+  description: Structured error
+  content:
+    application/json:
+      schema:
+        $ref: ../../openapi.yaml#/components/schemas/Error

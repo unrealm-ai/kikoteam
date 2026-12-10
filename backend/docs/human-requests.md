@@ -44,6 +44,8 @@
 
 `/mcp/human-confirmations/chat` 提供查询与答复工具，`/mcp/human-confirmations/task` 提供候选人查询。两条路由共用 Backend listener，供内部 Engine 访问，公网代理按内部 MCP 路径排除。认证拒绝 Cookie 和 Origin，要求专用 Bearer 与 `X-Kiko-Human-Input`。凭据绑定角色、Session、Engine、分配、代次和输入，Manager 每次业务调用在事务内重验当前输入。工具契约见 [确认工具契约目录](../../contracts/mcp/README.md)。
 
+CX 发起确认、换单和交接使用 `/mcp/human-confirmations/boundary/{chat,task,correction-chat,correction-task}`，复用同一套任务卡 JSON 工具契约与 Manager 事务。此接口另签发 `card_boundary_mcp_token`，绑定角色和正在执行的输入，不接受旧确认工具凭据。整改路由只提供候选人和重新发起审批，沿用原对话或后台任务的固定参数契约，必须关联被退回的原任务卡；不能发起交接、换单或执行原操作。确认／交接成功先生成持久准备回执，Engine 将内部 `_meta.kiko_boundary` 与本轮关联并从模型响应剥除，确认停稳后再提交；仅明确拒绝才附 `_meta.kiko_boundary_rejected`，回执丢失或结果未知不得重放。Pi 继续使用原内部入口。已经配置为 CX 的发起员工可交接给已验证、兼容的 CX 或 Pi 接手员工；Pi 发起的交接保持原范围，旧事项验收不开放 CX。
+
 凭据随输入更新，Engine 在配置变化时重新启动 Pi 子进程并加载已有原生历史。旧 Engine 仍可使用原内部 HTTP 工具入口。新 Engine 连接旧 Backend 时，沿用原工具注册。新版本的 `task_card_confirmation_request` 使用原内部 HTTP 入口登记请求，只等已提交的受理回执，不读取停稳状态；Engine 在 Pi 结束后核对持久意图并提交停稳结果。旧 Engine 的回执查询入口仍保留。
 
 ## 验证

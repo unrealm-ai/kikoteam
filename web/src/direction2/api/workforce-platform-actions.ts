@@ -25,8 +25,11 @@ export function createWorkforcePlatformActions(workspace=()=>activeWorkspaceId.v
   if(typeof patch.prompt==='string')config.instruction=patch.prompt;
   if(typeof patch.modelId==='string' && patch.modelId!==current.employee.modelId)Object.assign(config,modelSelection(patch.modelId));
   if(patch.confirm_platform_billing===true)config.confirm_platform_billing=true;
-  if(patch.executionEngine!==undefined&&patch.executionEngine!=='pi')throw new Error(t('api.workforce.actions.piOnly'));
-  if(patch.thinkingLevel!==undefined&&patch.thinkingLevel!==null)throw new Error(t('api.workforce.actions.thinkingLevelUnsupported'));
+  if(patch.executionEngine!==undefined&&patch.executionEngine!==(current.agent.harness ?? 'pi'))throw new Error(t('api.workforce.actions.engineImmutable'));
+  if(patch.thinkingLevel!==undefined&&(patch.thinkingLevel||'')!==(current.agent.reasoning_effort||'')){
+   if(!current.agent.codex_reasoning)throw new Error(t('api.workforce.actions.localCodexThinkingOnly'));
+   config.reasoning_effort=String(patch.thinkingLevel||'');
+  }
   const w=workspace();const saved=await agentsApi.update(w,current.agent,config);return acceptWorkforceAgentWrite(w,saved);
  }
  return {
@@ -70,8 +73,8 @@ export function createWorkforcePlatformActions(workspace=()=>activeWorkspaceId.v
     return {employeeId: id, status: current.employee.status, checkedAt: '', channels, addedBindings, channelReadErrors};
   },
   async createEmployee(payload:Record<string,unknown>){
-    if(payload.executionEngine!==undefined&&payload.executionEngine!=='pi')throw new Error(t('api.workforce.actions.piOnly'));
-    const w=workspace();const created=await agentsApi.create(w,{name:String(payload.name||''),role:String(payload.role||''),avatar:String(payload.avatar||''),instruction:String(payload.prompt||''),...modelSelection(String(payload.modelId||''))});
+    if(payload.executionEngine!==undefined&&payload.executionEngine!=='pi'&&payload.executionEngine!=='codex')throw new Error(t('api.workforce.actions.engineUnsupported'));
+    const w=workspace();const created=await agentsApi.create(w,{name:String(payload.name||''),role:String(payload.role||''),avatar:String(payload.avatar||''),...(payload.executionEngine ? {harness:payload.executionEngine as 'pi'|'codex'} : {}),instruction:String(payload.prompt||''),...modelSelection(String(payload.modelId||''))});
     return workforceAgentSummary(created,{mode:'all',group_members_enabled:true,allow:[],deny:[]});
   },
   updateEmployeeBasics:updateBasics,

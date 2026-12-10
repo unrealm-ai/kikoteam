@@ -1,0 +1,16 @@
+# KIKO managed Codex App Server config
+cli_auth_credentials_store = "file"
+approval_policy = "never"
+sandbox_mode = "read-only"
+web_search = "disabled"
+mcp_servers = {}
+
+[features]
+apps = false
+plugins = false
+hooks = false
+shell_tool = false
+unified_exec = false
+shell_snapshot = false
+skill_mcp_dependency_install = false
+view_image = false

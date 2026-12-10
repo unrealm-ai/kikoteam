@@ -2,8 +2,7 @@
 
 
 以下 Skill 提供特定任务的操作说明。
-任务与某项 Skill 的描述匹配时，读取它的 SKILL.md。
-相对路径以该 Skill 的目录（SKILL.md 所在目录）为基准；调用工具时使用绝对路径。
+任务与某项 Skill 的描述匹配时，读取它的 SKILL.md。{{skill_path_guide}}
 
 <available_skills>
 {{skill_entries_xml}}

@@ -41,11 +41,15 @@ func (t *modelTx) Member(ctx context.Context, user string) (service.Member, erro
 	return m, workspaceDBError(err)
 }
 
-const modelColumns = `id,name,description,protocol,base_url,model_id,version,has_key,vision_status,enabled,is_default,tested_at,credential,credential_revision,validated`
+const modelColumns = `id,name,description,protocol,base_url,model_id,version,has_key,vision_status,enabled,is_default,tested_at,credential,credential_revision,validated,NULLIF(codex_reasoning,'null'::jsonb)`
 
 func scanModel(row scanner) (service.ModelProfile, error) {
 	var p service.ModelProfile
-	err := row.Scan(&p.ID, &p.Name, &p.Description, &p.Protocol, &p.BaseURL, &p.ModelID, &p.Version, &p.HasKey, &p.VisionStatus, &p.Enabled, &p.IsDefault, &p.TestedAt, &p.Credential, &p.CredentialRevision, &p.Validated)
+	var reasoning []byte
+	err := row.Scan(&p.ID, &p.Name, &p.Description, &p.Protocol, &p.BaseURL, &p.ModelID, &p.Version, &p.HasKey, &p.VisionStatus, &p.Enabled, &p.IsDefault, &p.TestedAt, &p.Credential, &p.CredentialRevision, &p.Validated, &reasoning)
+	if err == nil && len(reasoning) > 0 {
+		err = json.Unmarshal(reasoning, &p.CodexReasoning)
+	}
 	return p, workspaceDBError(err)
 }
 func (t *modelTx) Get(ctx context.Context, id string) (service.ModelProfile, error) {
@@ -75,13 +79,27 @@ func (t *modelTx) Save(ctx context.Context, p service.ModelProfile, create bool)
 	if p.Credential == nil {
 		p.Credential = []byte{}
 	}
-	args := []any{p.ID, t.workspace, p.Name, p.Description, p.Protocol, p.BaseURL, p.ModelID, p.Version, p.HasKey, p.VisionStatus, p.Enabled, p.IsDefault, p.TestedAt, p.Credential, p.CredentialRevision, p.Validated}
+	args := []any{p.ID, t.workspace, p.Name, p.Description, p.Protocol, p.BaseURL, p.ModelID, p.Version, p.HasKey, p.VisionStatus, p.Enabled, p.IsDefault, p.TestedAt, p.Credential, p.CredentialRevision, p.Validated, p.CodexReasoning}
 	var err error
 	if create {
-		_, err = t.tx.ExecContext(ctx, `INSERT INTO platform_model_profiles(id,workspace_id,name,description,protocol,base_url,model_id,version,has_key,vision_status,enabled,is_default,tested_at,credential,credential_revision,validated) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`, args...)
+		_, err = t.tx.ExecContext(ctx, `INSERT INTO platform_model_profiles(id,workspace_id,name,description,protocol,base_url,model_id,version,has_key,vision_status,enabled,is_default,tested_at,credential,credential_revision,validated,codex_reasoning) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`, args...)
 	} else {
+		// The workspace transaction serializes profile edits and employee
+		// bindings. Keep a protocol edit from stranding existing CX employees.
+		if !service.HarnessSupportsModel("codex", p.Protocol) {
+			var incompatible bool
+			err = t.tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT FROM platform_model_profiles m JOIN platform_agents a ON a.model_profile_id=m.id AND a.workspace_id=m.workspace_id
+ WHERE m.workspace_id=$1 AND m.id=$2 AND m.protocol<>$3 AND a.harness='codex')`, t.workspace, p.ID, p.Protocol).Scan(&incompatible)
+			if err != nil {
+				return err
+			}
+			if incompatible {
+				return service.Fail("agent_harness_model_mismatch", 409, "此模型正被 Codex 员工使用，不能改为不兼容的协议")
+			}
+		}
 		var result sql.Result
-		result, err = t.tx.ExecContext(ctx, `UPDATE platform_model_profiles SET name=$3,description=$4,protocol=$5,base_url=$6,model_id=$7,version=$8,has_key=$9,vision_status=$10,enabled=$11,is_default=$12,tested_at=$13,credential=$14,credential_revision=$15,validated=$16 WHERE id=$1 AND workspace_id=$2 AND version=$8-1`, args...)
+		result, err = t.tx.ExecContext(ctx, `UPDATE platform_model_profiles SET name=$3,description=$4,protocol=$5,base_url=$6,model_id=$7,version=$8,has_key=$9,vision_status=$10,enabled=$11,is_default=$12,tested_at=$13,credential=$14,credential_revision=$15,validated=$16,codex_reasoning=$17 WHERE id=$1 AND workspace_id=$2 AND version=$8-1`, args...)
 		if err == nil {
 			var n int64
 			n, err = result.RowsAffected()
@@ -93,7 +111,7 @@ func (t *modelTx) Save(ctx context.Context, p service.ModelProfile, create bool)
 	if err != nil {
 		return fmt.Errorf("save model profile: %w", err)
 	}
-	_, err = t.tx.ExecContext(ctx, `INSERT INTO platform_model_profile_versions(workspace_id,profile_id,version,name,description,protocol,base_url,model_id,vision_status,enabled,tested_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, t.workspace, p.ID, p.Version, p.Name, p.Description, p.Protocol, p.BaseURL, p.ModelID, p.VisionStatus, p.Enabled, p.TestedAt)
+	_, err = t.tx.ExecContext(ctx, `INSERT INTO platform_model_profile_versions(workspace_id,profile_id,version,name,description,protocol,base_url,model_id,vision_status,enabled,tested_at,codex_reasoning) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, t.workspace, p.ID, p.Version, p.Name, p.Description, p.Protocol, p.BaseURL, p.ModelID, p.VisionStatus, p.Enabled, p.TestedAt, p.CodexReasoning)
 	return err
 }
 func (t *modelTx) ClearDefault(ctx context.Context) error {

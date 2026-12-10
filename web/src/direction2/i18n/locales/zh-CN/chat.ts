@@ -518,6 +518,9 @@ const chat = {
   'single.tasksPanel.noArtifact': '暂无执行产出摘要',
   'single.tasksPanel.noLogs': '暂无执行日志',
   'single.tasksPanel.empty': '当前对话暂未生成任务',
+  'sessionStatus.handoffToolsUnavailable': "接手员工暂时无法使用任务卡工具",
+  'sessionStatus.handoffRuntimeUnavailable': "接手员工的模型或执行环境暂不可用",
+  'sessionStatus.handoffExecutionFailed': "接手员工本轮未能完成",
 } as const;
 
 export default chat;

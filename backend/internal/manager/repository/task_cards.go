@@ -30,11 +30,29 @@ type cardBinding struct {
 	Edition int
 }
 
+func workspaceMCPInlineCardArtifact(taskScoped bool) string {
+	filter := ""
+	if taskScoped {
+		filter = " AND k.id=$3"
+	}
+	return `EXISTS(SELECT FROM manager_task_card_artifacts ca
+ JOIN manager_tasks k ON k.id=ca.task_id AND k.workspace_id=s.workspace_id AND k.source_chat_session_id=s.id
+ JOIN manager_turns origin ON origin.id=f.turn_id AND origin.session_id=s.id
+ WHERE ca.artifact_id=f.id AND k.card_title IS NOT NULL` + filter + ")"
+}
+
 func (s *Store) SessionArtifact(ctx context.Context, w, actor, session, id string) (service.Artifact, []byte, error) {
+	// The link and permitted Web members see MCP question results. Those
+	// advertise published card files even if not sent as a chat attachment.
+	chatFiles := `(` + webReplyArtifactVisible + ` OR (c.workspace_mcp AND ` + workspaceMCPInlineCardArtifact(false) + `))`
+	query := `SELECT f.id,f.version,f.name,f.media_type,f.size_bytes` + sessionFrom + ` JOIN manager_task_artifacts f ON f.id=$4 WHERE s.workspace_id=$1 AND ` + sessionRead(ctx, actor) + ` AND s.id=$3 AND manager_web_chat_allowed(c,$2) AND ((s.mode='chat' AND ` + chatFiles + `) OR (s.mode='task' AND EXISTS(SELECT FROM manager_task_card_artifacts ca JOIN manager_turns origin ON origin.id=f.turn_id WHERE ca.artifact_id=f.id AND ca.task_id=s.task_id AND origin.session_id=s.id)))`
+	return s.readPublishedArtifact(ctx, w, query, actor, session, id)
+}
+
+func (s *Store) readPublishedArtifact(ctx context.Context, w, query, actor, resource, id string) (service.Artifact, []byte, error) {
 	var a service.Artifact
-	query := `SELECT f.id,f.version,f.name,f.media_type,f.size_bytes` + sessionFrom + ` JOIN manager_task_artifacts f ON f.id=$4 WHERE s.workspace_id=$1 AND ` + sessionRead(ctx, actor) + ` AND s.id=$3 AND manager_web_chat_allowed(c,$2) AND ((s.mode='chat' AND ` + webReplyArtifactVisible + `) OR (s.mode='task' AND EXISTS(SELECT FROM manager_task_card_artifacts ca JOIN manager_turns origin ON origin.id=f.turn_id WHERE ca.artifact_id=f.id AND ca.task_id=s.task_id AND origin.session_id=s.id)))`
 	read := func() error {
-		return visibleError(s.DB.QueryRowContext(ctx, query, w, actor, session, id).Scan(&a.ID, &a.Version, &a.Name, &a.MediaType, &a.Size))
+		return visibleError(s.DB.QueryRowContext(ctx, query, w, actor, resource, id).Scan(&a.ID, &a.Version, &a.Name, &a.MediaType, &a.Size))
 	}
 	if err := read(); err != nil {
 		return a, nil, err
@@ -570,7 +588,9 @@ func readCardReceipt(ctx context.Context, tx *sql.Tx, id string) (json.RawMessag
 	err := tx.QueryRowContext(ctx, `SELECT jsonb_build_object('task_id',k.id,'title',k.card_title,'edition',e.edition,'state',CASE WHEN k.planning_state='planned' THEN 'planned' ELSE e.state END,'planning_state',k.planning_state,'waiting_confirmation',EXISTS(SELECT FROM manager_human_requests r WHERE r.card_task_id=k.id AND r.card_gate_released_at IS NULL AND r.state IN ('preparing','pending','blocked','revised')), 'confirmation_type',(SELECT r.question->>'answer_type' FROM manager_human_requests r WHERE r.card_task_id=k.id AND r.card_gate_released_at IS NULL AND r.state IN ('preparing','pending','blocked','revised') LIMIT 1),'requirements',e.requirements,'needs_acceptance',e.needs_acceptance,'current_employee_id',COALESCE((SELECT ex.agent_id FROM manager_sessions ex WHERE ex.task_id=k.id AND ex.card_released_at IS NULL),k.agent_id),
  'pending_confirmation',(SELECT jsonb_build_object('id',r.id,'version',r.version::text,'type',r.question->>'answer_type','summary',r.question->>'question')
     FROM manager_human_requests r WHERE r.card_task_id=k.id AND r.card_edition=k.card_edition AND r.state='pending' AND r.card_gate_released_at IS NULL),
- 'execution',(SELECT jsonb_build_object('lifecycle',ex.lifecycle,'stopping',ex.stop_revision<>ex.applied_stop_revision,'running',ex.active_turn_id IS NOT NULL,'latest_turn_status',(SELECT t.status FROM manager_turns t WHERE t.session_id=ex.id ORDER BY t.turn_no DESC LIMIT 1)) FROM manager_sessions ex WHERE ex.task_id=k.id AND ex.card_released_at IS NULL),
+ 'execution',(SELECT jsonb_build_object('lifecycle',ex.lifecycle,'stopping',ex.stop_revision<>ex.applied_stop_revision,'running',ex.active_turn_id IS NOT NULL,'latest_turn_status',(SELECT t.status FROM manager_turns t WHERE t.session_id=ex.id ORDER BY t.turn_no DESC LIMIT 1))
+ || CASE WHEN hb.reason IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('state','blocked','block_reason',hb.reason) END
+ FROM manager_sessions ex `+taskHandoffBlock("ex", "k", "e")+` WHERE ex.task_id=k.id AND ex.card_released_at IS NULL),
  'handoffs',`+cardHandoffHistory+`,'required_files',e.required_files,'result',e.result,'sub_session_id',(SELECT ex.id FROM manager_sessions ex WHERE ex.task_id=k.id AND ex.card_released_at IS NULL AND k.planning_state='started'),'background',EXISTS(SELECT FROM manager_sessions ex WHERE ex.task_id=k.id AND ex.card_released_at IS NULL AND k.planning_state='started'),'plan_version',COALESCE(e.progress->>'plan_version','0'),'progress',e.progress-'request_digest'-'supporting_files','supporting_materials',COALESCE((SELECT jsonb_agg(entry-'digest'-'session_id') FROM jsonb_array_elements(COALESCE(e.progress->'supporting_files','[]')) entry),'[]'),'files',COALESCE((SELECT jsonb_agg(jsonb_build_object('artifact_id',a.id,'edition',ca.edition,'name',a.name)) FROM manager_task_card_artifacts ca JOIN manager_task_artifacts a ON a.id=ca.artifact_id WHERE ca.task_id=k.id),'[]'))
  || CASE WHEN (`+businessCardSpace+`) IS NOT NULL THEN jsonb_build_object('task_space_id',(`+businessCardSpace+`)) ELSE '{}'::jsonb END
  FROM manager_tasks k JOIN manager_task_card_editions e ON (e.task_id,e.edition)=(k.id,k.card_edition) WHERE k.id=$1`, id).Scan(&data)

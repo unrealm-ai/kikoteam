@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/unrealm-ai/kikoteam/backend/internal/manager/mcp/humanconfirmation"
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 )
 
@@ -28,6 +29,11 @@ func (s *Server) humanRoutes(mux *http.ServeMux) {
 	}
 	base := "/api/v1/workspaces/{workspace_id}"
 	s.humanRecoveryRoutes(mux, base)
+	if store, ok := s.Engines.(humanconfirmation.CardBoundaryStore); ok {
+		if err := humanconfirmation.RegisterCardBoundaries(mux, store, s.EngineToken); err != nil && s.Logger != nil {
+			s.Logger.Error("Card boundary MCP unavailable", "event", "card.boundary_mcp_registration_failed", "reason", err.Error())
+		}
+	}
 	mux.HandleFunc("GET "+base+"/agents/{agent_id}/human-recipients", s.wrap("getHumanRecipients", s.humanRecipients))
 	mux.HandleFunc("PATCH "+base+"/agents/{agent_id}/human-recipients", s.wrap("updateHumanRecipients", s.humanRecipients))
 	mux.HandleFunc("GET "+base+"/human-requests", s.wrap("listHumanRequests", s.humanInbox))

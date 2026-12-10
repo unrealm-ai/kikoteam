@@ -11,7 +11,7 @@
 - 平台管理员、`GET /accounts` 和用户管理已经实现，沿用[身份设计](platform-auth.md#平台管理员)，不重新初始化角色或新增同义权限。
 - 自备模型已在 `/api/v1/workspaces/{workspace_id}/model-profiles` 管理，支持三种协议、连接诊断、加密凭据和当前授权检查，见[既有模型配置](platform-models.md)。
 - 员工创建、修改与从模板创建已经接通；官方模型同时接入这几条入口，模板不复制供应商或员工凭据。
-- 新建主对话和任务均以员工配置的模型为来源，已有会话保持原配置快照；Manager 下发 Harness 配置，Engine 按既有协议、地址、型号及凭据装配 Pi。
+- 新建主对话和任务均以员工配置的模型为来源，已有会话保持原配置快照；Manager 下发 Harness 配置，Engine 按员工固定的引擎以及模型的协议、地址、型号和凭据装配运行。
 - Event Hub 统一执行数据库迁移，并已有周期调用 Backend 补偿接口的模式。
 
 本模块只根据代理 Key 识别员工、扣费账户，根据请求模型 ID 和实际用量计费。不接收任务、Input、Turn 或 Session 计费身份，不修改 Pi 内部循环或新增扩展。
@@ -168,6 +168,8 @@ charge_units = ceil(
 | PATCH | `/platform-models/{id}` | 保存连接、价格、启停或默认状态，成功 200 |
 
 不增加 `/configuration`、`/set-default`、`/enable` 或删除接口。GET 列表不返回明文/密文密钥；新建请求结果未知时先核对列表，不依靠同名去重。
+
+平台模型只支持 API 协议，不绑定引擎。员工创建时可以为 Responses 选择 Codex，仍走模型代理，测试须取得流式用量，实际扣费仍由代理结算。本地登录 `codex_local` 只允许在工作区测试和保存，不走积分代理。详见[本地 Codex 方案](../../docs/proposal/local-codex-models.md)。
 
 创建示例（域名、模型及价格均为示例）：
 

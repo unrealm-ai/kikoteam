@@ -123,6 +123,12 @@ const api = {
   'workforce.usage.reloadFirst': '请先重新加载员工使用范围',
   'workforce.usage.employeeUpdatedReview': '员工已更新，请重新读取后核对',
   'workforce.usage.savedReloadFailed': '使用范围已保存，但重新读取员工失败；请刷新核对，不要重复提交',
+  'models.localCodex': "本地 Codex",
+  'models.localCodexSuffix': "（本机登录）",
+  'models.codexDefaultEffort': "模型默认（{name}）",
+  'workforce.actions.engineImmutable': "员工的执行引擎不可变更",
+  'workforce.actions.localCodexThinkingOnly': "只有使用本地 Codex 的员工可以设置推理强度",
+  'workforce.actions.engineUnsupported': "当前平台仅支持 Pi 和 Codex 执行引擎",
 } as const;
 
 export default api;

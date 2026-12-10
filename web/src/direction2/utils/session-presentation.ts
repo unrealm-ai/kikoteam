@@ -73,6 +73,9 @@ export function taskCardState(task: TaskRecord) {
     if (turn?.has_unknown_tool_results) state = 'unknown';
   }
 
+  if (task.card && state === 'blocked' && execution.block_reason?.startsWith('handoff_')) {
+    return { label: t('chat.taskPhase.blocked'), state, showProgress: !!progress, message: sessionStatus(execution.block_reason) };
+  }
   if (task.card && !pending && !['archived', 'planned', 'todo_canceled', 'stopping'].includes(state)) {
     const card = task.card;
     const executionNeedsAttention = ['blocked', 'failed', 'stopping', 'stopped', 'interrupted', 'unknown', 'archived', 'canceled', 'rejected'].includes(state);
@@ -148,6 +151,9 @@ export function taskPhaseLabel(phase?: string): string {
 }
 
 const sessionStatusKeys: Record<string, MessageKey> = {
+  handoff_task_cards_unavailable: 'chat.sessionStatus.handoffToolsUnavailable',
+  handoff_runtime_unavailable: 'chat.sessionStatus.handoffRuntimeUnavailable',
+  handoff_execution_failed: 'chat.sessionStatus.handoffExecutionFailed',
   engine_recovery_pending: 'chat.taskPhase.engineRecoveryPending',
   awaiting_confirmation: 'chat.sessionStatus.awaitingConfirmation',
   card_working: 'chat.sessionStatus.cardWorking',

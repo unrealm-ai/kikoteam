@@ -1,6 +1,6 @@
 # 统一存储配置与跨模块资产约定
 
-**存储配置**　本页记录现行二进制的配置、资产适配器和备份方法。本地磁盘部署使用一个 `KIKO_STORAGE_LOCAL_ROOT`，顶层为 `official/`、`workspaces/` 和 `temp/`。各模式的默认路径、节点本地 Skill 入口和开发环境切换见[存储目录设计](storage-paths.md)。
+**存储配置**　本页记录现行二进制的配置、资产适配器和备份方法。本地磁盘部署使用一个 `KIKO_STORAGE_LOCAL_ROOT`，主要目录为 `official/`、`workspaces/`、`temp/`；启用 CX 时另有 App Server 管理的 `codex/`，仍在同一个数据根。各模式的默认路径、节点本地 Skill 入口和开发环境切换见[存储目录设计](storage-paths.md)。
 
 ## 1. 配置来源与后端选择
 

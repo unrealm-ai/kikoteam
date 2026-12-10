@@ -20,6 +20,7 @@ type Backend struct {
 	HTTP                 *http.Client
 }
 type HarnessConfig struct {
+	ReasoningEffort            string       `json:"reasoning_effort,omitempty"`
 	XiaohongshuToken           string       `json:"xiaohongshu_token,omitempty"`
 	ScheduleTimezone           string       `json:"schedule_timezone,omitempty"`
 	PreserveAssistantCatalogue bool         `json:"preserve_assistant_catalogue,omitempty"`
@@ -34,6 +35,7 @@ type HarnessConfig struct {
 	WorkLocalToken             string       `json:"work_local_token"`
 	WorkMCPToken               string       `json:"work_mcp_token"`
 	HumanToolsToken            string       `json:"human_tools_token"`
+	CardBoundaryMCPToken       string       `json:"card_boundary_mcp_token,omitempty"`
 	HumanMCPToken              string       `json:"human_mcp_token"`
 	GroupHistoryToken          string       `json:"group_history_token"`
 	TaskSpaceHistoryToken      string       `json:"task_space_history_token"`
@@ -58,6 +60,7 @@ type HarnessConfig struct {
 	APIKey                     string       `json:"api_key"`
 	WebhookFile                *WebhookFile `json:"webhook_file,omitempty"`
 	Configuration              struct {
+		Harness     string `json:"harness"`
 		Vision      bool   `json:"supports_images"`
 		Protocol    string `json:"protocol"`
 		BaseURL     string `json:"base_url"`

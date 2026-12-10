@@ -48,7 +48,7 @@ Engine 直接通过原生 RPC 驱动正常轮次，遵守 [Pi 原生能力优先
 - Backend 和 Engine 使用同一 `contracts/prompts`；Engine 渲染时间、Skill 列表和可选工具故障文案。同一元数据格式用于主对话和任务。Pi 只按轮投影指定分区，只有主对话去掉 Pi 生成的工作目录段，不重写用户历史。
 - 主对话和常规任务的 Runner 工具都通过 Engine 的逐轮入口。握手不等待沙箱；实际调用验证当前 assignment、输入对应的运行轮、停止状态及 Manager 的持久收轮标记。之前已经受理的调用不假冒取消；Engine 仍须核验 Runner 停稳后才释放后续执行。
 - Manager 中继工具按当前使用者与冻结目录重新授权并写审计；稳定 Pi 适配只在本地核对呈现给模型的 schema，不为同一调用再向 Manager 预检。旧非稳定和直接插件保留专用校验；插件资源读取不开放。
-- 哪些工具须单独调用、哪些受理后关轮由 `contracts/harness/tool-boundary.json` 统一。Manager 提交确认或交接后关闭持久准入；Engine 消费回执、清理原轮与队列、验证安全终点。Pi 仍保护原生同批工具顺序，以免其他工具抢在持久收轮前执行；保留原生 MCP 和异步压缩。本阶段不改 CX 或 Claude Code。
+- 哪些工具须单独调用、哪些受理后关轮由 [Engine 工具执行边界](../internal/harness/tool-boundary.json) 统一。Manager 提交确认或交接后关闭持久准入；Engine 消费回执、清理原轮与队列、验证安全终点。Pi 仍保护原生同批工具顺序，以免其他工具抢在持久收轮前执行；保留原生 MCP 和异步压缩。本阶段不改 CX 或 Claude Code。
 
 ## 3. 不阻塞对话的后台压缩
 

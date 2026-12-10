@@ -36,6 +36,7 @@ import (
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/videogen"
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/xiaohongshu"
 	workspacemcp "github.com/unrealm-ai/kikoteam/backend/internal/webgw/mcp"
+	"github.com/unrealm-ai/kikoteam/shared/localcodex"
 	"io"
 	"log/slog"
 	"net"
@@ -104,12 +105,16 @@ func Run(stderr io.Writer, version string) int {
 	proxySecrets := mpservice.Secrets{Root: []byte(secret)}
 	proxyStore := mprepo.Store{DB: db}
 	proxyUpstream := mpintegration.Upstream{HTTP: mpintegration.Client()}
+	localCodex, err := configuredLocalCodexProbe()
+	if err != nil {
+		log.Warn("Local Codex disabled: invalid optional configuration", "event", "codex.local_unavailable", "error_code", "local_codex_config")
+	}
 	official := &mpservice.Models{Store: proxyStore, Secrets: proxySecrets, Upstream: proxyUpstream}
 	auth := &service.AuthService{Store: authStore, Mailer: mailer, Secret: []byte(secret), ReadMailPolicy: mailSettings.Policy}
 	ws := &service.WorkspaceService{Store: repository.NewWorkspaceStore(db), PublicURL: origin, ReadMailPolicy: mailSettings.Policy, MailSecret: []byte(secret)}
 	models := &service.ModelService{OnReleaseError: func() {
 		log.Warn("Model probe lease cleanup failed; will expire", "event", "model.probe_cleanup_failed", "error_code", "lease_cleanup_failed")
-	}, Store: repository.NewModelStore(db), Prober: &integration.ModelProber{}, NormalizeEndpoint: integration.NormalizeModelEndpoint, Secret: []byte(secret)}
+	}, Store: repository.NewModelStore(db), Prober: &integration.ModelProber{}, LocalCodex: localCodex, NormalizeEndpoint: integration.NormalizeModelEndpoint, Secret: []byte(secret)}
 
 	assetConfig, err := skillasset.LoadConfig(os.Getenv)
 	if err != nil {
@@ -165,7 +170,7 @@ func Run(stderr io.Writer, version string) int {
 	}
 	defer closeXiaohongshu(xhsRuntime)
 	links := &service.WorkspaceMCP{Store: &repository.WorkspaceMCPStore{DB: db}, Secret: []byte(secret), Origin: origin}
-	api := (&controller.Server{WorkspaceMCP: links, Xiaohongshu: xhs, Videos: videos, Images: images, Timezone: &service.TimezoneSettingsService{Store: &repository.TimezoneSettingsStore{DB: db}}, MarketOnboarding: &service.MarketOnboardingSettingsService{Store: &repository.MarketOnboardingSettingsStore{DB: db}}, Assistants: assistantStore, AssistantToolDescriptions: assistantToolDescriptions, WechatDrafts: wechatDrafts, TaskLinks: taskLinks, LandingPage: landingPages, Referrals: &repository.ReferralStore{DB: db}, Catalog: &repository.ResourceCatalog{DB: db, Assets: assets, Plugins: plugins}, SharingPolicies: &service.GroupSharingService{Store: &repository.GroupSharingStore{DB: db}}, PeopleSelectors: &service.PeopleSelectorService{Secret: []byte(secret), Channels: channels, Wecom: wecomContacts, Store: repository.NewPeopleSelectorStore(db, []byte(secret))}, GroupSelectors: &service.GroupSelectorService{Store: repository.NewGroupSelectorStore(db), Secret: []byte(secret)}, WecomGroups: &service.WecomGroupRefresh{Channels: channels, Store: wecomGroupStore}, ChannelGroups: &service.ChannelGroupDiscovery{Channels: channels, Store: &repository.ChannelGroupCache{DB: db}, Provider: &feishugroups.Client{}, Secret: []byte(secret)}, AgentUsage: &service.AgentUsageService{Store: &repository.AgentUsageStore{DB: db}}, WebGroups: &service.WebGroupService{Store: &repository.WebGroupStore{DB: db}}, WecomContacts: wecomContacts, Official: official, Templates: templates, Admin: admins, Channels: channels, FeishuSetup: feishuSetup, DingTalkSetup: dingtalkSetup, Skills: skills, Plugins: plugins, Packages: packages, Agents: agents, Models: models, Auth: auth, Workspaces: ws, Origin: origin, SecureCookies: u.Scheme == "https", Logger: log, TrustedProxies: proxies, MailSettings: mailSettings, OAuthApps: oauthApps, ChannelDownloads: &service.ChannelDownloadSettingsService{Store: &repository.ChannelDownloadSettingsStore{DB: db}}}).Handler()
+	api := (&controller.Server{WorkspaceMCP: links, Xiaohongshu: xhs, Videos: videos, Images: images, DeveloperMode: &service.DeveloperModeService{Store: &repository.DeveloperModeStore{DB: db}}, Timezone: &service.TimezoneSettingsService{Store: &repository.TimezoneSettingsStore{DB: db}}, MarketOnboarding: &service.MarketOnboardingSettingsService{Store: &repository.MarketOnboardingSettingsStore{DB: db}}, Assistants: assistantStore, AssistantToolDescriptions: assistantToolDescriptions, WechatDrafts: wechatDrafts, TaskLinks: taskLinks, LandingPage: landingPages, Referrals: &repository.ReferralStore{DB: db}, Catalog: &repository.ResourceCatalog{DB: db, Assets: assets, Plugins: plugins}, SharingPolicies: &service.GroupSharingService{Store: &repository.GroupSharingStore{DB: db}}, PeopleSelectors: &service.PeopleSelectorService{Secret: []byte(secret), Channels: channels, Wecom: wecomContacts, Store: repository.NewPeopleSelectorStore(db, []byte(secret))}, GroupSelectors: &service.GroupSelectorService{Store: repository.NewGroupSelectorStore(db), Secret: []byte(secret)}, WecomGroups: &service.WecomGroupRefresh{Channels: channels, Store: wecomGroupStore}, ChannelGroups: &service.ChannelGroupDiscovery{Channels: channels, Store: &repository.ChannelGroupCache{DB: db}, Provider: &feishugroups.Client{}, Secret: []byte(secret)}, AgentUsage: &service.AgentUsageService{Store: &repository.AgentUsageStore{DB: db}}, WebGroups: &service.WebGroupService{Store: &repository.WebGroupStore{DB: db}}, WecomContacts: wecomContacts, Official: official, Templates: templates, Admin: admins, Channels: channels, FeishuSetup: feishuSetup, DingTalkSetup: dingtalkSetup, Skills: skills, Plugins: plugins, Packages: packages, Agents: agents, Models: models, Auth: auth, Workspaces: ws, Origin: origin, SecureCookies: u.Scheme == "https", Logger: log, TrustedProxies: proxies, MailSettings: mailSettings, OAuthApps: oauthApps, ChannelDownloads: &service.ChannelDownloadSettingsService{Store: &repository.ChannelDownloadSettingsStore{DB: db}}}).Handler()
 	mux := http.NewServeMux()
 	controller.ChannelInternalRoutes(mux, channels, hubToken)
 	controller.WecomGroupRefreshInternalRoutes(mux, wecomGroupStore, hubToken)
@@ -197,6 +202,9 @@ func Run(stderr io.Writer, version string) int {
 	}, ResolveOfficialModel: func(ctx context.Context, w, actor, agent string, c *manager.Configuration) (string, error) {
 		if err := models.AuthorizeOfficialRuntime(ctx, w, actor, agent); err != nil {
 			return "", err
+		}
+		if c.Protocol == service.LocalCodexProtocol {
+			return "", service.Fail("configuration_unusable", 422, "本地 Codex 仅支持在工作区配置")
 		}
 		c.BaseURL = proxyOrigin + "/model-proxy"
 		if c.Protocol != "anthropic_messages" {
@@ -424,4 +432,16 @@ func assistantToolDescriptions(key string) []service.AssistantToolDescription {
 	default:
 		return nil
 	}
+}
+
+// Leave the interface nil when the optional deployment feature is unconfigured.
+func configuredLocalCodexProbe() (service.LocalCodexVerifier, error) {
+	if dir := os.Getenv(localcodex.DirectoryEnv); dir != "" {
+		return integration.ManagedLocalCodexProbe{Directory: dir}, nil
+	}
+	probe, err := integration.NewLocalCodexProbe(os.Getenv(localcodex.AddressEnv), os.Getenv(localcodex.TokenEnv))
+	if probe == nil {
+		return nil, err
+	}
+	return probe, err
 }

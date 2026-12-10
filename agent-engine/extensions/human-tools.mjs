@@ -7,7 +7,7 @@ import { createMcpToolName, mcpNamespace } from "@earendil-works/pi-mcp";
 import { turnMCPTransport } from "./turn-mcp-transport.mjs";
 
 // The same boundary policy is consumed by Engine receipt handling.
-const boundaryRules = JSON.parse(readFileSync(new URL("../../contracts/harness/tool-boundary.json", import.meta.url), "utf8"));
+const boundaryRules = JSON.parse(readFileSync(new URL("../internal/harness/tool-boundary.json", import.meta.url), "utf8"));
 const schema = (properties = {}, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 const askName = "task_card_confirmation_request";
 const replaceAskName = "task_card_confirmation_replace";

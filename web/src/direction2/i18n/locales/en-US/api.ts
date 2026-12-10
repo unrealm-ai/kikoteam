@@ -125,6 +125,12 @@ const api: Record<keyof typeof zh, string> = {
   'workforce.usage.reloadFirst': 'Please reload the employee usage scope first.',
   'workforce.usage.employeeUpdatedReview': 'Employee was updated. Reload and review before saving.',
   'workforce.usage.savedReloadFailed': 'Usage scope saved, but failed to reload employee. Refresh to verify; do not resubmit.',
+  'models.localCodex': "Local Codex",
+  'models.localCodexSuffix': " (Local sign-in)",
+  'models.codexDefaultEffort': "Model default ({name})",
+  'workforce.actions.engineImmutable': "An employee’s engine cannot be changed after creation.",
+  'workforce.actions.localCodexThinkingOnly': "Only employees using local Codex can change reasoning effort.",
+  'workforce.actions.engineUnsupported': "The platform only supports the Pi and Codex engines.",
 };
 
 export default api;

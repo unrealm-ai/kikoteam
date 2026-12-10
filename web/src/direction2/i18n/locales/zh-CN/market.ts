@@ -215,6 +215,7 @@ const market = {
   'demo.default.cta': '立即体验',
 
   'identity.unnamed': '未命名模板',
+  'create.summaryHarness': "执行引擎：{name}",
 } as const;
 
 export default market;

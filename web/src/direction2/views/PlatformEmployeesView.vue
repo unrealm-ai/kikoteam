@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmployeeHarnessField from '../components/workforce/EmployeeHarnessField.vue';
 import { computed, inject, provide, onUnmounted, ref, watch } from 'vue';
 import {
   NAlert, NButton, NCheckbox, NEmpty, NForm, NFormItem,
@@ -17,7 +18,7 @@ import { PORTRAIT_AVATAR_PRESETS } from '../types';
 import { activeWorkspaceId } from '../api/client';
 import { platformRequest } from '../api/platform';
 import { agentsApi, type Agent, type AgentConfiguration } from '../api/agents';
-import { modelProfilesApi, modelOptions, modelSelection, choiceValue, type ModelChoice } from '../api/models';
+import { modelProfilesApi, modelOptions, modelSelection, codexEffortOptions, choiceValue, canRunModel, harnessLabel, defaultEmployeeHarness, preferredPiModel, type EmployeeHarness, type ModelChoice } from '../api/models';
 import { t } from '../i18n';
 
 const props = defineProps<{ selectedEmployeeId?: string | undefined }>();
@@ -77,10 +78,16 @@ const page = ref(1);
 const total = ref(0);
 const show = ref(false);
 const selected = ref<Agent>();
-const fresh = (): AgentConfiguration & { model_profile_id: string } => ({
-  name: '', role: '', avatar: 'cn-v2-01', instruction: '', model_profile_id: ''
+const fresh = (): AgentConfiguration & { model_profile_id: string; reasoning_effort: string } => ({
+  name: '', role: '', avatar: 'cn-v2-01', instruction: '', model_profile_id: '', reasoning_effort: ''
 });
 const form = ref(fresh());
+const createHarness = ref<EmployeeHarness>('pi');
+const selectedProtocol = computed(()=>models.value.find(m=>choiceValue(m)===form.value.model_profile_id)?.protocol);
+function changeModel(id: string) {
+  form.value.model_profile_id=id;
+  if (!selected.value) createHarness.value=defaultEmployeeHarness(selectedProtocol.value);
+}
 const baseline = ref('');
 let generation = 0;
 let detailGeneration = 0;
@@ -92,18 +99,23 @@ const filteredItems = computed(() => {
   return items.value;
 });
 const dirty = computed(() => show.value && canManage.value && (JSON.stringify(form.value) !== baseline.value || setupDirty.value));
-const options = computed(() => modelOptions(models.value));
+const options = computed(() => modelOptions(models.value.filter(m=>!selected.value || m.protocol!=='codex_local'),selected.value?.harness));
 const initialChoice = (agent: Agent) => agent.platform_model_id ? `platform:${agent.platform_model_id}` : `workspace:${agent.model_profile_id}`;
-const officialApplies = computed(() => form.value.model_profile_id.startsWith('platform:') || models.value.some(m => m.source === 'platform' && m.is_default));
+const officialApplies = computed(() => {
+  const chosen = models.value.find(m => choiceValue(m) === form.value.model_profile_id);
+  if (chosen?.protocol === 'codex_local') return false;
+  return form.value.model_profile_id.startsWith('platform:') || models.value.some(m => m.source === 'platform' && m.is_default);
+});
 const firstBinding = computed(() => !!selected.value && !selected.value.payer && officialApplies.value);
 const confirmBilling = ref(false);
-const validModel = computed(() => models.value.some(m => choiceValue(m) === form.value.model_profile_id && m.enabled && m.validated));
+const validModel = computed(() => models.value.some(m => choiceValue(m) === form.value.model_profile_id && canRunModel(m,selected.value?.harness)));
 const canSave = computed(() => canManage.value && !!form.value.name.trim() && (validModel.value || (!!selected.value && form.value.model_profile_id === initialChoice(selected.value))) && (!firstBinding.value || confirmBilling.value || form.value.model_profile_id === initialChoice(selected.value!)) && !saving.value && !detailLoading.value && !modelError.value && !detailFailed.value);
 function reset(agent?: Agent) {
   selected.value = agent;
+  createHarness.value = 'pi';
   confirmBilling.value = false;
-  const preferred = models.value.find(m => m.enabled && m.validated && m.is_default) || models.value.find(m => m.enabled && m.validated);
-  form.value = agent ? { name: agent.name, role: agent.role, avatar: agent.avatar, instruction: agent.instruction, model_profile_id: initialChoice(agent) } : { ...fresh(), model_profile_id: preferred ? choiceValue(preferred) : '' };
+  const preferred = preferredPiModel(models.value);
+  form.value = agent ? { name: agent.name, role: agent.role, avatar: agent.avatar, instruction: agent.instruction, model_profile_id: initialChoice(agent), reasoning_effort: agent.reasoning_effort ?? '' } : { ...fresh(), model_profile_id: preferred ? choiceValue(preferred) : '' };
   baseline.value = JSON.stringify(form.value);
   detailError.value = ''; avatarPicker.value = false;
 }
@@ -155,12 +167,12 @@ async function save(): Promise<boolean> {
   if (setupDirty.value || setupBusy.value) { detailError.value = t('workforce.employees.saveSetupFirst'); return false; }
   if (!canSave.value) return false;
   const workspace = activeWorkspaceId.value; const current = detailGeneration;
-  const { model_profile_id: choice, ...fields } = form.value;
+  const { model_profile_id: choice, reasoning_effort, ...fields } = form.value;
   const include = !selected.value || choice.startsWith('workspace:') || choice !== initialChoice(selected.value) || confirmBilling.value;
   const config = { ...fields, name: fields.name.trim(), role: fields.role.trim(), ...(include ? modelSelection(choice) : {}) };
   saving.value = true; detailError.value = '';
   try {
-    const saved = selected.value ? await agentsApi.update(workspace, selected.value, { ...config, ...(confirmBilling.value ? { confirm_platform_billing: true } : {}) }) : await agentsApi.create(workspace, config);
+    const saved = selected.value ? await agentsApi.update(workspace, selected.value, { ...config, ...(selected.value.codex_reasoning && reasoning_effort !== (selected.value.reasoning_effort ?? '') ? {reasoning_effort} : {}), ...(confirmBilling.value ? { confirm_platform_billing: true } : {}) }) : await agentsApi.create(workspace, {...config,harness:createHarness.value});
     if (workspace !== activeWorkspaceId.value || current !== detailGeneration) return false;
     reset(saved); message.success(t('workforce.employees.savedSuccess'));
     await load(); // list errors never overwrite successful write.
@@ -298,7 +310,7 @@ onUnmounted(() => { ++generation; ++detailGeneration; controller?.abort(); guard
                   <div class="ec-title-row">
                     <h2 class="ec-name" :title="agent.name">{{ agent.name }}</h2>
                     <span class="ai-label">AI</span>
-                    <span class="engine-label">Pi</span>
+                    <span class="engine-label">{{ harnessLabel(agent.harness) }}</span>
                   </div>
                   <span class="ec-code tabular-num">v{{ agent.config_version }}</span>
                 </div>
@@ -374,7 +386,7 @@ onUnmounted(() => { ++generation; ++detailGeneration; controller?.abort(); guard
           <button class="back-link-btn" :disabled="saving || setupBusy" @click="close">{{ t('workforce.employees.backToList') }}</button>
           <div class="emp-profile-summary">
             <D2EmployeeAvatar :name="form.name || t('workforce.directory.pageTitle')" :preset="form.avatar" :identity-key="selected?.id" size="lg" />
-            <div class="profile-titles"><div class="pt-row"><h2>{{ selected?.name || t('workforce.create.modalTitle') }}</h2><span class="engine-label">Pi</span><span v-if="selected" class="ec-code">v{{ selected.config_version }}</span><NTag v-if="dirty" size="small" type="warning">{{ t('workforce.common.unsaved') }}</NTag></div><p>{{ selected?.role || t('workforce.employees.newSubtitle') }}</p></div>
+            <div class="profile-titles"><div class="pt-row"><h2>{{ selected?.name || t('workforce.create.modalTitle') }}</h2><span v-if="selected || selectedProtocol" class="engine-label">{{ harnessLabel(selected?.harness ?? createHarness) }}</span><span v-if="selected" class="ec-code">v{{ selected.config_version }}</span><NTag v-if="dirty" size="small" type="warning">{{ t('workforce.common.unsaved') }}</NTag></div><p>{{ selected?.role || t('workforce.employees.newSubtitle') }}</p></div>
           </div>
         </div>
         <div v-if="selected" class="detail-hero-actions">
@@ -429,16 +441,23 @@ onUnmounted(() => { ++generation; ++detailGeneration; controller?.abort(); guard
 
             <div class="form-block">
               <h4 class="fb-title">{{ t('workforce.employees.sectionEngine') }}</h4>
-              <NFormItem :label="t('workforce.employees.engineLabel')">
-                <div class="engine-readonly-row">
-                  <span class="engine-label">Pi</span>
-                  <span class="field-note">{{ t('workforce.employees.engineManagedHint') }}</span>
-                </div>
-              </NFormItem>
               <NFormItem :label="t('workforce.employees.modelRequiredLabel')">
-                <NSelect v-model:value="form.model_profile_id" :options="options" :placeholder="t('workforce.employees.modelSelectPlaceholder')" />
+                <span v-if="selected?.model_locked">{{ t('workforce.employees.localModelLocked', { name: selected.model_name || t('api.models.localCodex') }) }}</span>
+                <NSelect v-else :value="form.model_profile_id || null" :options="options" :placeholder="t('workforce.employees.modelSelectPlaceholder')" @update:value="v => changeModel(v || '')" />
               </NFormItem>
-              <NAlert v-if="!modelError && !models.some(m => m.enabled && m.validated)" type="warning" style="margin-bottom: 8px;">
+              <NFormItem v-if="selected || selectedProtocol" :label="t('workforce.employees.engineLabel')">
+                <div v-if="selected" class="engine-readonly-row">
+                  <span class="engine-label">{{ harnessLabel(selected.harness) }}</span>
+                  <span class="field-note">{{ t('workforce.employees.engineLocked') }}</span>
+                </div>
+                <EmployeeHarnessField v-else-if="selectedProtocol" :protocol="selectedProtocol" v-model:value="createHarness" />
+              </NFormItem>
+              <NFormItem v-if="selected?.codex_reasoning" :label="t('workforce.view.thinkingLevelLabel')">
+                <NSelect :value="selected.codex_reasoning.options.includes(form.reasoning_effort) ? form.reasoning_effort : ''"
+                  :disabled="!canManage" :options="codexEffortOptions(selected.codex_reasoning)"
+                  @update:value="v => form.reasoning_effort = v || ''"/>
+              </NFormItem>
+              <NAlert v-if="!selected?.model_locked && !modelError && !models.some(m => canRunModel(m,selected?.harness) && (!selected || m.protocol!=='codex_local'))" type="warning" style="margin-bottom: 8px;">
                 {{ t('workforce.employees.noAvailableModels') }}
                 <NButton text type="primary" style="margin-left: 6px;" @click="emit('navigate', 'resources', 'models')">{{ t('workforce.employees.goModelConfig') }}</NButton>
               </NAlert>

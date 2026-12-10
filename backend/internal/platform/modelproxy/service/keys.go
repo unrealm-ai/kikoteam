@@ -106,7 +106,7 @@ func (s Secrets) RuntimeKey(ctx context.Context, db *sql.DB, w, agent, model, pr
 	e := db.QueryRowContext(ctx, `SELECT k.key_ciphertext FROM platform_agent_model_keys k
  JOIN platform_agents a ON a.id=k.agent_id AND a.workspace_id=k.workspace_id AND a.enabled
  JOIN platform_members p ON p.workspace_id=k.workspace_id AND p.user_id=k.payer_account_id AND p.role='owner' AND p.status='active'
- JOIN platform_proxy_models m ON m.id=$3 AND m.protocol=$4 AND m.enabled AND m.validated
+ JOIN platform_proxy_models m ON m.id=$3 AND m.protocol=$4 AND m.protocol<>'codex_local' AND m.enabled AND m.validated
  WHERE k.workspace_id=$1 AND k.agent_id=$2`, w, agent, model, protocol).Scan(&raw)
 	if errors.Is(e, sql.ErrNoRows) {
 		return "", platform.Fail("platform_billing_unconfigured", 422, "官方模型或扣费账户不可用，请检查员工模型设置")

@@ -365,6 +365,8 @@ paths:
     $ref: ./modules/platform/mail-settings.yaml#/test
   /api/v1/platform/timezone-settings:
     $ref: ./modules/platform/timezone-settings.yaml#/settings
+  /api/v1/platform/developer-mode-settings:
+    $ref: ./modules/platform/developer-mode-settings.yaml#/settings
   /api/v1/platform/channel-download-settings:
     $ref: ./modules/platform/channel-download-settings.yaml#/settings
   /api/v1/platform/oauth-apps/github:

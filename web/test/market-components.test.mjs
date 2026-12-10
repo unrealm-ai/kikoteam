@@ -27,7 +27,7 @@ async function mount(role='owner',create,template=fixture,extraProps={},scenario
  if(url.includes('/capability-package-templates?'))return Response.json({items:[],total:0,page:1,page_size:20});
  if(url.includes('/skills?'))return Response.json({items:[{id:'skill',name:'分析数据',scope:'official',enabled:true,current_version_id:'sv1'}],total:1,page:1,page_size:20});
  if(url.includes('/plugins?'))return Response.json({items:[{id:'plugin',name:'内部系统',scope:'workspace',enabled:true,version_id:'pv2'}],total:1,page:1,page_size:20});
- if(url.includes('/model-profiles'))return Response.json({items:[{id:'model-one',name:'Test',protocol:'chat_completions',enabled:true,validated:true,is_default:true}],total:1,page:1,page_size:20});
+ if(url.includes('/model-profiles'))return list(scenario.models??[{id:'model-one',name:'Test',protocol:'chat_completions',enabled:true,validated:true,is_default:true}]);
  if(url.endsWith('/agents/employee-one/setup-status'))return Response.json({conversation_model:{available:true},task_model:{available:true},access_allowed:true,packages:[],issues:[],examples:[]});
  if(url.endsWith('/agents/employee-one/agent-templates')&&init.method==='POST'){
   workspaceTemplate={...fixture,id:'workspace-copy',scope:'workspace',content:{...fixture.content,name:'另存的员工'},status:'draft',is_listed:false,published_version_id:''};
@@ -172,6 +172,31 @@ test('template creation preserves every preset ability and submits once without 
  const writes=m.calls.filter(c=>c.init.method==='POST');assert.equal(writes.length,1);assert.equal(writes[0].body.template_version_id,'fixed-version');assert.equal(writes[0].init.headers.has('Idempotency-Key'),false);assert.equal('selected_capabilities' in writes[0].body,false);
  resolve(Response.json({id:'created-agent',name:'周报员'}));await pause();assert.equal(m.guards[0].hasUnsaved(),false);assert.deepEqual(m.navigations[0],['employees',undefined,'created-agent']);
  }finally{await m.cleanup()}
+});
+test('Template creation only preselects Pi when the mixed list starts with CX',async()=>{
+ const cx={id:'cx-first',name:'Local Codex',protocol:'codex_local',enabled:true,validated:true,is_default:false};
+ const pi={...cx,id:'pi-second',name:'Responses API',protocol:'openai_responses'};
+ for(const models of [[cx,pi],[cx]]){
+  const m=await mount('owner',undefined,fixture,{},{models});
+  try {
+   button('用此模板创建',document.querySelector('.template-card')).click();await pause();
+   drawerButton('下一步').click();await pause();
+   if(models.length===1){
+    drawerButton('下一步').click();await pause();
+    assert.match(document.querySelector('.n-drawer').textContent,/请选择可用模型/);
+    const selection=document.querySelector('.n-drawer .n-base-selection');
+    assert.ok(selection);selection.dispatchEvent(new window.MouseEvent('click',{bubbles:true}));await pause();
+    selection.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await pause();
+   }else{
+    assert.match(document.querySelector('.n-drawer').textContent,/Responses API/);
+   }
+   drawerButton('下一步').click();await pause();
+   drawerButton('创建员工').click();await pause();
+   const body=m.calls.find(c=>c.url.endsWith('/agents/from-template'))?.body;
+   assert.equal(body?.model_profile_id,models.length===1?cx.id:pi.id);
+   assert.equal(body?.harness,models.length===1?'codex':'pi');
+  }finally{await m.cleanup()}
+ }
 });
 test('network-unknown creation preserves form and does not automatically retry',async()=>{const m=await mount('owner',()=>Promise.reject(new TypeError('network failure')));try{button('查看详情').click();await pause();drawerButton('用此模板创建').click();await pause();button('下一步').click();await pause();button('下一步').click();await pause();button('创建员工').click();await pause();assert.match(document.body.textContent,/先到 AI 员工列表核对/);assert.equal(m.calls.filter(c=>c.init.method==='POST').length,1);assert.equal(m.navigations.length,0)}finally{await m.cleanup()}});
 

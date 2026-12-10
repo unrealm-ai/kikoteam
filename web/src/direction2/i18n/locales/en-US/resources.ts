@@ -510,6 +510,23 @@ const resources: Record<keyof typeof zh, string> = {
   'directory.error.syncFailed': 'Failed to submit sync request',
   'directory.error.snapshotChanged': 'Directory snapshot or pagination changed. Refresh sources and try again.',
   'directory.error.readFailed': 'Failed to load directory',
+  'models.codex.requiredFields': "Enter a configuration name and model ID.",
+  'models.codex.caseTitle': "Local Codex connectivity",
+  'models.codex.hintLead': "API models and local Codex are supported.",
+  'models.codex.hintBody': " API checks cover text and images; local Codex checks whether the selected model can complete a request.",
+  'models.codex.developerModeOff': "Developer mode is off. You cannot configure local Codex or start new requests.",
+  'models.codex.developerModeOffBadge': "Developer mode off",
+  'models.codex.verified': "Verified · Local sign-in",
+  'models.codex.idPlaceholder': "For example, gpt-6-sol",
+  'models.codex.localNote': "Use the Codex instance connected to this deployment. No API URL or key is needed, and no platform model credits are charged.",
+  'models.codex.testing': "Checking local Codex and the selected model…",
+  'models.codex.defaultEffort': "Default model reasoning effort",
+  'models.codex.followDefault': "Use Codex default ({name})",
+  'models.codex.defaultHint': "Employees without a reasoning override use this setting.",
+  'models.codex.testFailed': "Local Codex connectivity test failed. The configuration cannot be saved.",
+  'models.codex.testPassed': "Local Codex connectivity passed. Save this configuration, or retest after changing it.",
+  'models.codex.testHint': "The test calls the selected model. It does not test image support.",
+  'models.codex.effortSummary': "{options} (default: {name})",
 };
 
 export default resources;

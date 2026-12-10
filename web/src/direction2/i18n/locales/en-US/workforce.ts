@@ -1163,6 +1163,15 @@ const workforce: Record<keyof typeof zh, string> = {
   'view.saveAndExit': 'Save & exit',
   'view.pickerDrawerTitle': 'Select users & departments',
   'view.confirmSelection': 'Confirm',
+  'employees.localModelLocked': "{name} (local sign-in; cannot be changed after creation)",
+  'employees.engineLocked': "Cannot be changed after creation",
+  'employees.engineLockedValue': "{name} (cannot be changed after creation)",
+  'employees.engineLockedHint': "The employee’s engine cannot be changed after creation.",
+  'employees.codexFixed': "Codex (fixed)",
+  'employees.codexLocalOnly': "Fixed for local Codex",
+  'employees.piProtocolOnly': "This protocol only supports Pi",
+  'view.reasoningEffectHint': 'Applies to this employee only, starting with the next turn.',
+  'view.localModelLockedWarning': 'The model is fixed for local sign-in employees. Create a new employee to use a different model.',
 };
 
 export default workforce;

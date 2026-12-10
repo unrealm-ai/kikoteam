@@ -5,6 +5,7 @@ ENV CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH
 WORKDIR /src/agent-engine
 COPY agent-engine/go.mod agent-engine/go.sum ./
 COPY contracts /src/contracts
+COPY shared/localcodex /src/shared/localcodex
 RUN go mod download
 COPY agent-engine/cmd ./cmd
 COPY agent-engine/internal ./internal
@@ -41,20 +42,26 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 RUN python3 -m venv --system-site-packages /opt/office && \
     /opt/office/bin/pip install --no-cache-dir 'markitdown[pptx]==0.1.4'
+# Updating the CX version should not rebuild the common OS and office layers.
+ARG KIKO_CODEX_CLI_VERSION=0.175.0
+RUN npm install --global --no-audit --no-fund "@openai/codex@$KIKO_CODEX_CLI_VERSION" \
+    && test "$(codex --version)" = "codex-cli $KIKO_CODEX_CLI_VERSION" \
+    && npm cache clean --force
 ENV PATH=/opt/office/bin:$PATH \
     NODE_PATH=/opt/kikoteam/agent-engine/node_modules \
     KIKO_REPO_ROOT=/opt/kikoteam \
     KIKO_STORAGE_LOCAL_ROOT=/mnt/kikoteam \
     KIKO_CONTEXT_ROOT=/mnt/context \
     KIKO_RUNTIME_TEMP_ROOT=/var/tmp/kikoteam/temp
-RUN install -d -o node -g node /mnt/kikoteam && install -d -m 1777 /mnt/context /var/tmp/kikoteam/temp
+RUN install -d -o node -g node /mnt/kikoteam \
+    && install -d -m 1777 /mnt/context /var/tmp/kikoteam/temp
 WORKDIR /opt/kikoteam
 COPY --from=go-build /out/agent-engine ./agent-engine/bin/agent-engine
 COPY --from=go-build /out/sandbox-runner ./sandbox-runner/bin/sandbox-runner
 COPY --from=node-build /src/agent-engine/node_modules ./agent-engine/node_modules
-COPY agent-engine/scripts/pi.sh ./agent-engine/scripts/pi.sh
+COPY agent-engine/scripts/pi.sh agent-engine/scripts/with-codex.sh agent-engine/scripts/codex-app-server.toml ./agent-engine/scripts/
 COPY agent-engine/extensions/capability-policy.mjs agent-engine/extensions/human-tools.mjs agent-engine/extensions/turn-mcp-transport.mjs agent-engine/extensions/chat-context.mjs agent-engine/extensions/chat-compaction.mjs ./agent-engine/extensions/
-COPY contracts/harness/tool-boundary.json ./contracts/harness/
+COPY agent-engine/internal/harness/tool-boundary.json ./agent-engine/internal/harness/
 COPY contracts/mcp/*.json ./contracts/mcp/
 # Fail the build if a required chat extension or prompt asset cannot load.
 RUN node --input-type=module -e "await import('file:///opt/kikoteam/agent-engine/extensions/human-tools.mjs')"
@@ -66,4 +73,4 @@ COPY --from=node-build /src/sandbox-runner/builtin-mcp/vendor/pi-tools/LICENSE .
 COPY --from=node-build /src/sandbox-runner/builtin-mcp/node_modules ./node_modules
 WORKDIR /opt/kikoteam
 USER node
-ENTRYPOINT ["/opt/kikoteam/agent-engine/bin/agent-engine"]
+ENTRYPOINT ["/bin/bash", "/opt/kikoteam/agent-engine/scripts/with-codex.sh"]

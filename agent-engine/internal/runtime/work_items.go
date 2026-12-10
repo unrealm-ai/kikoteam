@@ -5,13 +5,13 @@ import (
 	"errors"
 	"time"
 
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/harness"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
-	"github.com/unrealm-ai/kikoteam/contracts/harness"
 )
 
-func (w *Worker) fenceWorkBoundary(ctx context.Context, work repository.Work, turn repository.Turn, client *pi.Client, steer *steering) (string, error) {
+func (w *Worker) fenceWorkBoundary(ctx context.Context, work repository.Work, turn repository.Turn, client harnessClient, steer *steering) (string, error) {
 	id, err := w.Store.WorkBoundaryToFence(ctx, work, turn.ID)
 	if err != nil || id == "" {
 		return "", err
@@ -22,7 +22,7 @@ func (w *Worker) fenceWorkBoundary(ctx context.Context, work repository.Work, tu
 	return id, w.Store.FenceWorkBoundary(ctx, work, turn.ID, id)
 }
 
-func (w *Worker) finishWorkBoundary(ctx context.Context, writer *eventWriter, client *pi.Client, runner *integration.Runner, id string, problem error) (string, string, string) {
+func (w *Worker) finishWorkBoundary(ctx context.Context, writer *eventWriter, client harnessClient, runner *integration.Runner, id string, problem error) (string, string, string) {
 	writer.flush("interrupted")
 	writer.finish()
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
@@ -77,7 +77,7 @@ func boundaryError(promptErr, confirmationErr error) error {
 	return errors.Join(promptErr, confirmationErr)
 }
 
-func (w *Worker) fenceBoundary(ctx context.Context, work repository.Work, turn repository.Turn, client *pi.Client, steer *steering, humanEnabled, workEnabled bool) (executionBoundary, error) {
+func (w *Worker) fenceBoundary(ctx context.Context, work repository.Work, turn repository.Turn, client harnessClient, steer *steering, humanEnabled, workEnabled bool) (executionBoundary, error) {
 	if humanEnabled {
 		id, err := w.fenceHumanRequest(ctx, work, turn, client, steer)
 		if id != "" || err != nil {

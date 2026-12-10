@@ -76,6 +76,10 @@ func ensurePrivateDir(path string) error {
 	if err := os.Mkdir(path, 0700); !errors.Is(err, os.ErrExist) {
 		return err
 	}
+	return requirePrivateDir(path)
+}
+
+func requirePrivateDir(path string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return err
@@ -83,6 +87,101 @@ func ensurePrivateDir(path string) error {
 	owner, ok := info.Sys().(*syscall.Stat_t)
 	if !info.IsDir() || info.Mode().Perm() != 0700 || !ok || int(owner.Uid) != os.Geteuid() {
 		return errors.New("unsafe Session directory")
+	}
+	return nil
+}
+
+// Keep the existing Pi layout and use the same KIKO execution-session
+// directory for CX records. Native CX history still belongs to App Server.
+func sessionDataDirectory(root, workspaceID, sessionID string) string {
+	return filepath.Join(root, "workspaces", workspaceID, "sessions", sessionID)
+}
+
+type codexSessionDirectories struct {
+	work, record string
+}
+
+func prepareCodexSessionDirectories(root, workspaceID, sessionID string, local, onHost bool) (codexSessionDirectories, error) {
+	var dirs codexSessionDirectories
+	if !filepath.IsAbs(root) || !uuidPattern.MatchString(workspaceID) || !uuidPattern.MatchString(sessionID) {
+		return dirs, errors.New("invalid Codex workspace or Session path")
+	}
+	dataRoot, workspaces := root, filepath.Join(root, "workspaces")
+	var hostRoot string
+	if local {
+		hostRoot = os.Getenv("KIKO_LOCAL_CODEX_DATA_ROOT")
+		if hostRoot == "" && !onHost {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return dirs, err
+			}
+			hostRoot = filepath.Join(home, ".kiko-codex")
+		}
+		engineRoot := root
+		if onHost {
+			engineRoot = os.Getenv("KIKO_ENGINE_DATA_HOST_ROOT")
+		}
+		if err := validateSeparateCodexRoots(engineRoot, hostRoot); err != nil {
+			return dirs, err
+		}
+		dataRoot, workspaces = hostRoot, filepath.Join(hostRoot, "workspaces")
+		if onHost {
+			// The Engine can create Mac session directories but never mounts
+			// its Codex Home, which is a sibling of this workspace subtree.
+			workspaces = os.Getenv("KIKO_LOCAL_CODEX_WORKSPACES_MOUNT")
+			if !filepath.IsAbs(workspaces) || requirePrivateDir(workspaces) != nil {
+				return dirs, errors.New("host Codex requires its private workspaces mount")
+			}
+		} else if err := requirePrivateDir(hostRoot); err != nil {
+			return dirs, errors.New("host Codex data root must exist and be private")
+		}
+	}
+	// Pi, Runner and CX are siblings. Do not loosen parent modes or follow links.
+	current := workspaces
+	for _, part := range []string{"", workspaceID, "sessions", sessionID} {
+		current = filepath.Join(current, part)
+		if err := os.Mkdir(current, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			return dirs, err
+		}
+		if info, err := os.Lstat(current); err != nil || !info.IsDir() {
+			return dirs, errors.New("unsafe Codex Session parent directory")
+		}
+	}
+	dirs.record = filepath.Join(current, "cx")
+	if err := ensurePrivateDir(dirs.record); err != nil {
+		return dirs, err
+	}
+	if local {
+		dirs.work = filepath.Join(dirs.record, "work")
+		if err := ensurePrivateDir(dirs.work); err != nil {
+			return dirs, err
+		}
+		if onHost {
+			dirs.work = filepath.Join(sessionDataDirectory(dataRoot, workspaceID, sessionID), "cx", "work")
+		}
+		return dirs, nil
+	}
+	// Built-in Pi and API CX use the same node-local working path convention.
+	session, err := sessionNodePath("temp", sessionID)
+	if err != nil {
+		return dirs, err
+	}
+	if err := ensurePrivateDir(session); err != nil {
+		return dirs, err
+	}
+	dirs.work = filepath.Join(session, "work")
+	return dirs, ensurePrivateDir(dirs.work)
+}
+
+func validateSeparateCodexRoots(engineRoot, hostRoot string) error {
+	if !filepath.IsAbs(engineRoot) || !filepath.IsAbs(hostRoot) {
+		return errors.New("Codex requires absolute Engine and Mac data roots")
+	}
+	if rel, err := filepath.Rel(engineRoot, hostRoot); err != nil || filepath.IsLocal(rel) {
+		return errors.New("Mac Codex data root must be outside the Engine data root")
+	}
+	if rel, err := filepath.Rel(hostRoot, engineRoot); err != nil || filepath.IsLocal(rel) {
+		return errors.New("Engine data root must be outside the Mac Codex data root")
 	}
 	return nil
 }

@@ -24,7 +24,7 @@ type Work struct {
 	EngineID, WorkspaceID, ConversationID, AgentID, Mode string
 	TriggerID                                            string
 	TaskSpaceID, TaskID                                  string
-	LegacyTaskSandbox                                    bool
+	LegacyTaskSandbox, CardHandoffExecution              bool
 	NativeSessionID                                      *string
 	Lifecycle, ParentLifecycle                           string
 	StopSeq, StopRevision, AppliedStopRevision           int64
@@ -40,6 +40,7 @@ type Input struct {
 	ConfirmationRequestID *string
 	NeedsContextReceipt   bool
 	HasImageReference     bool
+	ProcessCompletion     bool
 	CorrectionOnly        bool
 	ID, Text, SubmittedBy string
 	ChannelPrincipalID    *string
@@ -58,11 +59,11 @@ type Store struct {
 
 func (s *Store) Refresh(ctx context.Context, a Assignment) (Work, error) {
 	v := Work{Assignment: a, EngineID: s.EngineID}
-	err := s.DB.QueryRowContext(ctx, `SELECT s.workspace_id,COALESCE(s.conversation_id::text,''),COALESCE(s.task_space_id::text,''),COALESCE(s.task_id::text,''),COALESCE(s.trigger_id::text,''),s.agent_id,s.mode,s.native_session_id,s.lifecycle,COALESCE(c.lifecycle,sp.lifecycle),s.stop_input_seq,s.stop_revision,s.applied_stop_revision,s.active_turn_id,s.background_process_count,s.block_reason,s.legacy_task_sandbox,(SELECT k.source_chat_session_id FROM manager_tasks k WHERE k.id=s.task_id),
+	err := s.DB.QueryRowContext(ctx, `SELECT s.workspace_id,COALESCE(s.conversation_id::text,''),COALESCE(s.task_space_id::text,''),COALESCE(s.task_id::text,''),COALESCE(s.trigger_id::text,''),s.agent_id,s.mode,s.native_session_id,s.lifecycle,COALESCE(c.lifecycle,sp.lifecycle),s.stop_input_seq,s.stop_revision,s.applied_stop_revision,s.active_turn_id,s.background_process_count,s.block_reason,s.legacy_task_sandbox,s.card_handoff_execution,(SELECT k.source_chat_session_id FROM manager_tasks k WHERE k.id=s.task_id),
  COALESCE((SELECT q.delivery_mode='steer' AND q.source_kind<>'task_report'
  FROM manager_inputs q WHERE q.session_id=s.id AND q.status='queued' AND q.trigger_agent_loop ORDER BY q.seq LIMIT 1),false),
  EXISTS(SELECT FROM manager_inputs q WHERE q.session_id=s.id AND q.status='queued')
- FROM manager_sessions s LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces sp ON sp.id=s.task_space_id WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4`, a.SessionID, s.EngineID, a.AssignmentID, a.Generation).Scan(&v.WorkspaceID, &v.ConversationID, &v.TaskSpaceID, &v.TaskID, &v.TriggerID, &v.AgentID, &v.Mode, &v.NativeSessionID, &v.Lifecycle, &v.ParentLifecycle, &v.StopSeq, &v.StopRevision, &v.AppliedStopRevision, &v.ActiveTurnID, &v.BackgroundCount, &v.BlockReason, &v.LegacyTaskSandbox, &v.ReportToChat, &v.SteeringQueued, &v.PendingInput)
+ FROM manager_sessions s LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces sp ON sp.id=s.task_space_id WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4`, a.SessionID, s.EngineID, a.AssignmentID, a.Generation).Scan(&v.WorkspaceID, &v.ConversationID, &v.TaskSpaceID, &v.TaskID, &v.TriggerID, &v.AgentID, &v.Mode, &v.NativeSessionID, &v.Lifecycle, &v.ParentLifecycle, &v.StopSeq, &v.StopRevision, &v.AppliedStopRevision, &v.ActiveTurnID, &v.BackgroundCount, &v.BlockReason, &v.LegacyTaskSandbox, &v.CardHandoffExecution, &v.ReportToChat, &v.SteeringQueued, &v.PendingInput)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, ErrStale
 	}
@@ -196,11 +197,11 @@ func (s *Store) Claim(ctx context.Context, w Work, newID string) (*Turn, error) 
 		}
 	}
 	v := &Turn{ID: newID}
-	err = tx.QueryRowContext(ctx, `SELECT id,seq,text,COALESCE(submitted_by::text,''),channel_principal_id,CASE WHEN work_assignment_id IS NOT NULL THEN 'work_item' WHEN notification_id IS NOT NULL THEN 'notification' WHEN trigger_event_id IS NOT NULL THEN 'trigger' WHEN platform_is_workspace_mcp(submitted_by) THEN 'workspace_mcp' WHEN channel_principal_id IS NULL THEN 'web' ELSE 'channel' END,context_state IS NOT NULL,confirmation_request_id,human_request_id,work_submission_id,created_at FROM manager_inputs q WHERE session_id=$1 AND status='queued' AND trigger_agent_loop AND NOT EXISTS(
+	err = tx.QueryRowContext(ctx, `SELECT id,seq,text,COALESCE(submitted_by::text,''),channel_principal_id,CASE WHEN work_assignment_id IS NOT NULL THEN 'work_item' WHEN notification_id IS NOT NULL THEN 'notification' WHEN trigger_event_id IS NOT NULL THEN 'trigger' WHEN platform_is_workspace_mcp(submitted_by) THEN 'workspace_mcp' WHEN channel_principal_id IS NULL THEN 'web' ELSE 'channel' END,context_state IS NOT NULL,(q.source_kind='system' AND q.process_completion_id IS NOT NULL),confirmation_request_id,human_request_id,work_submission_id,created_at FROM manager_inputs q WHERE session_id=$1 AND status='queued' AND trigger_agent_loop AND NOT EXISTS(
  SELECT FROM manager_human_requests h JOIN manager_sessions card_session ON card_session.id=q.session_id
  WHERE h.card_task_id=COALESCE(q.focus_task_id,card_session.task_id) AND h.card_gate_released_at IS NULL AND h.state IN ('preparing','pending','blocked','revised')
  AND NOT (h.state='revised' AND h.resume_input_id IS NOT DISTINCT FROM q.id))
- AND (work_submission_id IS NULL OR manager_work_review_ready(session_id)) AND (human_request_id IS NOT NULL OR confirmation_request_id IS NOT NULL OR work_submission_id IS NOT NULL OR (SELECT required_actions='[]' FROM manager_sessions WHERE id=$1)) ORDER BY (human_request_id IS NULL),(confirmation_request_id IS NULL),(work_submission_id IS NULL),seq LIMIT 1`, w.SessionID).Scan(&v.Input.ID, &v.Input.Seq, &v.Input.Text, &v.Input.SubmittedBy, &v.Input.ChannelPrincipalID, &v.Input.PrincipalType, &v.Input.NeedsContextReceipt, &v.Input.ConfirmationRequestID, &v.Input.HumanRequestID, &v.Input.WorkSubmissionID, &v.Input.CreatedAt)
+ AND (work_submission_id IS NULL OR manager_work_review_ready(session_id)) AND (human_request_id IS NOT NULL OR confirmation_request_id IS NOT NULL OR work_submission_id IS NOT NULL OR (SELECT required_actions='[]' FROM manager_sessions WHERE id=$1)) ORDER BY (human_request_id IS NULL),(confirmation_request_id IS NULL),(work_submission_id IS NULL),seq LIMIT 1`, w.SessionID).Scan(&v.Input.ID, &v.Input.Seq, &v.Input.Text, &v.Input.SubmittedBy, &v.Input.ChannelPrincipalID, &v.Input.PrincipalType, &v.Input.NeedsContextReceipt, &v.Input.ProcessCompletion, &v.Input.ConfirmationRequestID, &v.Input.HumanRequestID, &v.Input.WorkSubmissionID, &v.Input.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		if len(rejects) > 0 {
 			if err = snapshot(ctx, tx, w); err != nil {
@@ -344,7 +345,7 @@ func (s *Store) completeTurn(ctx context.Context, w Work, t Turn, status, code, 
 		if active == nil || *active != t.ID {
 			return ErrStale
 		}
-		if stop > applied && t.Input.Seq <= stopSeq && (status == "completed" || code == "configuration_unusable" || code == "awaiting_confirmation" || code == "human_confirmation_unresolved" || code == "awaiting_work_commit" || code == "work_boundary_unresolved") {
+		if stop > applied && t.Input.Seq <= stopSeq && (status == "completed" || code == "configuration_unusable" || code == "task_card_mcp_unavailable" || code == "awaiting_confirmation" || code == "human_confirmation_unresolved" || code == "awaiting_work_commit" || code == "work_boundary_unresolved") {
 			status = "canceled"
 			code = ""
 		}
@@ -375,6 +376,9 @@ func (s *Store) completeTurn(ctx context.Context, w Work, t Turn, status, code, 
 		}
 		if code != "" {
 			message := "执行未正常完成，请查看会话状态并按需提交新输入"
+			if code == "task_card_mcp_unavailable" {
+				message = "接手员工暂时无法使用任务卡工具，本轮未开始"
+			}
 			if code == "human_confirmation_unresolved" {
 				message = "人工确认停稳需要核对"
 			}

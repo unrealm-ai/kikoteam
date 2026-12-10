@@ -8,6 +8,8 @@ import D2EmployeeAvatar from '../D2EmployeeAvatar.vue';
 import { useWorkforcePorts } from '../../api/workforce-ports';
 import { activeWorkspaceId } from '../../api/client';
 import { realPlatform } from '../../api/platform';
+import { defaultEmployeeHarness, isPiEmployeeModel } from '../../api/models';
+import EmployeeHarnessField from './EmployeeHarnessField.vue';
 import { getEmployeeRolePlaceholder } from '../../utils/workforce';
 import { t } from '../../i18n';
 import {
@@ -62,17 +64,23 @@ function buildNextAvatarBatch(excludeList: string[] = []): string[] {
 
 const createAvatarBatch = ref<string[]>(PORTRAIT_AVATAR_PRESETS.slice(0, CREATE_AVATAR_BATCH_SIZE));
 
+function initialModelId(engine: ExecutionEngine = 'pi') {
+  return realPlatform
+    ? resolveCompatibleModelId(props.modelsCatalog.filter(isPiEmployeeModel), 'pi')
+    : resolveCompatibleModelId(props.modelsCatalog, engine);
+}
+
 const createForm = ref({
   name: '',
   role: '',
   avatar: PORTRAIT_AVATAR_PRESETS[0] || 'cn-v2-01',
   executionEngine: 'pi' as ExecutionEngine,
-  modelId: resolveCompatibleModelId(props.modelsCatalog, 'pi'),
+  modelId: initialModelId(),
   thinkingLevel: 'medium' as const
 });
 
 const compatibleModelsForCreate = computed(() =>
-  filterModelsByEngine(props.modelsCatalog, createForm.value.executionEngine)
+  realPlatform ? props.modelsCatalog.filter(m => m.enabled) : filterModelsByEngine(props.modelsCatalog, createForm.value.executionEngine)
 );
 
 const rolePlaceholder = computed(() => getEmployeeRolePlaceholder());
@@ -88,6 +96,11 @@ const createEngineMeta = computed(() =>
   getExecutionEngineMeta(createForm.value.executionEngine)
 );
 
+const selectedProtocol = computed(()=>props.modelsCatalog.find(m=>m.id===createForm.value.modelId)?.protocol);
+function setCreateModel(id: string) {
+  createForm.value.modelId = id;
+  if (realPlatform) createForm.value.executionEngine = defaultEmployeeHarness(selectedProtocol.value);
+}
 function handleCreateEngineChange(engine: ExecutionEngine) {
   createForm.value.executionEngine = engine;
   createForm.value.modelId = resolveCompatibleModelId(
@@ -129,7 +142,7 @@ function resetCreateFormState() {
     role: '',
     avatar: initialBatch[0] || 'cn-v2-01',
     executionEngine: 'pi',
-    modelId: resolveCompatibleModelId(props.modelsCatalog, 'pi'),
+    modelId: initialModelId(),
     thinkingLevel: 'medium'
   };
   createFormRef.value?.restoreValidation();
@@ -149,10 +162,7 @@ watch(
   compatibleModelsForCreate,
   () => {
     if (props.showCreateModal && !compatibleModelsForCreate.value.some(m => m.id === createForm.value.modelId)) {
-      createForm.value.modelId = resolveCompatibleModelId(
-        props.modelsCatalog,
-        createForm.value.executionEngine
-      );
+      setCreateModel(initialModelId(createForm.value.executionEngine));
     }
   }
 );
@@ -256,14 +266,14 @@ function close() {
           :input-props="{ 'aria-label': t('workforce.create.roleLabel') }"
         />
       </NFormItem>
-      <NFormItem :label="t('workforce.create.engineLabel')" path="executionEngine">
+      <NFormItem v-if="!realPlatform" :label="t('workforce.create.engineLabel')" path="executionEngine">
         <div class="create-engine-field">
           <NSelect
             :value="createForm.executionEngine"
-            :options="realPlatform ? EXECUTION_ENGINE_OPTIONS.filter(option => option.value === 'pi') : EXECUTION_ENGINE_OPTIONS"
+            :options="EXECUTION_ENGINE_OPTIONS"
             @update:value="v => handleCreateEngineChange((v as ExecutionEngine) || 'pi')"
           />
-          <span class="create-engine-hint">{{ createEngineMeta.protocolHint }}</span>
+          <span v-if="!realPlatform || createForm.modelId" class="create-engine-hint">{{ createEngineMeta.protocolHint }}</span>
         </div>
       </NFormItem>
       <NFormItem :label="t('workforce.create.modelLabel')" path="modelId">
@@ -272,11 +282,11 @@ function close() {
             :value="createForm.modelId || null"
             :disabled="canManage === false || !compatibleModelsForCreate.length"
             :options="createModelSelectOptions"
-            :placeholder="compatibleModelsForCreate.length ? t('workforce.create.modelPlaceholder') : t('workforce.create.modelUnavailablePlaceholder', { engine: createEngineMeta.shortLabel })"
-            @update:value="v => createForm.modelId = v || ''"
+            :placeholder="realPlatform ? t('workforce.employees.modelSelectPlaceholder') : compatibleModelsForCreate.length ? t('workforce.create.modelPlaceholder') : t('workforce.create.modelUnavailablePlaceholder', { engine: createEngineMeta.shortLabel })"
+            @update:value="v => setCreateModel(v || '')"
           />
           <span v-if="realPlatform" class="create-engine-hint">{{ t('workforce.create.modelUsageHint') }}</span>
-          <NAlert v-if="realPlatform && createForm.modelId.startsWith('platform:')" type="warning" :bordered="false" style="margin-top:6px">{{ t('workforce.create.officialModelBillingAlert') }}</NAlert>
+          <NAlert v-if="realPlatform && createForm.modelId.startsWith('platform:') && modelsCatalog.find(m=>m.id===createForm.modelId)?.protocol!=='codex_local'" type="warning" :bordered="false" style="margin-top:6px">{{ t('workforce.create.officialModelBillingAlert') }}</NAlert>
           <NAlert
             v-if="enabledModels.length && !compatibleModelsForCreate.length"
             type="warning"
@@ -287,12 +297,15 @@ function close() {
           </NAlert>
         </div>
       </NFormItem>
+      <NFormItem v-if="realPlatform && selectedProtocol" :label="t('workforce.employees.engineLabel')">
+        <EmployeeHarnessField :protocol="selectedProtocol" :value="createForm.executionEngine === 'codex' ? 'codex' : 'pi'" @update:value="engine=>createForm.executionEngine=engine" />
+      </NFormItem>
     </NForm>
     <template #footer>
       <div style="display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap;">
         <NButton v-if="realPlatform" :disabled="creating" @click="emit('load-models')">{{ t('workforce.create.refreshModels') }}</NButton>
         <NButton :disabled="creating" @click="close">{{ t('common.action.cancel') }}</NButton>
-        <NButton type="primary" :disabled="creating || canManage === false || !compatibleModelsForCreate.length" :loading="creating" @click="handleCreateEmployee">{{ t('workforce.create.submitAction') }}</NButton>
+        <NButton type="primary" :disabled="creating || canManage === false || !compatibleModelsForCreate.length || (realPlatform && !createForm.modelId)" :loading="creating" @click="handleCreateEmployee">{{ t('workforce.create.submitAction') }}</NButton>
       </div>
     </template>
   </NModal>

@@ -28,6 +28,8 @@
 
 **官方模型与积分（2026-11-18，已实现）**　官方模型加入员工及模板创建的原有模型下拉框，不新增 Key 管理入口；新增官方模型管理和「我的积分」，赠送、余额与账单操作并入现有平台用户管理。员工模型选择、首次扣费绑定与异常展示见[产品/UI 设计](../docs/product/official-models-and-credits.md)，接口与代码落点见[技术设计](../backend/docs/model-proxy.md)。Chrome 真实交互及后端联调步骤见 [实施验证](../backend/docs/model-proxy.md#12-实施验证)。
 
+**本地 Codex 模型配置**　仅工作区模型可选择本地 Codex，手填模型 ID，连接测试通过后保存，无需 API 地址或 Key。官方模型只提供 API 协议，Responses 可选 Codex，积分费率照常维护。详见[本地 Codex 设计](../docs/proposal/local-codex-models.md)。
+
 **验收场景**　用户切换工作区时，旧请求和旧 SSE 订阅的迟到数据不能进入新页面；报告已完成但渠道发送失败时，用户仍能在任务页下载获准的产物。
 
 Web 私聊支持[项目文件树和附件](../backend/docs/conversation-files.md)，包括拖入上传、逐项重试和历史卡片下载。

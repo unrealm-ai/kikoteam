@@ -1161,6 +1161,15 @@ const workforce = {
   'view.saveAndExit': '保存并退出',
   'view.pickerDrawerTitle': '选择通讯录成员与部门',
   'view.confirmSelection': '确认选择',
+  'employees.localModelLocked': "{name}（本地登录，创建后不可更换）",
+  'employees.engineLocked': "创建后不可更换",
+  'employees.engineLockedValue': "{name}（创建后不可更换）",
+  'employees.engineLockedHint': "员工创建后不可更换引擎。",
+  'employees.codexFixed': "Codex（固定）",
+  'employees.codexLocalOnly': "本地 Codex 固定",
+  'employees.piProtocolOnly': "该协议仅支持 Pi",
+  'view.reasoningEffectHint': '只影响该员工，从下一轮开始生效。',
+  'view.localModelLockedWarning': '本地登录 Codex 员工的模型固定，请新建员工。',
 } as const;
 
 export default workforce;

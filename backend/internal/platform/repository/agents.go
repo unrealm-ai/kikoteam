@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 )
 
@@ -42,13 +43,33 @@ func (t *agentTx) Model(ctx context.Context, id string) (service.ModelProfile, e
 	return t.model.Get(ctx, id)
 }
 
+func (t *agentTx) CheckNewLocalCodexBinding(ctx context.Context) error {
+	enabled, err := t.model.DeveloperModeEnabled(ctx, true)
+	if err == nil && !enabled {
+		return service.LocalCodexDeveloperModeDisabled()
+	}
+	return err
+}
+
 func (t *agentTx) OfficialModel(ctx context.Context, id string) (m service.ModelProfile, e error) {
-	e = t.model.tx.QueryRowContext(ctx, `SELECT name,enabled,validated FROM platform_proxy_models WHERE id=$1 FOR SHARE`, id).Scan(&m.Name, &m.Enabled, &m.Validated)
+	e = t.model.tx.QueryRowContext(ctx, `SELECT name,enabled,validated,protocol FROM platform_proxy_models WHERE id=$1 AND protocol<>'codex_local' FOR SHARE`, id).Scan(&m.Name, &m.Enabled, &m.Validated, &m.Protocol)
 	return m, workspaceDBError(e)
 }
 func (t *agentTx) EnsureModelKey(ctx context.Context, id string) error {
 	if t.ensureKey == nil {
 		return nil
+	}
+	{
+		var local bool
+		if err := t.model.tx.QueryRowContext(ctx, `SELECT COALESCE(o.protocol,m.protocol,'')='codex_local'
+ FROM platform_agents a LEFT JOIN platform_proxy_models o ON o.id=a.platform_model_id
+ LEFT JOIN platform_model_profiles m ON m.id=a.model_profile_id AND m.workspace_id=a.workspace_id
+ WHERE a.id=$1 AND a.workspace_id=$2`, id, t.model.workspace).Scan(&local); err != nil {
+			return err
+		}
+		if local {
+			return nil // A native App Server account never creates a model proxy wallet or key.
+		}
 	}
 	return t.ensureKey(ctx, t.model.tx, t.model.workspace, id)
 }
@@ -57,15 +78,23 @@ const agentModelJoins = ` LEFT JOIN LATERAL platform_assistant_default_model(a.w
  LEFT JOIN platform_model_profiles m ON m.id=COALESCE(a.model_profile_id,d.model_profile_id) AND m.workspace_id=a.workspace_id
  LEFT JOIN platform_proxy_models o ON o.id=COALESCE(a.platform_model_id,d.platform_model_id) LEFT JOIN platform_agent_model_keys k ON k.agent_id=a.id
  LEFT JOIN platform_accounts p ON p.id=k.payer_account_id`
-const agentColumns = `a.id,a.name,a.role,a.avatar,a.instruction,coalesce(a.model_profile_id::text,''),coalesce(a.platform_model_id::text,''),coalesce(m.name,o.name,''),coalesce(m.enabled AND m.validated,o.enabled AND o.validated,false),a.enabled,a.version,a.config_version,a.admission_epoch,a.created_at,a.updated_at,a.web_access,COALESCE(a.source_agent_template_version_id::text,''),a.template_parameters,COALESCE((SELECT template_id::text FROM platform_agent_template_versions WHERE id=a.source_agent_template_version_id),''),coalesce(p.id::text,''),coalesce(p.name,''),EXISTS(SELECT 1 FROM platform_workspaces w WHERE w.id=a.workspace_id AND w.assistant_agent_id=a.id)`
+
+func agentColumns() string {
+	return `a.id,a.name,a.role,a.avatar,a.instruction,coalesce(a.model_profile_id::text,''),coalesce(a.platform_model_id::text,''),coalesce(m.name,o.name,''),coalesce(m.enabled AND m.validated,o.enabled AND o.validated,false),a.enabled,a.version,a.config_version,a.admission_epoch,a.created_at,a.updated_at,a.web_access,COALESCE(a.source_agent_template_version_id::text,''),a.template_parameters,COALESCE((SELECT template_id::text FROM platform_agent_template_versions WHERE id=a.source_agent_template_version_id),''),coalesce(p.id::text,''),coalesce(p.name,''),EXISTS(SELECT 1 FROM platform_workspaces w WHERE w.id=a.workspace_id AND w.assistant_agent_id=a.id),a.harness,COALESCE(m.protocol,o.protocol,''),a.reasoning_effort,m.codex_reasoning`
+}
 
 func scanAgent(row scanner, extra ...any) (service.Agent, error) {
 	var a service.Agent
-	var access, params []byte
-	var source, template string
+	var access, params, reasoning []byte
+	var source, template, protocol string
 	var payer service.AgentPayer
-	columns := []any{&a.ID, &a.Name, &a.Role, &a.Avatar, &a.Instruction, &a.ModelProfileID, &a.PlatformModelID, &a.ModelName, &a.ModelAvailable, &a.Enabled, &a.Version, &a.ConfigVersion, &a.AdmissionEpoch, &a.CreatedAt, &a.UpdatedAt, &access, &source, &params, &template, &payer.ID, &payer.Name, &a.IsAssistant}
+	columns := []any{&a.ID, &a.Name, &a.Role, &a.Avatar, &a.Instruction, &a.ModelProfileID, &a.PlatformModelID, &a.ModelName, &a.ModelAvailable, &a.Enabled, &a.Version, &a.ConfigVersion, &a.AdmissionEpoch, &a.CreatedAt, &a.UpdatedAt, &access, &source, &params, &template, &payer.ID, &payer.Name, &a.IsAssistant, &a.Harness, &protocol, &a.ReasoningEffort, &reasoning}
 	e := row.Scan(append(columns, extra...)...)
+	if e == nil && len(reasoning) > 0 {
+		e = json.Unmarshal(reasoning, &a.CodexReasoning)
+	}
+	a.ModelLocked = protocol == service.LocalCodexProtocol
+	a.ModelAvailable = a.ModelAvailable && service.HarnessSupportsModel(a.Harness, protocol)
 	if payer.ID != "" {
 		a.Payer = &payer
 	}
@@ -77,11 +106,14 @@ func scanAgent(row scanner, extra ...any) (service.Agent, error) {
 		e = json.Unmarshal(params, &origin.Parameters)
 		a.TemplateOrigin = origin
 	}
-	a.Harness = "pi"
 	return a, workspaceDBError(e)
 }
 func (t *agentTx) Get(ctx context.Context, id string) (service.Agent, error) {
-	return scanAgent(t.model.tx.QueryRowContext(ctx, `SELECT `+agentColumns+` FROM platform_agents a`+agentModelJoins+` WHERE a.workspace_id=$1 AND a.id=$2`, t.model.workspace, id))
+	out, err := scanAgent(t.model.tx.QueryRowContext(ctx, `SELECT `+agentColumns()+` FROM platform_agents a`+agentModelJoins+` WHERE a.workspace_id=$1 AND a.id=$2`, t.model.workspace, id))
+	if err == nil && out.ModelLocked && out.ModelAvailable {
+		out.ModelAvailable, err = t.model.DeveloperModeEnabled(ctx, false)
+	}
+	return out, err
 }
 
 // strpos treats wildcard characters in a search term literally.
@@ -111,12 +143,13 @@ func (t *agentTx) List(ctx context.Context, q service.AgentListQuery) (service.A
 	// Page the employees before evaluating any per-card aggregates, including on deep pages.
 	pageFrom := ` FROM (SELECT a.* FROM platform_agents a` + agentSearchScope +
 		` AND ($3::boolean IS NULL OR a.enabled=$3) ORDER BY a.created_at DESC,a.id DESC LIMIT $4 OFFSET $5) a`
-	rows, err := t.model.tx.QueryContext(ctx, `SELECT `+agentColumns+resources+pageFrom+agentModelJoins+
+	rows, err := t.model.tx.QueryContext(ctx, `SELECT `+agentColumns()+resources+pageFrom+agentModelJoins+
 		` ORDER BY a.created_at DESC,a.id DESC`, t.model.workspace, q.Search, q.Enabled, q.PageSize, (q.Page-1)*q.PageSize, q.ViewerID)
 	if err != nil {
 		return page, err
 	}
 	defer rows.Close() //nolint:errcheck // Iteration errors checked below.
+	var hasLocal bool
 	for rows.Next() {
 		var resources service.AgentCardResources
 		var channels []byte
@@ -131,8 +164,22 @@ func (t *agentTx) List(ctx context.Context, q service.AgentListQuery) (service.A
 		agent.CardResources = &resources
 		agent.CanManage, agent.CanChat = canManage, canChat
 		page.Items = append(page.Items, agent)
+		hasLocal = hasLocal || (agent.ModelLocked && agent.ModelAvailable)
 	}
-	return page, rows.Err()
+	if err := rows.Err(); err != nil || !hasLocal {
+		return page, err
+	}
+	// Exhausted Rows closes the result before reading the policy in the same
+	// transaction. Pi-only pages never need this read.
+	enabled, err := t.model.DeveloperModeEnabled(ctx, false)
+	if err == nil && !enabled {
+		for i := range page.Items {
+			if page.Items[i].ModelLocked {
+				page.Items[i].ModelAvailable = false
+			}
+		}
+	}
+	return page, err
 }
 
 // Create is shared by manual, template and system provisioning. The creator
@@ -143,9 +190,9 @@ func (t *agentTx) Create(ctx context.Context, a service.Agent, creator string) e
 		return err
 	}
 	w := t.model.workspace
-	if _, err := t.model.tx.ExecContext(ctx, `INSERT INTO platform_agents(id,workspace_id,name,role,avatar,instruction,model_profile_id,enabled,version,config_version,admission_epoch,platform_model_id,usage_config,creator_account_id,follows_default_model)
- VALUES($1,$2,$3,$4,$5,$6,NULLIF($7,'')::uuid,$8,$9,$10,$11,NULLIF($12,'')::uuid,$13,$14,$15)`,
-		a.ID, w, a.Name, a.Role, a.Avatar, a.Instruction, a.ModelProfileID, a.Enabled, a.Version, a.ConfigVersion, a.AdmissionEpoch, a.PlatformModelID, usage, creator, followsDefaultModel(a)); err != nil {
+	if _, err := t.model.tx.ExecContext(ctx, `INSERT INTO platform_agents(id,workspace_id,name,role,avatar,instruction,model_profile_id,enabled,version,config_version,admission_epoch,platform_model_id,usage_config,creator_account_id,follows_default_model,harness)
+ VALUES($1,$2,$3,$4,$5,$6,NULLIF($7,'')::uuid,$8,$9,$10,$11,NULLIF($12,'')::uuid,$13,$14,$15,COALESCE(NULLIF($16,''),'pi'))`,
+		a.ID, w, a.Name, a.Role, a.Avatar, a.Instruction, a.ModelProfileID, a.Enabled, a.Version, a.ConfigVersion, a.AdmissionEpoch, a.PlatformModelID, usage, creator, followsDefaultModel(a), a.Harness); err != nil {
 		return err
 	}
 	if err := t.saveVersion(ctx, a); err != nil {
@@ -185,8 +232,8 @@ func (t *agentTx) createDefaultHumanRecipient(ctx context.Context, agent, creato
 }
 
 func (t *agentTx) Update(ctx context.Context, a service.Agent, config bool) error {
-	result, err := t.model.tx.ExecContext(ctx, `UPDATE platform_agents SET name=$3,role=$4,avatar=$5,instruction=$6,model_profile_id=NULLIF($7,'')::uuid,platform_model_id=NULLIF($12,'')::uuid,enabled=$8,version=$9,config_version=$10,admission_epoch=$11,follows_default_model=$13,updated_at=now() WHERE id=$1 AND workspace_id=$2 AND version=$9-1`,
-		a.ID, t.model.workspace, a.Name, a.Role, a.Avatar, a.Instruction, a.ModelProfileID, a.Enabled, a.Version, a.ConfigVersion, a.AdmissionEpoch, a.PlatformModelID, followsDefaultModel(a))
+	result, err := t.model.tx.ExecContext(ctx, `UPDATE platform_agents SET name=$3,role=$4,avatar=$5,instruction=$6,model_profile_id=NULLIF($7,'')::uuid,platform_model_id=NULLIF($12,'')::uuid,enabled=$8,version=$9,config_version=$10,admission_epoch=$11,follows_default_model=$13,reasoning_effort=$14,updated_at=now() WHERE id=$1 AND workspace_id=$2 AND version=$9-1`,
+		a.ID, t.model.workspace, a.Name, a.Role, a.Avatar, a.Instruction, a.ModelProfileID, a.Enabled, a.Version, a.ConfigVersion, a.AdmissionEpoch, a.PlatformModelID, followsDefaultModel(a), a.ReasoningEffort)
 	if err != nil {
 		return err
 	}

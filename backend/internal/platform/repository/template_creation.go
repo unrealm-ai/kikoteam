@@ -153,14 +153,15 @@ func (s *TemplateStore) CommitCreation(ctx context.Context, w, a string, r servi
 			}
 		}
 		at := &agentTx{model: m, ensureKey: s.EnsureKey}
-		if err := service.ValidateAgentModel(ctx, at, &service.Agent{ModelProfileID: r.ModelProfileID, PlatformModelID: r.PlatformModelID}); err != nil {
+		selection := service.Agent{ModelProfileID: r.ModelProfileID, PlatformModelID: r.PlatformModelID, Harness: r.Harness}
+		if err := service.ValidateAgentModel(ctx, at, &selection); err != nil {
 			return err
 		}
 		refs, err := importTemplateResources(ctx, m, w, a, scope, v.ID, assets)
 		if err != nil {
 			return err
 		}
-		out = service.Agent{ID: service.NewID(), Name: r.Name, Role: v.Content.Role, Avatar: v.Content.Avatar, Instruction: instruction, ModelProfileID: r.ModelProfileID, PlatformModelID: r.PlatformModelID, Harness: "pi", Enabled: true, Version: 1, ConfigVersion: 1, AdmissionEpoch: 1}
+		out = service.Agent{ID: service.NewID(), Name: r.Name, Role: v.Content.Role, Avatar: v.Content.Avatar, Instruction: instruction, ModelProfileID: r.ModelProfileID, PlatformModelID: r.PlatformModelID, Harness: selection.Harness, Enabled: true, Version: 1, ConfigVersion: 1, AdmissionEpoch: 1}
 		if r.Role != nil {
 			out.Role = *r.Role
 		}

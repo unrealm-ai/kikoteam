@@ -520,6 +520,9 @@ const chat: Record<keyof typeof zh, string> = {
   'single.tasksPanel.noArtifact': 'No output summary yet',
   'single.tasksPanel.noLogs': 'No execution logs',
   'single.tasksPanel.empty': 'No tasks generated in this conversation yet',
+  'sessionStatus.handoffToolsUnavailable': "The recipient cannot currently use task card tools.",
+  'sessionStatus.handoffRuntimeUnavailable': "The recipient’s model or runtime is currently unavailable.",
+  'sessionStatus.handoffExecutionFailed': "The recipient did not complete this turn.",
 };
 
 export default chat;

@@ -39,8 +39,8 @@ const body = formatSkillsForPrompt(skills, "indirect");
 if (body) {
   const entries = body.match(/<available_skills>\n([\s\S]*?)\n<\/available_skills>/);
   if (!entries) throw Error("Pinned Pi no longer emits the expected Skill entries");
-  const catalogue = readPrompt("turn/skill-catalogue", { skill_entries_xml: entries[1] });
-  process.stdout.write(readPrompt("turn/skill-usage", { skill_catalog: catalogue }));
+  const catalogue = readPrompt("turn/skill-catalogue", { skill_entries_xml: entries[1], skill_path_guide: "\n" + readPrompt("turn/skill-absolute-path") });
+  process.stdout.write(readPrompt("turn/skill-usage", { skill_catalog: catalogue, skill_access: readPrompt("turn/skill-runner-read") }));
 }
 `, "--"}
 		cmd := exec.CommandContext(t.Context(), "node", append(args, selection...)...)

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -36,6 +37,9 @@ type Agent struct {
 	ModelName               string              `json:"model_name"`
 	ModelAvailable          bool                `json:"model_available"`
 	Harness                 string              `json:"harness"`
+	ReasoningEffort         string              `json:"reasoning_effort,omitempty"`
+	CodexReasoning          *CodexReasoning     `json:"codex_reasoning,omitempty"`
+	ModelLocked             bool                `json:"model_locked,omitempty"`
 	Enabled                 bool                `json:"enabled"`
 	Version                 int64               `json:"version"`
 	ConfigVersion           int64               `json:"config_version"`
@@ -50,6 +54,7 @@ type AgentPayer struct {
 	Name string `json:"name"`
 }
 type AgentCreate struct {
+	Harness                 string `json:"harness,omitempty"`
 	DefaultHumanRecipientID string `json:"default_human_recipient_id,omitempty"`
 	Name                    string `json:"name"`
 	Role                    string `json:"role"`
@@ -59,6 +64,7 @@ type AgentCreate struct {
 	PlatformModelID         string `json:"platform_model_id,omitempty"`
 }
 type AgentPatch struct {
+	ReasoningEffort        *string    `json:"reasoning_effort,omitempty"`
 	ConfirmPlatformBilling bool       `json:"confirm_platform_billing,omitempty"`
 	WebAccess              *WebAccess `json:"web_access,omitempty"`
 	Version                int64      `json:"version"`
@@ -88,6 +94,7 @@ type AgentPage struct {
 	PageSize int               `json:"page_size"`
 }
 type AgentTx interface {
+	CheckNewLocalCodexBinding(context.Context) error
 	Member(context.Context, string) (Member, error)
 	Model(context.Context, string) (ModelProfile, error)
 	OfficialModel(context.Context, string) (ModelProfile, error)
@@ -128,7 +135,8 @@ func AuthorizeEmployee(ctx context.Context, t interface {
 
 func publicAgentConfiguration(v *Agent) {
 	v.Instruction, v.ModelProfileID, v.PlatformModelID, v.ModelName = "", "", "", ""
-	v.TemplateOrigin, v.Payer = nil, nil
+	v.TemplateOrigin, v.Payer, v.CodexReasoning = nil, nil, nil
+	v.ReasoningEffort = ""
 	v.ConfigVersion, v.AdmissionEpoch = 0, 0
 }
 
@@ -241,6 +249,10 @@ func agentUUID(v string) bool {
 	return true
 }
 func ValidateAgentModel(ctx context.Context, t AgentTx, v *Agent) error {
+	return validateAgentModel(ctx, t, v, false, true)
+}
+
+func validateAgentModel(ctx context.Context, t AgentTx, v *Agent, changing, newBinding bool) error {
 	if v.IsAssistant && v.ModelProfileID == "" && v.PlatformModelID == "" {
 		return nil
 	}
@@ -257,17 +269,29 @@ func ValidateAgentModel(ctx context.Context, t AgentTx, v *Agent) error {
 	if e != nil {
 		return e
 	}
+	if changing && (v.ModelLocked || m.Protocol == LocalCodexProtocol) {
+		return Fail("agent_model_locked", 409, "本地登录 Codex 员工的模型在创建时固定；请新建员工")
+	}
+	harness, err := NormalizeEmployeeHarness(v.Harness, m.Protocol)
+	if err != nil {
+		return err
+	}
+	v.Harness = harness
 	if !m.Enabled || !m.Validated {
 		return Fail("model_unavailable", 409, "模型未通过验证或已停用")
 	}
 	v.ModelName = m.Name
+	// Existing employee edits keep their separate rules and do not rebind.
+	if newBinding && m.Protocol == LocalCodexProtocol {
+		return t.CheckNewLocalCodexBinding(ctx)
+	}
 	return nil
 }
 func (s *AgentService) Create(ctx context.Context, w, a string, r AgentCreate) (Agent, error) {
 	if r.DefaultHumanRecipientID != "" && !ValidWorkspaceSubject(r.DefaultHumanRecipientID) {
 		return Agent{}, Fail("invalid_recipient", 400, "默认确认人标识无效")
 	}
-	v := Agent{DefaultHumanRecipientID: r.DefaultHumanRecipientID, ID: NewID(), Name: r.Name, Role: r.Role, Avatar: r.Avatar, Instruction: r.Instruction, ModelProfileID: r.ModelProfileID, PlatformModelID: r.PlatformModelID, Harness: "pi", Enabled: true, Version: 1, ConfigVersion: 1, AdmissionEpoch: 1}
+	v := Agent{DefaultHumanRecipientID: r.DefaultHumanRecipientID, ID: NewID(), Name: r.Name, Role: r.Role, Avatar: r.Avatar, Instruction: r.Instruction, ModelProfileID: r.ModelProfileID, PlatformModelID: r.PlatformModelID, Harness: r.Harness, Enabled: true, Version: 1, ConfigVersion: 1, AdmissionEpoch: 1}
 	if e := validateAgent(&v); e != nil {
 		return Agent{}, e
 	}
@@ -334,15 +358,15 @@ func (s *AgentService) Update(ctx context.Context, w, a, id string, r AgentPatch
 				return e
 			}
 		}
-		changed := v.Name != old.Name || v.Role != old.Role || v.Avatar != old.Avatar || v.Instruction != old.Instruction || v.ModelProfileID != old.ModelProfileID || v.PlatformModelID != old.PlatformModelID
-		if v.ModelProfileID != old.ModelProfileID || v.PlatformModelID != old.PlatformModelID || r.Enabled != nil && *r.Enabled {
-			if e := ValidateAgentModel(ctx, t, &v); e != nil {
+		modelChanged := v.ModelProfileID != old.ModelProfileID || v.PlatformModelID != old.PlatformModelID
+		changed := v.Name != old.Name || v.Role != old.Role || v.Avatar != old.Avatar || v.Instruction != old.Instruction || modelChanged
+		if modelChanged || r.Enabled != nil && *r.Enabled {
+			if e := validateAgentModel(ctx, t, &v, modelChanged, false); e != nil {
 				return e
 			}
 		}
-		if selecting && v.Payer == nil && v.PlatformModelID != "" {
-			e = t.EnsureModelKey(ctx, v.ID)
-			if e != nil {
+		if r.ReasoningEffort != nil {
+			if e := setAgentReasoningEffort(ctx, t, &v, *r.ReasoningEffort); e != nil {
 				return e
 			}
 		}
@@ -352,6 +376,12 @@ func (s *AgentService) Update(ctx context.Context, w, a, id string, r AgentPatch
 		v.Version++
 		if e := t.Update(ctx, v, changed); e != nil {
 			return e
+		}
+		if selecting && v.Payer == nil && v.PlatformModelID != "" {
+			e = t.EnsureModelKey(ctx, v.ID)
+			if e != nil {
+				return e
+			}
 		}
 		v, e = t.Get(ctx, id)
 		v.CanManage = e == nil
@@ -415,12 +445,33 @@ func validateAgentPatch(r AgentPatch) (bool, error) {
 	if r.ModelProfileID != nil && r.PlatformModelID != nil || r.ModelProfileID != nil && *r.ModelProfileID == "" || r.PlatformModelID != nil && *r.PlatformModelID == "" {
 		return false, Fail("invalid_model_profile", 400, "请选择一个有效模型")
 	}
-	config := r.Name != nil || r.Role != nil || r.Avatar != nil || r.Instruction != nil || selecting
+	config := r.Name != nil || r.Role != nil || r.Avatar != nil || r.Instruction != nil || r.ReasoningEffort != nil || selecting
 	if r.WebAccess != nil && (config || r.Enabled != nil) || r.WebAccess == nil && (r.Enabled != nil && config || r.Enabled == nil && !config) {
 		return false, Fail("invalid_agent_patch", 400, "请分别保存启停状态与员工配置")
 	}
 	return selecting, nil
 }
+
+// This is a live, per-employee setting, separate from the Session model and
+// prompt snapshots. An empty selection follows the verified model default.
+func setAgentReasoningEffort(ctx context.Context, t AgentTx, v *Agent, effort string) error {
+	if v.Harness != "codex" || v.ModelProfileID == "" || v.PlatformModelID != "" {
+		return Fail("reasoning_effort_not_supported", 400, "只有使用本地 Codex 的员工可以配置推理强度")
+	}
+	m, e := t.Model(ctx, v.ModelProfileID)
+	if e != nil {
+		return e
+	}
+	if m.Protocol != LocalCodexProtocol {
+		return Fail("reasoning_effort_not_supported", 400, "只有使用本地 Codex 的员工可以配置推理强度")
+	}
+	if m.CodexReasoning == nil || effort != "" && !slices.Contains(m.CodexReasoning.Options, effort) {
+		return Fail("reasoning_effort_unavailable", 409, "该模型没有此推理档位，请重新测试模型或选择支持的档位")
+	}
+	v.ReasoningEffort = effort
+	return nil
+}
+
 func applyAgentPatch(v *Agent, r AgentPatch) {
 	if r.Name != nil {
 		v.Name = *r.Name

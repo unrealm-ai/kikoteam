@@ -25,7 +25,7 @@ type HumanRecipients struct {
 }
 
 type HumanRuntimeScope struct {
-	CorrectionRequestID                                                 string
+	CorrectionRequestID, CardBoundaryProfile                            string
 	Identity                                                            DelegationIdentity
 	InputID, Workspace, Agent, Turn, Mode, User, ChannelPrincipal, Text string
 }

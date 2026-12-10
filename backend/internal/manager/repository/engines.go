@@ -217,6 +217,12 @@ const cardConfirmationResumeInput = `EXISTS(SELECT FROM manager_human_requests h
  AND hr.card_task_id=i.focus_task_id AND manager_task_card_confirmation_current(hr,s)
  AND s.stop_revision=hr.stop_revision)`
 
+// A correction turn may only prepare reapproval for its original card. It
+// needs a different tool grant even when ordinary chat execution is disabled.
+const cardCorrectionInput = `EXISTS(SELECT FROM manager_human_requests hr
+ WHERE hr.id=i.human_request_id AND hr.session_id=s.id AND hr.resume_input_id=i.id
+ AND hr.card_task_id IS NOT NULL AND hr.state='revised' AND hr.answer->>'decision'='revise')`
+
 const cardChatExecutionInput = `(` + ordinaryChatInput + ` OR ` + webCardCommentInput + ` OR ((` +
 	processCompletionInput + ` OR ` + cardConfirmationResumeInput + `) AND manager_input_actor_allowed(i.id)))`
 
@@ -231,7 +237,7 @@ func (s *Store) HarnessConfig(ctx context.Context, engine, session, assignment s
 	var cfg service.HarnessConfig
 	var file service.WebhookFile
 	var data []byte
-	var actor string
+	var actor, preference string
 	cfg.InputID = input
 	err := s.DB.QueryRowContext(ctx, `SELECT s.id,s.workspace_id,s.agent_id,COALESCE(s.conversation_id::text,''),COALESCE(s.task_space_id::text,''),COALESCE(s.task_id::text,''),s.mode,s.configuration,COALESCE(i.submitted_by::text,i.channel_principal_id::text,''),COALESCE(s.trigger_id::text,''),COALESCE(s.trigger_version,0),COALESCE(i.trigger_event_id::text,''),i.channel_principal_id,COALESCE(i.channel_generation,0),c.web_group_id IS NOT NULL,i.source_kind='task_report',
  (i.source_kind<>'user' OR i.card_control_supplement OR i.human_request_id IS NOT NULL OR i.confirmation_request_id IS NOT NULL),
@@ -249,6 +255,7 @@ func (s *Store) HarnessConfig(ctx context.Context, engine, session, assignment s
  ELSE COALESCE((`+webCardCommentInput+` AND EXISTS(SELECT 1 FROM platform_agent_human_recipients h WHERE h.agent_id=s.agent_id AND h.recipients<>'[]')) OR (`+privateHumanInput+` AND (`+webHumanRecipientConfigured+` OR `+channelHumanRecipientConfigured+`))
  OR (`+groupHumanInput+` AND `+channelHumanRecipientConfigured+`),false) END,
  EXISTS(SELECT FROM manager_human_chat_inputs h WHERE h.input_id=i.id),
+ `+cardCorrectionInput+`,
  CASE WHEN s.mode='chat' THEN a.name ELSE COALESCE(av.name,'') END,
  CASE WHEN s.mode='chat' THEN a.role ELSE COALESCE(av.role,'') END,
  CASE WHEN s.mode='chat' THEN a.instruction ELSE '' END,
@@ -258,14 +265,14 @@ func (s *Store) HarnessConfig(ctx context.Context, engine, session, assignment s
  COALESCE(wf.event_id::text,''),COALESCE(we.body_hash,''),wf.body,
  COALESCE((SELECT tz.timezone FROM platform_timezone_settings tz WHERE tz.singleton AND s.mode='chat'),''),
  CASE WHEN s.mode<>'chat' THEN '' WHEN `+chatIsGroup+` THEN 'group' ELSE 'private' END,
- `+chatSceneName+`
+ `+chatSceneName+`,a.reasoning_effort
  FROM manager_sessions s JOIN manager_inputs i ON i.session_id=s.id LEFT JOIN manager_conversations c ON c.id=s.conversation_id
  LEFT JOIN manager_task_spaces p ON p.id=s.task_space_id JOIN platform_agents a ON a.id=s.agent_id
  LEFT JOIN manager_trigger_events we ON we.id=i.trigger_event_id AND we.input_id=i.id AND we.session_id=s.id
  LEFT JOIN manager_webhook_payloads wf ON wf.event_id=we.id AND wf.as_file
  LEFT JOIN platform_agent_versions av ON s.mode='task' AND av.workspace_id=s.workspace_id AND av.agent_id=s.agent_id AND av.version=(s.configuration->>'agent_version')::bigint
  WHERE (manager_input_actor_allowed(i.id) OR manager_human_chat_input_allowed(i.id)) AND s.engine_id=$1 AND s.id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND i.id=$5 AND i.status='started' AND i.turn_id=s.active_turn_id AND s.stop_revision=s.applied_stop_revision AND COALESCE(c.lifecycle,p.lifecycle)='active' AND s.lifecycle='active' AND a.enabled AND i.admission_epoch=a.admission_epoch`, engine, session, assignment, generation, input).
-		Scan(&cfg.SessionID, &cfg.WorkspaceID, &cfg.AgentID, &cfg.ConversationID, &cfg.TaskSpaceID, &cfg.TaskID, &cfg.Mode, &data, &actor, &cfg.TriggerID, &cfg.TriggerVersion, &cfg.TriggerEventID, &cfg.ChannelPrincipalID, &cfg.ChannelGeneration, &cfg.WebGroup, &cfg.ReportOnly, &cfg.PreserveAssistantCatalogue, &cfg.EmployeeManagementEligible, &cfg.KikoAssistant, &cfg.ChatExecution, &cfg.ChatCatalogChannel, &cfg.ChatCatalogPrivate, &cfg.ChatCatalogGroup, &cfg.HumanTools, &cfg.ConfirmationOnly, &cfg.Employee.Name, &cfg.Employee.Role, &cfg.Employee.Instruction, &cfg.TodoStarted, &file.EventID, &file.SHA256, &file.Body, &cfg.ScheduleTimezone, &cfg.ChatScene.Kind, &cfg.ChatScene.Name)
+		Scan(&cfg.SessionID, &cfg.WorkspaceID, &cfg.AgentID, &cfg.ConversationID, &cfg.TaskSpaceID, &cfg.TaskID, &cfg.Mode, &data, &actor, &cfg.TriggerID, &cfg.TriggerVersion, &cfg.TriggerEventID, &cfg.ChannelPrincipalID, &cfg.ChannelGeneration, &cfg.WebGroup, &cfg.ReportOnly, &cfg.PreserveAssistantCatalogue, &cfg.EmployeeManagementEligible, &cfg.KikoAssistant, &cfg.ChatExecution, &cfg.ChatCatalogChannel, &cfg.ChatCatalogPrivate, &cfg.ChatCatalogGroup, &cfg.HumanTools, &cfg.ConfirmationOnly, &cfg.CardBoundaryCorrection, &cfg.Employee.Name, &cfg.Employee.Role, &cfg.Employee.Instruction, &cfg.TodoStarted, &file.EventID, &file.SHA256, &file.Body, &cfg.ScheduleTimezone, &cfg.ChatScene.Kind, &cfg.ChatScene.Name, &preference)
 	if err != nil {
 		return cfg, "", visibleError(err)
 	}
@@ -276,6 +283,18 @@ func (s *Store) HarnessConfig(ctx context.Context, engine, session, assignment s
 	}
 	if err == nil && cfg.Configuration.ModelProfileID != "" {
 		err = s.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM platform_model_profile_versions WHERE workspace_id=$1 AND profile_id=$2 AND version=$3 AND vision_status='passed')`, cfg.WorkspaceID, cfg.Configuration.ModelProfileID, cfg.Configuration.ModelVersion).Scan(&cfg.Configuration.Vision)
+	}
+	if err == nil && cfg.Configuration.Protocol == "codex_local" && cfg.Configuration.ModelProfileID != "" {
+		// Model identity is fixed by the session; the authorized employee's
+		// preference applies to each newly started turn without changing threads.
+		err = s.DB.QueryRowContext(ctx, `SELECT CASE
+ WHEN COALESCE(codex_reasoning->'options' ? $3,false) THEN $3
+ ELSE COALESCE(NULLIF(codex_reasoning->>'configured_default',''),codex_reasoning->>'default','') END
+ FROM platform_model_profiles WHERE workspace_id=$1 AND id=$2 AND protocol='codex_local'`,
+			cfg.WorkspaceID, cfg.Configuration.ModelProfileID, preference).Scan(&cfg.ReasoningEffort)
+		if err == nil && cfg.ReasoningEffort == "" {
+			err = service.Fail("configuration_unusable", 422, "本地 Codex 模型缺少推理档位，请重新测试并保存模型")
+		}
 	}
 	if err == nil {
 		err = s.workHarness(ctx, &cfg)

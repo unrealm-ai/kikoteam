@@ -36,8 +36,28 @@ test('stale form is rejected before write and full save refuses cross-resource d
 });
 test('thinking and unsupported engine never silently become successful settings',async()=>{
  globalThis.fetch=async url=>response(url);await api.getWorkforcePlatformEmployee('w','a');const port=api.createWorkforcePlatformActions(()=> 'w');
- await assert.rejects(port.updateEmployeeBasics('a',{thinkingLevel:'high'},7),/暂无/);
- await assert.rejects(port.updateEmployeeBasics('a',{executionEngine:'codex'},7),/仅支持/);
+ await assert.rejects(port.updateEmployeeBasics('a',{thinkingLevel:'high'},7),/只有使用本地 Codex/);
+ await assert.rejects(port.updateEmployeeBasics('a',{executionEngine:'codex'},7),/不可变更/);
+});
+
+test('Local Codex saves a per-employee effort and can reset it without selecting another model',async()=>{
+ const writes=[];
+ let cx={...agent,harness:'codex',model_locked:true,codex_reasoning:{options:['low','ultra'],default:'low'}};
+ globalThis.fetch=async(url,init={})=>{
+  if(!url.endsWith('/agents/a'))return response(url);
+  if(init.method==='PATCH'){
+   const body=JSON.parse(init.body);writes.push(body);
+   cx={...cx,reasoning_effort:body.reasoning_effort,version:cx.version+1};
+  }
+  return Response.json(cx);
+ };
+ await api.getWorkforcePlatformEmployee('codex-effort','a');
+ const port=api.createWorkforcePlatformActions(()=> 'codex-effort');
+ const updated=await port.updateEmployeeBasics('a',{executionEngine:'codex',modelId:'workspace:m',thinkingLevel:'ultra'},7);
+ assert.equal(updated.thinkingLevel,'ultra');
+ const reset=await port.updateEmployeeBasics('a',{executionEngine:'codex',modelId:'workspace:m',thinkingLevel:null},8);
+ assert.equal(reset.thinkingLevel,null);
+ assert.deepEqual(writes,[{reasoning_effort:'ultra',version:7},{reasoning_effort:'',version:8}]);
 });
 
 test('read-only status polling discovers a completed background bind and exposes unavailable observations',async()=>{

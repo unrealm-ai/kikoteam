@@ -6,11 +6,10 @@ import (
 	"time"
 
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
-	"github.com/unrealm-ai/kikoteam/agent-engine/internal/pi"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
 )
 
-func (w *Worker) fenceHumanRequest(ctx context.Context, work repository.Work, turn repository.Turn, client *pi.Client, steer *steering) (string, error) {
+func (w *Worker) fenceHumanRequest(ctx context.Context, work repository.Work, turn repository.Turn, client harnessClient, steer *steering) (string, error) {
 	id, err := w.Store.HumanRequestToFence(ctx, work, turn.ID)
 	if err != nil || id == "" {
 		return "", err
@@ -21,7 +20,7 @@ func (w *Worker) fenceHumanRequest(ctx context.Context, work repository.Work, tu
 	return id, w.Store.FenceHumanRequest(ctx, work, turn.ID, id)
 }
 
-func (w *Worker) finishHumanRequest(ctx context.Context, writer *eventWriter, client *pi.Client, runner *integration.Runner, id string, problem error) (string, string, string) {
+func (w *Worker) finishHumanRequest(ctx context.Context, writer *eventWriter, client harnessClient, runner *integration.Runner, id string, problem error) (string, string, string) {
 	writer.flush("interrupted")
 	writer.finish()
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
@@ -68,7 +67,7 @@ func (w *Worker) closeQuietBoundaryRunner(ctx context.Context, writer *eventWrit
 	return nil
 }
 
-func (w *Worker) stopBoundaryRuntime(ctx context.Context, writer *eventWriter, client *pi.Client, runner *integration.Runner) error {
+func (w *Worker) stopBoundaryRuntime(ctx context.Context, writer *eventWriter, client harnessClient, runner *integration.Runner) error {
 	if err := client.Close(); err != nil {
 		return err
 	}

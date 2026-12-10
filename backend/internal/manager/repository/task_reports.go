@@ -279,7 +279,7 @@ func publicReportDiagnostic(status, code string) (string, string) {
 		return code, "执行环境或配置不可用，本轮未能启动。"
 	case "execution_state_unavailable", "event_persistence_failed":
 		return code, "执行状态或记录暂时无法核实。"
-	case "work_mcp_unavailable", "assistant_mcp_unavailable", "human_mcp_unavailable", "task_space_history_mcp_unavailable":
+	case "task_card_mcp_unavailable", "work_mcp_unavailable", "assistant_mcp_unavailable", "human_mcp_unavailable", "task_space_history_mcp_unavailable":
 		return code, "所需工具暂不可用，本轮未能继续。"
 	case "human_confirmation_unresolved":
 		return code, "人工确认前的停稳状态需要核对。"

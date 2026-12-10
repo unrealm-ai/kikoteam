@@ -508,6 +508,23 @@ const resources = {
   'directory.error.syncFailed': '提交同步失败',
   'directory.error.snapshotChanged': '通讯录快照或分页已变化，请刷新来源后重试。',
   'directory.error.readFailed': '通讯录读取失败',
+  'models.codex.requiredFields': "请填写配置名称和 Model ID。",
+  'models.codex.caseTitle': "本地 Codex 连通性",
+  'models.codex.hintLead': "支持 API 模型和本地 Codex",
+  'models.codex.hintBody': "。API 模型验证文字和图片；本地 Codex 验证指定模型能否完成实际请求。",
+  'models.codex.developerModeOff': "平台未开启开发者模式，不能配置本地 Codex 或发起新请求。",
+  'models.codex.developerModeOffBadge': "开发者模式已关闭",
+  'models.codex.verified': "已验证 · 本机登录",
+  'models.codex.idPlaceholder': "例如：gpt-6-sol",
+  'models.codex.localNote': "使用部署环境中已连接的 Codex，无需填写 API 地址和密钥。可供 Codex 员工使用，不扣平台模型积分。",
+  'models.codex.testing': "正在验证本地 Codex 和所填模型…",
+  'models.codex.defaultEffort': "模型默认推理强度",
+  'models.codex.followDefault': "跟随 Codex 默认（{name}）",
+  'models.codex.defaultHint': "未单独配置强度的员工会使用这个档位。",
+  'models.codex.testFailed': "本地 Codex 连通性测试未通过，不能保存。",
+  'models.codex.testPassed': "本地 Codex 连通性测试通过，可保存配置。修改配置后需要重新测试。",
+  'models.codex.testHint': "测试会实际调用所填模型；不测试图片能力。",
+  'models.codex.effortSummary': "{options}（默认 {name}）",
 } as const;
 
 export default resources;

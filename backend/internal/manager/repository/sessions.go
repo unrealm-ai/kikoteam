@@ -277,19 +277,19 @@ func (t *sessionTx) modelConfiguration(mode string) (service.Configuration, erro
 	var model, official string
 	var assistant, follow bool
 	if err := t.tx.QueryRowContext(t.ctx, `SELECT a.config_version,a.instruction,coalesce(COALESCE(a.model_profile_id,d.model_profile_id)::text,''),
- coalesce(COALESCE(a.platform_model_id,d.platform_model_id)::text,''),w.assistant_agent_id IS NOT DISTINCT FROM a.id,a.follows_default_model
+ coalesce(COALESCE(a.platform_model_id,d.platform_model_id)::text,''),w.assistant_agent_id IS NOT DISTINCT FROM a.id,a.follows_default_model,a.harness
  FROM platform_agents a JOIN platform_workspaces w ON w.id=a.workspace_id
  LEFT JOIN LATERAL platform_assistant_default_model(a.workspace_id) d ON a.follows_default_model AND w.assistant_agent_id=a.id
- WHERE a.id=$1`, t.state.AgentID).Scan(&v.AgentVersion, &v.Instruction, &model, &official, &assistant, &follow); err != nil {
+ WHERE a.id=$1`, t.state.AgentID).Scan(&v.AgentVersion, &v.Instruction, &model, &official, &assistant, &follow, &v.Harness); err != nil {
 		return v, err
 	}
-	query := `SELECT id,version,protocol,base_url,model_id FROM platform_model_profiles WHERE workspace_id=$1 AND enabled AND validated AND id=NULLIF($2,'')::uuid`
+	query := `SELECT id,version,protocol,base_url,model_id FROM platform_model_profiles WHERE workspace_id=$1 AND enabled AND validated AND protocol=ANY($3::text[]) AND id=NULLIF($2,'')::uuid`
 	if mode == "chat" {
 		v.Instruction = service.PlatformChatInstruction
 	}
 	var err error
 	if official == "" {
-		err = t.tx.QueryRowContext(t.ctx, query, t.target.Workspace, model).Scan(&v.ModelProfileID, &v.ModelVersion, &v.Protocol, &v.BaseURL, &v.ModelID)
+		err = t.tx.QueryRowContext(t.ctx, query, t.target.Workspace, model, platform.HarnessProtocols(v.Harness)).Scan(&v.ModelProfileID, &v.ModelVersion, &v.Protocol, &v.BaseURL, &v.ModelID)
 	} else {
 		v, err = t.officialConfiguration(v, official, assistant && follow)
 	}
@@ -302,7 +302,21 @@ func (t *sessionTx) modelConfiguration(mode string) (service.Configuration, erro
 	if err != nil {
 		return v, err
 	}
-	return v, nil
+	return v, t.checkDeveloperMode(v.Protocol)
+}
+
+func (t *sessionTx) checkDeveloperMode(protocol string) error {
+	if protocol != platform.LocalCodexProtocol {
+		return nil
+	}
+	var enabled bool
+	if err := t.tx.QueryRowContext(t.ctx, `SELECT enabled FROM platform_developer_mode_settings WHERE singleton FOR SHARE`).Scan(&enabled); err != nil {
+		return err
+	}
+	if !enabled {
+		return service.Fail("local_codex_developer_mode_disabled", 403, "平台未开启开发者模式，不能使用本地 Codex")
+	}
+	return nil
 }
 
 func (t *sessionTx) Configuration(mode string) (service.Configuration, error) {
@@ -342,8 +356,8 @@ func (t *sessionTx) Configuration(mode string) (service.Configuration, error) {
 	return v, nil
 }
 func (t *sessionTx) officialConfiguration(v service.Configuration, id string, autoBind bool) (service.Configuration, error) {
-	q := `SELECT id,version,protocol FROM platform_proxy_models WHERE enabled AND validated AND id=NULLIF($1,'')::uuid FOR SHARE`
-	if e := t.tx.QueryRowContext(t.ctx, q, id).Scan(&v.PlatformModelID, &v.ModelVersion, &v.Protocol); e != nil {
+	q := `SELECT id,version,protocol,upstream_model_id FROM platform_proxy_models WHERE enabled AND validated AND protocol<>'codex_local' AND protocol=ANY($2::text[]) AND id=NULLIF($1,'')::uuid FOR SHARE`
+	if e := t.tx.QueryRowContext(t.ctx, q, id, platform.HarnessProtocols(v.Harness)).Scan(&v.PlatformModelID, &v.ModelVersion, &v.Protocol, &v.ModelID); e != nil {
 		return v, e
 	}
 	var bound bool
@@ -385,7 +399,7 @@ func (t *sessionTx) CheckAssistantChatModel() error {
 		return service.Fail("assistant_model_change_pending", 409, "请等当前轮处理结束后重试")
 	}
 	old.ModelProfileID, old.PlatformModelID, old.ModelVersion = cfg.ModelProfileID, cfg.PlatformModelID, cfg.ModelVersion
-	old.Protocol, old.BaseURL, old.ModelID = cfg.Protocol, cfg.BaseURL, cfg.ModelID
+	old.Protocol, old.BaseURL, old.ModelID, old.Harness = cfg.Protocol, cfg.BaseURL, cfg.ModelID, cfg.Harness
 	raw, err := json.Marshal(old)
 	if err != nil {
 		return err
@@ -454,6 +468,13 @@ func (t *sessionTx) InsertInput(v service.Input) (service.Input, error) {
 	if v.TriggerAgentLoop == nil {
 		enabled := true
 		v.TriggerAgentLoop = &enabled
+	}
+	// Block new user input on existing sessions, including steer. System
+	// receipts still persist; their model continuation has its own admission.
+	if *v.TriggerAgentLoop && (v.SourceKind == "" || v.SourceKind == "user") {
+		if err := t.checkDeveloperMode(t.state.Session.Configuration.Protocol); err != nil {
+			return v, err
+		}
 	}
 	if *v.TriggerAgentLoop && v.DeliveryMode == "steer" && t.state.Session.Execution.ActiveTurnID != nil {
 		var compatible bool

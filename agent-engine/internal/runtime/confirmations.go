@@ -34,7 +34,7 @@ func openConfirmation(ctx context.Context, store *repository.Store, work reposit
 }
 
 // Only the prompt owner accesses pending. Native IDs are valid on this pipe only.
-func (w *Worker) checkConfirmations(ctx context.Context, work repository.Work, turn repository.Turn, client *pi.Client, runner *integration.Runner, pending map[string]nativeConfirmation) (bool, error) {
+func (w *Worker) checkConfirmations(ctx context.Context, work repository.Work, turn repository.Turn, client harnessClient, runner *integration.Runner, pending map[string]nativeConfirmation) (bool, error) {
 	retire := false
 	for id, request := range pending {
 		answer, err := w.Store.ClaimConfirmation(ctx, work, turn, id, request.action.ExpiresAt)

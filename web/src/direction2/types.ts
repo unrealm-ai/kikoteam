@@ -11,7 +11,7 @@ export function resolveD2AvatarPreset(preset: string | null | undefined, identit
 
 export type PlatformType = 'feishu' | 'dingtalk' | 'wecom';
 export type MemberProviderType = 'web' | 'feishu' | 'dingtalk' | 'wecom';
-export type ModelProtocol = 'chat_completions' | 'openai_responses' | 'anthropic_messages';
+export type ModelProtocol = 'chat_completions' | 'openai_responses' | 'anthropic_messages' | 'codex_local';
 export type ExecutionEngine = 'pi' | 'codex' | 'claudecode';
 
 export interface PrincipalRef {
@@ -288,6 +288,7 @@ export interface DigitalEmployee {
   cardResources?: { channels: PlatformType[]; packageCount: number; triggerCount: number };
   configVersion?: number;
   modelAvailable?: boolean;
+  modelLocked?: boolean | undefined;
   id: string;
   code: string;
   version: number;
@@ -300,7 +301,8 @@ export interface DigitalEmployee {
   executionEngine: ExecutionEngine;
   modelId: string;
   modelName: string;
-  thinkingLevel: 'none' | 'low' | 'medium' | 'high' | null;
+  thinkingLevel: string | null;
+  codexReasoning?: {options: string[]; default: string; configured_default?: string};
   prompt: string;
   unifiedAccess: UnifiedAccessPolicy;
   channels: EmployeeChannelBinding[];

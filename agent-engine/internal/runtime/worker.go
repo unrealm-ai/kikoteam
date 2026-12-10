@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/codexlab"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -21,10 +22,11 @@ type Worker struct {
 	Root, Pi, Launcher string
 	Idle               time.Duration
 	Log                *slog.Logger
+	CodexMCP           *codexlab.MCPBridge
 }
 
 func (w *Worker) Run(ctx context.Context, a repository.Assignment, wake <-chan struct{}) {
-	var client *pi.Client
+	var client harnessClient
 	var priorModel string
 	var runner *integration.Runner
 	var warmup *chatRunnerWarmup
@@ -265,7 +267,7 @@ func waitForWork(ctx context.Context, wake <-chan struct{}, quiet bool) bool {
 	}
 }
 
-func closeUnresolvedPi(work repository.Work, client *pi.Client) (*pi.Client, error) {
+func closeUnresolvedPi(work repository.Work, client harnessClient) (harnessClient, error) {
 	if client == nil || work.BlockReason == nil || *work.BlockReason != "remote_tool_outcome_unknown" {
 		return client, nil
 	}
@@ -302,7 +304,7 @@ func activityAlreadyRecorded(work repository.Work, state integration.Activity, e
 	return work.BackgroundCount != nil && *work.BackgroundCount == state.Active && work.BlockReason == nil
 }
 
-func (w *Worker) cleanupSession(ctx context.Context, current repository.Work, client *pi.Client, runner *integration.Runner) {
+func (w *Worker) cleanupSession(ctx context.Context, current repository.Work, client harnessClient, runner *integration.Runner) {
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	if client != nil {
@@ -374,7 +376,23 @@ func prepareTurnEndpoint(ctx context.Context, runner *integration.Runner, sessio
 	return endpoint, err
 }
 
-func (w *Worker) execute(ctx context.Context, current repository.Work, turn repository.Turn, client *pi.Client, prior string, harness string, runner *integration.Runner, bridge *chatToolBridge, warmup *chatRunnerWarmup) (nextClient *pi.Client, nextSignature, nextHarness string, keep bool) {
+func codexTurnInstructions(prepared pi.Config, servers map[string]codexlab.MCPServer) string {
+	instruction := prepared.Instruction
+	if !prepared.Chat || !prepared.ChatPromptManaged {
+		instruction += "\n\n" + prompts.Text("session/input-source")
+	}
+	runnerGuidance := ""
+	if _, runnerAvailable := servers["kiko_runner"]; runnerAvailable {
+		runnerGuidance = "\n" + prompts.Text("session/runner-tool-boundary")
+	}
+	instruction += "\n\n" + prompts.Fill("session/kiko-tool-boundary", map[string]string{"runner_guidance": runnerGuidance})
+	if reminder := renderChatSystemReminder(prepared.HumanTools.ChatClock, prepared.HumanTools.ChatTurnInstruction); reminder != "" {
+		instruction += "\n\n" + reminder
+	}
+	return instruction
+}
+
+func (w *Worker) execute(ctx context.Context, current repository.Work, turn repository.Turn, client harnessClient, prior string, harness string, runner *integration.Runner, bridge *chatToolBridge, warmup *chatRunnerWarmup) (nextClient harnessClient, nextSignature, nextHarness string, keep bool) {
 	setupStage := "harness_config"
 	setupStart := time.Now()
 	cfg, err := w.Backend.Config(ctx, current, turn.Input.ID)
@@ -402,16 +420,26 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 	}
 	var runnerMS, localMS, piMS, credentialsMS, nativeCommitMS, runnerOpenMS, piCloseMS int64
 	var startup pi.StartupTimings
+	isCodex := cfg.Configuration.Harness == "codex"
 	var endpoint integration.Endpoint
 	var phase *chatToolPhase
 	if err == nil {
 		setupStage = "runner_prepare"
 		at := time.Now()
-		if bridge != nil && (cfg.FixedChatCatalog || current.Mode == "task" && runner != nil) && cfg.EmployeeResourcesAllowed() && !turn.Input.CorrectionOnly {
+		if bridge != nil && (cfg.FixedChatCatalog || !isCodex && current.Mode == "task" && runner != nil) && cfg.EmployeeResourcesAllowed() && !turn.Input.CorrectionOnly {
 			phase = w.newChatToolPhase(ctx, current, turn, runner, warmup)
 			defer phase.cancel()
 			endpoint = integration.Endpoint{URL: bridge.url, Token: phase.bearer, LocalCatalog: true}
-		} else if bridge == nil || !cfg.FixedChatCatalog {
+			if isCodex {
+				endpoint.URL += "/" // The round-scoped MCP reverse proxy pins this exact path.
+				phase.codex = true
+				if w.Log != nil {
+					phase.onFailure = func(err error) {
+						w.Log.Warn("Codex Runner tool failed", "event", "codex.runner_tool_failed", "session_id", current.SessionID, "turn_id", turn.ID, "error", err)
+					}
+				}
+			}
+		} else if isCodex || bridge == nil || !cfg.FixedChatCatalog {
 			if runner == nil && warmup != nil {
 				runner, err = warmup.wait(ctx)
 			}
@@ -423,6 +451,22 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 	}
 	var prepared pi.Config
 	var signature string
+	var servers map[string]codexlab.MCPServer
+	var instruction string
+	if err == nil {
+		switch cfg.Configuration.Harness {
+		case "codex":
+			if cfg.Configuration.Protocol != "codex_local" && cfg.Configuration.Protocol != "openai_responses" {
+				err = errors.New("model protocol incompatible with Codex")
+			}
+		case "", "pi": // The empty value is compatible with legacy Pi configuration.
+			if cfg.Configuration.Protocol == "codex_local" {
+				err = errors.New("local Codex model cannot execute in Pi")
+			}
+		default:
+			err = errors.New("unsupported harness")
+		}
+	}
 	if err == nil {
 		setupStage = "local_config"
 		at := time.Now()
@@ -436,6 +480,33 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 			restrictedDir = filepath.Dir(prepared.RuntimeDirectory)
 		}
 	}
+	if err == nil && isCodex {
+		if cfg.WorkRole == "assignee" || cfg.WorkRole == "review" || turn.Input.CorrectionOnly && cfg.CardBoundaryMCPToken == "" {
+			err = errors.New("Codex does not support this execution scope")
+		} else {
+			if !cfg.EmployeeResourcesAllowed() {
+				endpoint = integration.Endpoint{}
+			}
+			servers = labServers(prepared, endpoint, w.Backend.URL, current.Mode == "chat" && cfg.SubSessions && cfg.CardToken != "" && !cfg.ReportOnly)
+			if turn.Input.CorrectionOnly {
+				// Deliberately empty before mounting the restricted approval lane.
+				servers = map[string]codexlab.MCPServer{}
+			}
+			configureCodexBoundaries(servers, cfg, turn, w.Backend.URL)
+			instruction = codexTurnInstructions(prepared, servers)
+			var skillPrompt string
+			skillPrompt, err = projectCodexResources(w.Root, w.Backend.URL, current, turn, cfg, servers)
+			if err == nil && current.CardHandoffExecution && !turn.Input.CorrectionOnly {
+				err = requireCodexHandoffCardTools(servers)
+			}
+			if err == nil {
+				if skillPrompt != "" {
+					instruction += "\n" + skillPrompt
+				}
+				signature = labSignature(cfg.Configuration.Protocol+"\x00"+cfg.Configuration.BaseURL+"\x00"+cfg.Configuration.ModelID+"\x00"+cfg.APIKey+"\x00"+cfg.ReasoningEffort, instruction, servers)
+			}
+		}
+	}
 	starting := err == nil && (client == nil || !client.Alive() || prior != signature)
 	if starting {
 		setupStage = "pi_start"
@@ -445,7 +516,7 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 			piCloseMS = time.Since(at).Milliseconds()
 			client = nil
 		}
-		if err == nil {
+		if err == nil && !isCodex {
 			at := time.Now()
 			err = prepared.PrepareHumanTools()
 			credentialsMS = time.Since(at).Milliseconds()
@@ -457,7 +528,22 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 				nativeID = *current.NativeSessionID
 			}
 			at := time.Now()
-			client, err = pi.StartObserved(ctx, prepared, nativeID, &startup)
+			if isCodex {
+				// App Server lists tools before turn/start. The shared local
+				// catalogue needs no Runner; only a tool call opens its window.
+				if phase != nil {
+					phase.harness = harness
+					bridge.configure(phase)
+					defer bridge.configure(nil)
+				}
+				client, err = w.startCodex(ctx, current, turn.Input, cfg, instruction, nativeID, servers)
+			} else {
+				var nativeClient *pi.Client
+				nativeClient, err = pi.StartObserved(ctx, prepared, nativeID, &startup)
+				if err == nil {
+					client = nativeClient
+				}
+			}
 			piMS = time.Since(at).Milliseconds()
 			if err == nil {
 				prior = signature
@@ -471,12 +557,22 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 					if e := w.Store.Activity(ctx, current, nil, &reason); e != nil {
 						w.Log.Error("Native identity commit unresolved", "event", "session.native_unresolved", "session_id", current.SessionID)
 					}
+				} else if cx, ok := client.(*bridgedCodex); ok {
+					if e := writeCodexSessionRecord(cx.recordDirectory, cx.SessionID(), cx.protocol); e != nil && w.Log != nil {
+						w.Log.Warn("Codex Session record unavailable", "event", "codex.session_record_failed", "session_id", current.SessionID)
+					}
 				}
 			}
 		}
 	}
 	status, code, summary := "failed", "configuration_unusable", ""
-	if err == nil && phase != nil {
+	if errors.Is(err, codexlab.ErrTaskCardMCPUnavailable) {
+		code = "task_card_mcp_unavailable"
+	}
+	if err != nil && isCodex && w.Log != nil {
+		w.Log.Warn("Codex lab setup refused", "event", "codex.lab_setup_failed", "session_id", current.SessionID, "error", err)
+	}
+	if err == nil && phase != nil && !isCodex {
 		phase.harness = harness
 		bridge.configure(phase)
 		defer bridge.configure(nil)
@@ -487,7 +583,7 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 		err = runner.Open(ctx, current, turn.ID, harness)
 		runnerOpenMS = time.Since(at).Milliseconds()
 	}
-	if err == nil && !starting {
+	if err == nil && !starting && !isCodex {
 		// Publish the next credentials only after the previous prompt settled
 		// and Runner admitted this Turn in the same harness.
 		setupStage = "pi_turn_credentials"
@@ -509,7 +605,16 @@ func (w *Worker) execute(ctx context.Context, current repository.Work, turn repo
 		w.logPromptFailure(ctx, current, turn, promptFailure(setupStage, err), nil)
 	}
 	if err == nil {
-		status, code, summary = w.prompt(ctx, current, turn, client, runner, phase, renderPromptInput(current, cfg, turn.Input), prepared.HumanTools.Token != "" || prepared.HumanTools.CardConfirmationToken != "", prepared.HumanTools.WorkToken != "" || prepared.HumanTools.CardConfirmationToken != "", cfg.ConfirmationOnly)
+		status, code, summary = w.prompt(ctx, current, turn, client, runner, phase, renderPromptInput(current, cfg, turn.Input), (!isCodex && (prepared.HumanTools.Token != "" || prepared.HumanTools.CardConfirmationToken != "")) || (isCodex && cfg.CardBoundaryMCPToken != ""), (!isCodex && (prepared.HumanTools.WorkToken != "" || prepared.HumanTools.CardConfirmationToken != "")) || (isCodex && cfg.CardBoundaryMCPToken != "" && !turn.Input.CorrectionOnly), cfg.ConfirmationOnly,
+			isCodex && cfg.EmployeeResourcesAllowed() && (turn.Input.PrincipalType == "web" || turn.Input.PrincipalType == "channel"))
+	}
+	// The bridge is bound to this turn's tool routes, not a lease
+	// that a later Turn or an idle native thread can reuse.
+	if isCodex && w.CodexMCP != nil && client != nil {
+		if e := client.Close(); e != nil {
+			w.Log.Warn("Codex connection close failed", "event", "codex.close_failed", "session_id", current.SessionID)
+		}
+		client = nil
 	}
 	if ctx.Err() != nil {
 		status = "interrupted"
@@ -585,7 +690,7 @@ func wait(ctx context.Context, t *time.Ticker) bool {
 	}
 }
 
-func (w *Worker) prompt(ctx context.Context, work repository.Work, turn repository.Turn, client *pi.Client, runner *integration.Runner, phase *chatToolPhase, inputText string, humanEnabled, workEnabled, confirmationOnly bool) (string, string, string) {
+func (w *Worker) prompt(ctx context.Context, work repository.Work, turn repository.Turn, client harnessClient, runner *integration.Runner, phase *chatToolPhase, inputText string, humanEnabled, workEnabled, confirmationOnly, allowNativeCommentary bool) (string, string, string) {
 	entered := time.Now()
 	latest, err := w.Store.Refresh(ctx, work.Assignment)
 	refresh := time.Since(entered)
@@ -602,7 +707,7 @@ func (w *Worker) prompt(ctx context.Context, work repository.Work, turn reposito
 	root := turn.Input
 	root.Text = inputText
 	steeringState.pending.Store(&root)
-	writer := &eventWriter{ctx: ctx, store: w.Store, work: work, turn: turn, tools: map[string]*toolState{}}
+	writer := &eventWriter{ctx: ctx, store: w.Store, work: work, turn: turn, tools: map[string]*toolState{}, allowNativeCommentary: allowNativeCommentary}
 	done := make(chan error, 1)
 	requests := make(chan pi.Update)
 	pending := make(map[string]nativeConfirmation)
@@ -626,15 +731,34 @@ func (w *Worker) prompt(ctx context.Context, work repository.Work, turn reposito
 			}
 			pending[request.action.RequestID] = request
 		case err := <-done:
+			if cx, ok := client.(*bridgedCodex); ok {
+				sealCtx, sealCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+				receipt, uncertain, gateErr := cx.gate.Seal(sealCtx)
+				sealCancel()
+				writer.humanRequest, writer.workBoundary = "", ""
+				switch receipt.Kind {
+				case "human":
+					writer.humanRequest = receipt.ID
+				case "handoff":
+					writer.workBoundary = receipt.ID
+				}
+				writer.humanUnresolved = uncertain == "human"
+				writer.workUnresolved = uncertain == "handoff"
+				if gateErr != nil {
+					// No durable boundary can be released while any call from
+					// this native turn could still complete on the other side.
+					err = errors.Join(err, gateErr)
+					confirmErr = errors.Join(confirmErr, gateErr)
+				}
+			}
 			if phase != nil {
 				// A cached runner from an earlier turn does not prove this
 				// phase opened a window. seal returns its actual admission.
 				runner = phase.seal()
 			}
 			w.logChatMCPReadiness(ctx, work, turn)
-			// After Pi finishes naturally, settle durable card intents. Older
-			// no-card requests can still terminate the native tool batch.
-			// No assignee starts while activities from the original turn remain.
+			// After the runtime finishes naturally, settle durable card
+			// intents. No assignee starts while the original turn is active.
 			if !stopped && boundary.name == "" && confirmErr == nil && (humanEnabled || workEnabled) {
 				settleCtx, settleCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 				boundary, confirmErr = w.fenceBoundary(settleCtx, work, turn, client, steeringState, humanEnabled, workEnabled)
@@ -716,7 +840,7 @@ func promptStopped(work repository.Work, turn repository.Turn) bool {
 		(work.StopRevision > work.AppliedStopRevision && turn.Input.Seq <= work.StopSeq)
 }
 
-func (w *Worker) finishPrompt(ctx context.Context, writer *eventWriter, client *pi.Client, steeringState *steering, pending, parked, stopped bool, err, confirmErr error) (string, string, string) {
+func (w *Worker) finishPrompt(ctx context.Context, writer *eventWriter, client harnessClient, steeringState *steering, pending, parked, stopped bool, err, confirmErr error) (string, string, string) {
 	if pending && !client.Alive() && !stopped && confirmErr == nil {
 		// EOF alone is insufficient evidence that the old process is gone.
 		confirmErr = client.Close()
@@ -779,7 +903,7 @@ func promptSetupFailure(u pi.Update) error {
 	return nil
 }
 
-func (w *Worker) readPrompt(ctx, promptCtx context.Context, cancel context.CancelCauseFunc, writer *eventWriter, client *pi.Client, promptText string, requests chan<- pi.Update, state *steering, entered time.Time, refresh time.Duration) error {
+func (w *Worker) readPrompt(ctx, promptCtx context.Context, cancel context.CancelCauseFunc, writer *eventWriter, client harnessClient, promptText string, requests chan<- pi.Update, state *steering, entered time.Time, refresh time.Duration) error {
 	var setupErr error
 	submitted := time.Now()
 	var accepted, firstOutput time.Time

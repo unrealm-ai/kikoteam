@@ -24,7 +24,7 @@ cleanup() {
         [[ -z "$hub" ]] || docker logs --tail 100 "$hub" >&2 || true
         [[ -z "$engine" ]] || docker logs --tail 100 "$engine" >&2 || true
     fi
-    [[ -z "$engine" ]] || docker rm -f "$engine" >/dev/null || true
+    [[ -z "$engine" ]] || docker rm -fv "$engine" >/dev/null || true
     [[ -z "$hub" ]] || docker rm -f "$hub" >/dev/null || true
     [[ -z "$backend" ]] || docker rm -f "$backend" >/dev/null || true
     rm -rf -- "$storage"
@@ -48,6 +48,9 @@ wait_until() {
 http() { curl --fail --silent --max-time 3 "$1"; }
 healthy_backend() { http "$backend_url/healthz" >/dev/null; }
 ready_engine() { http http://127.0.0.1:18083/readyz >/dev/null; }
+ready_managed_codex() {
+    docker exec "$engine" node -e 'fetch("http://127.0.0.1:4187/readyz",{signal:AbortSignal.timeout(1500)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))'
+}
 sql() {
     docker exec "$POSTGRES_CONTAINER" psql -XqAt -v ON_ERROR_STOP=1 -U postgres -d "$db" -c "$1"
 }
@@ -108,3 +111,8 @@ engine=$(docker run --detach --network host --init \
 wait_until 'Engine registration with the published Backend' ready_engine
 registration=$(sql "SELECT EXISTS (SELECT 1 FROM public.manager_engines WHERE host_id='image-smoke' AND accepting)")
 [[ "$registration" == t ]]
+# API Codex is present without any model account, API key, host App Server,
+# or operator-provisioned WebSocket secret; it is not Engine liveness.
+wait_until 'packaged API Codex App Server' ready_managed_codex
+# Built-in Codex state must be backed by the same data mount as Pi sessions.
+test -f "$storage/codex/config.toml"

@@ -1663,6 +1663,22 @@ $$;
 
 
 --
+-- Name: platform_lock_employee_harness(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.platform_lock_employee_harness() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ IF NEW.harness IS DISTINCT FROM OLD.harness THEN
+  RAISE EXCEPTION 'employee harness is immutable' USING ERRCODE='23514';
+ END IF;
+ RETURN NEW;
+END
+$$;
+
+
+--
 -- Name: platform_mcp_check_membership(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -3848,10 +3864,14 @@ CREATE TABLE public.platform_agents (
     creator_account_id uuid NOT NULL,
     maintainers_version bigint DEFAULT 1 NOT NULL,
     follows_default_model boolean DEFAULT false NOT NULL,
+    harness text DEFAULT 'pi'::text NOT NULL,
+    reasoning_effort text DEFAULT ''::text NOT NULL,
     CONSTRAINT platform_agents_admission_epoch_check CHECK ((admission_epoch > 0)),
     CONSTRAINT platform_agents_avatar_check CHECK ((length(avatar) <= 100)),
     CONSTRAINT platform_agents_check CHECK (((source_agent_template_version_id IS NOT NULL) OR (template_parameters = '{}'::jsonb))),
+    CONSTRAINT platform_agents_check1 CHECK (((reasoning_effort = ''::text) OR ((harness = 'codex'::text) AND (model_profile_id IS NOT NULL) AND (reasoning_effort ~ '^[a-z][a-z0-9_-]{0,31}$'::text)))),
     CONSTRAINT platform_agents_config_version_check CHECK ((config_version > 0)),
+    CONSTRAINT platform_agents_harness_check CHECK ((harness = ANY (ARRAY['pi'::text, 'codex'::text]))),
     CONSTRAINT platform_agents_instruction_check CHECK ((length(instruction) <= 8000)),
     CONSTRAINT platform_agents_maintainers_version_check CHECK ((maintainers_version > 0)),
     CONSTRAINT platform_agents_model_selection_check CHECK ((num_nonnulls(model_profile_id, platform_model_id) =
@@ -4169,6 +4189,21 @@ CREATE TABLE public.platform_default_plugin_settings (
     updated_by uuid,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT platform_default_plugin_settings_version_check CHECK ((version >= 0))
+);
+
+
+--
+-- Name: platform_developer_mode_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_developer_mode_settings (
+    singleton boolean DEFAULT true NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    version bigint DEFAULT 0 NOT NULL,
+    updated_by uuid,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT platform_developer_mode_settings_singleton_check CHECK (singleton),
+    CONSTRAINT platform_developer_mode_settings_version_check CHECK ((version >= 0))
 );
 
 
@@ -4585,7 +4620,10 @@ CREATE TABLE public.platform_model_profile_versions (
     enabled boolean NOT NULL,
     tested_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT platform_model_profile_versions_protocol_check CHECK ((protocol = ANY (ARRAY['chat_completions'::text, 'openai_responses'::text, 'anthropic_messages'::text]))),
+    codex_reasoning jsonb,
+    CONSTRAINT platform_model_profile_versions_check CHECK (((codex_reasoning IS NULL) OR ((protocol = 'codex_local'::text) AND (jsonb_typeof(codex_reasoning) = 'object'::text)))),
+    CONSTRAINT platform_model_profile_versions_codex_check CHECK (((protocol <> 'codex_local'::text) OR (base_url = ''::text))),
+    CONSTRAINT platform_model_profile_versions_protocol_check CHECK ((protocol = ANY (ARRAY['chat_completions'::text, 'openai_responses'::text, 'anthropic_messages'::text, 'codex_local'::text]))),
     CONSTRAINT platform_model_profile_versions_version_check CHECK ((version > 0)),
     CONSTRAINT platform_model_profile_versions_vision_status_check CHECK ((vision_status = ANY (ARRAY['passed'::text, 'unsupported'::text, 'unknown'::text])))
 );
@@ -4614,14 +4652,16 @@ CREATE TABLE public.platform_model_profiles (
     tested_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     management_number bigint DEFAULT nextval('public.platform_management_model_number_seq'::regclass) NOT NULL,
-    CONSTRAINT platform_model_profiles_base_url_check CHECK (((length(base_url) >= 1) AND (length(base_url) <= 2048))),
+    codex_reasoning jsonb,
+    CONSTRAINT platform_model_profiles_base_url_check CHECK ((((protocol = 'codex_local'::text) AND (base_url = ''::text) AND (NOT has_key) AND (octet_length(credential) = 0) AND (NOT is_default)) OR ((protocol <> 'codex_local'::text) AND ((length(base_url) >= 1) AND (length(base_url) <= 2048))))),
     CONSTRAINT platform_model_profiles_check CHECK (((NOT is_default) OR enabled)),
     CONSTRAINT platform_model_profiles_check1 CHECK (((NOT enabled) OR validated)),
+    CONSTRAINT platform_model_profiles_check2 CHECK (((codex_reasoning IS NULL) OR ((protocol = 'codex_local'::text) AND (jsonb_typeof(codex_reasoning) = 'object'::text)))),
     CONSTRAINT platform_model_profiles_credential_revision_check CHECK ((credential_revision > 0)),
     CONSTRAINT platform_model_profiles_description_check CHECK ((length(description) <= 2000)),
     CONSTRAINT platform_model_profiles_model_id_check CHECK (((length(model_id) >= 1) AND (length(model_id) <= 256))),
     CONSTRAINT platform_model_profiles_name_check CHECK (((length(name) >= 1) AND (length(name) <= 100))),
-    CONSTRAINT platform_model_profiles_protocol_check CHECK ((protocol = ANY (ARRAY['chat_completions'::text, 'openai_responses'::text, 'anthropic_messages'::text]))),
+    CONSTRAINT platform_model_profiles_protocol_check CHECK ((protocol = ANY (ARRAY['chat_completions'::text, 'openai_responses'::text, 'anthropic_messages'::text, 'codex_local'::text]))),
     CONSTRAINT platform_model_profiles_version_check CHECK ((version > 0)),
     CONSTRAINT platform_model_profiles_vision_status_check CHECK ((vision_status = ANY (ARRAY['passed'::text, 'unsupported'::text, 'unknown'::text])))
 );
@@ -7083,6 +7123,14 @@ ALTER TABLE ONLY public.platform_default_plugin_settings
 
 
 --
+-- Name: platform_developer_mode_settings platform_developer_mode_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_developer_mode_settings
+    ADD CONSTRAINT platform_developer_mode_settings_pkey PRIMARY KEY (singleton);
+
+
+--
 -- Name: platform_dingtalk_registrations platform_dingtalk_registratio_workspace_id_agent_id_operati_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -8980,6 +9028,13 @@ CREATE TRIGGER manager_work_cancel_event AFTER UPDATE OF status ON public.manage
 --
 
 CREATE TRIGGER manager_work_started AFTER INSERT ON public.manager_turns FOR EACH ROW EXECUTE FUNCTION public.manager_work_started();
+
+
+--
+-- Name: platform_agents platform_employee_harness_immutable; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER platform_employee_harness_immutable BEFORE UPDATE OF harness ON public.platform_agents FOR EACH ROW EXECUTE FUNCTION public.platform_lock_employee_harness();
 
 
 --
@@ -11584,6 +11639,14 @@ ALTER TABLE ONLY public.platform_default_plugin_settings
 
 ALTER TABLE ONLY public.platform_default_plugin_settings
     ADD CONSTRAINT platform_default_plugin_settings_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.platform_accounts(id);
+
+
+--
+-- Name: platform_developer_mode_settings platform_developer_mode_settings_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_developer_mode_settings
+    ADD CONSTRAINT platform_developer_mode_settings_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.platform_accounts(id) ON DELETE SET NULL;
 
 
 --

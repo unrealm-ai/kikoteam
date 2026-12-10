@@ -17,6 +17,7 @@ backend 职责见[组件说明](../README.md)，通用 HTTP、认证、幂等及
 | `/mcp/platform-plugins/image-generation` | 平台预置文生图 | 执行任务凭当前 Input 的短期授权调用 `generate_image`，成功生成的图片按受理时单价结算。详见[平台预置插件与文生图](../../docs/proposal/platform-default-plugins-and-image-generation.md)。 |
 | `/mcp/task-space-history` | Manager 内部 TaskSpace 任务查询 | 仅 TaskSpace 执行任务可挂载，按活动 Input 和来源权限读任务。见 [TaskSpace 执行历史](task-spaces.md#执行-agent-读取同空间任务) |
 | `/mcp/work-items/{ordinary,assignee,review}` | Manager 内部事项工具 | 按当前任务角色提供候选查询、事项读取或验收。见[事项交接](work-items.md)。 |
+| `/mcp/human-confirmations/boundary/{chat,task,correction-chat,correction-task}` | Manager 内部任务卡确认与交接 | 只受理准备操作；按轮次和角色签发独立凭据，由 Engine 停稳后推进。见[人工确认](human-requests.md#内部-mcp-接口)。 |
 | `/mcp/human-confirmations/{chat,task}` | Manager 内部人工确认工具 | 按角色暴露工具，使用当前 Input 的专用凭据，拒绝 Cookie/Origin。见[人工确认](human-requests.md#内部-mcp-接口) |
 | `/mcp/workspace/{token}` | webgw/mcp 的工作区业务工具 | URL 凭据绑定唯一工作区与服务身份，每次请求校验当前链接 |
 | `/healthz`、`/readyz` | backend 探针 | 按部署策略控制访问，不随 API 版本变化 |
@@ -155,7 +156,7 @@ Pi 的原生配置分别登记 Sandbox builtin MCP、Runner 为 stdio 插件暴�
 
 `tools/list` 发布工作区业务操作及对应的 JSON Schema。[首版目录](../internal/webgw/mcp/generate_catalog.py) 显式选择 Platform、Manager 操作并生成输入契约。运行 `python internal/webgw/mcp/generate_catalog.py --check` 可从 backend 目录检查一致性，Python 环境使用 Event Hub 的开发依赖。员工、Skill、插件和能力包沿用网页端的校验与版本冲突语义。创建员工时可用 `default_human_recipient_id` 指定有使用权限的成员，省略时由工作区所有者担任默认确认人。固定版本的插件可用 `get_plugin_version` 查看，`test_plugin_connection` 使用已有连接探测工具。网页中的人工确认和 OAuth 授权由真实成员完成。
 
-`ask_employee` 接受员工、文本和稳定的 `idempotency_key`。首问原子提交对话、Session 和 Input，续问传回原 `conversation_id`。相同键重试会返回原回执，内容冲突返回业务错误。`get_question_result(input_id)` 只读取该输入关联的 Turn、任务及文件。`get_task` 返回稳定的任务 ID、交付轮次和卡片版本。内联任务的进度、补充、停止和验收均以任务 ID 定位。产物按不可变 ID 读取，超过 1 MiB 时可用 `offset_bytes` 分段获取。复制到客户端的 URL 与浏览器登录会话分别验证，网页成员按员工访问范围进入共享 MCP 对话。
+`ask_employee` 接受员工、文本和稳定的 `idempotency_key`。首问原子提交对话、Session 和 Input，续问传回原 `conversation_id`。相同键重试会返回原回执，内容冲突返回业务错误。`get_question_result(input_id)` 只读取该输入关联的 Turn、任务及文件。`get_task` 返回稳定的任务 ID、交付轮次和卡片版本。内联任务的进度、补充、停止和验收均以任务 ID 定位。产物按不可变 ID 读取，超过 1 MiB 时可用 `offset_bytes` 分段获取。共享 MCP 对话内联任务卡已发布的文件不必再作为聊天附件发送，使用返回的会话或任务 ID 也可下载；这不开放其他会话或未发布的文件。复制到客户端的 URL 与浏览器登录会话分别验证，网页成员按员工访问范围进入共享 MCP 对话。
 
 ## 版本与契约组织
 

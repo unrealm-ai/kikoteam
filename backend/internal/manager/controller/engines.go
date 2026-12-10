@@ -212,6 +212,19 @@ func (s *Server) harnessConfig(r *http.Request) (_ any, _ int, returned error) {
 	if err == nil && v.CardToken != "" && v.HumanToolsToken == "" {
 		v.HumanToolsToken, err = service.SignHumanRuntime(s.EngineToken, v.InputID, id)
 	}
+	if err == nil && v.Configuration.Harness == "codex" && !v.ReportOnly && !v.ConfirmationOnly &&
+		(v.CardToken != "" || v.CardBoundaryCorrection) {
+		profile := v.Mode
+		if v.CardBoundaryCorrection {
+			profile = "correction-" + profile
+		}
+		if v.HumanToolsToken == "" {
+			v.HumanToolsToken, err = service.SignHumanRuntime(s.EngineToken, v.InputID, id)
+		}
+		if err == nil {
+			v.CardBoundaryMCPToken, err = service.SignCardBoundaryMCP(s.EngineToken, profile, v.InputID, id)
+		}
+	}
 	if err == nil && v.WorkRole != "" {
 		err = s.signWorkCredentials(&v, id)
 	}
@@ -244,7 +257,7 @@ func (s *Server) signResourceCredentials(v *service.HarnessConfig, id service.De
 		p.Headers = map[string]string{"Authorization": "Bearer " + token}
 	}
 	var err error
-	if v.Mode == "chat" {
+	if v.Mode == "chat" || v.Configuration.Harness == "codex" {
 		if len(v.Resources.Plugins)+len(v.Resources.Skills) == 0 {
 			return nil
 		}

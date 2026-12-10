@@ -12,6 +12,7 @@ import (
 	"errors"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -62,7 +63,11 @@ func (s *ModelService) List(ctx context.Context, workspace, actor string, page, 
 		if e := modelAuthorize(ctx, t, actor, false); e != nil {
 			return e
 		}
-		var e error
+		enabled, e := t.DeveloperModeEnabled(ctx, false)
+		if e != nil {
+			return e
+		}
+		out.DeveloperModeEnabled = &enabled
 		out.Items, out.Total, e = t.List(ctx, page, size)
 		return e
 	})
@@ -84,8 +89,15 @@ func (s *ModelService) normalize(c ModelConfig) (ModelConfig, error) {
 	c.Name = strings.TrimSpace(c.Name)
 	c.Description = strings.TrimSpace(c.Description)
 	c.ModelID = strings.TrimSpace(c.ModelID)
-	if c.Name == "" || utf8.RuneCountInString(c.Name) > 100 || utf8.RuneCountInString(c.Description) > 2000 || c.ModelID == "" || utf8.RuneCountInString(c.ModelID) > 256 || strings.ContainsAny(c.ModelID, "\r\n") {
+	if c.Name == "" || utf8.RuneCountInString(c.Name) > 100 || utf8.RuneCountInString(c.Description) > 2000 || c.ModelID == "" || utf8.RuneCountInString(c.ModelID) > 256 || strings.ContainsAny(c.ModelID, "\r\n\x00") {
 		return c, Fail("invalid_model", 400, "模型名称、说明或标识无效")
+	}
+	if c.Protocol == LocalCodexProtocol {
+		if strings.TrimSpace(c.BaseURL) != "" || c.APIKey != nil {
+			return c, Fail("invalid_model", 400, "本地 Codex 使用部署配置，不接受模型地址或 API Key")
+		}
+		c.BaseURL = ""
+		return c, nil
 	}
 	if c.Protocol != "chat_completions" && c.Protocol != "openai_responses" && c.Protocol != "anthropic_messages" {
 		return c, Fail("invalid_protocol", 400, "不支持的模型协议")
@@ -168,6 +180,15 @@ func (s *ModelService) fingerprint(workspace, actor, id string, version int64, c
 	return hex.EncodeToString(h.Sum(nil))
 }
 func (s *ModelService) effectiveKey(workspace string, c ModelConfig, p ModelProfile) (string, error) {
+	if p.ID != "" && p.Protocol == LocalCodexProtocol && p.ModelID != c.ModelID {
+		return "", Fail("model_target_immutable", 409, "本地 Codex 的 Model ID 不可修改，请新建模型")
+	}
+	if p.ID != "" && (p.Protocol == LocalCodexProtocol) != (c.Protocol == LocalCodexProtocol) {
+		return "", Fail("model_target_immutable", 409, "本地 Codex 和 API 模型不能互相转换，请新建模型")
+	}
+	if c.Protocol == LocalCodexProtocol {
+		return "", nil
+	}
 	if c.APIKey != nil {
 		return *c.APIKey, nil
 	}
@@ -212,6 +233,9 @@ func (s *ModelService) Test(ctx context.Context, workspace, actor string, req Mo
 		if e != nil {
 			return e
 		}
+		if e := requireModelDeveloperMode(ctx, t, c.Protocol); e != nil {
+			return e
+		}
 		return t.ClaimProbe(ctx, actor, claim, 50*time.Second)
 	})
 	if e != nil {
@@ -221,10 +245,26 @@ func (s *ModelService) Test(ctx context.Context, workspace, actor string, req Mo
 	if e = s.Store.AllowProbe(ctx, workspace, actor); e != nil {
 		return out, e
 	}
-	if s.Prober == nil {
-		return out, Fail("model_probe_unavailable", 503, "模型验证尚未配置")
+	var result ProbeResult
+	if c.Protocol == LocalCodexProtocol {
+		if s.LocalCodex == nil {
+			return out, Fail("local_codex_unavailable", 503, "部署尚未配置本地 Codex 连接")
+		}
+		start := time.Now()
+		result.Image = ProbeCase{Status: "unsupported", Issue: "此连接仅验证文字模型"}
+		reasoning, err := s.LocalCodex.Verify(ctx, c.ModelID)
+		if err != nil {
+			result.Text = ProbeCase{Status: "failed", Issue: err.Error(), DurationMS: time.Since(start).Milliseconds()}
+		} else {
+			result.CodexReasoning = reasoning
+			result.Text = ProbeCase{Status: "passed", Output: "本地 Codex 已完成文字测试", DurationMS: time.Since(start).Milliseconds()}
+		}
+	} else {
+		if s.Prober == nil {
+			return out, Fail("model_probe_unavailable", 503, "模型验证尚未配置")
+		}
+		result, e = s.Prober.Probe(ctx, ProbeInput{Protocol: c.Protocol, Endpoint: c.BaseURL, ModelID: c.ModelID, APIKey: key})
 	}
-	result, e := s.Prober.Probe(ctx, ProbeInput{Protocol: c.Protocol, Endpoint: c.BaseURL, ModelID: c.ModelID, APIKey: key})
 	if e != nil {
 		return out, e
 	}
@@ -252,6 +292,9 @@ func (s *ModelService) Test(ctx context.Context, workspace, actor string, req Mo
 				return e
 			}
 		}
+		if e := requireModelDeveloperMode(ctx, t, c.Protocol); e != nil {
+			return e
+		}
 		return t.InsertReceipt(ctx, record)
 	})
 	return out, e
@@ -269,6 +312,9 @@ func (s *ModelService) Save(ctx context.Context, workspace, actor, id string, re
 		if e := modelAuthorize(ctx, t, actor, true); e != nil {
 			return e
 		}
+		if e := requireModelDeveloperMode(ctx, t, c.Protocol); e != nil {
+			return e
+		}
 		rec, e := t.Receipt(ctx, HashToken(req.TestReceipt))
 		if errors.Is(e, ErrWorkspaceMissing) {
 			return Fail("model_test_required", 409, "测试回执无效或已过期，请重新测试")
@@ -276,7 +322,7 @@ func (s *ModelService) Save(ctx context.Context, workspace, actor, id string, re
 		if e != nil {
 			return e
 		}
-		if rec.Actor != actor || rec.ProfileID != id || rec.Version != req.Version || !s.now().Before(rec.ExpiresAt) || rec.Result.Text.Status != "passed" {
+		if rec.Actor != actor || rec.ProfileID != id || rec.Version != req.Version || !s.now().Before(rec.ExpiresAt) || rec.Result.Text.Status != "passed" || c.Protocol == LocalCodexProtocol && rec.Result.CodexReasoning == nil {
 			return Fail("model_test_required", 409, "测试回执不适用于当前配置，请重新测试")
 		}
 		var p ModelProfile
@@ -293,12 +339,16 @@ func (s *ModelService) Save(ctx context.Context, workspace, actor, id string, re
 		if !hmac.Equal([]byte(rec.Fingerprint), []byte(s.fingerprint(workspace, actor, id, req.Version, c, key))) {
 			return Fail("model_test_required", 409, "配置或凭据已修改，请重新测试")
 		}
+		reasoning, err := configureModelReasoning(c.Protocol, req.CodexDefaultEffort, rec.Result.CodexReasoning)
+		if err != nil {
+			return err
+		}
 		if rec.UsedProfileID != "" {
 			saved, e := t.Get(ctx, rec.UsedProfileID)
 			if e != nil {
 				return e
 			}
-			if saved.Version != req.Version+1 {
+			if saved.Version != req.Version+1 || reasoning != nil && (saved.CodexReasoning == nil || saved.CodexReasoning.ConfiguredDefault != reasoning.ConfiguredDefault) {
 				return Fail("model_version_conflict", 409, "模型已有后续修改，请刷新")
 			}
 			saved.Replayed = true
@@ -330,6 +380,7 @@ func (s *ModelService) Save(ctx context.Context, workspace, actor, id string, re
 		p.Credential = ciphertext
 		p.HasKey = key != ""
 		p.VisionStatus = rec.Result.Image.Status
+		p.CodexReasoning = reasoning
 		p.TestedAt = rec.TestedAt
 		p.Validated = true
 		if e = t.Save(ctx, p, id == ""); e != nil {
@@ -343,6 +394,21 @@ func (s *ModelService) Save(ctx context.Context, workspace, actor, id string, re
 	})
 	return out, e
 }
+func configureModelReasoning(protocol, selected string, tested *CodexReasoning) (*CodexReasoning, error) {
+	if protocol != LocalCodexProtocol {
+		if selected != "" {
+			return nil, Fail("reasoning_effort_not_supported", 400, "只有本地 Codex 模型可以配置默认推理强度")
+		}
+		return nil, nil
+	}
+	if tested == nil || selected != "" && !slices.Contains(tested.Options, selected) {
+		return nil, Fail("reasoning_effort_unavailable", 409, "请选择本次测试返回的推理档位")
+	}
+	result := *tested
+	result.ConfiguredDefault = selected
+	return &result, nil
+}
+
 func (s *ModelService) Change(ctx context.Context, workspace, actor, id, action string, version int64, enabled bool) (ModelProfile, error) {
 	var out ModelProfile
 	e := s.Store.WithWorkspace(ctx, workspace, func(t ModelTx) error {
@@ -358,6 +424,11 @@ func (s *ModelService) Change(ctx context.Context, workspace, actor, id, action 
 		}
 		switch action {
 		case "status":
+			if enabled {
+				if e := requireModelDeveloperMode(ctx, t, p.Protocol); e != nil {
+					return e
+				}
+			}
 			if enabled && !p.Validated {
 				return Fail("model_test_required", 409, "凭据已撤销，请重新测试后保存")
 			}
@@ -366,6 +437,9 @@ func (s *ModelService) Change(ctx context.Context, workspace, actor, id, action 
 				p.IsDefault = false
 			}
 		case "set-default":
+			if p.Protocol == LocalCodexProtocol {
+				return Fail("model_default_requires_pi", 409, "本地 Codex 模型不能设为工作区默认，请手动指定员工模型")
+			}
 			if !p.Enabled {
 				return Fail("model_disabled", 409, "已停用模型不能设为默认")
 			}

@@ -6,12 +6,13 @@ import {
 } from 'naive-ui';
 import { activeWorkspaceId } from '../api/client';
 import { platformRequest } from '../api/platform';
-import { modelProfilesApi, type ModelProfile, type ModelConfiguration, type ModelTestResult, type ModelCaseResult } from '../api/models';
+import { modelProfilesApi, modelProtocolLabel, modelProtocols, effectiveCodexDefault, type ModelProfile, type ModelConfiguration, type ModelTestResult, type ModelCaseResult } from '../api/models';
 import { formatDateTime, t } from '../i18n';
 
 const message = useMessage();
 const profiles = ref<ModelProfile[]>([]);
 const role = ref('');
+const developerMode = ref(false);
 const canManage = computed(() => ['owner', 'admin'].includes(role.value));
 const loading = ref(false);
 const error = ref('');
@@ -19,13 +20,14 @@ const page = ref(1);
 const total = ref(0);
 const show = ref(false);
 const existing = ref<ModelProfile>();
-const fresh = (): ModelConfiguration => ({ name: '', description: '', protocol: 'chat_completions', base_url: '', model_id: '' });
+const fresh = (): ModelConfiguration & {base_url:string} => ({ name: '', description: '', protocol: 'chat_completions', base_url: '', model_id: '' });
 const form = ref(fresh());
 const key = ref('');
 const testing = ref(false);
 const saving = ref(false);
 const actionBusy = ref(false);
 const result = ref<ModelTestResult>();
+const defaultEffort = ref('');
 const testError = ref('');
 const now = ref(Date.now());
 let epoch = 0;
@@ -33,11 +35,12 @@ let testEpoch = 0;
 let loadController: AbortController | undefined;
 let testController: AbortController | undefined;
 const clock = setInterval(() => { now.value = Date.now(); }, 1000);
-const protocols = [
-  { label: 'Chat Completions', value: 'chat_completions' },
-  { label: 'OpenAI Responses', value: 'openai_responses' },
-  { label: 'Anthropic Messages', value: 'anthropic_messages' }
-];
+const localCodex = computed(() => form.value.protocol === 'codex_local');
+const allowedProtocols = computed(() => existing.value
+  ? modelProtocols.filter(p => (p.value === 'codex_local') === (existing.value?.protocol === 'codex_local'))
+  : modelProtocols.filter(p => developerMode.value || p.value !== 'codex_local'));
+const isLocalBlocked = (protocol: ModelProfile['protocol']) => protocol === 'codex_local' && !developerMode.value;
+const localBlocked = computed(() => isLocalBlocked(form.value.protocol));
 function normalizedBaseURL(value: string): string {
   try {
     const url = new URL(value.trim());
@@ -45,9 +48,9 @@ function normalizedBaseURL(value: string): string {
     return url.href;
   } catch { return value.trim(); }
 }
-const needsExplicitKey = computed(() => !!existing.value?.has_key && normalizedBaseURL(form.value.base_url) !== normalizedBaseURL(existing.value.base_url));
+const needsExplicitKey = computed(() => !localCodex.value && !!existing.value?.has_key && normalizedBaseURL(form.value.base_url) !== normalizedBaseURL(existing.value.base_url));
 const expiry = computed(() => result.value ? Date.parse(result.value.expires_at) : 0);
-const canSave = computed(() => canManage.value && !testing.value && !saving.value && !!result.value?.receipt && result.value.text.status === 'passed' && expiry.value > now.value && !!form.value.name.trim());
+const canSave = computed(() => canManage.value && !localBlocked.value && !testing.value && !saving.value && !!result.value?.receipt && result.value.text.status === 'passed' && expiry.value > now.value && !!form.value.name.trim());
 function invalidate() {
   ++testEpoch;
   testController?.abort();
@@ -60,12 +63,17 @@ watch(show, value => { if (!value) { invalidate(); key.value = ''; } });
 function open(profile?: ModelProfile) {
   invalidate();
   existing.value = profile;
+  defaultEffort.value = profile?.codex_reasoning?.configured_default || '';
   form.value = profile ? { name: profile.name, description: profile.description || '', protocol: profile.protocol, base_url: profile.base_url, model_id: profile.model_id } : fresh();
   key.value = '';
   show.value = true;
 }
 function config(): ModelConfiguration {
-  return { ...form.value, name: form.value.name.trim(), description: form.value.description.trim(), base_url: form.value.base_url.trim(), model_id: form.value.model_id.trim(), ...(key.value.trim() ? { api_key: key.value.trim() } : {}) };
+  const f = form.value;
+  return {
+    name: f.name.trim(), description: f.description.trim(), protocol: f.protocol, model_id: f.model_id.trim(),
+    ...(!localCodex.value ? {base_url: f.base_url.trim(), ...(key.value.trim() ? {api_key: key.value.trim()} : {})} : {})
+  };
 }
 async function load() {
   const current = ++epoch;
@@ -81,6 +89,11 @@ async function load() {
     ]);
     if (current !== epoch) return;
     profiles.value = list.items; total.value = list.total; role.value = workspaceInfo.role;
+    developerMode.value = list.developer_mode_enabled === true;
+    if (!developerMode.value && show.value && localCodex.value) {
+      invalidate();
+      if (!existing.value) form.value.protocol = 'chat_completions';
+    }
   } catch (err) {
     if (current === epoch) error.value = err instanceof Error ? err.message : t('resources.models.error.loadFailed');
   } finally { if (current === epoch) loading.value = false; }
@@ -88,9 +101,12 @@ async function load() {
 watch(activeWorkspaceId, () => { show.value = false; invalidate(); page.value = 1; void load(); }, { immediate: true });
 watch(page, () => { void load(); });
 async function runTest() {
-  if (!canManage.value || testing.value || saving.value) return;
-  if ((!existing.value?.has_key || needsExplicitKey.value) && !key.value.trim()) { testError.value = needsExplicitKey.value ? t('resources.models.error.baseUrlChangedNeedKey') : t('resources.models.error.apiKeyRequired'); return; }
-  if (!form.value.name.trim() || !form.value.base_url.trim() || !form.value.model_id.trim()) { testError.value = t('resources.models.error.requiredFields'); return; }
+  if (!canManage.value || localBlocked.value || testing.value || saving.value) return;
+  if (!localCodex.value && (!existing.value?.has_key || needsExplicitKey.value) && !key.value.trim()) { testError.value = needsExplicitKey.value ? t('resources.models.error.baseUrlChangedNeedKey') : t('resources.models.error.apiKeyRequired'); return; }
+  if (!form.value.name.trim() || (!localCodex.value && !form.value.base_url.trim()) || !form.value.model_id.trim()) {
+    testError.value = localCodex.value ? t('resources.models.codex.requiredFields') : t('resources.models.error.requiredFields');
+    return;
+  }
   invalidate();
   const current = testEpoch;
   const workspace = activeWorkspaceId.value;
@@ -98,6 +114,7 @@ async function runTest() {
   try {
     const response = await modelProfilesApi.test(workspace, config(), existing.value, testController.signal);
     if (current !== testEpoch || workspace !== activeWorkspaceId.value || !show.value) return;
+    if (!response.codex_reasoning?.options.includes(defaultEffort.value)) defaultEffort.value = '';
     result.value = response; now.value = Date.now();
   } catch (err) {
     if (current === testEpoch) testError.value = err instanceof Error && err.name === 'TimeoutError' ? t('resources.models.error.testTimeout') : err instanceof Error ? err.message : t('resources.models.error.testFailed');
@@ -110,7 +127,7 @@ async function save() {
   const current = epoch;
   saving.value = true;
   try {
-    await modelProfilesApi.save(workspace, config(), result.value.receipt, existing.value);
+    await modelProfilesApi.save(workspace, config(), result.value.receipt, existing.value, localCodex.value ? defaultEffort.value : undefined);
     if (workspace !== activeWorkspaceId.value || current !== epoch) return;
     show.value = false; message.success(t('resources.models.toast.saved'));
     await load(); // load has its own error state; never turn a successful save into failure.
@@ -119,7 +136,7 @@ async function save() {
   } finally { saving.value = false; }
 }
 async function action(kind: 'status' | 'setDefault' | 'revokeKey', profile: ModelProfile) {
-  if (!canManage.value || actionBusy.value) return;
+  if (!canManage.value || actionBusy.value || (kind === 'status' && !profile.enabled && isLocalBlocked(profile.protocol))) return;
   const workspace = activeWorkspaceId.value; const current = epoch; actionBusy.value = true;
   try {
     await modelProfilesApi[kind](workspace, profile);
@@ -137,6 +154,7 @@ function status(value: string) {
   } as Record<string, string>)[value] || t('resources.models.status.unknown');
 }
 function cases(value: ModelTestResult): { id: 'text' | 'image'; name: string; result: ModelCaseResult }[] {
+  if (localCodex.value) return [{ id: 'text', name: t('resources.models.codex.caseTitle'), result: value.text }];
   return [
     { id: 'text', name: t('resources.models.case.text'), result: value.text },
     { id: 'image', name: t('resources.models.case.image'), result: value.image },
@@ -149,7 +167,8 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
   <section class="tab-content-panel">
     <div class="panel-action-bar">
       <div class="resource-toolbar-copy">
-        <p class="panel-hint"><strong>{{ t('resources.models.hintLead') }}</strong>{{ t('resources.models.hintBody') }}</p>
+        <p v-if="developerMode" class="panel-hint"><strong>{{ t('resources.models.codex.hintLead') }}</strong>{{ t('resources.models.codex.hintBody') }}</p>
+        <p v-else-if="!loading && !error" class="panel-hint">{{ t('resources.models.codex.developerModeOff') }}</p>
       </div>
       <NButton v-if="canManage" type="primary" size="small" @click="open()">{{ t('resources.models.action.add') }}</NButton>
     </div>
@@ -179,7 +198,7 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
           v-for="m in profiles"
           :key="m.id"
           class="model-card"
-          :class="{ 'is-default': m.is_default, disabled: !m.enabled }"
+          :class="{ 'is-default': m.is_default, disabled: !m.enabled || isLocalBlocked(m.protocol) }"
         >
           <div class="m-card-header">
             <div class="m-title-group">
@@ -189,13 +208,13 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
               </div>
               <div class="m-title-badges">
                 <span class="protocol-micro-pill">
-                  {{ m.protocol === 'chat_completions' ? 'Chat Completions' : m.protocol === 'openai_responses' ? 'OpenAI Responses' : 'Anthropic Messages' }}
+                  {{ modelProtocolLabel(m.protocol) }}
                 </span>
               </div>
             </div>
-            <span class="status-pill" :class="m.validated === false ? 'status-pill--warning' : m.enabled ? 'status-pill--success' : 'status-pill--muted'">
-              <span class="status-dot" :class="m.validated === false ? 'dot--warning' : m.enabled ? 'dot--success' : 'dot--muted'"></span>
-              <span>{{ m.validated === false ? t('resources.models.state.needsRetest') : m.enabled ? t('common.state.enabled') : t('common.state.disabled') }}</span>
+            <span class="status-pill" :class="isLocalBlocked(m.protocol) || m.validated === false ? 'status-pill--warning' : m.enabled ? 'status-pill--success' : 'status-pill--muted'">
+              <span class="status-dot" :class="isLocalBlocked(m.protocol) || m.validated === false ? 'dot--warning' : m.enabled ? 'dot--success' : 'dot--muted'"></span>
+              <span>{{ isLocalBlocked(m.protocol) ? t('resources.models.codex.developerModeOffBadge') : m.validated === false ? t('resources.models.state.needsRetest') : m.enabled ? (m.protocol === 'codex_local' ? t('resources.models.codex.verified') : t('common.state.enabled')) : t('common.state.disabled') }}</span>
             </span>
           </div>
 
@@ -205,6 +224,11 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
               <span class="m-lbl">Model ID</span>
               <code class="m-code" :title="m.model_id">{{ m.model_id }}</code>
             </div>
+            <div v-if="m.codex_reasoning" class="m-row">
+              <span class="m-lbl">{{ t('workforce.view.thinkingLevelLabel') }}</span>
+              <span class="m-txt">{{ t('resources.models.codex.effortSummary', { options: m.codex_reasoning.options.join(' / '), name: effectiveCodexDefault(m.codex_reasoning) }) }}</span>
+            </div>
+            <template v-if="m.protocol !== 'codex_local'">
             <div class="m-row">
               <span class="m-lbl">{{ t('resources.models.field.endpoint') }}</span>
               <code class="m-code" :title="m.base_url">{{ m.base_url }}</code>
@@ -217,6 +241,7 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
               <span class="m-lbl">{{ t('resources.models.field.vision') }}</span>
               <span class="m-txt strong-txt tabular-num">{{ status(m.vision_status) }}</span>
             </div>
+            </template>
           </div>
 
           <div class="m-card-footer">
@@ -225,11 +250,11 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
             </span>
             <div v-if="canManage" class="m-btn-group">
               <NButton size="tiny" secondary :disabled="actionBusy" @click="open(m)">{{ t('resources.models.action.edit') }}</NButton>
-              <NButton size="tiny" :disabled="actionBusy || (!m.enabled && m.validated === false)" @click="action('status', m)">
+              <NButton size="tiny" :disabled="actionBusy || (!m.enabled && (m.validated === false || isLocalBlocked(m.protocol)))" @click="action('status', m)">
                 {{ m.enabled ? t('common.action.disable') : t('common.action.enable') }}
               </NButton>
               <NButton
-                v-if="!m.is_default && m.enabled && m.validated !== false"
+                v-if="m.protocol !== 'codex_local' && !m.is_default && m.enabled && m.validated !== false"
                 size="tiny"
                 type="primary"
                 quaternary
@@ -238,7 +263,7 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
               >
                 {{ t('resources.models.action.setDefault') }}
               </NButton>
-              <NPopconfirm v-if="m.has_key"
+              <NPopconfirm v-if="m.protocol !== 'codex_local' && m.has_key"
                 :positive-text="t('resources.models.action.confirmRevoke')"
                 :negative-text="t('common.action.cancel')"
                 @positive-click="action('revokeKey', m)"
@@ -262,22 +287,25 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
     <NDrawer class="library-drawer" v-model:show="show" :width="'min(580px, 95vw)'" :mask-closable="!saving" :close-on-esc="!saving">
       <NDrawerContent :title="existing ? t('resources.models.drawer.editTitle') : t('resources.models.drawer.addTitle')" :closable="!saving">
         <NForm label-placement="top" :disabled="saving">
-          <NFormItem :label="t('resources.models.form.name')"><NInput v-model:value="form.name" :maxlength="100" :placeholder="t('resources.models.form.namePlaceholder')" /></NFormItem>
+          <NFormItem :label="t('resources.models.form.name')" label-for="workspace-model-name"><NInput :input-props="{ id: 'workspace-model-name' }" v-model:value="form.name" :maxlength="100" :placeholder="t('resources.models.form.namePlaceholder')" /></NFormItem>
           <NFormItem :label="t('resources.common.description')"><NInput v-model:value="form.description" :maxlength="2000" :placeholder="t('resources.models.form.descPlaceholder')" /></NFormItem>
-          <NFormItem :label="t('resources.models.form.protocol')"><NSelect v-model:value="form.protocol" :options="protocols" /></NFormItem>
-          <NFormItem label="Model ID"><NInput v-model:value="form.model_id" :maxlength="256" :placeholder="t('resources.models.form.modelIdPlaceholder')" /></NFormItem>
-          <NFormItem label="API Base URL"><NInput v-model:value="form.base_url" :maxlength="2048" placeholder="https://api.example.com/v1" /></NFormItem>
-          <NFormItem :label="t('resources.models.form.apiKey')">
+          <NFormItem v-if="form.protocol==='codex_local'" :label="t('workforce.employees.engineLabel')"><span>{{ t('workforce.employees.codexFixed') }}</span></NFormItem>
+          <NFormItem :label="t('resources.models.form.protocol')"><NSelect :aria-label="t('resources.models.form.protocol')" v-model:value="form.protocol" :options="allowedProtocols" :virtual-scroll="false" :disabled="existing?.protocol === 'codex_local'" /></NFormItem>
+          <NFormItem label="Model ID" label-for="workspace-model-id"><NInput :input-props="{ id: 'workspace-model-id' }" v-model:value="form.model_id" :disabled="existing?.protocol==='codex_local'" :maxlength="256" :placeholder="localCodex ? t('resources.models.codex.idPlaceholder') : t('resources.models.form.modelIdPlaceholder')" /></NFormItem>
+          <NFormItem v-if="!localCodex" label="API Base URL"><NInput v-model:value="form.base_url" :maxlength="2048" placeholder="https://api.example.com/v1" /></NFormItem>
+          <NFormItem v-if="!localCodex" :label="t('resources.models.form.apiKey')">
             <NInput v-model:value="key" type="password" show-password-on="click" autocomplete="new-password" :maxlength="8192"
               :placeholder="existing?.has_key && !needsExplicitKey ? t('resources.models.form.apiKeyKeepPlaceholder') : t('resources.models.form.apiKeyPlaceholder')" />
           </NFormItem>
+          <NAlert v-if="localBlocked" type="warning">{{ t('resources.models.codex.developerModeOff') }}</NAlert>
+          <NAlert v-else-if="localCodex" type="info">{{ t('resources.models.codex.localNote') }}</NAlert>
           <NAlert v-if="needsExplicitKey" type="warning">{{ t('resources.models.form.baseUrlChangedWarning') }}</NAlert>
           <div class="test-receipt-block">
             <div class="trb-header">
               <strong>{{ t('resources.models.test.title') }}</strong>
-              <NButton type="primary" secondary size="small" :loading="testing" :disabled="saving || testing" @click="runTest">{{ t('resources.models.test.run') }}</NButton>
+              <NButton type="primary" secondary size="small" :loading="testing" :disabled="saving || testing || localBlocked" @click="runTest">{{ t('resources.models.test.run') }}</NButton>
             </div>
-            <p v-if="testing" class="resource-hint-sm">{{ t('resources.models.test.running') }}</p>
+            <p v-if="testing" class="resource-hint-sm">{{ localCodex ? t('resources.models.codex.testing') : t('resources.models.test.running') }}</p>
             <NAlert v-if="testError" type="error">{{ testError }}</NAlert>
             <template v-if="result">
               <article v-for="item in cases(result)" :key="item.id" class="case-result">
@@ -289,11 +317,16 @@ onUnmounted(() => { ++epoch; invalidate(); loadController?.abort(); clearInterva
                 <p v-else>{{ t('resources.models.test.noOutput') }}</p>
                 <p v-if="item.result.issue" style="color: var(--id-status-warning);">{{ item.result.issue }}</p>
               </article>
-              <NAlert v-if="result.text.status !== 'passed'" type="error">{{ t('resources.models.test.textFailed') }}</NAlert>
+              <NFormItem v-if="localCodex && result.codex_reasoning && result.text.status === 'passed'" :label="t('resources.models.codex.defaultEffort')">
+                <NSelect data-testid="codex-model-default-effort" :aria-label="t('resources.models.codex.defaultEffort')" v-model:value="defaultEffort" :virtual-scroll="false" :disabled="saving || expiry <= now"
+                  :options="[{ label: t('resources.models.codex.followDefault', { name: result.codex_reasoning.default }), value: '' }, ...result.codex_reasoning.options.map(value => ({label:value,value}))]"/>
+                <template #feedback>{{ t('resources.models.codex.defaultHint') }}</template>
+              </NFormItem>
+              <NAlert v-if="result.text.status !== 'passed'" type="error">{{ localCodex ? t('resources.models.codex.testFailed') : t('resources.models.test.textFailed') }}</NAlert>
               <NAlert v-else-if="expiry <= now" type="warning">{{ t('resources.models.test.expired') }}</NAlert>
-              <NAlert v-else type="success">{{ t('resources.models.test.textPassed') }}</NAlert>
+              <NAlert v-else type="success">{{ localCodex ? t('resources.models.codex.testPassed') : t('resources.models.test.textPassed') }}</NAlert>
             </template>
-            <p v-else-if="!testing" class="resource-hint-sm">{{ t('resources.models.test.hint') }}</p>
+            <p v-else-if="!testing" class="resource-hint-sm">{{ localCodex ? t('resources.models.codex.testHint') : t('resources.models.test.hint') }}</p>
           </div>
         </NForm>
         <template #footer>

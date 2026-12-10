@@ -63,6 +63,10 @@ func (s Models) candidate(ctx context.Context, actor, id string, p proxy.ModelPa
 	if p.Enabled != nil && !*p.Enabled && p.Default == nil {
 		m.Default = false
 	}
+	if old.Protocol == platform.LocalCodexProtocol || m.Protocol == platform.LocalCodexProtocol {
+		e = platform.Fail("local_codex_workspace_only", 400, "本地 Codex 仅支持在工作区配置")
+		return
+	}
 	m.BaseURL, e = existing.NormalizeModelEndpoint(m.Protocol, m.BaseURL)
 	if e != nil || m.Name == "" || m.UpstreamID == "" || utf8.RuneCountInString(m.Name) > 100 || len(m.UpstreamID) > 255 || strings.ContainsRune(m.Name+m.UpstreamID, '\x00') {
 		e = platform.Fail("invalid_model", 400, "模型名称、协议、型号或地址无效")
@@ -122,7 +126,11 @@ func (s Models) Test(ctx context.Context, actor, id string, p proxy.ModelPatch) 
 	if !stream || e != nil || usage == nil || usage.Output <= 0 {
 		return map[string]any{"connected": true, "usage_available": false}, nil
 	}
-	if e = repo.Admin(ctx, s.Store.DB, actor, false); e != nil {
+	return s.testReceipt(ctx, actor, id, m, key)
+}
+
+func (s Models) testReceipt(ctx context.Context, actor, id string, m proxy.Model, key string) (map[string]any, error) {
+	if e := repo.Admin(ctx, s.Store.DB, actor, false); e != nil {
 		return nil, e
 	}
 	if id != "" {

@@ -36,3 +36,14 @@ func MustCatalogJSON(task bool, names ...string) []byte {
 	}
 	return data
 }
+
+// GroupHistoryTools returns the explicit KIKO model catalogue for an
+// authorized group-history connection. Registration still owns authorization.
+func GroupHistoryTools() []string {
+	return []string{"group_history_list_contexts", "group_history_read_messages", "group_history_get_query"}
+}
+
+// TaskSpaceHistoryTools is the catalogue for the authorized task-space route.
+func TaskSpaceHistoryTools() []string {
+	return []string{"task_space_history_list_tasks", "task_space_history_get_task", "task_space_history_save_summary"}
+}

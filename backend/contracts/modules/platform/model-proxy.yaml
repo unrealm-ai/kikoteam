@@ -61,7 +61,7 @@ model:
 test:
   post:
     operationId: testOfficialModel
-    description: Platform admin only. Makes a bounded supplier request and issues a ten-minute receipt if streaming usage is available.
+    description: Platform admin only. Makes a bounded supplier request. Streaming usage is required for the ten-minute receipt. Native Codex login is workspace-only.
     security: *session
     parameters: [*csrf]
     requestBody:
@@ -80,6 +80,7 @@ test:
               properties:
                 connected: {type: boolean}
                 usage_available: {type: boolean}
+                issue: {type: string}
                 receipt: {type: string}
                 expires_at: {type: string, format: date-time}
                 http_status: {type: integer}
@@ -257,7 +258,7 @@ schemas:
       version: &version {type: integer, minimum: 1}
       name: &modelName {type: string, minLength: 1, maxLength: 100}
       protocol: &protocol {type: string, enum: [chat_completions, openai_responses, anthropic_messages]}
-      base_url: &url {type: string, format: uri}
+      base_url: &url {type: string, description: HTTPS endpoint for the API provider.}
       upstream_model_id: &upstream {type: string, minLength: 1, maxLength: 255}
       api_key: {type: string, writeOnly: true, maxLength: 4096}
       prices: {$ref: '#/schemas/Price'}

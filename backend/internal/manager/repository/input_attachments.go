@@ -11,8 +11,12 @@ import (
 
 // Resolve both live worker authority and durable attachment grants in the same
 // statement. A caller cannot choose a conversation, path, principal or turn.
+// A Bash receipt alone grants no files. Only committed user inputs in the
+// same turn can supply attachments while that receipt remains the root.
 const inputAttachmentScope = `WITH authority AS (
- SELECT s.id,s.workspace_id,s.agent_id,s.conversation_id,i.submitted_by,i.channel_principal_id,i.channel_generation
+ SELECT s.id,s.workspace_id,s.agent_id,s.conversation_id,i.submitted_by,i.channel_principal_id,i.channel_generation,
+ t.id AS turn_id,i.seq AS root_seq,s.stop_input_seq,a.admission_epoch,
+ (s.mode='chat' AND i.process_completion_id IS NOT NULL) AS receipt_only
  FROM manager_sessions s
  JOIN manager_conversations c ON c.id=s.conversation_id AND c.workspace_id=s.workspace_id AND c.agent_id=s.agent_id
  JOIN platform_agents a ON a.id=s.agent_id AND a.workspace_id=s.workspace_id
@@ -20,7 +24,8 @@ const inputAttachmentScope = `WITH authority AS (
  JOIN manager_inputs i ON i.id=t.input_id AND i.session_id=s.id
  WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4
  AND manager_turn_accepts_tool_calls(t.id) AND t.assignment_id=$3 AND t.generation=$4 AND t.status='running' AND i.status='started' AND i.turn_id=t.id
- AND (s.mode='task' OR (i.id=NULLIF($5,'')::uuid AND manager_ordinary_chat_input(i.id))) AND s.lifecycle='active' AND c.lifecycle='active'
+ AND (s.mode='task' OR (i.id=NULLIF($5,'')::uuid AND (manager_ordinary_chat_source(i.id) OR ` + processCompletionInput + `)))
+ AND s.lifecycle='active' AND c.lifecycle='active'
  AND s.stop_revision=s.applied_stop_revision AND a.enabled AND i.admission_epoch=a.admission_epoch
  AND manager_input_actor_allowed(i.id)
  ), grants AS (
@@ -29,6 +34,9 @@ const inputAttachmentScope = `WITH authority AS (
  AND g.submitted_by IS NOT DISTINCT FROM q.submitted_by
  AND g.channel_principal_id IS NOT DISTINCT FROM q.channel_principal_id
  AND g.channel_generation IS NOT DISTINCT FROM q.channel_generation
+ AND (NOT q.receipt_only OR (g.turn_id=q.turn_id AND g.status='started'
+ AND g.seq>GREATEST(q.root_seq,q.stop_input_seq) AND g.admission_epoch=q.admission_epoch
+ AND g.context_state='committed' AND g.delivery_mode='steer' AND manager_ordinary_chat_source(g.id)))
  AND manager_input_actor_allowed(g.id)
  )`
 

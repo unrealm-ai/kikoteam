@@ -14,11 +14,12 @@ import (
 	managerrepo "github.com/unrealm-ai/kikoteam/backend/internal/manager/repository"
 	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/integration/skillasset"
+	modelproxy "github.com/unrealm-ai/kikoteam/backend/internal/platform/modelproxy/service"
 	"github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 )
 
 func TestTaskCardCrossEmployeeHandoff(t *testing.T) {
-	for _, source := range []string{"chat", "channel", "background", "trigger", "trigger-control", "chat-control", "attachment-control", "awaiting-files", "migration-137"} {
+	for _, source := range []string{"chat", "codex", "pi-to-local-codex", "pi-to-workspace-codex", "pi-to-official-codex", "api-codex-handoff-blocked", "pi-handoff-blocked", "local-codex-handoff-blocked", "channel", "background", "trigger", "trigger-control", "chat-control", "attachment-control", "awaiting-files", "migration-137"} {
 		t.Run(source, func(t *testing.T) { testTaskCardCrossEmployeeHandoff(t, source) })
 	}
 }
@@ -51,6 +52,9 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		// only to tables already present in the old schema. 138–140 can still
 		// exercise upgrading the real pre-existing handoff record.
 		applyTestMigrations(t, ctx, db, "000141_runtime_wake.sql", "000142_terminal_turn_gate.sql")
+		// The current recipient picker reads this independent platform switch.
+		// It does not change the older handoff schema under test.
+		applyTestMigrations(t, ctx, db, "000152_employee_owned_harness.sql", "000153_platform_developer_mode.sql")
 	}
 	check := func(err error) {
 		t.Helper()
@@ -61,7 +65,42 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 	var profile string
 	check(db.QueryRow(`SELECT model_profile_id FROM platform_agents WHERE id=$1`, first).Scan(&profile))
 	agents := &service.AgentService{Store: NewAgentStore(db)}
-	b, err := agents.Create(ctx, workspace, owner, service.AgentCreate{Name: "复核员工 B", ModelProfileID: profile})
+	receiver := service.AgentCreate{Name: "复核员工 B", ModelProfileID: profile}
+	workspaceAPI := source == "pi-to-workspace-codex" || source == "api-codex-handoff-blocked"
+	officialAPI := source == "pi-to-official-codex"
+	if workspaceAPI {
+		models := &service.ModelService{Store: NewModelStore(db), Secret: []byte(strings.Repeat("x", 40)), Prober: modelProbeStub{},
+			NormalizeEndpoint: func(_, endpoint string) (string, error) { return endpoint, nil }}
+		cfg := configForTest()
+		cfg.Name, cfg.Protocol = "Workspace CX handoff", "openai_responses"
+		receipt, err := models.Test(ctx, workspace, owner, service.ModelTestRequest{ModelConfig: cfg})
+		check(err)
+		saved, err := models.Save(ctx, workspace, owner, "", service.ModelSaveRequest{ModelConfig: cfg, TestReceipt: receipt.Receipt})
+		check(err)
+		receiver.ModelProfileID, receiver.Harness = saved.ID, "codex"
+	}
+	if officialAPI {
+		receiver.Harness, receiver.PlatformModelID, receiver.ModelProfileID = "codex", service.NewID(), ""
+		secrets := modelproxy.Secrets{Root: []byte(strings.Repeat("m", 40))}
+		agents.Store = &AgentStore{DB: db, EnsureKey: secrets.EnsureKey}
+		reviewExec(t, db, `INSERT INTO platform_proxy_models(id,name,protocol,base_url,upstream_model_id,input_price_units,output_price_units,enabled,validated,updated_by)
+ VALUES($1,'Official CX handoff','openai_responses','https://models.example.test/v1','mock',1,1,true,true,$2)`, receiver.PlatformModelID, owner)
+	}
+	if source == "codex" || source == "pi-to-local-codex" || source == "local-codex-handoff-blocked" {
+		models := &service.ModelService{Store: NewModelStore(db), Secret: []byte(strings.Repeat("x", 40)), LocalCodex: localCodexFixture{}}
+		cfg := service.ModelConfig{Protocol: service.LocalCodexProtocol, ModelID: "gpt-test-sol", Name: "CX handoff model"}
+		receipt, err := models.Test(ctx, workspace, owner, service.ModelTestRequest{ModelConfig: cfg})
+		check(err)
+		saved, err := models.Save(ctx, workspace, owner, "", service.ModelSaveRequest{ModelConfig: cfg, TestReceipt: receipt.Receipt})
+		check(err)
+		receiver.ModelProfileID = saved.ID
+		if source == "codex" {
+			a, err := agents.Create(ctx, workspace, owner, service.AgentCreate{Name: "发起员工 CX A", ModelProfileID: saved.ID})
+			check(err)
+			first = a.ID
+		}
+	}
+	b, err := agents.Create(ctx, workspace, owner, receiver)
 	check(err)
 	c, err := agents.Create(ctx, workspace, owner, service.AgentCreate{Name: "交付员工 C", ModelProfileID: profile})
 	check(err)
@@ -110,6 +149,15 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		originChat, originSession, input, originConversation = chat.ID, chat.ID, *chat.InitialInputID, conv.ID
 	}
 	id, turn := startHistoryTestTask(t, store, workspace, originSession, input)
+	var otherCard struct {
+		ID string `json:"task_id"`
+	}
+	if source == "codex" {
+		value, err := store.WorkTool(ctx, manager.WorkScope{Identity: id.DelegationIdentity, InputID: input}, "create_task",
+			manager.WorkArguments{RequestKey: "independent-card", Title: "另一张任务卡", Goal: "同轮检查另一张任务卡"})
+		check(err)
+		check(json.Unmarshal(value.(json.RawMessage), &otherCard))
+	}
 	if !trigger {
 		value, err := store.WorkTool(ctx, manager.WorkScope{Identity: id.DelegationIdentity, InputID: input}, "create_task", manager.WorkArguments{RequestKey: "same-card", Title: "核对报表", Goal: requirement})
 		check(err)
@@ -156,7 +204,7 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 	if source == "awaiting-files" {
 		reviewExec(t, db, `UPDATE manager_task_card_editions SET state='awaiting_files' WHERE task_id=$1`, card.ID)
 	}
-	withFiles := source == "chat" || source == "background" || source == "trigger"
+	withFiles := source == "chat" || source == "codex" || source == "pi-to-local-codex" || source == "background" || source == "trigger"
 	var selected []string
 	var sourceFile string
 	project := func(session string) string {
@@ -182,6 +230,11 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		t.Helper()
 		var mode string
 		check(db.QueryRow("SELECT mode FROM manager_sessions WHERE id=$1", scope.Identity.SessionID).Scan(&mode))
+		var senderHarness string
+		check(db.QueryRow("SELECT COALESCE(configuration->>'harness','pi') FROM manager_sessions WHERE id=$1", scope.Identity.SessionID).Scan(&senderHarness))
+		if senderHarness == "codex" {
+			scope.CardBoundaryProfile = mode
+		}
 		selector := card.ID
 		if mode == "task" {
 			selector = "" // the task declaration cannot take a card selector
@@ -226,6 +279,16 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		if receipt["task_id"] != card.ID || receipt["id"] != out.(map[string]string)["id"] {
 			t.Fatal("expected idempotent same-card handoff")
 		}
+		if source == "codex" {
+			if _, e := store.HumanTaskTool(ctx, scope, "request", "", &manager.HumanQuestion{TaskID: selector}); e == nil {
+				t.Fatal("same-turn confirmation incorrectly accepted during handoff")
+			} else {
+				var business *manager.Error
+				if !errors.As(e, &business) || business.Code != "work_boundary_conflict" {
+					t.Fatalf("wrong confirmation rejection during handoff: %v", e)
+				}
+			}
+		}
 		if len(files) != 0 && turn == idTurnForFiles {
 			changed := args
 			changed.FilePaths = []string{"private.txt"}
@@ -247,6 +310,13 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		if !errors.As(err, &denied) || denied.Code != "card_handoff_pending" {
 			t.Fatalf("old handler was able to write progress during handoff: %v", err)
 		}
+		if source == "codex" && scope.Identity.SessionID == originSession {
+			if _, err := store.UpdateTaskProgress(ctx, manager.WorkScope{Identity: scope.Identity, InputID: scope.InputID},
+				manager.ProgressUpdate{TaskID: otherCard.ID, BaseVersion: "0", Summary: "继续推进另一张卡"}); err != nil {
+				t.Fatalf("Manager rejected the independently authorized card while handoff was preparing: %v", err)
+			}
+		}
+
 		check(store.ReconcileCardHandoffs(ctx))
 		var waiting bool
 		check(db.QueryRow(`SELECT state='preparing' AND destination_session_id IS NULL FROM manager_task_card_handoffs WHERE id=$1`, receipt["id"]).Scan(&waiting))
@@ -291,7 +361,88 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		}
 		return session, next, fileID
 	}
-	second, next, toB := handoff(manager.HumanRuntimeScope{Identity: id.DelegationIdentity, InputID: input}, turn, b.ID, "A 已核对三个原始字段", selected)
+	sourceScope := manager.HumanRuntimeScope{Identity: id.DelegationIdentity, InputID: input}
+	if workspaceAPI || officialAPI {
+		var originHarness string
+		check(db.QueryRow(`SELECT configuration->>'harness' FROM manager_sessions WHERE id=$1`, originSession).Scan(&originHarness))
+		if originHarness != "pi" {
+			t.Fatalf("expected Pi as sender, got %q", originHarness)
+		}
+		setAvailable := func(enabled bool) {
+			if workspaceAPI {
+				reviewExec(t, db, `UPDATE platform_model_profiles SET enabled=$2 WHERE id=$1`, receiver.ModelProfileID, enabled)
+			} else {
+				reviewExec(t, db, `UPDATE platform_proxy_models SET enabled=$2 WHERE id=$1`, receiver.PlatformModelID, enabled)
+			}
+		}
+		setAvailable(false)
+		out, err := store.CardHandoffTool(ctx, sourceScope, "card_handoff_candidates", manager.WorkArguments{TaskID: card.ID})
+		check(err)
+		for _, item := range out.(map[string]any)["items"].([]map[string]string) {
+			if item["id"] == b.ID {
+				t.Fatal("recipient with disabled Responses configuration was listed")
+			}
+		}
+		_, err = store.CardHandoffTool(ctx, sourceScope, "card_handoff_prepare", manager.WorkArguments{
+			TaskID: card.ID, TargetEmployeeID: b.ID, Summary: "Receiver unavailable", OperationID: "disabled-model",
+		})
+		var denied *manager.Error
+		if !errors.As(err, &denied) || denied.Code != "card_handoff_unavailable" {
+			t.Fatalf("disabled Responses receiver was not rejected: %v", err)
+		}
+		setAvailable(true)
+	}
+	second, next, toB := handoff(sourceScope, turn, b.ID, "A 已核对三个原始字段", selected)
+	if workspaceAPI || officialAPI {
+		var actual struct {
+			Agent, Task string
+			Config      manager.Configuration
+		}
+		var raw []byte
+		check(db.QueryRow(`SELECT agent_id,task_id,configuration FROM manager_sessions WHERE id=$1`, second).Scan(&actual.Agent, &actual.Task, &raw))
+		check(json.Unmarshal(raw, &actual.Config))
+		if actual.Agent != b.ID || actual.Task != card.ID || actual.Config.Harness != "codex" ||
+			actual.Config.Protocol != "openai_responses" || actual.Config.PlatformModelID != receiver.PlatformModelID ||
+			actual.Config.ModelProfileID != receiver.ModelProfileID {
+			t.Fatalf("recipient did not keep the same card and configured API CX engine: %+v", actual)
+		}
+	}
+	if strings.HasSuffix(source, "-handoff-blocked") {
+		// Complete the assignee's failed attempt through the same durable
+		// turn facts the worker records. Do not change the delivery edition.
+		_, failed := startHistoryTestTask(t, store, workspace, second, next)
+		code, reason := "execution_failed", "handoff_execution_failed"
+		if source == "api-codex-handoff-blocked" {
+			code, reason = "configuration_unusable", "handoff_runtime_unavailable"
+		}
+		if source == "local-codex-handoff-blocked" {
+			code, reason = "task_card_mcp_unavailable", "handoff_task_cards_unavailable"
+			reviewExec(t, db, `UPDATE manager_task_card_editions SET state='awaiting_files' WHERE task_id=$1`, card.ID)
+		}
+		reviewExec(t, db, `UPDATE manager_turns SET status='failed',error=jsonb_build_object('code',$2::text),finished_at=now() WHERE id=$1`, failed, code)
+		reviewExec(t, db, `UPDATE manager_inputs SET status='processed',finished_at=now() WHERE id=$1`, next)
+		reviewExec(t, db, `UPDATE manager_sessions SET active_turn_id=NULL,background_process_count=0 WHERE id=$1`, second)
+
+		detail, err := m.GetTask(ctx, workspace, owner, card.ID)
+		check(err)
+		if detail.TaskID != card.ID || detail.Agent.ID != b.ID || detail.SessionID != second || detail.Execution.State != "blocked" ||
+			detail.Execution.BlockReason == nil || *detail.Execution.BlockReason != reason || detail.Card.State == "delivered" {
+			t.Fatalf("failed handoff lost the card or its blocker: %+v", detail.Task)
+		}
+		counts, err := store.TaskCounts(ctx, workspace, owner, manager.TaskFilter{Q: card.ID, CardsOnly: true})
+		check(err)
+		if counts["blocked"] != 1 {
+			t.Fatalf("card list does not count the blocker: %v", counts)
+		}
+		_, err = m.AddWebCardComment(ctx, workspace, owner, card.ID, "retry-assignee", "配置已恢复，请继续核对")
+		check(err)
+		retry, err := m.GetTask(ctx, workspace, owner, card.ID)
+		check(err)
+		if retry.Agent.ID != b.ID || retry.SessionID != second || retry.Execution.State != "queued" {
+			t.Fatalf("retry must clear the presentation blocker on the same recipient: %+v", retry.Task)
+		}
+		return
+	}
 	if source == "trigger-control" {
 		comment, err := m.AddWebCardComment(ctx, workspace, owner, card.ID, "web-trigger-handoff", "补充 Web 核对事实")
 		check(err)
@@ -437,6 +588,15 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		}
 	}
 	third, last, toC := handoff(manager.HumanRuntimeScope{Identity: bid.DelegationIdentity, InputID: next}, bturn, c.ID, "B 已对照原始编号", forward)
+	if source == "codex" {
+		var sourceEngine, secondEngine, thirdEngine string
+		for id, engine := range map[string]*string{originSession: &sourceEngine, second: &secondEngine, third: &thirdEngine} {
+			check(db.QueryRow(`SELECT configuration->>'harness' FROM manager_sessions WHERE id=$1`, id).Scan(engine))
+		}
+		if sourceEngine != "codex" || secondEngine != "codex" || thirdEngine != "pi" {
+			t.Fatalf("handoff changed configured engines: %s → %s → %s", sourceEngine, secondEngine, thirdEngine)
+		}
+	}
 	if source == "background" {
 		comment, err := m.AddWebCardComment(ctx, workspace, owner, card.ID, "after-handoff", "查一下第二张表")
 		check(err)
@@ -568,7 +728,11 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 	var cards, active, work int
 	check(db.QueryRow(`SELECT (SELECT count(*) FROM manager_tasks WHERE card_title IS NOT NULL),
  (SELECT count(*) FROM manager_sessions WHERE task_id=$1 AND card_released_at IS NULL),(SELECT count(*) FROM manager_work_items)`, card.ID).Scan(&cards, &active, &work))
-	if cards != 1 || active != 1 || work != 0 {
+	wantCards := 1
+	if otherCard.ID != "" {
+		wantCards++
+	}
+	if cards != wantCards || active != 1 || work != 0 {
 		t.Fatal(cards, active, work)
 	}
 	if _, err := store.Session(ctx, workspace, owner, third); err != nil {

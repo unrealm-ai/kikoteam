@@ -41,7 +41,7 @@ func projectModelReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) bo
 		return false
 	}
 	for _, tool := range b.Tools {
-		if tool.Function.Name == "mcp__work_items__save_artifact_to_task_card" {
+		if tool.Function.Name == "mcp__task_cards__save_artifact_to_task_card" {
 			task = true
 		}
 	}
@@ -71,7 +71,11 @@ func projectModelReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) bo
 			}
 		}
 		if toolResults == 2 {
-			humanToolStream(t, w, []string{"mcp__work_items__save_artifact_to_task_card"}, []any{map[string]string{"path": projectTestPaths[0]}})
+			humanToolStream(t, w, []string{"mcp__task_cards__save_artifact_to_task_card"}, []any{map[string]string{"path": projectTestPaths[0]}})
+			return true
+		}
+		if toolResults == 3 {
+			humanToolStream(t, w, []string{"mcp__task_cards__task_card_submit_result"}, []any{map[string]string{"result": "两份文件均已读取"}})
 			return true
 		}
 		humanTextStream(t, w, "两份文件均已读取")
@@ -86,7 +90,11 @@ func projectModelReply(t *testing.T, w http.ResponseWriter, b runtimeRequest) bo
 				t.Errorf("chat prompt missing %s", p)
 			}
 		}
-		fixtureHandoff(t, w, b, "核对汇总表与趋势图", "project-analysis", map[string]any{"attachment_paths": projectTestPaths})
+		files := make([]map[string]string, 0, len(projectTestPaths))
+		for _, path := range projectTestPaths {
+			files = append(files, map[string]string{"kind": "project_file", "path": path})
+		}
+		fixtureHandoff(t, w, b, "核对汇总表与趋势图", "project-analysis", map[string]any{"files": files})
 		return true
 	}
 	return false
@@ -151,7 +159,8 @@ func testRuntimeProjectFiles(t *testing.T, ctx context.Context, db *sql.DB, base
 	chat := call("POST", base+"/sessions", map[string]any{"conversation_id": c, "mode": "chat", "input": map[string]any{"text": "核对汇总表与趋势图", "attachment_paths": projectTestPaths}}, "first-files")["id"].(string)
 	wait(func() bool {
 		var ok bool
-		e := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM manager_session_events e JOIN manager_sessions s ON e.session_id=s.id WHERE s.conversation_id=$1 AND s.mode='task' AND e.event->>'type'='agent.message' AND e.event::text LIKE '%两份文件均已读取%')`, c).Scan(&ok)
+		e := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM manager_tasks t JOIN manager_task_card_editions e ON (e.task_id,e.edition)=(t.id,t.card_edition)
+ WHERE t.conversation_id=$1 AND e.state='delivered' AND e.result LIKE '%两份文件均已读取%')`, c).Scan(&ok)
 		return e == nil && ok
 	})
 	wait(func() bool {

@@ -461,6 +461,7 @@ paths:
                   task_id: {type: string, format: uuid}
                   mode: {enum: [chat, task]}
                   api_key: {type: string, description: Sensitive runtime value.}
+                  reasoning_effort: {type: string, description: Effective verified catalog option for this local Codex turn. Omitted for other runtimes.}
                   chat_turn_instruction: {type: string, description: Chat-only turn section negotiation marker. The current Backend returns an empty string; the Engine projects the clock and temporary exceptions without changing Pi startup or native message history.}
                   fixed_chat_catalog: {type: boolean, description: Enables stable core delegation and confirmation tool visibility without granting call authority.}
                   chat_catalog_task_cards: {type: boolean, description: This chat catalogue exposes the task card vocabulary. Not a grant to run the tools.}
@@ -510,7 +511,7 @@ paths:
                       supports_images: {type: boolean}
                       model_id: {type: string}
                       instruction: {type: string}
-                      harness: {const: pi}
+                      harness: {enum: [pi, codex], description: Immutable employee harness, captured in the session configuration.}
                       skills: {type: array, items: {type: string, format: uuid}}
                       plugins: {type: array, items: {type: string, format: uuid}}
                       capabilities: {type: object, description: Server-owned immutable package provenance, fixed resources/tool ranges and account identities/versions. No credential.}

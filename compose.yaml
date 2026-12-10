@@ -11,7 +11,8 @@ x-catalog-storage: &catalog-storage
   KIKO_STORAGE_S3_SESSION_TOKEN: ${KIKO_STORAGE_S3_SESSION_TOKEN:-}
   KIKO_STORAGE_S3_FORCE_PATH_STYLE: ${KIKO_STORAGE_S3_FORCE_PATH_STYLE:-}
 x-storage-volumes: &local-data
-  - type: bind
+  - &local-data-bind
+    type: bind
     source: ${KIKO_LOCAL_STORAGE_HOST_ROOT:?use start.sh}
     target: /mnt/kikoteam
     bind:
@@ -80,6 +81,8 @@ services:
       KIKO_HTTP_ADDRESS: 0.0.0.0:8080
       KIKO_WEB_DIR: /app/web
       KIKO_MODEL_PROXY_ORIGIN: http://backend:8080
+      KIKO_LOCAL_CODEX_WS_URL: ${KIKO_LOCAL_CODEX_WS_URL:-}
+      KIKO_LOCAL_CODEX_WS_TOKEN: ${KIKO_LOCAL_CODEX_WS_TOKEN:-}
       KIKO_HUB_TOKEN: ${KIKO_HUB_TOKEN:-}
       KIKO_HUB_CONTROL_URL: http://event-hub:8082
       KIKO_ENGINE_TOKEN: ${KIKO_ENGINE_TOKEN:-}
@@ -103,7 +106,8 @@ services:
       dockerfile: agent-engine/Dockerfile
     user: "${KIKO_LOCAL_UID:?use start.sh}:${KIKO_LOCAL_GID:?use start.sh}"
     init: true
-    volumes: *local-data
+    volumes:
+      - *local-data-bind
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
       KIKO_BACKEND_URL: http://backend:8080

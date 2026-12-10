@@ -14,12 +14,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
+	platform "github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
 	"github.com/unrealm-ai/kikoteam/contracts/prompts"
 )
 
 type workSource struct {
 	workspace, session, agent, input, authority, turn, role string
-	assignment, submission, webCard                         string
+	assignment, submission, focusedCard                     string
 	stopRev                                                 int64
 }
 
@@ -45,6 +46,12 @@ func (w workItem) acceptanceCriteria() string {
 	return w.criteria + "\n新增验收要求：\n" + w.additions
 }
 
+// This already joins h from the issued Input. A continuation is scoped to
+// that approved card and edition, never to the entire original conversation.
+const approvedCardWorkInput = `(h.resume_input_id=i.id AND h.state='approved'
+ AND h.card_task_id=i.focus_task_id AND h.stop_revision=s.stop_revision
+ AND manager_task_card_confirmation_current(h,s))`
+
 // The main WHERE clause already calls manager_input_actor_allowed. Expand
 // just the non-authorization part of manager_ordinary_chat_input so an
 // ordinary chat turn does not evaluate the same ACL a second time.
@@ -53,7 +60,7 @@ func lockWorkSource(ctx context.Context, tx *sql.Tx, scoped service.WorkScope) (
 	id := scoped.Identity
 	err := tx.QueryRowContext(ctx, `SELECT s.workspace_id,s.agent_id,t.id,s.stop_revision,COALESCE(h.authority_input_id,i.id),
  COALESCE(i.work_assignment_id::text,''),COALESCE(b.id::text,''),
- CASE WHEN `+webCardCommentInput+` OR `+processCompletionCardInput+` THEN i.focus_task_id::text ELSE '' END,
+ CASE WHEN `+webCardCommentInput+` OR `+processCompletionCardInput+` OR (s.mode='chat' AND `+approvedCardWorkInput+`) THEN i.focus_task_id::text ELSE '' END,
  CASE WHEN s.mode='chat' THEN 'chat'
  WHEN i.work_assignment_id IS NOT NULL THEN 'assignee'
  WHEN r.id IS NOT NULL THEN 'review'
@@ -70,10 +77,10 @@ func lockWorkSource(ctx context.Context, tx *sql.Tx, scoped service.WorkScope) (
  WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND i.id=$5
  AND t.assignment_id=$3 AND t.generation=$4 AND t.status='running' AND i.status='started'
  AND (s.mode='task' OR (s.mode='chat' AND i.source_kind='user' AND i.trigger_agent_loop
- AND NOT EXISTS(SELECT FROM manager_human_chat_inputs x WHERE x.input_id=i.id)) OR `+webCardCommentInput+` OR `+processCompletionCardInput+` OR (h.resume_input_id=i.id AND h.state='approved' AND h.card_task_id=i.focus_task_id AND manager_task_card_confirmation_current(h,s))) AND s.lifecycle='active' AND COALESCE(c.lifecycle,p.lifecycle)='active'
+ AND NOT EXISTS(SELECT FROM manager_human_chat_inputs x WHERE x.input_id=i.id)) OR `+webCardCommentInput+` OR `+processCompletionCardInput+` OR `+approvedCardWorkInput+`) AND s.lifecycle='active' AND COALESCE(c.lifecycle,p.lifecycle)='active'
  AND s.stop_revision=s.applied_stop_revision AND a.enabled AND i.admission_epoch=a.admission_epoch
  AND manager_input_actor_allowed(i.id) FOR UPDATE OF s`, id.SessionID, id.EngineID, id.AssignmentID, id.Generation, scoped.InputID).
-		Scan(&v.workspace, &v.agent, &v.turn, &v.stopRev, &v.authority, &v.assignment, &v.submission, &v.webCard, &v.role)
+		Scan(&v.workspace, &v.agent, &v.turn, &v.stopRev, &v.authority, &v.assignment, &v.submission, &v.focusedCard, &v.role)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && v.role == "" {
 		return v, service.Fail("work_tool_forbidden", 403, "当前执行无事项工具权限")
 	}
@@ -228,8 +235,8 @@ func (s *Store) WorkTool(ctx context.Context, scope service.WorkScope, op string
 			return nil, err
 		}
 	}
-	if src.webCard != "" {
-		if arg.TaskID != src.webCard {
+	if src.focusedCard != "" {
+		if arg.TaskID != src.focusedCard {
 			return nil, cardConflict()
 		}
 		if op == "get_card" {
@@ -380,10 +387,12 @@ func bindWorkArguments(src workSource, op string, arg *service.WorkArguments) er
 	return nil
 }
 
-const workReceiverReady = `a.enabled AND (
- EXISTS(SELECT 1 FROM platform_model_profiles p WHERE p.id=a.model_profile_id AND p.workspace_id=a.workspace_id AND p.enabled AND p.validated)
- OR EXISTS(SELECT FROM platform_proxy_models p JOIN platform_agent_model_keys k ON k.agent_id=a.id WHERE p.id=a.platform_model_id AND p.enabled AND p.validated)
+func workReceiverReady(protocolParam string) string {
+	return `a.enabled AND a.harness='pi' AND (
+ EXISTS(SELECT 1 FROM platform_model_profiles p WHERE p.id=a.model_profile_id AND p.workspace_id=a.workspace_id AND p.enabled AND p.validated AND p.protocol=ANY(` + protocolParam + `::text[]))
+ OR EXISTS(SELECT FROM platform_proxy_models p LEFT JOIN platform_agent_model_keys k ON k.agent_id=a.id WHERE p.id=a.platform_model_id AND p.enabled AND p.validated AND p.protocol=ANY(` + protocolParam + `::text[]) AND k.agent_id IS NOT NULL)
  OR (a.follows_default_model AND EXISTS(SELECT FROM platform_workspaces w JOIN LATERAL platform_assistant_default_model(w.id) d ON true WHERE w.id=a.workspace_id AND w.assistant_agent_id=a.id)))`
+}
 
 func discoverWorkEmployees(ctx context.Context, tx *sql.Tx, src workSource, q string) (any, error) {
 	if utf8.RuneCountInString(q) > 100 {
@@ -395,8 +404,8 @@ func discoverWorkEmployees(ctx context.Context, tx *sql.Tx, src workSource, q st
  ON v.package_id=p.id AND v.version=p.version AND v.workspace_id=p.workspace_id
  WHERE p.workspace_id=a.workspace_id AND p.agent_id=a.id AND manager_work_package_allows(v.snapshot,$2)
  ),'[]'::jsonb)
- FROM platform_agents a WHERE a.workspace_id=$1 AND a.id<>$2 AND manager_work_receiver_allows(a.id,$2) AND `+workReceiverReady+`
- AND ($3='' OR strpos(lower(a.name||' '||a.role),lower($3))>0) ORDER BY a.name,a.id LIMIT 100`, src.workspace, src.agent, strings.TrimSpace(q))
+ FROM platform_agents a WHERE a.workspace_id=$1 AND a.id<>$2 AND manager_work_receiver_allows(a.id,$2) AND `+workReceiverReady("$4")+`
+ AND ($3='' OR strpos(lower(a.name||' '||a.role),lower($3))>0) ORDER BY a.name,a.id LIMIT 100`, src.workspace, src.agent, strings.TrimSpace(q), platform.HarnessProtocols("pi"))
 	if err != nil {
 		return nil, err
 	}
@@ -572,7 +581,7 @@ func checkWorkActionAvailable(ctx context.Context, tx *sql.Tx, session, op, targ
 		return nil
 	}
 	var ready bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM platform_agents a WHERE a.id=$1 AND a.workspace_id=$2 AND a.id<>$3 AND manager_work_receiver_allows(a.id,$3) AND `+workReceiverReady+`)`, target, workspace, source).Scan(&ready)
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM platform_agents a WHERE a.id=$1 AND a.workspace_id=$2 AND a.id<>$3 AND manager_work_receiver_allows(a.id,$3) AND `+workReceiverReady("$4")+`)`, target, workspace, source, platform.HarnessProtocols("pi")).Scan(&ready)
 	if err == nil && !ready {
 		return service.Fail("work_receiver_unavailable", 409, "接手员工当前不可用")
 	}

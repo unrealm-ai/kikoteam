@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { supportsEmployeeHarness } from '../api/models';
+import { validateWorkforceModel } from '../utils/workforce-model';
 import { computed, inject, provide, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import {
   NAlert, NButton, NCheckbox, NDrawer, NDrawerContent, NInput, NModal, NSelect, NSkeleton, NTabs, NTabPane, NTag, useDialog, useMessage
@@ -7,6 +9,7 @@ import D2EmployeeAvatar from '../components/D2EmployeeAvatar.vue';
 import D2ChannelLogo from '../components/D2ChannelLogo.vue';
 import UnifiedDirectoryPicker, { type DirectoryPickItem, type DirectorySourceOption } from '../components/UnifiedDirectoryPicker.vue';
 import WorkforceDebugTab from '../components/workforce/WorkforceDebugTab.vue';
+import WorkforceCodexReasoning from '../components/workforce/WorkforceCodexReasoning.vue';
 import WorkforceEmployeeReuse from '../components/workforce/WorkforceEmployeeReuse.vue';
 import WorkforceDirectoryList from '../components/workforce/WorkforceDirectoryList.vue';
 import WorkforcePackagesTab from '../components/workforce/WorkforcePackagesTab.vue';
@@ -413,7 +416,9 @@ const personaEngineMeta = computed(() =>
 );
 
 const personaCompatibleModels = computed(() =>
-  filterModelsByEngine(modelsCatalog.value, personaExecutionEngine.value)
+  realPlatform
+    ? modelsCatalog.value.filter(m => m.enabled && supportsEmployeeHarness(m.protocol,personaExecutionEngine.value) && m.protocol !== 'codex_local')
+    : filterModelsByEngine(modelsCatalog.value, personaExecutionEngine.value)
 );
 
 const personaModelSelectOptions = computed(() =>
@@ -463,25 +468,10 @@ function handlePersonaEngineChange(nextEngineRaw: ExecutionEngine) {
   }
 }
 
-function validatePersonaEngineAndModel(draft: DigitalEmployee): { ok: true; engine: ExecutionEngine; modelName: string } | { ok: false } {
-  const engine = normalizeExecutionEngine(draft.executionEngine);
-  const engineMeta = getExecutionEngineMeta(engine);
-  const selectedModel = modelsCatalog.value.find(m => m.id === draft.modelId && m.enabled);
-  if (!draft.modelId || !selectedModel) {
-    message.warning(t('workforce.view.modelNotSelected', { engine: engineMeta.shortLabel }));
-    return { ok: false };
-  }
-  if (!isModelCompatibleWithEngine(selectedModel.protocol, engine)) {
-    message.warning(
-      t('workforce.view.modelIncompatible', {
-        model: selectedModel.name,
-        engine: engineMeta.shortLabel,
-        protocol: engineMeta.requiredProtocolLabel
-      })
-    );
-    return { ok: false };
-  }
-  return { ok: true, engine, modelName: selectedModel.name };
+function validatePersonaEngineAndModel(draft: DigitalEmployee) {
+  const validation = validateWorkforceModel(draft, parsedSnapshot.value, modelsCatalog.value, realPlatform);
+  if (!validation.ok) message.warning(validation.warning);
+  return validation;
 }
 
 const personaDirty = computed(() => {
@@ -1433,16 +1423,20 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
               <div class="fb-grid fb-grid-3">
                 <div class="fb-item">
                   <label>{{ t('workforce.create.engineLabel') }}</label>
+                  <span v-if="realPlatform">{{ t('workforce.employees.engineLockedValue', { name: personaEngineMeta.shortLabel }) }}</span>
                   <NSelect
+                    v-else
                     :value="personaExecutionEngine"
                     :disabled="!canManage"
-                    :options="realPlatform ? EXECUTION_ENGINE_OPTIONS.filter(option => option.value === 'pi') : EXECUTION_ENGINE_OPTIONS"
+                    :options="EXECUTION_ENGINE_OPTIONS"
                     @update:value="v => handlePersonaEngineChange((v as ExecutionEngine) || 'pi')"
                   />
                 </div>
                 <div class="fb-item">
                   <label>{{ t('workforce.view.bindBaseModelLabel') }}</label>
+                  <span v-if="realPlatform && currentEditingEmp.modelLocked">{{ t('workforce.employees.localModelLocked', { name: currentEditingEmp.modelName }) }}</span>
                   <NSelect
+                    v-else
                     :value="currentEditingEmp.modelId || null"
                     :disabled="!canManage || !personaModelSelectOptions.length"
                     :options="personaModelSelectOptions"
@@ -1451,7 +1445,11 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
                   />
                   <p v-if="realPlatform" class="field-note">{{ t('workforce.employees.modelNoFallbackHint') }}</p>
                 </div>
-                <div class="fb-item">
+                <div v-if="realPlatform && currentEditingEmp.codexReasoning" class="fb-item">
+                  <WorkforceCodexReasoning :reasoning="currentEditingEmp.codexReasoning" :value="currentEditingEmp.thinkingLevel"
+                    :disabled="!canManage" @update:value="v => { if (currentEditingEmp) { currentEditingEmp.thinkingLevel = v; recomputeDirty(); } }" />
+                </div>
+                <div v-else class="fb-item">
                   <label>{{ t('workforce.view.thinkingLevelLabel') }}</label>
                   <NSelect
                     v-model:value="currentEditingEmp.thinkingLevel"
@@ -1468,7 +1466,7 @@ function handleUnifiedPickerPick(item: DirectoryPickItem) {
                 </div>
               </div>
               <NAlert
-                v-if="!personaCompatibleModels.length"
+                v-if="!currentEditingEmp.modelLocked && !personaCompatibleModels.length"
                 type="warning"
                 :bordered="false"
                 style="margin-top: 4px;"

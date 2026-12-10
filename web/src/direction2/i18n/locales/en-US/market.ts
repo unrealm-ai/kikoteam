@@ -217,6 +217,7 @@ const market: Record<keyof typeof zh, string> = {
   'demo.default.cta': 'Try now',
 
   'identity.unnamed': 'Unnamed template',
+  'create.summaryHarness': "Engine: {name}",
 };
 
 export default market;

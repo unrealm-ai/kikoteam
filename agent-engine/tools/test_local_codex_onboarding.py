@@ -36,19 +36,31 @@ import time
 from urllib.parse import urlsplit
 
 assert "OPENAI_API_KEY" not in os.environ
-assert not (Path(os.environ["CODEX_HOME"]) / "auth.json").exists()
-assert 'cli_auth_credentials_store = "keyring"' in (
-    Path(os.environ["CODEX_HOME"]) / "config.toml").read_text()
+if sys.argv[1:] == ["--version"]:
+    print(os.environ.get("FAKE_CODEX_VERSION", "codex-cli 0.174.0"))
+    sys.exit(0)
 depth = int(os.environ.get("FAKE_CODEX_WRAPPER_DEPTH", "0"))
 if "FAKE_CODEX_WRAPPED_CHILD" not in os.environ:
     with open(os.environ["FAKE_CODEX_CALLS"], "a") as calls:
         calls.write(sys.argv[1] + "\n")
-if sys.argv[1:] == ["login", "status"]:
-    if os.environ.get("FAKE_CODEX_LOGIN_STALL"):
-        time.sleep(60)
-    sys.exit(0 if os.environ["FAKE_CODEX_AUTHORIZED"] == "yes" else 1)
-if sys.argv[1:] == ["login"]:
+native_home = Path(os.environ["FAKE_CODEX_NATIVE_HOME"])
+if sys.argv[1] == "login":
+    assert Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex"))) == native_home
+    if sys.argv[1:] == ["login", "status"]:
+        if os.environ.get("FAKE_CODEX_LOGIN_STALL"):
+            time.sleep(60)
+        if os.environ["FAKE_CODEX_AUTHORIZED"] != "yes":
+            print("Not logged in", file=sys.stderr)
+            sys.exit(1)
     sys.exit(0)
+managed_home = Path(os.environ["CODEX_HOME"])
+assert managed_home != native_home
+assert Path.home() == managed_home / "process-home"
+assert (managed_home / "auth.json").is_symlink()
+assert (managed_home / "auth.json").resolve() == native_home / "auth.json"
+config = (managed_home / "config.toml").read_text()
+assert 'cli_auth_credentials_store = "file"' in config
+assert "UNTRUSTED_NATIVE_CONFIG" not in config
 assert sys.argv[1] == "app-server"
 assert sys.argv[sys.argv.index("--ws-auth") + 1] == "capability-token"
 assert Path(sys.argv[sys.argv.index("--ws-token-file") + 1]).name == "app-server.capability"
@@ -110,9 +122,18 @@ class Onboarding(unittest.TestCase):
         code.chmod(0o700)
         self.calls = base / "calls"
         self.pids = base / "pids"
+        self.native = self.home / ".codex"
+        self.native.mkdir(mode=0o700)
+        self.native_config = '# UNTRUSTED_NATIVE_CONFIG should not enter isolated CX\n'
+        (self.native / "config.toml").write_text(self.native_config)
+        self.native_auth = self.native / "auth.json"
+        self.native_auth.write_text('{"fixture": "synthetic not a credential"}\n')
+        self.native_auth.chmod(0o600)
         self.env = {
             **os.environ,
             "HOME": str(self.home),
+            "CODEX_HOME": str(self.native),
+            "FAKE_CODEX_NATIVE_HOME": str(self.native),
             "PATH": f"{self.bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
             "OPENAI_API_KEY": "synthetic-credential-that-must-not-reach-the-child",
             "FAKE_CODEX_CALLS": str(self.calls),
@@ -165,7 +186,7 @@ class Onboarding(unittest.TestCase):
         root = Path(self.paths().stdout.strip())
         result = self.host("start", env={**self.env, "FAKE_CODEX_AUTHORIZED": "no"})
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("login once", result.stderr)
+        self.assertIn("Run codex login in your terminal", result.stderr)
         self.assertEqual(self.calls.read_text(), "login\n")
         self.assertEqual(list((root / "connection").iterdir()), [])
         self.assertEqual(self.host("login").returncode, 0)
@@ -201,6 +222,15 @@ class Onboarding(unittest.TestCase):
             pids = [int(line) for line in self.pids.read_text().splitlines()]
             self.assertEqual(len(pids), depth + 1)
             self.assertTrue(all(os.getpgid(pid) == pids[0] for pid in pids))
+            auth = root / "codex" / "auth.json"
+            self.assertEqual(auth.readlink(), self.native_auth)
+            self.assertEqual((self.native / "config.toml").read_text(), self.native_config)
+            # The reference still resolves after Codex's atomic token refresh.
+            replacement = self.native / "replacement.json"
+            replacement.write_text('{"fixture": "new synthetic value"}\n')
+            replacement.chmod(0o600)
+            replacement.replace(self.native_auth)
+            self.assertEqual(auth.read_bytes(), self.native_auth.read_bytes())
             verified = root / "connection" / ".env"
             self.assertFalse(verified.exists())  # Backend owns verification.
             verified.write_text("managed Record from Backend")
@@ -288,6 +318,26 @@ class Onboarding(unittest.TestCase):
         self.wait_until(lambda: (mail / "login-required").is_dir())
         self.assertEqual(self.calls.read_text(), "login\n")  # login status, not interactive login
         self.assertFalse((root / "connection" / "app-server.env").exists())
+
+    @unittest.skipUnless(SUPPORTED_HOST, "managed host Codex")
+    def test_nonshareable_native_login_does_not_request_second_login(self):
+        root = Path(self.paths().stdout.strip())
+        (self.native / "config.toml").write_text('cli_auth_credentials_store = "keyring"\n')
+        mail, _ = self.watcher(root)
+        (mail / "requested").touch(0o600)
+        self.wait_until(lambda: (mail / "auth-not-shareable").is_dir())
+        self.assertFalse((mail / "login-required").exists())
+        self.assertFalse((root / "connection" / "app-server.env").exists())
+        self.assertEqual(self.calls.read_text(), "login\n")
+
+    @unittest.skipUnless(SUPPORTED_HOST, "managed host Codex")
+    def test_old_cli_and_unsafe_auth_file_not_shared(self):
+        self.paths()
+        old = self.host("start", env={**self.env, "FAKE_CODEX_VERSION": "codex-cli 0.173.0"})
+        self.assertEqual(old.returncode, 22)
+        self.native_auth.chmod(0o644)
+        self.assertEqual(self.host("start").returncode, 22)
+        self.assertEqual(self.calls.read_text(), "login\nlogin\n")
 
     @unittest.skipUnless(SUPPORTED_HOST, "managed host Codex")
     def test_watcher_stalled_login_check_is_bounded(self):

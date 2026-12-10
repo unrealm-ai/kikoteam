@@ -48,7 +48,9 @@ func (p ManagedLocalCodexProbe) Verify(ctx context.Context, modelID string) (*pl
 	}
 	switch {
 	case errors.Is(err, localcodex.ErrLoginRequired):
-		return nil, errors.New("请在宿主机运行 ./start.sh codex login 登录一次，然后重新测试 / Sign in once on the host, then retry")
+		return nil, errors.New("宿主机的 Codex 尚未登录。请在宿主机终端运行 codex login，然后重新测试 / Run codex login in the host terminal, then retry")
+	case errors.Is(err, localcodex.ErrAuthNotShareable):
+		return nil, errors.New("宿主机 Codex 已登录，但当前登录存储不能安全复用，无需再次登录。请检查宿主机启动日志 / Host Codex is signed in, but its credential store cannot be reused safely. Check the host launcher log")
 	case errors.Is(err, localcodex.ErrCLIMissing):
 		return nil, errors.New("请先在宿主机安装 Codex CLI，然后重新测试 / Install the Codex CLI on the host, then retry")
 	case errors.Is(err, localcodex.ErrStartFailed):

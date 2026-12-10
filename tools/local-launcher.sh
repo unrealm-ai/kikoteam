@@ -23,7 +23,7 @@ compose_include_xhs=no
 usage() {
     printf '%s\n' '用法：./start.sh [init|up|restart|down|status|logs|xhs] [--update]' \
         '小红书和本地 Codex 按需自动启动；xhs、codex start 仅用于排障。' \
-        '用法：./start.sh codex login（仅在首次登录或登录失效时使用）' \
+        '宿主机 Codex 未登录或失效时，在终端运行 codex login。' \
         '默认执行 up，使用当前本地源码。restart 或 --update 先快进更新再启动。'
 }
 
@@ -386,7 +386,10 @@ start_codex_watcher() {
     [ "$managed_codex" = yes ] || return 0
     [ -f "$root/agent-engine/tools/local-codex-watcher.sh" ] || return 0
     mkdir -m 700 "$cx_data_root/activation/enabled" 2>/dev/null || :
-    nohup /bin/sh "$root/agent-engine/tools/local-codex-watcher.sh" </dev/null >/dev/null 2>&1 &
+    # The watcher outlives this invocation, including non-interactive start
+    # shells. Give just this optional job its own process group.
+    /bin/bash -c 'set -m; nohup /bin/sh "$1" </dev/null >/dev/null 2>>"$2" & disown "$!"' \
+        sh "$root/agent-engine/tools/local-codex-watcher.sh" "$cx_data_root/watcher-supervisor.log"
 }
 
 stop_codex_watcher() {

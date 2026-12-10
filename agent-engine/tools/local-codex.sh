@@ -127,10 +127,12 @@ login_result=0
 wait "$child" || login_result=$?
 child=
 owned_group=
-if (( login_result != 0 )); then
-    printf '%s\n' 'No usable Codex login in the managed host store. Run ./start.sh codex login once, then retry.' >&2
-    exit 20
-fi
+case "$login_result" in
+    0) ;;
+    20) printf '%s\n' 'The host Codex CLI is not signed in. Run codex login in your terminal, then retry.' >&2; exit 20 ;;
+    22) printf '%s\n' 'The host Codex CLI is signed in but its login cannot be shared safely. A second login is not needed.' >&2; exit 22 ;;
+    *) fail 'The native Codex login check failed; check host CLI configuration.' ;;
+esac
 start_job start "$port" "$capability"
 [[ -n "$owned_group" ]] || fail 'The host App Server exited during startup.'
 printf '%s\n' 'Codex login check passed; waiting for the owned App Server listener.' >&2

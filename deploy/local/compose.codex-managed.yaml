@@ -1,22 +1,23 @@
 # Optional local host recovery. Add after compose.codex.yaml.
-# The connection directory is intentionally outside the workspace/Runner storage.
+# Keep this mount separate from the workspace and activation mounts. A nested
+# workspaces mount under the read-only Engine connection makes Linux runc fail.
 services:
   backend:
     environment:
-      KIKO_LOCAL_CODEX_CONNECTION_DIR: /run/kiko-local-codex
+      KIKO_LOCAL_CODEX_CONNECTION_DIR: /run/kiko-local-codex-connection
     volumes:
       - type: bind
         source: ${KIKO_LOCAL_CODEX_CONNECTION_HOST_DIR:?set a private host connection directory}
-        target: /run/kiko-local-codex
+        target: /run/kiko-local-codex-connection
         bind:
           create_host_path: false
   agent-engine:
     environment:
-      KIKO_LOCAL_CODEX_CONNECTION_DIR: /run/kiko-local-codex
+      KIKO_LOCAL_CODEX_CONNECTION_DIR: /run/kiko-local-codex-connection
     volumes:
       - type: bind
         source: ${KIKO_LOCAL_CODEX_CONNECTION_HOST_DIR:?set a private host connection directory}
-        target: /run/kiko-local-codex
+        target: /run/kiko-local-codex-connection
         read_only: true
         bind:
           create_host_path: false

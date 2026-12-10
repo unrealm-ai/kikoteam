@@ -118,7 +118,7 @@ func TestHostWakeReturnsActionablePrerequisiteWithoutStarting(t *testing.T) {
 		name string
 		want error
 	}{
-		{"login-required", ErrLoginRequired}, {"cli-missing", ErrCLIMissing}, {"failed", ErrStartFailed},
+		{"login-required", ErrLoginRequired}, {"cli-missing", ErrCLIMissing}, {"auth-not-shareable", ErrAuthNotShareable}, {"failed", ErrStartFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, wake := testActivationDirs(t)

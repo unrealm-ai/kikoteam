@@ -11,9 +11,10 @@ import (
 const ActivationEnv = "KIKO_LOCAL_CODEX_ACTIVATION_DIR"
 
 var (
-	ErrLoginRequired = errors.New("host Codex sign-in is required")
-	ErrCLIMissing    = errors.New("host Codex CLI is missing")
-	ErrStartFailed   = errors.New("host Codex App Server did not start")
+	ErrLoginRequired    = errors.New("host Codex sign-in is required")
+	ErrCLIMissing       = errors.New("host Codex CLI is missing")
+	ErrStartFailed      = errors.New("host Codex App Server did not start")
+	ErrAuthNotShareable = errors.New("host Codex login cannot be reused safely")
 )
 
 // AwaitConnection is used only for explicitly managed local host launches.
@@ -109,6 +110,8 @@ func activationFailure(root *os.Root) error {
 		return ErrLoginRequired
 	case activationMarker(root, "cli-missing", cooldown):
 		return ErrCLIMissing
+	case activationMarker(root, "auth-not-shareable", cooldown):
+		return ErrAuthNotShareable
 	case activationMarker(root, "failed", cooldown):
 		return ErrStartFailed
 	}

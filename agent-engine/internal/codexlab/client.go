@@ -64,6 +64,7 @@ type Provider struct {
 	BaseURL           string
 	APIKey            string
 	Effort            string
+	Ephemeral         bool
 	TrustedCompletion string // Fixed Engine scene guidance, never a receipt, answer, or model-provided marker.
 }
 
@@ -262,6 +263,12 @@ func (e Endpoint) Start(ctx context.Context, model, cwd, instructions, native st
 		return nil, errors.New("unsupported Codex model protocol")
 	}
 	method := "thread/start"
+	if provider.Ephemeral {
+		if native != "" {
+			return nil, errors.New("ephemeral Codex sessions cannot resume native history")
+		}
+		opts["ephemeral"] = true
+	}
 	if native != "" {
 		method = "thread/resume"
 		opts["threadId"] = native

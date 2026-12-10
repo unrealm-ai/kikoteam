@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -51,6 +52,28 @@ func (w *Worker) prepareConfiguration(ctx context.Context, current repository.Wo
 	}
 	if restrictedChatConfirmation(cfg) {
 		return w.prepareRestrictedConfirmation(out, turn.Input.ID, cfg)
+	}
+	if lane := groupLane(current, cfg, turn.Input); lane.isolated && cfg.Configuration.Harness != "codex" {
+		if lane.persistent {
+			if err := os.MkdirAll(filepath.Dir(native), 0700); err != nil {
+				return out, "", err
+			}
+			if err := ensurePrivateDir(native); err != nil {
+				return out, "", err
+			}
+			out.Directory, err = lane.directory(native)
+			if err == nil {
+				out.RuntimeDirectory, err = lane.directory(temp)
+			}
+		} else {
+			var isolated string
+			isolated, err = groupTurnDirectory(temp, turn.ID)
+			out.Directory = filepath.Join(isolated, "history")
+			out.RuntimeDirectory = filepath.Join(isolated, "runtime")
+		}
+		if err != nil {
+			return out, "", err
+		}
 	}
 	if turn.Input.CorrectionOnly {
 		out.PlanOnly = true

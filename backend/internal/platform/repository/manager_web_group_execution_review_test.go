@@ -115,7 +115,7 @@ func TestWebGroupHarnessPromptsUseEachTaskActor(t *testing.T) {
 // This is a real PostgreSQL/service integration test. Persisted synthetic turns
 // stand in for the external model; no provider, tool, or sandbox is contacted.
 func TestWebGroupDelegationReportReview(t *testing.T) {
-	for _, revoke := range []string{"none", "member", "employee"} {
+	for _, revoke := range []string{"none", "usage", "member", "employee"} {
 		t.Run(revoke, func(t *testing.T) { reviewWebGroupDelegation(t, revoke) })
 	}
 }
@@ -192,13 +192,23 @@ func reviewWebGroupDelegation(t *testing.T, revoke string) {
 	if _, _, err = s.HarnessConfig(ctx, engine, task, assignment, generation, taskInput); err != nil {
 		t.Fatal("task config blocked", err)
 	}
+	if revoke == "usage" {
+		reviewExec(t, db, `UPDATE platform_agents SET usage_config=jsonb_set(usage_config,'{access,group_members_enabled}','false'::jsonb),admission_epoch=admission_epoch+1 WHERE id=$1`, agent)
+		var live bool
+		if err = db.QueryRow(`SELECT platform_web_group_agent_allowed($1,$2,$3,$4)`, w, group, agent, actor).Scan(&live); err != nil || live {
+			t.Fatal("test must remove current ordinary usage", live, err)
+		}
+		if _, _, err = s.HarnessConfig(ctx, engine, task, assignment, generation, taskInput); err != nil {
+			t.Fatal("accepted task changed authority after usage edit", err)
+		}
+	}
 	if revoke == "member" {
 		reviewExec(t, db, `UPDATE platform_web_group_members SET status='removed',admission_epoch=admission_epoch+1 WHERE group_id=$1 AND user_id=$2`, group, actor)
 	}
 	if revoke == "employee" {
 		reviewExec(t, db, `UPDATE platform_web_group_agents SET status='removed',admission_epoch=admission_epoch+1 WHERE group_id=$1 AND agent_id=$2`, group, agent)
 	}
-	if revoke != "none" {
+	if revoke == "member" || revoke == "employee" {
 		if _, _, err = s.HarnessConfig(ctx, engine, task, assignment, generation, taskInput); err == nil {
 			t.Fatal("revocation did not fence runtime")
 		}
@@ -208,7 +218,7 @@ func reviewWebGroupDelegation(t *testing.T, revoke string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if revoke != "none" {
+	if revoke == "member" || revoke == "employee" {
 		if report.Status != "suppressed" || report.TargetInputID != nil {
 			t.Fatal("late report leaked", report)
 		}

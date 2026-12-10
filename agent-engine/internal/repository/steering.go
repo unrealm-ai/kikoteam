@@ -23,8 +23,8 @@ func (s *Store) ClaimSteering(ctx context.Context, w Work, t Turn) (*Input, erro
  AND COALESCE(c.lifecycle,sp.lifecycle)='active' AND a.enabled AND root.work_submission_id IS NULL
  AND NOT EXISTS(SELECT FROM manager_human_requests h JOIN manager_inputs origin ON origin.id=h.authority_input_id
  WHERE h.id=root.human_request_id AND origin.work_submission_id IS NOT NULL)
- AND root.source_kind<>'task_report' AND root.admission_epoch=a.admission_epoch
- AND CASE WHEN r.input_id IS NULL THEN manager_input_actor_allowed(root.id) ELSE manager_human_chat_input_allowed(root.id) END
+ AND root.source_kind<>'task_report' AND manager_execution_epoch_matches(root.id,a.admission_epoch)
+ AND CASE WHEN r.input_id IS NULL THEN manager_runtime_input_actor_allowed(root.id) ELSE manager_human_chat_input_allowed(root.id) END
  FROM manager_sessions s LEFT JOIN manager_conversations c ON c.id=s.conversation_id
  LEFT JOIN manager_task_spaces sp ON sp.id=s.task_space_id JOIN platform_agents a ON a.id=s.agent_id
  JOIN manager_inputs root ON root.id=$3 AND root.session_id=s.id
@@ -44,8 +44,8 @@ func (s *Store) ClaimSteering(ctx context.Context, w Work, t Turn) (*Input, erro
  AND i.confirmation_request_id IS NULL AND i.human_request_id IS NULL AND i.work_submission_id IS NULL
  AND i.trigger_event_id IS NOT DISTINCT FROM root.trigger_event_id AND i.submitted_by IS NOT DISTINCT FROM root.submitted_by
  AND i.channel_principal_id IS NOT DISTINCT FROM root.channel_principal_id AND i.channel_generation IS NOT DISTINCT FROM root.channel_generation
- AND i.admission_epoch=a.admission_epoch AND (restricted.input_id IS NOT NULL)=$4
- AND ($4 OR manager_input_actor_allowed(i.id))`, w.SessionID, t.Input.ID, w.AgentID, restricted).Scan(&v.ID, &v.Seq, &v.Text, &v.SubmittedBy, &v.ChannelPrincipalID, &v.PrincipalType, &v.NeedsContextReceipt, &v.CreatedAt)
+ AND manager_execution_epoch_matches(i.id,a.admission_epoch) AND manager_chat_admission_matches(root.id,i.id) AND (restricted.input_id IS NOT NULL)=$4
+ AND ($4 OR manager_runtime_input_actor_allowed(i.id))`, w.SessionID, t.Input.ID, w.AgentID, restricted).Scan(&v.ID, &v.Seq, &v.Text, &v.SubmittedBy, &v.ChannelPrincipalID, &v.PrincipalType, &v.NeedsContextReceipt, &v.CreatedAt)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

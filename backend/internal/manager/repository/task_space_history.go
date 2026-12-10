@@ -27,12 +27,12 @@ const taskSpaceHistorySourceSQL = `SELECT s.workspace_id,s.task_space_id,t.id
  WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND i.id=$5
  AND t.assignment_id=$3 AND t.generation=$4 AND t.status='running' AND i.status='started' AND i.turn_id=t.id
  AND s.mode='task' AND NOT s.card_handoff_execution AND k.card_title IS NOT NULL AND k.trigger_id=s.trigger_id AND s.trigger_id IS NOT NULL AND s.lifecycle='active' AND p.lifecycle='active'
- AND s.stop_revision=s.applied_stop_revision AND a.enabled AND i.admission_epoch=a.admission_epoch
+ AND s.stop_revision=s.applied_stop_revision AND a.enabled AND manager_execution_epoch_matches(i.id,a.admission_epoch)
  AND manager_input_actor_allowed(i.id)
  AND EXISTS (
    SELECT 1 FROM manager_triggers b JOIN manager_trigger_events e ON e.trigger_id=b.id
    WHERE b.id=s.trigger_id AND b.enabled AND b.workspace_id=s.workspace_id AND b.agent_id=s.agent_id
-   AND b.version=s.trigger_version AND e.binding_version=b.version AND e.status='accepted'
+   AND s.trigger_version>=b.min_execution_version AND e.binding_version BETWEEN s.trigger_version AND b.version AND e.status='accepted'
    AND e.id=i.trigger_event_id AND e.workspace_id=s.workspace_id AND e.task_id=s.task_id AND e.session_id=s.id
    AND e.input_id=COALESCE(h.authority_input_id,i.id)
  )`

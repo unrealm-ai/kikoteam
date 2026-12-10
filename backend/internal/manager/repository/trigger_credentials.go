@@ -131,12 +131,18 @@ func (s *Store) RevokeTriggerCredential(ctx context.Context, w, actor, agent, id
 		if e != nil {
 			return e
 		}
-		var got string
-		if e = tx.QueryRowContext(ctx, `UPDATE manager_trigger_credentials SET status='revoked' WHERE trigger_id=$1 AND key_id=$2 RETURNING key_id`, id, key).Scan(&got); e != nil {
+		var status string
+		if e = tx.QueryRowContext(ctx, `SELECT status FROM manager_trigger_credentials WHERE trigger_id=$1 AND key_id=$2 FOR UPDATE`, id, key).Scan(&status); e != nil {
 			return visibleError(e)
 		}
+		if status != "active" {
+			return nil
+		}
+		if _, e = tx.ExecContext(ctx, `UPDATE manager_trigger_credentials SET status='revoked' WHERE trigger_id=$1 AND key_id=$2`, id, key); e != nil {
+			return e
+		}
 		// Rotation revocation fences pending/in-flight runs; another key cannot revive the old binding generation.
-		if _, e = tx.ExecContext(ctx, `UPDATE manager_triggers SET version=version+1,updated_at=now(),next_due=NULL WHERE id=$1`, id); e != nil {
+		if _, e = tx.ExecContext(ctx, `UPDATE manager_triggers SET min_execution_version=version+1,version=version+1,updated_at=now(),next_due=NULL WHERE id=$1`, id); e != nil {
 			return e
 		}
 		return s.stopTriggerSessions(ctx, tx, b)

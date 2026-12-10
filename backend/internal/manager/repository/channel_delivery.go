@@ -338,7 +338,7 @@ func (s *Store) AuthorizeChannelDelivery(ctx context.Context, id, lease string) 
 	}
 	var allowed bool
 	// Fixed refusals may be sent to an authenticated inbound sender without
-	// granting them access to a conversation. Model output always rechecks ACL.
+	// granting them access to a conversation. Model output must keep the authorized destination.
 	e = tx.QueryRowContext(ctx, `SELECT `+deliveryAllowedExpression+` FROM manager_channel_deliveries d JOIN manager_channel_inbox n ON n.id=d.inbox_id JOIN platform_channel_bindings b ON b.id=d.binding_id JOIN platform_agents a ON a.id=b.agent_id WHERE d.id=$1 AND d.lease_token=$2 AND d.status='leased' AND d.lease_until>now() FOR UPDATE OF d FOR SHARE OF b,a`, id, lease).Scan(&allowed)
 	if errors.Is(e, sql.ErrNoRows) {
 		return out, service.Fail("lease_lost", 409, "投递租约已失效")
@@ -392,17 +392,20 @@ const deliveryAllowedExpression = `b.enabled AND b.connection_generation=d.conne
  JOIN manager_sessions rs ON rs.id=ri.session_id JOIN manager_conversations rc ON rc.id=rs.conversation_id
  WHERE ri.id=n.input_id AND rs.conversation_id=n.conversation_id AND rs.mode='chat' AND rs.lifecycle='active'
   AND rc.lifecycle='active' AND ri.source_kind='user' AND ri.status IN ('started','processed')
-  AND ri.admission_epoch=a.admission_epoch AND ri.seq>rs.stop_input_seq AND manager_input_actor_allowed(ri.id)))
+  AND manager_execution_epoch_matches(ri.id,a.admission_epoch) AND ri.seq>rs.stop_input_seq AND manager_runtime_input_actor_allowed(ri.id)))
  AND (d.kind NOT LIKE 'process_reply:%' OR EXISTS(
   SELECT FROM manager_inputs i JOIN manager_turns t ON t.input_id=i.id
   JOIN manager_process_completions p ON (p.session_id,p.process_id)=(i.session_id,i.process_completion_id)
   WHERE d.kind='process_reply:'||t.id::text AND p.reply_origin_input_id=n.input_id
-  AND manager_input_actor_allowed(i.id) AND manager_input_actor_allowed(n.input_id)))
+  AND manager_runtime_input_actor_allowed(i.id) AND manager_runtime_input_actor_allowed(n.input_id)))
  AND (d.artifact_id IS NULL OR NOT EXISTS(
   SELECT FROM manager_artifact_selections sel JOIN manager_turns t ON t.id=sel.chat_turn_id
   JOIN manager_inputs i ON i.id=t.input_id
   WHERE sel.inbox_id=d.inbox_id AND d.kind='artifact:'||t.id::text||':'||sel.artifact_id::text
-  AND i.process_completion_id IS NOT NULL AND NOT (manager_input_actor_allowed(i.id) AND manager_input_actor_allowed(n.input_id))))
+  AND i.process_completion_id IS NOT NULL AND NOT (manager_runtime_input_actor_allowed(i.id) AND manager_runtime_input_actor_allowed(n.input_id))))
  AND CASE d.kind WHEN 'fixed' THEN true
- ELSE a.enabled AND (manager_channel_actor_allowed(n.principal_id,n.conversation_id,d.connection_generation)
+ ELSE a.enabled AND (CASE
+ WHEN d.kind IN ('reply','reply_now') OR d.kind LIKE 'chat_intermediate:%' OR d.kind LIKE 'task_reply:%' OR d.kind LIKE 'process_reply:%' OR (d.artifact_id IS NOT NULL AND d.kind LIKE 'artifact:%')
+ THEN COALESCE(manager_admitted_chat_input_live(n.input_id),manager_channel_actor_allowed(n.principal_id,n.conversation_id,d.connection_generation))
+ ELSE manager_channel_actor_allowed(n.principal_id,n.conversation_id,d.connection_generation) END
  OR (d.kind='reply' AND manager_human_chat_input_allowed(n.input_id))) END`

@@ -13,8 +13,10 @@ import (
 // transaction. Asset and network I/O are deliberately outside that transaction.
 func SnapshotCapabilities(ctx context.Context, tx *sql.Tx, w, actor, employee string) (service.ExecutionCapabilities, error) {
 	out := service.ExecutionCapabilities{ID: service.NewID(), Packages: []service.CapabilityPackage{}, Accounts: []service.RuntimeAccountPin{}}
-	if err := authorizeSnapshotSource(ctx, tx, w, actor, employee); err != nil {
-		return out, err
+	if !service.ValidatedChatIntake(ctx) {
+		if err := authorizeSnapshotSource(ctx, tx, w, actor, employee); err != nil {
+			return out, err
+		}
 	}
 	selectedIDs, debug, err := debugPackageSelection(ctx, tx, w, employee)
 	if err != nil {

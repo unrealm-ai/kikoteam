@@ -88,7 +88,7 @@ func (s *Store) insertChatSchedule(ctx context.Context, t *sessionTx, scope serv
 		return "", err
 	}
 	id := service.NewID()
-	_, err = t.tx.ExecContext(ctx, `INSERT INTO manager_chat_schedules(id,workspace_id,source_session_id,source_input_id,actor_id,title,instruction,rule,attachment_ids,attachment_paths,status,next_due) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'active',$11)`, id, scope.WorkspaceID, scope.Identity.SessionID, scope.InputID, scope.ActorID, q.Title, q.Instruction, rule, ids, paths, due)
+	_, err = t.tx.ExecContext(ctx, `INSERT INTO manager_chat_schedules(id,workspace_id,source_session_id,source_input_id,actor_id,title,instruction,rule,attachment_ids,attachment_paths,status,next_due,authorization_input_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'active',$11,$4)`, id, scope.WorkspaceID, scope.Identity.SessionID, scope.InputID, scope.ActorID, q.Title, q.Instruction, rule, ids, paths, due)
 	return id, err
 }
 
@@ -139,7 +139,9 @@ func updateChatSchedule(ctx context.Context, tx *sql.Tx, scope service.Delegatio
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE manager_chat_schedules SET instruction=COALESCE(NULLIF($2,''),instruction),title=COALESCE($3,title),rule=$4,next_due=$5,status=$6,version=version+1 WHERE id=$1`, q.ID, q.Instruction, q.Title, raw, next, status)
+	_, err = tx.ExecContext(ctx, `UPDATE manager_chat_schedules SET instruction=COALESCE(NULLIF($2,''),instruction),title=COALESCE($3,title),rule=$4,next_due=$5,status=$6,version=version+1,
+ authorization_input_id=CASE WHEN $2<>'' AND $2<>instruction THEN $7 ELSE authorization_input_id END
+ WHERE id=$1`, q.ID, q.Instruction, q.Title, raw, next, status, scope.InputID)
 	return err
 }
 
@@ -225,8 +227,8 @@ func (s *Store) LoadChatScheduleDispatch(ctx context.Context, id string, tick se
 	var generation int64
 	var rule, ids, paths []byte
 	var group bool
-	err := s.DB.QueryRowContext(ctx, `SELECT p.workspace_id,p.actor_id,p.source_session_id,p.source_input_id,c.id,c.agent_id,p.title,p.instruction,p.rule,p.attachment_ids,p.attachment_paths,i.channel_principal_id,COALESCE(i.channel_generation,0),c.web_group_id IS NOT NULL,clock_timestamp()
- FROM manager_chat_schedules p JOIN manager_sessions s ON s.id=p.source_session_id JOIN manager_conversations c ON c.id=s.conversation_id JOIN manager_inputs i ON i.id=p.source_input_id AND i.session_id=s.id
+	err := s.DB.QueryRowContext(ctx, `SELECT p.workspace_id,p.actor_id,p.source_session_id,i.id,c.id,c.agent_id,p.title,p.instruction,p.rule,p.attachment_ids,p.attachment_paths,i.channel_principal_id,COALESCE(i.channel_generation,0),c.web_group_id IS NOT NULL,clock_timestamp()
+ FROM manager_chat_schedules p JOIN manager_sessions s ON s.id=p.source_session_id JOIN manager_conversations c ON c.id=s.conversation_id JOIN manager_inputs i ON i.id=COALESCE(p.authorization_input_id,p.source_input_id) AND i.session_id=s.id
  WHERE p.id=$1 AND p.status='active' AND p.version=$2 AND p.next_due=$3`, id, tick.Version, tick.ExpectedDue).
 		Scan(&p.Scope.WorkspaceID, &p.Scope.ActorID, &p.Scope.Identity.SessionID, &p.Scope.InputID, &p.Scope.ConversationID, &p.Scope.AgentID, &p.Title, &p.Instruction, &rule, &ids, &paths, &principal, &generation, &group, &p.Now)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -256,11 +258,14 @@ func (s *Store) lockChatScheduleRun(ctx context.Context, tx *sql.Tx, t service.T
 	run := t.ChatSchedule
 	var valid bool
 	err := tx.QueryRowContext(ctx, `SELECT s.lifecycle='active' AND s.mode='chat' AND s.conversation_id=$8 AND s.workspace_id=$4
- AND i.source_kind='user' AND i.trigger_agent_loop AND i.status NOT IN ('rejected','canceled') AND manager_input_actor_allowed(i.id)
- AND COALESCE(i.submitted_by,i.channel_principal_id)=$5 AND a.admission_epoch=i.admission_epoch AND p.next_due<=clock_timestamp()
- FROM manager_chat_schedules p JOIN manager_sessions s ON s.id=p.source_session_id JOIN manager_inputs i ON i.id=p.source_input_id AND i.session_id=s.id
+ AND i.source_kind='user' AND i.trigger_agent_loop AND i.status NOT IN ('rejected','canceled')
+ AND a.enabled AND (i.chat_admission_snapshot IS NOT NULL OR a.admission_epoch=i.admission_epoch)
+ AND manager_runtime_input_actor_allowed(i.id)
+ AND COALESCE(manager_admitted_chat_input_live(p.source_input_id),true)
+ AND COALESCE(i.submitted_by,i.channel_principal_id)=$5 AND p.next_due<=clock_timestamp()
+ FROM manager_chat_schedules p JOIN manager_sessions s ON s.id=p.source_session_id JOIN manager_inputs i ON i.id=COALESCE(p.authorization_input_id,p.source_input_id) AND i.session_id=s.id
  JOIN platform_agents a ON a.id=s.agent_id
- WHERE p.id=$1 AND p.version=$2 AND p.next_due=$3 AND p.status='active' AND p.workspace_id=$4 AND p.actor_id=$5 AND p.source_session_id=$6 AND p.source_input_id=$7
+ WHERE p.id=$1 AND p.version=$2 AND p.next_due=$3 AND p.status='active' AND p.workspace_id=$4 AND p.actor_id=$5 AND p.source_session_id=$6 AND COALESCE(p.authorization_input_id,p.source_input_id)=$7
  FOR UPDATE OF p FOR SHARE OF s`, run.ID, run.Tick.Version, run.Tick.ExpectedDue, t.Workspace, t.Actor, t.Source.SessionID, t.SourceInputID, t.Conversation).Scan(&valid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return service.Fail("chat_schedule_stale", 409, "定时计划已变更")
@@ -276,9 +281,9 @@ func (s *Store) lockChatScheduleRun(ctx context.Context, tx *sql.Tx, t service.T
 func (t *sessionTx) insertScheduledTaskCard(id string, source *string) error {
 	var instruction string
 	err := t.tx.QueryRowContext(t.ctx, `INSERT INTO manager_tasks(id,workspace_id,conversation_id,source_chat_session_id,source_chat_input_id,agent_id,card_title,card_goal)
- SELECT $1,$2,$3,$4,$5,$6,COALESCE(NULLIF(p.title,''),'对话定时任务'),p.instruction
- FROM manager_chat_schedules p WHERE p.id=$7 AND p.version=$8 RETURNING card_goal`,
-		id, t.target.Workspace, t.target.Conversation, source, t.target.SourceInputID, t.state.AgentID, t.target.ChatSchedule.ID, t.target.ChatSchedule.Tick.Version).Scan(&instruction)
+ SELECT $1,$2,$3,$4,p.source_input_id,$5,COALESCE(NULLIF(p.title,''),'对话定时任务'),p.instruction
+ FROM manager_chat_schedules p WHERE p.id=$6 AND p.version=$7 RETURNING card_goal`,
+		id, t.target.Workspace, t.target.Conversation, source, t.state.AgentID, t.target.ChatSchedule.ID, t.target.ChatSchedule.Tick.Version).Scan(&instruction)
 	if err != nil {
 		return err
 	}

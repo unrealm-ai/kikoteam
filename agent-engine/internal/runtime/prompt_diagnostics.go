@@ -73,12 +73,8 @@ func readChatMCPReadiness(dir, input string) (trace chatMCPReadiness, ok bool) {
 	return trace, true
 }
 
-func (w *Worker) logChatMCPReadiness(ctx context.Context, work repository.Work, turn repository.Turn) {
-	if w.Log == nil || work.Mode != "chat" {
-		return
-	}
-	dir, err := sessionNodePath("temp", work.SessionID)
-	if err != nil {
+func (w *Worker) logChatMCPReadiness(ctx context.Context, work repository.Work, turn repository.Turn, dir string) {
+	if w.Log == nil || work.Mode != "chat" || dir == "" {
 		return
 	}
 	trace, ok := readChatMCPReadiness(dir, turn.Input.ID)
@@ -132,7 +128,7 @@ func firstPiOutput(u pi.Update) bool {
 	}
 }
 
-func (w *Worker) logPiPromptTiming(ctx context.Context, work repository.Work, turn repository.Turn, entered, submitted, accepted, firstOutput time.Time, refresh time.Duration) {
+func (w *Worker) logPiPromptTiming(ctx context.Context, work repository.Work, turn repository.Turn, dir string, entered, submitted, accepted, firstOutput time.Time, refresh time.Duration) {
 	if w.Log == nil {
 		return
 	}
@@ -146,7 +142,7 @@ func (w *Worker) logPiPromptTiming(ctx context.Context, work repository.Work, tu
 	if !firstOutput.IsZero() {
 		f = append(f, "first_assistant_delta_ms", firstOutput.Sub(submitted).Milliseconds())
 	}
-	if dir, err := sessionNodePath("temp", work.SessionID); err == nil {
+	if dir != "" {
 		if tm, ok := readPiPromptTiming(dir, turn.Input.ID, submitted, finished); ok {
 			base := submitted.UnixMilli()
 			f = append(f, "tools_ready_ms", tm.Ready-base, "tools_prepare_ms", tm.Prepare)

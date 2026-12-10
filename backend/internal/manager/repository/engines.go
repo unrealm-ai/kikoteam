@@ -199,7 +199,7 @@ func (s *Store) Assignments(ctx context.Context, engine string) ([]service.Assig
 	return items, rows.Err()
 }
 
-const ordinaryChatInput = `manager_ordinary_chat_input(i.id)`
+const ordinaryChatInput = `(manager_ordinary_chat_source(i.id) AND manager_runtime_input_actor_allowed(i.id))`
 
 // Only the server can enqueue an inline system card supplement; it is distinct
 // from both ordinary chat and task-mode supplements from any source.
@@ -238,10 +238,11 @@ func (s *Store) HarnessConfig(ctx context.Context, engine, session, assignment s
 	var file service.WebhookFile
 	var data []byte
 	var actor, preference string
+	var acceptedTask bool
 	cfg.InputID = input
-	err := s.DB.QueryRowContext(ctx, `SELECT s.id,s.workspace_id,s.agent_id,COALESCE(s.conversation_id::text,''),COALESCE(s.task_space_id::text,''),COALESCE(s.task_id::text,''),s.mode,s.configuration,COALESCE(i.submitted_by::text,i.channel_principal_id::text,''),COALESCE(s.trigger_id::text,''),COALESCE(s.trigger_version,0),COALESCE(i.trigger_event_id::text,''),i.channel_principal_id,COALESCE(i.channel_generation,0),c.web_group_id IS NOT NULL,i.source_kind='task_report',
+	err := s.DB.QueryRowContext(ctx, `SELECT s.id,s.workspace_id,s.agent_id,COALESCE(s.conversation_id::text,''),COALESCE(s.task_space_id::text,''),COALESCE(s.task_id::text,''),s.mode,s.configuration,COALESCE(i.submitted_by::text,i.channel_principal_id::text,''),COALESCE(s.trigger_id::text,''),COALESCE(we.binding_version,s.trigger_version,0),COALESCE(i.trigger_event_id::text,''),i.channel_principal_id,COALESCE(i.channel_generation,0),c.web_group_id IS NOT NULL,i.source_kind='task_report',
  (i.source_kind<>'user' OR i.card_control_supplement OR i.human_request_id IS NOT NULL OR i.confirmation_request_id IS NOT NULL),
- COALESCE((s.mode='task' OR manager_ordinary_chat_input(i.id)) AND i.source_kind='user' AND i.trigger_agent_loop AND i.trigger_event_id IS NULL
+ COALESCE((s.mode='task' OR (manager_ordinary_chat_source(i.id) AND manager_runtime_input_actor_allowed(i.id))) AND i.source_kind='user' AND i.trigger_agent_loop AND i.trigger_event_id IS NULL
  AND i.work_assignment_id IS NULL AND i.confirmation_request_id IS NULL AND s.trigger_id IS NULL
  AND (manager_web_chat_allowed(c,i.submitted_by) OR (c.channel_chat_type='direct' AND i.channel_principal_id IS NOT NULL))
  AND NOT EXISTS(SELECT FROM manager_tasks k JOIN manager_inputs orig ON orig.id=k.source_chat_input_id
@@ -250,7 +251,7 @@ func (s *Store) HarnessConfig(ctx context.Context, engine, session, assignment s
  `+cardChatExecutionInput+`,
  s.mode='chat' AND c.channel_binding_id IS NOT NULL,
  s.mode='chat' AND COALESCE(c.web_user_id IS NOT NULL OR (c.channel_chat_type='direct' AND c.channel_thread_id='' AND c.channel_created_by IS NOT NULL),false),
- s.mode='chat' AND `+chatIsGroup+`,
+ s.mode='chat' AND `+chatIsGroup+`,COALESCE(i.chat_admission_key,(SELECT origin.chat_admission_key FROM manager_inputs origin WHERE origin.id=manager_admitted_chat_source(i.id)),''),
  CASE WHEN s.mode='task' THEN EXISTS(SELECT FROM manager_tasks k WHERE k.id=s.task_id AND k.card_title IS NOT NULL) AND EXISTS(SELECT 1 FROM platform_agent_human_recipients h WHERE h.agent_id=s.agent_id AND h.recipients<>'[]')
  ELSE COALESCE((`+webCardCommentInput+` AND EXISTS(SELECT 1 FROM platform_agent_human_recipients h WHERE h.agent_id=s.agent_id AND h.recipients<>'[]')) OR (`+privateHumanInput+` AND (`+webHumanRecipientConfigured+` OR `+channelHumanRecipientConfigured+`))
  OR (`+groupHumanInput+` AND `+channelHumanRecipientConfigured+`),false) END,
@@ -265,14 +266,14 @@ func (s *Store) HarnessConfig(ctx context.Context, engine, session, assignment s
  COALESCE(wf.event_id::text,''),COALESCE(we.body_hash,''),wf.body,
  COALESCE((SELECT tz.timezone FROM platform_timezone_settings tz WHERE tz.singleton AND s.mode='chat'),''),
  CASE WHEN s.mode<>'chat' THEN '' WHEN `+chatIsGroup+` THEN 'group' ELSE 'private' END,
- `+chatSceneName+`,a.reasoning_effort
+ `+chatSceneName+`,a.reasoning_effort,s.task_execution_epoch IS NOT NULL
  FROM manager_sessions s JOIN manager_inputs i ON i.session_id=s.id LEFT JOIN manager_conversations c ON c.id=s.conversation_id
  LEFT JOIN manager_task_spaces p ON p.id=s.task_space_id JOIN platform_agents a ON a.id=s.agent_id
- LEFT JOIN manager_trigger_events we ON we.id=i.trigger_event_id AND we.input_id=i.id AND we.session_id=s.id
- LEFT JOIN manager_webhook_payloads wf ON wf.event_id=we.id AND wf.as_file
+ LEFT JOIN manager_trigger_events we ON we.id=i.trigger_event_id AND we.session_id=s.id AND we.task_id=s.task_id AND we.trigger_id=s.trigger_id
+ LEFT JOIN manager_webhook_payloads wf ON wf.event_id=we.id AND we.input_id=i.id AND wf.as_file
  LEFT JOIN platform_agent_versions av ON s.mode='task' AND av.workspace_id=s.workspace_id AND av.agent_id=s.agent_id AND av.version=(s.configuration->>'agent_version')::bigint
- WHERE (manager_input_actor_allowed(i.id) OR manager_human_chat_input_allowed(i.id)) AND s.engine_id=$1 AND s.id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND i.id=$5 AND i.status='started' AND i.turn_id=s.active_turn_id AND s.stop_revision=s.applied_stop_revision AND COALESCE(c.lifecycle,p.lifecycle)='active' AND s.lifecycle='active' AND a.enabled AND i.admission_epoch=a.admission_epoch`, engine, session, assignment, generation, input).
-		Scan(&cfg.SessionID, &cfg.WorkspaceID, &cfg.AgentID, &cfg.ConversationID, &cfg.TaskSpaceID, &cfg.TaskID, &cfg.Mode, &data, &actor, &cfg.TriggerID, &cfg.TriggerVersion, &cfg.TriggerEventID, &cfg.ChannelPrincipalID, &cfg.ChannelGeneration, &cfg.WebGroup, &cfg.ReportOnly, &cfg.PreserveAssistantCatalogue, &cfg.EmployeeManagementEligible, &cfg.KikoAssistant, &cfg.ChatExecution, &cfg.ChatCatalogChannel, &cfg.ChatCatalogPrivate, &cfg.ChatCatalogGroup, &cfg.HumanTools, &cfg.ConfirmationOnly, &cfg.CardBoundaryCorrection, &cfg.Employee.Name, &cfg.Employee.Role, &cfg.Employee.Instruction, &cfg.TodoStarted, &file.EventID, &file.SHA256, &file.Body, &cfg.ScheduleTimezone, &cfg.ChatScene.Kind, &cfg.ChatScene.Name, &preference)
+ WHERE (manager_runtime_input_actor_allowed(i.id) OR manager_human_chat_input_allowed(i.id)) AND s.engine_id=$1 AND s.id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND i.id=$5 AND i.status='started' AND i.turn_id=s.active_turn_id AND s.stop_revision=s.applied_stop_revision AND COALESCE(c.lifecycle,p.lifecycle)='active' AND s.lifecycle='active' AND a.enabled AND manager_execution_epoch_matches(i.id,a.admission_epoch)`, engine, session, assignment, generation, input).
+		Scan(&cfg.SessionID, &cfg.WorkspaceID, &cfg.AgentID, &cfg.ConversationID, &cfg.TaskSpaceID, &cfg.TaskID, &cfg.Mode, &data, &actor, &cfg.TriggerID, &cfg.TriggerVersion, &cfg.TriggerEventID, &cfg.ChannelPrincipalID, &cfg.ChannelGeneration, &cfg.WebGroup, &cfg.ReportOnly, &cfg.PreserveAssistantCatalogue, &cfg.EmployeeManagementEligible, &cfg.KikoAssistant, &cfg.ChatExecution, &cfg.ChatCatalogChannel, &cfg.ChatCatalogPrivate, &cfg.ChatCatalogGroup, &cfg.ChatAdmissionKey, &cfg.HumanTools, &cfg.ConfirmationOnly, &cfg.CardBoundaryCorrection, &cfg.Employee.Name, &cfg.Employee.Role, &cfg.Employee.Instruction, &cfg.TodoStarted, &file.EventID, &file.SHA256, &file.Body, &cfg.ScheduleTimezone, &cfg.ChatScene.Kind, &cfg.ChatScene.Name, &preference, &acceptedTask)
 	if err != nil {
 		return cfg, "", visibleError(err)
 	}
@@ -313,7 +314,14 @@ func (s *Store) HarnessConfig(ctx context.Context, engine, session, assignment s
 		if cfg.Mode == "chat" && cfg.ChatCatalogGroup {
 			scope = platform.WithGroupToolCatalog(scope)
 		}
-		err = s.turnCapabilities(scope, &cfg, actor)
+		if cfg.Mode == "task" && acceptedTask && cfg.Configuration.Capabilities != nil && (cfg.TaskSpaceID == "" || cfg.TriggerID != "" || cfg.WorkAssignmentID != "") {
+			// The task accepted its own pins when its session was created.
+			cfg.FrozenTaskAdmission = true
+			setExecutionCapabilities(&cfg, *cfg.Configuration.Capabilities)
+			err = s.pinAcceptedTaskTurnCapabilities(scope, cfg)
+		} else {
+			err = s.turnCapabilities(scope, &cfg, actor)
+		}
 	}
 	cfg.Resources = platform.RuntimeResources{Skills: []platform.RuntimeSkill{}, Plugins: []platform.RuntimePlugin{}, Problems: []string{}}
 	return cfg, actor, err
@@ -333,7 +341,7 @@ func (s *Store) Release(ctx context.Context, engine, session, assignment string,
 // withDispatchSession is a repository-private control-plane path, never exposed
 // through caller-controlled Target fields. Allocation does not grant the
 // workspace owner read/control access to private chats; Input actors are
-// revalidated before assignment and by Engine Claim.
+// revalidated by Engine Claim against their accepted scope or legacy rule.
 func (s *Store) withDispatchSession(ctx context.Context, target service.Target, fn func(service.SessionTx) error) error {
 	return retrySessionTransaction(ctx, func() error { return s.withSessionAttempt(ctx, target, fn, true) })
 }
@@ -346,8 +354,9 @@ func (s *Store) turnCapabilities(ctx context.Context, cfg *service.HarnessConfig
 	defer tx.Rollback() //nolint:errcheck // Best effort after commit or the original error.
 	var raw []byte
 	var turn string
-	err = tx.QueryRowContext(ctx, `SELECT t.id,t.capability_snapshot FROM manager_turns t JOIN manager_inputs i ON i.id=t.input_id
-WHERE i.id=$1 AND i.session_id=$2 AND t.status='running' FOR UPDATE OF t`, cfg.InputID, cfg.SessionID).Scan(&turn, &raw)
+	var missing bool
+	err = tx.QueryRowContext(ctx, `SELECT t.id,COALESCE(i.chat_admission_snapshot,(SELECT origin.chat_admission_snapshot FROM manager_inputs origin WHERE origin.id=manager_admitted_chat_source(i.id)),t.capability_snapshot),t.capability_snapshot IS NULL FROM manager_turns t JOIN manager_inputs i ON i.id=t.input_id
+WHERE i.id=$1 AND i.session_id=$2 AND t.status='running' FOR UPDATE OF t`, cfg.InputID, cfg.SessionID).Scan(&turn, &raw, &missing)
 	if err != nil {
 		return visibleError(err)
 	}
@@ -370,12 +379,28 @@ WHERE i.id=$1 AND i.session_id=$2 AND t.status='running' FOR UPDATE OF t`, cfg.I
 		if err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE manager_turns SET capability_snapshot=$2 WHERE id=$1`, turn, raw); err != nil {
-			return err
-		}
 	} else if err = json.Unmarshal(raw, &caps); err != nil {
 		return err
 	}
+	if missing {
+		if _, err = tx.ExecContext(ctx, `UPDATE manager_turns SET capability_snapshot=$2 WHERE id=$1`, turn, raw); err != nil {
+			return err
+		}
+	}
+	setExecutionCapabilities(cfg, caps)
+	return tx.Commit()
+}
+
+// Official generation and audit readers use the immutable turn projection.
+func (s *Store) pinAcceptedTaskTurnCapabilities(ctx context.Context, cfg service.HarnessConfig) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE manager_turns t SET capability_snapshot=s.configuration->'capabilities'
+ FROM manager_sessions s
+ WHERE s.id=$1 AND s.task_execution_epoch IS NOT NULL AND t.session_id=s.id AND t.id=s.active_turn_id
+ AND t.status='running' AND t.input_id=$2 AND t.capability_snapshot IS NULL`, cfg.SessionID, cfg.InputID)
+	return err
+}
+
+func setExecutionCapabilities(cfg *service.HarnessConfig, caps platform.ExecutionCapabilities) {
 	cfg.Configuration.Capabilities = &caps
 	cfg.Configuration.Skills, cfg.Configuration.Plugins = nil, nil
 	for _, p := range caps.Packages {
@@ -390,5 +415,4 @@ WHERE i.id=$1 AND i.session_id=$2 AND t.status='running' FOR UPDATE OF t`, cfg.I
 			}
 		}
 	}
-	return tx.Commit()
 }

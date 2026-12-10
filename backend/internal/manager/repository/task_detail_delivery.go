@@ -113,7 +113,8 @@ func lockTaskDetailDispatchTarget(ctx context.Context, tx *sql.Tx, scope service
  JOIN platform_channel_bindings b ON b.id=n.binding_id AND b.id=c.channel_binding_id `+delegationFilter+`
  AND ((i.source_kind='user' AND $10='') OR (i.source_kind='task_report' AND $10=tsk.id::text AND `+delegationReportTask+`=$10))
  AND i.trigger_agent_loop AND s.workspace_id=$5 AND s.conversation_id=$6
- AND COALESCE(i.submitted_by,i.channel_principal_id)=$7 AND `+effectiveDelegatingInput+`=$8
+ AND COALESCE(i.submitted_by,i.channel_principal_id)=$7 AND `+delegationTurnOwnership+`
+ AND `+pinnedDelegatingInput("$8")+`
 
  AND (i.source_kind='task_report' OR n.principal_id=$7) AND b.enabled AND b.connection_generation=n.connection_generation
  AND k.lifecycle='active' AND tsk.planning_state NOT IN ('planned','canceled') FOR SHARE OF s,b`, v.SessionID, v.EngineID, v.AssignmentID, v.Generation, scope.WorkspaceID, scope.ConversationID, scope.ActorID, scope.InputID, task, scope.ReportTaskID).Scan(

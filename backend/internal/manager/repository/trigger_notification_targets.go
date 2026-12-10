@@ -12,7 +12,8 @@ import (
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 )
 
-// The snapshot is composed only from currently verified database identity.
+// The snapshot records a server-approved destination, not a renewed grant from
+// the trigger creator. Configuration writes separately check that actor.
 const noticeTargetSQL = `SELECT jsonb_build_object('conversation_id',c.id,'workspace_id',c.workspace_id,'agent_id',c.agent_id,'actor_id',$2::text,
  'provider',CASE WHEN c.web_group_id IS NOT NULL THEN 'web' ELSE b.provider END,
  'binding_id',COALESCE(b.id::text,''),'generation',COALESCE(b.connection_generation,0),
@@ -23,7 +24,7 @@ const noticeTargetSQL = `SELECT jsonb_build_object('conversation_id',c.id,'works
  FROM manager_conversations c JOIN platform_agents a ON a.id=c.agent_id
  LEFT JOIN platform_channel_bindings b ON b.id=c.channel_binding_id
  WHERE c.id=$1 AND c.lifecycle='active' AND a.enabled
- AND platform_can_manage_agent(c.workspace_id,c.agent_id,$2::uuid)
+
  AND ((c.web_group_id IS NOT NULL AND EXISTS(
  SELECT 1 FROM platform_web_groups g JOIN platform_web_group_agents ga ON ga.group_id=g.id WHERE g.id=c.web_group_id AND g.status='active' AND ga.agent_id=c.agent_id AND ga.status='active' AND g.admission_epoch=c.web_group_epoch AND ga.admission_epoch=c.web_group_agent_epoch))
  OR (c.channel_chat_type='group' AND b.enabled AND b.agent_id=c.agent_id AND b.identity_epoch=c.channel_identity_epoch AND b.external_tenant_id=c.channel_tenant_id
@@ -63,7 +64,7 @@ func ValidateTriggerTargetsTx(ctx context.Context, tx *sql.Tx, w, actor, agent s
 	}
 	for _, v := range values {
 		var data []byte
-		if err = tx.QueryRowContext(ctx, noticeTargetSQL+` AND c.workspace_id=$3 AND c.agent_id=$4`, v.ConversationID, actor, w, agent).Scan(&data); err != nil {
+		if err = tx.QueryRowContext(ctx, noticeTargetSQL+` AND c.workspace_id=$3 AND c.agent_id=$4 AND platform_can_manage_agent(c.workspace_id,c.agent_id,$2::uuid)`, v.ConversationID, actor, w, agent).Scan(&data); err != nil {
 			return visibleError(err)
 		}
 	}
@@ -112,16 +113,19 @@ func snapshotNoticeTarget(ctx context.Context, tx *sql.Tx, conversation, actor, 
 }
 func noticeAllowed(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
 	var snapshot, current []byte
-	var conv, actor string
+	var conv, actor, workspace, agent string
 	var valid bool
-	err := tx.QueryRowContext(ctx, `SELECT n.target,n.conversation_id,n.target->>'actor_id',t.enabled AND t.version=n.trigger_version FROM manager_trigger_notifications n JOIN manager_triggers t ON t.id=n.trigger_id WHERE n.id=$1`, id).Scan(&snapshot, &conv, &actor, &valid)
+	err := tx.QueryRowContext(ctx, `SELECT n.target,n.conversation_id,n.target->>'actor_id',t.workspace_id,t.agent_id,
+ t.enabled AND n.trigger_version BETWEEN t.min_execution_version AND t.version
+ FROM manager_trigger_notifications n JOIN manager_triggers t ON t.id=n.trigger_id
+ WHERE n.id=$1 FOR SHARE OF t`, id).Scan(&snapshot, &conv, &actor, &workspace, &agent, &valid)
 	if err != nil {
 		return false, err
 	}
 	if !valid {
 		return false, nil
 	}
-	err = tx.QueryRowContext(ctx, noticeTargetSQL, conv, actor).Scan(&current)
+	err = tx.QueryRowContext(ctx, noticeTargetSQL+` AND c.workspace_id=$3 AND c.agent_id=$4`, conv, actor, workspace, agent).Scan(&current)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

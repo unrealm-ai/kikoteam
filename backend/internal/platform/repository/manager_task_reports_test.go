@@ -220,9 +220,14 @@ func TestTaskReportPublishesSafeDiagnosticsAndBoundedPreview(t *testing.T) {
 	t.Run("formal pending recipient only", func(t *testing.T) {
 		task, turn := create("confirmed-fence", "interrupted", "awaiting_confirmation", "PRIVATE_QUESTION", false)
 		id := manager.NewID()
-		reviewExec(t, db, `INSERT INTO manager_human_requests(id,workspace_id,agent_id,session_id,turn_id,input_id,authority_input_id,recipient,rules_version,question,stop_revision,fenced_at,state)
- VALUES($1,$2,$3,$4,$5,$6,$6,$7,1,jsonb_build_object('recipient_id',$8::text,'question','PRIVATE_QUESTION','answer_type','decision'),0,now(),'pending')`,
-			id, workspace, agent, task.ID, turn, *task.InitialInputID, recipient, rules.Recipients[0].ID)
+		// A current formal request must belong to the task card's current
+		// working edition; a legacy card-less request is not actionable.
+		reviewExec(t, db, `UPDATE manager_tasks SET card_title='Card',card_goal='Goal' WHERE id=$1`, *task.TaskID)
+		reviewExec(t, db, `INSERT INTO manager_task_card_editions(task_id,edition,requirements,state,result) VALUES($1,1,'test','working','')`, *task.TaskID)
+		reviewExec(t, db, `INSERT INTO manager_task_card_inputs(input_id,task_id,edition) VALUES($1,$2,1)`, *task.InitialInputID, *task.TaskID)
+		reviewExec(t, db, `INSERT INTO manager_human_requests(id,workspace_id,agent_id,session_id,turn_id,input_id,authority_input_id,recipient,rules_version,question,stop_revision,fenced_at,state,card_task_id,card_edition)
+ VALUES($1,$2,$3,$4,$5,$6,$6,$7,1,jsonb_build_object('recipient_id',$8::text,'question','PRIVATE_QUESTION','answer_type','decision'),0,now(),'pending',$9,1)`,
+			id, workspace, agent, task.ID, turn, *task.InitialInputID, recipient, rules.Recipients[0].ID, *task.TaskID)
 		got := read(turn)
 		confirmation, ok := got["confirmation"].(map[string]any)
 		if !ok || got["outcome"] != "awaiting_confirmation" || confirmation["reference"] != manager.HumanShortCode(id, 1) || confirmation["kind"] != "decision" {
@@ -259,10 +264,11 @@ func TestChannelUsersWaitBehindQueuedOrActiveTaskReport(t *testing.T) {
 	identity := manager.DelegationIdentity{SessionID: chat, EngineID: manager.NewID(), AssignmentID: manager.NewID(), Generation: 1}
 	reviewExec(t, db, `UPDATE manager_sessions SET engine_id=$2,assignment_id=$3,generation=1 WHERE id=$1`, chat, identity.EngineID, identity.AssignmentID)
 	firstTurn := reviewStartTurn(t, db, workspace, chat, first, identity.AssignmentID, 1)
-	rejected := intake("before-report", "second-user")
-	var code string
-	if err := db.QueryRowContext(ctx, `SELECT error_code FROM manager_channel_inbox WHERE id=$1`, rejected).Scan(&code); err != nil || code != "steer_actor_conflict" {
-		t.Fatal(code, err)
+	waiting := intake("before-report", "second-user")
+	var queued bool
+	if err := db.QueryRowContext(ctx, `SELECT n.status='accepted' AND q.session_id=$2 AND q.status='queued' AND q.delivery_mode='queue' AND q.turn_id IS NULL
+ FROM manager_channel_inbox n JOIN manager_inputs q ON q.id=n.input_id WHERE n.id=$1`, waiting, chat).Scan(&queued); err != nil || !queued {
+		t.Fatal("different sender must wait in the same group session", queued, err)
 	}
 
 	scope, err := store.DelegationSource(ctx, identity)

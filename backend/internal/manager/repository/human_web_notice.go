@@ -27,7 +27,7 @@ const webHumanNoticeCandidates = `SELECT r.id,r.version,r.question,c.id,chat.id,
  AND (r.card_task_id IS NOT NULL OR task.active_turn_id IS NULL)
  AND (r.card_task_id IS NULL OR manager_task_card_confirmation_current(r,task))
  AND task.stop_revision=task.applied_stop_revision AND task.stop_revision=r.stop_revision
- AND manager_input_actor_allowed(r.authority_input_id)
+ AND manager_runtime_input_actor_allowed(r.authority_input_id)
  AND manager_human_recipient_name(r.workspace_id,r.agent_id,r.recipient,true) IS NOT NULL AND ` + humanRecipientStillConfigured + `
  AND NOT EXISTS (SELECT FROM manager_inputs i
   WHERE i.id=substr(encode(sha256(convert_to('web-human-notice:'||r.id::text||':'||r.version::text,'UTF8')),'hex'),1,32)::uuid)

@@ -321,3 +321,29 @@ func TestTriggerNotificationReceiptUnknownNeverResends(t *testing.T) {
 		t.Fatal(ds, e)
 	}
 }
+
+func TestTriggerNoticeUsesAdmittedDestinationNotOriginalManager(t *testing.T) {
+	db, store, workspace, actor, employee, conv, input := triggerNoticeFixture(t)
+	ctx := t.Context()
+	var trigger, group string
+	if err := db.QueryRow(`SELECT s.trigger_id,c.web_group_id FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id
+ JOIN manager_conversations c ON c.id=$2 WHERE i.id=$1`, input, conv).Scan(&trigger, &group); err != nil {
+		t.Fatal(err)
+	}
+	// A configuration edit is not a retry with fresh authority. Removing the
+	// administrator cannot change an already approved, still-live audience.
+	reviewExec(t, db, `UPDATE manager_triggers SET version=version+1 WHERE id=$1`, trigger)
+	reviewExec(t, db, `UPDATE platform_members SET status='disabled' WHERE workspace_id=$1 AND user_id=$2`, workspace, actor)
+	var manages bool
+	if err := db.QueryRow("SELECT platform_can_manage_agent($1,$2,$3)", workspace, employee, actor).Scan(&manages); err != nil || manages {
+		t.Fatal(manages, err)
+	}
+	endNoticeExecution(t, db, input)
+	if err := store.MaterializeTriggerNotifications(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var status, dest string
+	if err := db.QueryRow(`SELECT status,target->>'web_group_id' FROM manager_trigger_notifications WHERE source_input_id=$1`, input).Scan(&status, &dest); err != nil || status != "sent" || dest != group {
+		t.Fatal(status, dest, err)
+	}
+}

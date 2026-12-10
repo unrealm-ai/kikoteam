@@ -207,7 +207,14 @@ func (t *sessionTx) stampWebGroupInput(id string) error {
 		return nil
 	}
 	var epoch int64
-	if err := t.tx.QueryRowContext(t.ctx, `SELECT gm.admission_epoch FROM platform_web_group_members gm WHERE gm.group_id=$1 AND gm.user_id=$2 AND manager_web_group_actor_allowed($3,$2)`, *group, t.target.Actor, t.target.Conversation).Scan(&epoch); err != nil {
+	if err := t.tx.QueryRowContext(t.ctx, `SELECT gm.admission_epoch FROM platform_web_group_members gm WHERE gm.group_id=$1 AND gm.user_id=$2
+ AND COALESCE((
+  SELECT manager_task_report_origin_live(r.id) AND i.session_id=chat.id AND i.submitted_by=gm.user_id
+   AND origin.submitted_by=gm.user_id AND origin.web_group_member_epoch=gm.admission_epoch AND chat.conversation_id=$3
+  FROM manager_inputs i JOIN manager_task_reports r ON r.id=i.report_id
+  JOIN manager_inputs origin ON origin.id=r.origin_chat_input_id
+  JOIN manager_sessions chat ON chat.id=r.target_session_id
+  WHERE i.id=$4 AND i.source_kind='task_report'),manager_web_group_actor_allowed($3,$2))`, *group, t.target.Actor, t.target.Conversation, id).Scan(&epoch); err != nil {
 		return visibleError(err)
 	}
 	_, err := t.tx.ExecContext(t.ctx, `UPDATE manager_inputs SET web_group_member_epoch=$2 WHERE id=$1`, id, epoch)

@@ -61,7 +61,9 @@ func (s *Service) createSession(ctx context.Context, w, actor, key string, r Cre
 }
 
 func (s *Service) createSessionWithSchedule(ctx context.Context, w, actor, key string, r CreateSession, source *DelegationScope, scheduled *ChatScheduleRun) (Session, bool, error) {
-	return s.createSessionResult(ctx, w, actor, key, r, source, scheduled, false)
+	// Once a schedule occurrence is committed, return its receipt rather
+	// than rechecking whether the original actor can open the task today.
+	return s.createSessionResult(ctx, w, actor, key, r, source, scheduled, scheduled != nil)
 }
 
 // A successful immediate MCP launch only needs the durable IDs. Do not call the

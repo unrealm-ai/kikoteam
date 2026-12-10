@@ -16,7 +16,7 @@ func (s *Store) materializeProcessCompletionReplies(ctx context.Context) error {
  WHERE s.mode='chat' AND t.status='completed' AND n.status='accepted'
  AND btrim(COALESCE(t.result_summary,''))<>''
  AND i.channel_principal_id=n.principal_id AND i.channel_generation=n.connection_generation
- AND manager_input_actor_allowed(i.id) AND manager_input_actor_allowed(n.input_id)
+ AND manager_runtime_input_actor_allowed(i.id) AND manager_runtime_input_actor_allowed(n.input_id)
  AND manager_channel_actor_allowed(n.principal_id,n.conversation_id,n.connection_generation)
  AND NOT EXISTS(SELECT FROM manager_channel_deliveries d WHERE d.inbox_id=n.id AND d.kind='process_reply:'||t.id::text)
  ORDER BY t.finished_at,t.id LIMIT 50 ON CONFLICT(inbox_id,kind) DO NOTHING`)

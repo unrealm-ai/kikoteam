@@ -43,8 +43,8 @@ func authority(ctx context.Context, db repo.RowReader, scope Scope) (o owner, er
  LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces p ON p.id=s.task_space_id
  WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND t.input_id=$5 AND t.assignment_id=s.assignment_id AND t.generation=s.generation
  AND NOT EXISTS (SELECT FROM manager_human_requests h WHERE h.id=i.human_request_id AND h.state='revised')
- AND t.status='running' AND i.status='started' AND i.admission_epoch=a.admission_epoch AND manager_input_actor_allowed(i.id) AND a.enabled
- AND (s.mode='task' OR manager_ordinary_chat_input(i.id)) AND s.lifecycle='active' AND s.stop_revision=s.applied_stop_revision AND COALESCE(c.lifecycle,p.lifecycle)='active'
+ AND t.status='running' AND i.status='started' AND manager_execution_epoch_matches(i.id,a.admission_epoch) AND manager_runtime_input_actor_allowed(i.id) AND a.enabled
+ AND (s.mode='task' OR manager_ordinary_chat_source(i.id)) AND s.lifecycle='active' AND s.stop_revision=s.applied_stop_revision AND COALESCE(c.lifecycle,p.lifecycle)='active'
  AND EXISTS(SELECT FROM jsonb_array_elements(t.capability_snapshot->'default_plugins') pin WHERE pin->>'plugin_id'=$6 AND pin->>'version_id'=$7 AND pin->>'handler_key'='video_generation' AND pin->'tools' @> '[{"name":"generate_video"}]') FOR SHARE OF s,t,i,a`, scope.SessionID, scope.EngineID, scope.AssignmentID, scope.Generation, scope.Input, pluginID, scope.Version).Scan(&o.workspace, &o.agent, &o.session, &o.task, &o.stop, &o.conversation, &o.space, &o.sessionSandbox)
 	if missing(err) {
 		err = service.Fail("capability_forbidden", 403, "当前任务无视频生成权限")

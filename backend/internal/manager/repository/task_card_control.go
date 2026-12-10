@@ -367,7 +367,7 @@ func queueCardSupplement(t *sessionTx, id string, edition int, message, event st
 	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO manager_inputs(id,workspace_id,session_id,submitted_by,channel_principal_id,channel_generation,trigger_event_id,card_handoff_id,admission_epoch,seq,text,source_kind,delivery_mode,trigger_agent_loop,focus_task_id,card_control_supplement,report_enabled,attachments)
  SELECT $2,i.workspace_id,i.session_id,i.submitted_by,i.channel_principal_id,i.channel_generation,COALESCE(CASE WHEN i.card_handoff_id IS NULL THEN NULLIF($6,'')::uuid END,i.trigger_event_id),i.card_handoff_id,i.admission_epoch,$3,$4,'system','queue',true,$5,true,i.report_enabled,$7
- FROM manager_sessions s JOIN manager_inputs i ON i.id=s.initial_input_id WHERE s.id=$1 AND s.task_id=$5 AND s.card_released_at IS NULL AND s.stop_revision=s.applied_stop_revision AND manager_input_actor_allowed(i.id) AND i.admission_epoch=(SELECT admission_epoch FROM platform_agents WHERE id=s.agent_id)`, t.target.Session, input, seq, text, id, event, attachments)
+ FROM manager_sessions s JOIN manager_inputs i ON i.id=s.initial_input_id WHERE s.id=$1 AND s.task_id=$5 AND s.card_released_at IS NULL AND s.stop_revision=s.applied_stop_revision AND manager_runtime_input_actor_allowed(i.id) AND manager_execution_epoch_matches(i.id,(SELECT admission_epoch FROM platform_agents WHERE id=s.agent_id))`, t.target.Session, input, seq, text, id, event, attachments)
 	if err != nil {
 		return "", err
 	}

@@ -9,12 +9,11 @@ import (
 
 // Use the current chat authority and the delivered notification as the read grant.
 // A user's wider Task API permissions do not broaden what can be answered in the group.
-const chatTriggerTaskResultQuery = `WITH destination AS (
+var chatTriggerTaskResultQuery = `WITH destination AS (
  SELECT s.conversation_id,s.workspace_id,s.agent_id` + delegationFrom + `
  AND s.conversation_id=$7 AND ` + chatIsGroup + `
- AND EXISTS(SELECT FROM manager_inputs u WHERE u.id=$5 AND u.id=` + effectiveDelegatingInput + `
-   AND u.source_kind='user' AND u.trigger_agent_loop AND u.admission_epoch=a.admission_epoch
-   AND COALESCE(u.submitted_by,u.channel_principal_id)=$6 AND manager_input_actor_allowed(u.id))
+ AND ` + delegationTurnOwnership + ` AND ` + pinnedDelegatingInput("$5") + `
+ AND COALESCE(i.submitted_by,i.channel_principal_id)=$6 AND manager_ordinary_chat_source($5)
 )
  SELECT n.id,r.kind,n.result_status,left(n.text,1200),n.confirmed_at,n.created_at,t.started_at,
         COALESCE(t.finished_at,i.finished_at),COALESCE(t.error->>'code','')

@@ -228,12 +228,29 @@ func (w *Worker) startCodex(ctx context.Context, current repository.Work, input 
 	if err != nil {
 		return nil, err
 	}
+	lane := groupLane(current, cfg, input)
+	if lane.isolated {
+		// Both API and host Codex use the App Server's native storage; a
+		// group may only resume a thread referenced by its exact local shard.
+		nativeID = ""
+		if lane.persistent {
+			dirs.record, err = lane.directory(dirs.record)
+			if err != nil {
+				return nil, err
+			}
+			nativeID, err = groupNativeRecord(dirs.record, protocol)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	servers, gate, cleanup, err := w.CodexMCP.RegisterTurn(servers, onHost)
 	if err != nil {
 		return nil, err
 	}
 	provider := codexlab.Provider{
 		Protocol: protocol, BaseURL: cfg.Configuration.BaseURL, APIKey: cfg.APIKey, Effort: cfg.ReasoningEffort,
+		Ephemeral:         lane.isolated && !lane.persistent,
 		TrustedCompletion: trustedSceneInstruction(input),
 	}
 	c, err := target.Start(ctx, cfg.Configuration.ModelID, dirs.work, instruction, nativeID, servers, provider)

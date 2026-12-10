@@ -12,6 +12,7 @@ import (
 )
 
 type processCompletionOrigin struct {
+	group                                           bool
 	session, workspace, conversation, input, status string
 	card                                            cardBinding
 }
@@ -156,16 +157,16 @@ func (s *Store) reconcileProcessCompletion(ctx context.Context, key pendingProce
 func resumeProcessCompletion(ctx context.Context, tx *sql.Tx, session string, c service.ProcessCompletion) (bool, error) {
 	src := processCompletionOrigin{session: session}
 	var chat bool
-	err := tx.QueryRowContext(ctx, `SELECT s.workspace_id,COALESCE(s.conversation_id::text,''),i.id,t.status,s.mode='chat'
+	err := tx.QueryRowContext(ctx, `SELECT s.workspace_id,COALESCE(s.conversation_id::text,''),i.id,t.status,s.mode='chat',COALESCE(co.web_group_id IS NOT NULL OR co.channel_chat_type='group',false)
  FROM manager_turns t JOIN manager_sessions s ON s.id=t.session_id JOIN manager_inputs i ON i.id=t.input_id
  JOIN platform_agents a ON a.id=s.agent_id
  LEFT JOIN manager_conversations co ON co.id=s.conversation_id LEFT JOIN manager_task_spaces p ON p.id=s.task_space_id
  WHERE t.id=$1 AND s.id=$2 AND s.lifecycle='active' AND s.card_released_at IS NULL AND COALESCE(co.lifecycle,p.lifecycle)='active'
  AND i.seq>s.stop_input_seq AND s.stop_revision=s.applied_stop_revision AND t.status<>'canceled'
- AND a.enabled AND a.admission_epoch=i.admission_epoch
+ AND manager_execution_epoch_matches(i.id,a.admission_epoch)
  AND i.work_assignment_id IS NULL AND i.notification_id IS NULL AND NOT i.retired_legacy_work
  AND NOT EXISTS(SELECT FROM manager_human_requests h WHERE h.id=i.human_request_id AND h.state='revised')`,
-		c.OriginTurnID, session).Scan(&src.workspace, &src.conversation, &src.input, &src.status, &chat)
+		c.OriginTurnID, session).Scan(&src.workspace, &src.conversation, &src.input, &src.status, &chat, &src.group)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil // No continuation authority; the receipt is still retained.
 	}
@@ -179,7 +180,7 @@ func resumeProcessCompletion(ctx context.Context, tx *sql.Tx, session string, c 
 	if err != nil || wait || !keep {
 		return wait, err
 	}
-	eligible := "manager_input_actor_allowed(i.id)"
+	eligible := "manager_runtime_input_actor_allowed(i.id)"
 	if chat {
 		eligible += " AND " + cardChatExecutionSource
 	}
@@ -244,13 +245,27 @@ func queueProcessCompletion(ctx context.Context, tx *sql.Tx, src processCompleti
 	if err != nil {
 		return err
 	}
+	text := processCompletionPrompt(c)
+	if src.group && src.card.ID == "" {
+		// The isolated group wake does not get the previous native transcript.
+		// Carry only the verified origin request, never old tool output.
+		var original string
+		if err = tx.QueryRowContext(ctx, `SELECT COALESCE((
+ SELECT text FROM manager_inputs WHERE id=manager_admitted_chat_source($1) OR (id=$1 AND source_kind='user') ORDER BY seq LIMIT 1
+ ),'')`, src.input).Scan(&original); err != nil {
+			return err
+		}
+		if original != "" {
+			text = prompts.Fill("input/batch", map[string]string{"history": original, "current_message": text})
+		}
+	}
 	id := service.NewID()
 	_, err = tx.ExecContext(ctx, `INSERT INTO manager_inputs(id,workspace_id,session_id,submitted_by,channel_principal_id,channel_generation,
  trigger_event_id,admission_epoch,web_group_member_epoch,delegated_from_input_id,card_handoff_id,seq,text,source_kind,delivery_mode,trigger_agent_loop,
  context_state,focus_task_id,process_completion_id)
  SELECT $2,workspace_id,session_id,submitted_by,channel_principal_id,channel_generation,trigger_event_id,admission_epoch,
  web_group_member_epoch,delegated_from_input_id,card_handoff_id,$3,$4,'system','queue',true,'pending',$5,$6 FROM manager_inputs WHERE id=$1`,
-		src.input, id, seq, processCompletionPrompt(c), nullID(src.card.ID), c.ProcessID)
+		src.input, id, seq, text, nullID(src.card.ID), c.ProcessID)
 	if err != nil {
 		return err
 	}

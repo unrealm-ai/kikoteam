@@ -62,7 +62,8 @@ func TestFeishuReplyAfterSameActorSteerKeepsToolCatalogue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := delegationmcp.Handler(&manager.Delegation{Store: s, Secret: key}, nil)
+	delegate := &manager.Delegation{Manager: m, Store: s, Secret: key}
+	h, err := delegationmcp.Handler(delegate, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +87,10 @@ func TestFeishuReplyAfterSameActorSteerKeepsToolCatalogue(t *testing.T) {
 		}
 		return body
 	}
+	beforeCommit, err := s.ConversationDelegationSource(ctx, identity)
+	if err != nil || beforeCommit.InputID != root {
+		t.Fatal("uncommitted steer changed source", beforeCommit.InputID, err)
+	}
 	writePiIntermediate(t, db, w, session, turn, root, "reply before steer is committed")
 	reviewExec(t, db, `UPDATE manager_inputs SET context_state='committed',context_committed_at=now() WHERE id=$1`, next)
 	if body := call("reply_with_files", `{"files":[{"kind":"artifact","id":"`+artifact+`"}]}`); !strings.Contains(body, `"status":"queued_for_reply"`) {
@@ -95,8 +100,31 @@ func TestFeishuReplyAfterSameActorSteerKeepsToolCatalogue(t *testing.T) {
 	if err = s.MaterializeChannelReplies(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if body := call("task_card_todo_list", `{}`); !strings.Contains(body, "delegation_input_changed") || strings.Contains(body, "sign-in") {
+	if body := call("task_card_todo_list", `{}`); !strings.Contains(body, `"items"`) || strings.Contains(body, `"isError":true`) {
 		t.Fatal(body)
+	}
+	const schedule = `{"instruction":"repeat the reminder","schedule":{"frequency":"daily","times":["08:30"],"timezone":"UTC"}}`
+	for range 2 {
+		if body := call("task_card_schedule_create", schedule); !strings.Contains(body, `"schedule_id"`) || strings.Contains(body, `"isError":true`) {
+			t.Fatal(body)
+		}
+	}
+	var plans int
+	if err := db.QueryRow(`SELECT count(*) FROM manager_chat_schedules WHERE source_session_id=$1 AND source_input_id=$2`, session, next).Scan(&plans); err != nil || plans != 1 {
+		t.Fatal("same committed source should yield one schedule", plans, err)
+	}
+
+	// An invocation already bound to the original source may finish after an
+	// unrelated new steer commits, but must not be reattributed to that steer.
+	v, err := delegate.CallAuthorizedModel(ctx, beforeCommit, "create_scheduled_task", manager.DelegationArgs{
+		Instruction: "in-flight before steer",
+		Schedule:    &manager.ChatScheduleRule{Frequency: "daily", Times: []string{"08:30"}, Timezone: "UTC"},
+	})
+	if err != nil || v.(manager.ChatSchedule).ID == "" {
+		t.Fatal("in-flight schedule could not finish", err)
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM manager_chat_schedules WHERE source_session_id=$1 AND source_input_id=$2 AND instruction='in-flight before steer'`, session, root).Scan(&plans); err != nil || plans != 1 {
+		t.Fatal("in-flight invocation source changed", plans, err)
 	}
 	var immediate, attached int
 	if err := db.QueryRow(`SELECT count(*) FROM manager_channel_deliveries WHERE kind LIKE 'chat_intermediate:%' AND
@@ -118,6 +146,9 @@ func TestFeishuReplyAfterSameActorSteerKeepsToolCatalogue(t *testing.T) {
 		t.Fatal(immediate, err)
 	}
 	if body := call("reply_with_files", `{"files":[{"kind":"artifact","id":"`+artifact+`"}]}`); !strings.Contains(body, "delegation_input_changed") || strings.Contains(body, "queued_for_reply") {
+		t.Fatal(body)
+	}
+	if body := call("task_card_schedule_create", schedule); !strings.Contains(body, "delegation_input_changed") || !strings.Contains(body, `"isError":true`) {
 		t.Fatal(body)
 	}
 

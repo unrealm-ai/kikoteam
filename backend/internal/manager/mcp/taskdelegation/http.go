@@ -258,8 +258,8 @@ func acceptedCreation(out any) (any, error) {
 	return map[string]any{"accepted": true, "task_id": *task, "input_id": *input}, nil
 }
 
-// The signed catalogue describes the conversation; the optional bearer describes
-// the current input. Neither can stand in for the other.
+// The signed catalogue describes the conversation; the optional bearer anchors
+// the current turn. Neither can stand in for the other.
 func authorizeConversationCatalog(ctx context.Context, r *http.Request, d *manager.Delegation) (toolAccess, error) {
 	var a toolAccess
 	grant, err := manager.VerifyChatToolCatalog(d.Secret, r.Header.Get("X-Kiko-Catalog-Input"), r.Header.Get("X-Kiko-Chat-Catalog"))
@@ -283,69 +283,56 @@ func authorizeConversationCatalog(ctx context.Context, r *http.Request, d *manag
 	if err != nil || identity != expected {
 		return a, errors.New("unauthenticated")
 	}
-	discovery, operation, err := conversationRequest(r)
+	discovery, err := isConversationDiscovery(r)
 	if err != nil {
 		return a, err
 	}
 	if discovery {
 		return a, nil // The signed schema grant is sufficient; no execution scope.
 	}
-	a.scope, err = d.Store.DelegationSource(ctx, identity)
-	pinnedInput := identity.InputID
+	resolver, ok := d.Store.(interface {
+		ConversationDelegationSource(context.Context, manager.DelegationIdentity) (manager.DelegationScope, error)
+	})
+	if !ok {
+		return a, errors.New("conversation execution authority unavailable")
+	}
+	a.scope, err = resolver.ConversationDelegationSource(ctx, identity)
 	var failure *manager.Error
 	if errors.As(err, &failure) && failure.Code == "delegation_input_changed" {
-		// The native catalogue stays fixed. Only reply operations can resolve
-		// a new, already committed input in the same live turn. The store
-		// independently proves the original and current actor are identical.
-		if operation == replyWithFilesTool || operation == oldReplyWithFilesTool {
-			if resolver, ok := d.Store.(interface {
-				ChatReplyAfterSteer(context.Context, manager.DelegationIdentity) (manager.DelegationScope, error)
-			}); ok {
-				a.scope, err = resolver.ChatReplyAfterSteer(ctx, identity)
-				if err == nil {
-					pinnedInput = a.scope.Identity.InputID
-				}
-			}
-		}
-		if errors.As(err, &failure) && failure.Code == "delegation_input_changed" {
-			// Correctly signed, stale scopes are tool failures, not MCP sign-in.
-			a.denial = &manager.Error{Code: "delegation_input_changed", Status: 409, Message: "当前消息授权已变化。本次操作未执行，不需要重新登录渠道。"}
-			return a, nil
-		}
+		// Correctly signed, stale scopes are tool failures, not MCP sign-in.
+		a.denial = &manager.Error{Code: "delegation_input_changed", Status: 409, Message: "当前消息授权已变化。本次操作未执行，不需要重新登录渠道。"}
+		return a, nil
 	}
 	if errors.As(err, &failure) && (failure.Code == "resource_not_found" || failure.Code == "access_revoked") {
 		a.denial = &manager.Error{Code: "user_authorization_required", Status: 403, Message: "当前消息已不可执行此操作，不需要重新登录渠道。"}
 		return a, nil
 	}
 	a.schemaOnly, a.report = false, a.scope.ReportOnly
-	if err != nil || a.scope.InputID != pinnedInput || (a.scope.Channel != nil) != grant.Channel || a.scope.Group != grant.Group {
+	if err != nil || !manager.ValidID(a.scope.InputID) || a.scope.InputID != a.scope.Identity.InputID || (a.scope.Channel != nil) != grant.Channel || a.scope.Group != grant.Group {
 		return a, errors.New("execution authority unavailable")
 	}
 	return a, nil
 }
 
-func conversationRequest(r *http.Request) (bool, string, error) {
+func isConversationDiscovery(r *http.Request) (bool, error) {
 	if r.Method != http.MethodPost {
-		return r.Method == http.MethodGet, "", nil
+		return r.Method == http.MethodGet, nil
 	}
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
-		return false, "", err
+		return false, err
 	}
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 	var envelope struct {
 		Method string
-		Params struct{ Name string }
 	}
 	if json.Unmarshal(raw, &envelope) != nil {
-		return false, "", nil
+		return false, nil
 	}
 	switch envelope.Method {
 	case "initialize", "notifications/initialized", "tools/list", "ping":
-		return true, "", nil
-	case "tools/call":
-		return false, envelope.Params.Name, nil
+		return true, nil
 	default:
-		return false, "", nil
+		return false, nil
 	}
 }

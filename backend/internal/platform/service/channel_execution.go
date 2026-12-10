@@ -36,6 +36,20 @@ type channelExecutionTx interface {
 }
 
 func authorizeRuntime(ctx context.Context, tx any, actor, employee string, web func() error) error {
+	if input := admittedChatInput(ctx); input != "" {
+		verifier, ok := tx.(admittedChatRuntimeTx)
+		if !ok {
+			return Fail("capability_forbidden", 403, "已受理消息的运行状态不可验证")
+		}
+		return verifier.AuthorizeAdmittedChatRuntime(ctx, input, actor, employee)
+	}
+	if input := admittedTaskInput(ctx); input != "" {
+		verifier, ok := tx.(admittedTaskRuntimeTx)
+		if !ok {
+			return Fail("capability_forbidden", 403, "已受理任务的运行状态不可验证")
+		}
+		return verifier.AuthorizeAdmittedTaskRuntime(ctx, input, actor, employee)
+	}
 	if g, ok := WorkExecutionFrom(ctx); ok {
 		return authorizeWorkRuntime(ctx, tx, g, actor, employee)
 	}

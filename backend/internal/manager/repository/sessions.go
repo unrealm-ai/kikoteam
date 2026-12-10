@@ -157,15 +157,35 @@ func (s *Store) withSessionAttempt(ctx context.Context, target service.Target, f
 			return visibleError(err)
 		}
 	}
+	// Tool calls and accepted internal runs keep the admitted chat scope.
+	// Bind it to the very same actor, source session and conversation before
+	// bypassing the ordinary (new input) usage-policy check.
+	frozenSource := false
+	if target.Source != nil && target.SourceInputID != "" {
+		var accepted, live bool
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE(bool_or(i.chat_admission_snapshot IS NOT NULL),false),
+ COALESCE(bool_or(manager_admitted_chat_input_live(i.id)),false)
+ FROM manager_inputs i JOIN manager_sessions src ON src.id=i.session_id
+ WHERE i.id=$1 AND src.id=$2 AND src.workspace_id=$3 AND src.conversation_id=$4
+ AND COALESCE(i.submitted_by,i.channel_principal_id)::text=$5`,
+			target.SourceInputID, target.Source.SessionID, target.Workspace, target.Conversation, target.Actor).Scan(&accepted, &live)
+		if err != nil {
+			return err
+		}
+		if accepted && !live {
+			return service.Fail("access_revoked", 403, "已受理的对话来源不可用")
+		}
+		frozenSource = accepted
+	}
 	var agent string
-	if err = tx.QueryRowContext(ctx, `SELECT agent_id FROM manager_conversations c WHERE workspace_id=$1 AND id=$2 AND ((web_group_id IS NULL AND channel_binding_id IS NULL AND (web_user_id IS NULL OR manager_web_chat_allowed(c,$3))) OR $4 OR $5 OR ($6 AND id=$7::uuid AND manager_web_group_actor_allowed(id,$3)))`, target.Workspace, target.Conversation, target.Actor, dispatch, isChannel, hasGroupSource, nullID(groupSource.ConversationID)).Scan(&agent); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT agent_id FROM manager_conversations c WHERE workspace_id=$1 AND id=$2 AND ((web_group_id IS NULL AND channel_binding_id IS NULL AND (web_user_id IS NULL OR manager_web_chat_allowed(c,$3))) OR $4 OR $5 OR ($6 AND id=$7::uuid AND ($8 OR manager_web_group_actor_allowed(id,$3))))`, target.Workspace, target.Conversation, target.Actor, dispatch, isChannel, hasGroupSource, nullID(groupSource.ConversationID), frozenSource).Scan(&agent); err != nil {
 		return visibleError(err)
 	}
 	t := &sessionTx{ctx: ctx, tx: tx, target: target, store: s}
 	if err = tx.QueryRowContext(ctx, `SELECT enabled,admission_epoch FROM platform_agents WHERE workspace_id=$1 AND id=$2 FOR SHARE`, target.Workspace, agent).Scan(&t.state.AgentEnabled, &t.state.AdmissionEpoch); err != nil {
 		return visibleError(err)
 	}
-	if !isChannel && !dispatch && !hasGroupSource {
+	if !isChannel && !dispatch && !hasGroupSource && !frozenSource {
 		var allowed bool
 		if err = tx.QueryRowContext(ctx, `SELECT platform_agent_web_allowed($1,$2,$3)`, target.Workspace, agent, target.Actor).Scan(&allowed); err != nil {
 			return err
@@ -181,6 +201,8 @@ func (s *Store) withSessionAttempt(ctx context.Context, target service.Target, f
 		if err = tx.QueryRowContext(ctx, `SELECT b.id FROM platform_channel_bindings b JOIN manager_channel_principals p ON p.binding_id=b.id WHERE p.id=$1 FOR SHARE OF b`, target.Actor).Scan(&workspace); err != nil {
 			return visibleError(err)
 		}
+	}
+	if isChannel && !frozenSource {
 		var allowed bool
 		if err = tx.QueryRowContext(ctx, `SELECT CASE WHEN $4 THEN EXISTS(SELECT 1 FROM manager_channel_inbox n
  WHERE n.id=$5 AND n.conversation_id=$2 AND n.connection_generation=$3
@@ -330,16 +352,28 @@ func (t *sessionTx) Configuration(mode string) (service.Configuration, error) {
 	if g, ok := service.WebGroupExecutionFrom(t.ctx); ok {
 		t.ctx = platform.WithWebGroupExecution(t.ctx, platform.WebGroupExecution{ConversationID: g.ConversationID})
 	}
-	if t.store.SnapshotCapabilities != nil && (mode != "chat" || t.target.Actor != "") {
-		caps, e := t.store.SnapshotCapabilities(t.ctx, t.tx, t.target.Workspace, t.target.Actor, t.state.AgentID)
-		if e != nil {
-			return v, e
+	if t.store.SnapshotCapabilities != nil && mode != "chat" {
+		var caps platform.ExecutionCapabilities
+		var saved []byte
+		if t.target.Source != nil && t.target.SourceInputID != "" {
+			// The background continuation cannot expand or re-evaluate the
+			// source message's accepted ordinary capability scope.
+			err = t.tx.QueryRowContext(t.ctx, `SELECT i.chat_admission_snapshot FROM manager_inputs i
+ JOIN manager_sessions s ON s.id=i.session_id WHERE i.id=$1 AND s.id=$2 AND s.agent_id=$3 AND s.workspace_id=$4`,
+				t.target.SourceInputID, t.target.Source.SessionID, t.state.AgentID, t.target.Workspace).Scan(&saved)
+			if err != nil {
+				return v, visibleError(err)
+			}
+		}
+		if len(saved) != 0 {
+			err = json.Unmarshal(saved, &caps)
+		} else {
+			caps, err = t.store.SnapshotCapabilities(t.ctx, t.tx, t.target.Workspace, t.target.Actor, t.state.AgentID)
+		}
+		if err != nil {
+			return v, err
 		}
 		v.Capabilities = &caps
-		// Chat uses the platform harness. Delegated tasks take their own fresh snapshot.
-		if mode == "chat" {
-			return v, nil
-		}
 		for _, p := range caps.Packages {
 			for _, r := range p.Skills {
 				if !slices.Contains(v.Skills, r.SkillID) {
@@ -435,7 +469,7 @@ func (t *sessionTx) InsertTask(id string, source *string) error {
 	if t.target.ChatSchedule != nil {
 		return t.insertScheduledTaskCard(id, source)
 	}
-	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO manager_tasks(id,workspace_id,conversation_id,source_chat_session_id,source_chat_input_id,agent_id) VALUES($1,$2,$3,$4,(SELECT COALESCE((SELECT u.id FROM manager_inputs u WHERE u.turn_id=t.id AND u.source_kind='user' AND u.trigger_agent_loop AND u.context_state='committed' ORDER BY u.seq DESC LIMIT 1),t.input_id) FROM manager_sessions s JOIN manager_turns t ON t.id=s.active_turn_id WHERE s.id=$4),$5)`, id, t.target.Workspace, t.target.Conversation, source, t.state.AgentID)
+	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO manager_tasks(id,workspace_id,conversation_id,source_chat_session_id,source_chat_input_id,agent_id) VALUES($1,$2,$3,$4,COALESCE(NULLIF($6,'')::uuid,(SELECT COALESCE((SELECT u.id FROM manager_inputs u WHERE u.turn_id=t.id AND u.source_kind='user' AND u.trigger_agent_loop AND u.context_state='committed' ORDER BY u.seq DESC LIMIT 1),t.input_id) FROM manager_sessions s JOIN manager_turns t ON t.id=s.active_turn_id WHERE s.id=$4)),$5)`, id, t.target.Workspace, t.target.Conversation, source, t.state.AgentID, t.target.SourceInputID)
 	return err
 }
 func (t *sessionTx) InsertSession(v service.Session) error {
@@ -474,20 +508,6 @@ func (t *sessionTx) InsertInput(v service.Input) (service.Input, error) {
 	if *v.TriggerAgentLoop && (v.SourceKind == "" || v.SourceKind == "user") {
 		if err := t.checkDeveloperMode(t.state.Session.Configuration.Protocol); err != nil {
 			return v, err
-		}
-	}
-	if *v.TriggerAgentLoop && v.DeliveryMode == "steer" && t.state.Session.Execution.ActiveTurnID != nil {
-		var compatible bool
-		// An active or queued report already forces this input to wait for a
-		// later Turn. Keep its steer mode for subsequent ordinary chat inputs.
-		if err := t.tx.QueryRowContext(t.ctx, `SELECT i.source_kind='task_report'
- OR COALESCE(i.submitted_by::text,i.channel_principal_id::text)=$2
- OR EXISTS(SELECT FROM manager_inputs r WHERE r.session_id=t.session_id AND r.status='queued' AND r.trigger_agent_loop AND r.source_kind='task_report')
- FROM manager_turns t JOIN manager_inputs i ON i.id=t.input_id WHERE t.id=$1`, *t.state.Session.Execution.ActiveTurnID, t.target.Actor).Scan(&compatible); err != nil {
-			return v, err
-		}
-		if !compatible {
-			return v, service.Fail("steer_actor_conflict", 409, "当前轮属于其他主体，请使用 queue")
 		}
 	}
 	if _, ok := service.ChannelActorFrom(t.ctx); ok && t.state.Session.Mode == "chat" {
@@ -563,6 +583,12 @@ func (t *sessionTx) InsertInput(v service.Input) (service.Input, error) {
 			}
 		}
 	}
+	if err == nil {
+		err = t.recordChatAdmission(v)
+	}
+	if err == nil {
+		err = t.queueIncompatibleSteer(&v)
+	}
 	return v, err
 }
 func (t *sessionTx) FindDedup(v service.Dedup) (*service.Dedup, error) {
@@ -626,7 +652,7 @@ func (t *sessionTx) CancelQueued(reason string) ([]service.Input, error) {
 	return items, rows.Err()
 }
 func (t *sessionTx) RejectUnavailableInputs() ([]service.Input, error) {
-	rows, err := t.tx.QueryContext(t.ctx, `WITH rejected AS (UPDATE manager_inputs i SET status='rejected',rejection_reason=CASE WHEN NOT $2 OR i.admission_epoch<>$3 THEN 'agent_disabled' ELSE 'access_revoked' END,finished_at=now() WHERE i.session_id=$1 AND i.status='queued' AND (NOT $2 OR i.admission_epoch<>$3 OR NOT (manager_input_admission_allowed(i.id) OR manager_human_chat_input_allowed(i.id))) RETURNING `+inputColumns+`) SELECT `+inputColumns+` FROM rejected ORDER BY seq`, t.target.Session, t.state.AgentEnabled, t.state.AdmissionEpoch)
+	rows, err := t.tx.QueryContext(t.ctx, `WITH rejected AS (UPDATE manager_inputs i SET status='rejected',rejection_reason=CASE WHEN NOT $2 OR NOT manager_execution_epoch_matches(i.id,$3) THEN 'agent_disabled' ELSE 'access_revoked' END,finished_at=now() WHERE i.session_id=$1 AND i.status='queued' AND (NOT $2 OR NOT manager_execution_epoch_matches(i.id,$3) OR NOT (manager_runtime_input_admission_allowed(i.id) OR manager_human_chat_input_allowed(i.id))) RETURNING `+inputColumns+`) SELECT `+inputColumns+` FROM rejected ORDER BY seq`, t.target.Session, t.state.AgentEnabled, t.state.AdmissionEpoch)
 	if err != nil {
 		return nil, err
 	}

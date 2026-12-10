@@ -25,6 +25,10 @@ func (s *catalogDelegationStore) DelegationSource(context.Context, manager.Deleg
 	return s.scope, nil
 }
 
+func (s *catalogDelegationStore) ConversationDelegationSource(ctx context.Context, v manager.DelegationIdentity) (manager.DelegationScope, error) {
+	return s.DelegationSource(ctx, v)
+}
+
 func (s *catalogDelegationStore) SelectArtifacts(_ context.Context, scope manager.DelegationScope, ids []string) (any, error) {
 	if scope.Channel == nil {
 		return nil, manager.Fail("artifact_forbidden", 403, "missing channel")

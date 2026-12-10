@@ -20,6 +20,8 @@ type Backend struct {
 	HTTP                 *http.Client
 }
 type HarnessConfig struct {
+	ChatCatalogGroup           bool         `json:"chat_catalog_group,omitempty"`
+	ChatAdmissionKey           string       `json:"chat_admission_key,omitempty"`
 	ReasoningEffort            string       `json:"reasoning_effort,omitempty"`
 	XiaohongshuToken           string       `json:"xiaohongshu_token,omitempty"`
 	ScheduleTimezone           string       `json:"schedule_timezone,omitempty"`

@@ -16,6 +16,170 @@ SET client_min_messages = warning;
 SET row_security = off;
 
 --
+-- Name: manager_admitted_card_handoff_input_live(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_admitted_card_handoff_input_live(input_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $_$
+ SELECT COALESCE((
+  SELECT h.state='committed' AND h.destination_session_id=s.id AND s.card_handoff_execution
+   AND s.mode='task' AND s.lifecycle='active' AND p.lifecycle='active' AND s.card_released_at IS NULL
+   AND target.enabled AND target.chat_lifecycle_epoch=h.target_lifecycle_epoch
+   -- A trigger-origin card keeps the originating event's explicit stop or
+   -- credential-revoke boundary without giving the recipient TriggerScope.
+   AND (k.trigger_id IS NULL OR manager_trigger_handoff_version_live(k.trigger_id,k.workspace_id,k.agent_id,k.trigger_version))
+   AND (i.id=s.initial_input_id OR (
+    i.card_control_supplement AND i.source_kind='system' AND i.focus_task_id=k.id
+    OR EXISTS(SELECT FROM manager_human_requests q WHERE q.id=i.human_request_id
+      AND q.resume_input_id=i.id AND q.session_id=s.id AND q.card_task_id=k.id
+      AND q.state IN ('approved','revised') AND manager_task_card_confirmation_current(q,s)
+      AND manager_human_recipient_name(q.workspace_id,q.agent_id,q.recipient,false) IS NOT NULL)
+   ))
+   -- The first input remains the authority anchor for a new edition after
+   -- it has settled. A queued/running input must still bind the live edition.
+   AND (i.id=s.initial_input_id AND i.status IN ('processed','rejected','canceled')
+        OR EXISTS(SELECT FROM manager_task_card_inputs f WHERE f.input_id=i.id AND f.task_id=k.id AND f.edition=k.card_edition))
+  FROM manager_inputs i
+  JOIN manager_task_card_handoffs h ON h.id=i.card_handoff_id AND h.target_lifecycle_epoch IS NOT NULL
+  JOIN manager_sessions s ON s.id=i.session_id AND s.workspace_id=i.workspace_id
+  JOIN manager_tasks k ON k.id=h.task_id AND k.id=s.task_id AND k.workspace_id=s.workspace_id
+  JOIN manager_task_spaces p ON p.id=s.task_space_id AND p.workspace_id=s.workspace_id
+  JOIN platform_agents target ON target.id=h.target_agent_id AND target.id=s.agent_id AND target.workspace_id=s.workspace_id
+  WHERE i.id=$1
+ ), CASE WHEN EXISTS(SELECT FROM manager_inputs i JOIN manager_task_card_handoffs h ON h.id=i.card_handoff_id
+                          WHERE i.id=$1 AND h.target_lifecycle_epoch IS NOT NULL) THEN false ELSE NULL END);
+$_$;
+
+
+--
+-- Name: manager_admitted_chat_input_live(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_admitted_chat_input_live(input_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $_$
+ SELECT CASE WHEN i.chat_admission_snapshot IS NULL THEN NULL ELSE
+  s.mode='chat' AND i.source_kind='user' AND i.status NOT IN ('rejected','canceled')
+  AND NOT c.workspace_mcp AND s.lifecycle='active' AND c.lifecycle='active'
+  AND a.enabled AND i.chat_lifecycle_epoch=a.chat_lifecycle_epoch
+  AND CASE WHEN i.channel_principal_id IS NOT NULL THEN EXISTS(
+   SELECT FROM manager_channel_principals p JOIN platform_channel_bindings b ON b.id=p.binding_id
+   WHERE p.id=i.channel_principal_id AND p.workspace_id=i.workspace_id AND b.workspace_id=i.workspace_id
+    AND b.id=c.channel_binding_id AND b.agent_id=s.agent_id AND b.provider=p.provider
+    AND b.enabled AND b.connection_generation=i.channel_generation
+    AND (b.provider='feishu' OR b.identity_verified_generation=b.connection_generation)
+    AND p.identity_epoch=b.identity_epoch AND c.channel_identity_epoch=b.identity_epoch
+    AND c.channel_tenant_id=p.external_tenant_id AND b.external_tenant_id<>'' AND b.external_tenant_id=p.external_tenant_id
+    AND (c.channel_chat_type='direct' AND c.channel_created_by=p.id
+      OR c.channel_chat_type='group'
+       AND manager_channel_group_allowed(b.id,b.identity_epoch,p.external_tenant_id,c.external_chat_id,p.external_user_id)
+       AND NOT EXISTS(
+        SELECT FROM (
+         SELECT g.watermark_ms FROM manager_channel_groups g WHERE g.binding_id=b.id AND g.identity_epoch=b.identity_epoch
+          AND g.external_tenant_id=p.external_tenant_id AND g.external_chat_id=c.external_chat_id
+         UNION ALL
+         SELECT m.watermark_ms FROM manager_channel_group_members m WHERE m.binding_id=b.id AND m.identity_epoch=b.identity_epoch
+          AND m.external_tenant_id=p.external_tenant_id AND m.external_chat_id=c.external_chat_id AND m.member_id=p.external_user_id
+        ) current_fence
+        WHERE current_fence.watermark_ms>COALESCE((
+         SELECT min(n.trigger_created_at_ms) FROM manager_channel_inbox n WHERE n.input_id=i.id
+          AND n.conversation_id=c.id AND n.principal_id=p.id
+        ),(extract(epoch FROM i.created_at)*1000)::bigint)
+       )))
+  ELSE EXISTS(SELECT FROM platform_members m
+     WHERE m.workspace_id=i.workspace_id AND m.user_id=i.submitted_by AND m.status='active')
+   AND CASE WHEN c.web_group_id IS NOT NULL THEN EXISTS(
+    SELECT FROM platform_web_groups g JOIN platform_web_group_agents ga ON ga.group_id=g.id
+     JOIN platform_web_group_members gm ON gm.group_id=g.id
+    WHERE g.id=c.web_group_id AND g.workspace_id=i.workspace_id AND g.status='active' AND g.admission_epoch=c.web_group_epoch
+     AND ga.agent_id=s.agent_id AND ga.status='active' AND ga.admission_epoch=c.web_group_agent_epoch
+     AND gm.user_id=i.submitted_by AND gm.status='active' AND gm.admission_epoch=i.web_group_member_epoch)
+   ELSE c.web_user_id IS NULL OR c.web_user_id=i.submitted_by END
+  END END
+ FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id AND s.workspace_id=i.workspace_id
+ JOIN manager_conversations c ON c.id=s.conversation_id AND c.workspace_id=i.workspace_id
+ JOIN platform_agents a ON a.id=s.agent_id AND a.workspace_id=i.workspace_id WHERE i.id=$1;
+$_$;
+
+
+--
+-- Name: manager_admitted_chat_source(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_admitted_chat_source(input_id uuid) RETURNS uuid
+    LANGUAGE plpgsql STABLE
+    AS $_$
+DECLARE root uuid;
+BEGIN
+ WITH RECURSIVE chain AS (
+  SELECT i.id,i.session_id,i.workspace_id,i.seq,i.submitted_by,i.channel_principal_id,i.channel_generation,
+   i.chat_admission_snapshot IS NOT NULL AS admitted,i.human_request_id,i.process_completion_id,i.video_generation_id,0 AS depth
+  FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id WHERE i.id=$1 AND s.mode='chat'
+  UNION ALL
+  SELECT src.id,src.session_id,src.workspace_id,src.seq,src.submitted_by,src.channel_principal_id,src.channel_generation,
+   src.chat_admission_snapshot IS NOT NULL,src.human_request_id,src.process_completion_id,src.video_generation_id,chain.depth+1
+  FROM chain JOIN LATERAL (
+   SELECT h.authority_input_id AS id FROM manager_human_requests h WHERE h.id=chain.human_request_id
+    AND h.resume_input_id=chain.id AND h.session_id=chain.session_id AND h.workspace_id=chain.workspace_id AND h.state IN ('approved','revised')
+   UNION ALL
+   SELECT turn.input_id FROM manager_process_completions p JOIN manager_turns turn ON turn.id=p.origin_turn_id AND turn.session_id=p.session_id
+    WHERE p.process_id=chain.process_completion_id AND p.session_id=chain.session_id AND p.workspace_id=chain.workspace_id
+   UNION ALL
+   SELECT v.input_id FROM platform_video_generations v WHERE v.id=chain.video_generation_id
+    AND v.session_id=chain.session_id AND v.workspace_id=chain.workspace_id AND v.status IN ('ready','failed')
+  ) origin ON NOT chain.admitted AND chain.depth<16
+  JOIN manager_inputs src ON src.id=origin.id AND src.session_id=chain.session_id AND src.workspace_id=chain.workspace_id
+   AND src.seq<chain.seq AND src.submitted_by IS NOT DISTINCT FROM chain.submitted_by
+   AND src.channel_principal_id IS NOT DISTINCT FROM chain.channel_principal_id
+   AND src.channel_generation IS NOT DISTINCT FROM chain.channel_generation
+ )
+ SELECT id INTO root FROM chain WHERE admitted ORDER BY depth LIMIT 1;
+ RETURN root;
+END;
+$_$;
+
+
+--
+-- Name: manager_admitted_task_report_live(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_admitted_task_report_live(input_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $_$
+ SELECT CASE WHEN origin.chat_admission_snapshot IS NULL THEN NULL ELSE
+ COALESCE(manager_task_report_origin_live(r.id),false)
+  AND r.status='admitted' AND r.target_input_id=i.id AND r.target_session_id=i.session_id AND r.workspace_id=i.workspace_id
+  AND i.status NOT IN ('canceled','rejected')
+  AND i.submitted_by IS NOT DISTINCT FROM origin.submitted_by
+  AND i.channel_principal_id IS NOT DISTINCT FROM origin.channel_principal_id
+  AND i.channel_generation IS NOT DISTINCT FROM origin.channel_generation
+  AND i.web_group_member_epoch IS NOT DISTINCT FROM origin.web_group_member_epoch
+ END
+ FROM manager_inputs i JOIN manager_task_reports r ON r.id=i.report_id
+ LEFT JOIN manager_inputs origin ON origin.id=r.origin_chat_input_id
+ WHERE i.id=$1 AND i.source_kind='task_report';
+$_$;
+
+
+--
+-- Name: manager_bump_trigger_execution_version(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_bump_trigger_execution_version() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ IF NEW.enabled IS DISTINCT FROM OLD.enabled THEN
+  NEW.version := GREATEST(NEW.version,OLD.version+1);
+  NEW.min_execution_version := GREATEST(NEW.min_execution_version,NEW.version);
+ END IF;
+ RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: manager_channel_actor_allowed(uuid, uuid, bigint); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -52,6 +216,18 @@ CREATE FUNCTION public.manager_channel_group_allowed(binding uuid, epoch bigint,
  SELECT NOT EXISTS(SELECT 1 FROM manager_channel_groups g WHERE g.binding_id=binding AND g.identity_epoch=epoch AND g.external_tenant_id=tenant AND g.external_chat_id=chat AND g.state<>'present')
  AND NOT EXISTS(SELECT 1 FROM manager_channel_group_members m WHERE m.binding_id=binding AND m.identity_epoch=epoch AND m.external_tenant_id=tenant AND m.external_chat_id=chat AND m.member_id=member AND NOT m.present);
 $$;
+
+
+--
+-- Name: manager_chat_admission_matches(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_chat_admission_matches(first_input uuid, second_input uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $_$
+ SELECT a.chat_admission_key IS NOT DISTINCT FROM b.chat_admission_key
+ FROM manager_inputs a JOIN manager_inputs b ON b.session_id=a.session_id WHERE a.id=$1 AND b.id=$2;
+$_$;
 
 
 --
@@ -95,6 +271,44 @@ CREATE FUNCTION public.manager_consume_hook_ingress(w uuid, trigger uuid, tick t
  )
  SELECT EXISTS(SELECT 1 FROM charged);
 $$;
+
+
+--
+-- Name: manager_execution_epoch_matches(uuid, bigint); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_execution_epoch_matches(input_id uuid, legacy_epoch bigint) RETURNS boolean
+    LANGUAGE plpgsql STABLE
+    AS $_$
+DECLARE matched boolean;
+BEGIN
+ SELECT CASE
+   WHEN i.chat_lifecycle_epoch IS NOT NULL THEN i.chat_lifecycle_epoch=a.chat_lifecycle_epoch
+   WHEN s.task_execution_epoch IS NOT NULL THEN s.task_execution_epoch=a.chat_lifecycle_epoch
+   WHEN i.source_kind='task_report' THEN COALESCE(manager_admitted_task_report_live(i.id),i.admission_epoch=$2)
+   WHEN i.process_completion_id IS NOT NULL THEN COALESCE((
+    SELECT manager_execution_epoch_matches(origin.id,$2) FROM manager_process_completions p
+    JOIN manager_turns turn ON turn.id=p.origin_turn_id AND turn.session_id=s.id
+    JOIN manager_inputs origin ON origin.id=turn.input_id AND origin.session_id=s.id AND origin.seq<i.seq
+    WHERE p.session_id=s.id AND p.process_id=i.process_completion_id AND p.workspace_id=i.workspace_id
+   ),false)
+   WHEN i.video_generation_id IS NOT NULL THEN COALESCE((
+    SELECT manager_execution_epoch_matches(origin.id,$2) FROM platform_video_generations receipt
+    JOIN manager_inputs origin ON origin.id=receipt.input_id AND origin.session_id=s.id AND origin.seq<i.seq
+    WHERE receipt.id=i.video_generation_id AND receipt.session_id=s.id AND receipt.workspace_id=i.workspace_id
+   ),i.admission_epoch=$2)
+   WHEN i.human_request_id IS NOT NULL THEN COALESCE((
+    SELECT manager_execution_epoch_matches(origin.id,$2) FROM manager_human_requests h
+    JOIN manager_inputs origin ON origin.id=h.authority_input_id AND origin.session_id=s.id AND origin.seq<i.seq
+    WHERE h.id=i.human_request_id AND h.resume_input_id=i.id AND h.session_id=s.id
+     AND h.workspace_id=i.workspace_id AND h.state IN ('approved','revised')
+   ),false)
+   ELSE i.admission_epoch=$2 END INTO matched
+ FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id JOIN platform_agents a ON a.id=s.agent_id
+ WHERE i.id=$1 AND a.enabled;
+ RETURN matched;
+END;
+$_$;
 
 
 --
@@ -240,6 +454,7 @@ CASE
     ELSE NULL::uuid
 END) STORED,
     legacy_task_sandbox boolean DEFAULT false NOT NULL,
+    task_execution_epoch bigint,
     CONSTRAINT manager_session_creator CHECK (((((((created_by IS NOT NULL))::integer + ((channel_created_by IS NOT NULL))::integer) + ((trigger_id IS NOT NULL))::integer) + (system_owned)::integer) = 1)),
     CONSTRAINT manager_session_handoff_task_only CHECK (((NOT card_handoff_execution) OR (mode = 'task'::text))),
     CONSTRAINT manager_session_space_mode CHECK (((task_space_id IS NULL) OR ((mode = 'task'::text) AND (channel_created_by IS NULL) AND ((trigger_id IS NOT NULL) OR ((task_space_agent_epoch IS NOT NULL) AND (task_space_agent_epoch > 0)))))),
@@ -391,7 +606,7 @@ CREATE FUNCTION public.manager_human_resume_allowed(input_id uuid) RETURNS boole
  AND i.channel_generation IS NOT DISTINCT FROM root.channel_generation
  AND i.trigger_event_id IS NOT DISTINCT FROM root.trigger_event_id
  AND (manager_human_recipient_name(r.workspace_id,r.agent_id,r.recipient,false) IS NOT NULL)
- AND manager_input_actor_before_human_resume(root.id));
+ AND COALESCE(manager_admitted_chat_input_live(root.id),manager_ordinary_task_from_admitted_chat(root.id),manager_input_actor_before_human_resume(root.id)));
 $_$;
 
 
@@ -409,14 +624,14 @@ CREATE FUNCTION public.manager_input_actor_allowed(input_id uuid) RETURNS boolea
  WHERE p.process_id=i.process_completion_id AND p.session_id=i.session_id AND p.workspace_id=i.workspace_id
  AND src.seq<i.seq AND src.seq>s.stop_input_seq AND src.admission_epoch=i.admission_epoch
  AND s.lifecycle='active' AND s.card_released_at IS NULL AND s.stop_revision=s.applied_stop_revision
- AND a.enabled AND a.admission_epoch=i.admission_epoch
+ AND manager_execution_epoch_matches(src.id,a.admission_epoch)
  AND src.submitted_by IS NOT DISTINCT FROM i.submitted_by AND src.channel_principal_id IS NOT DISTINCT FROM i.channel_principal_id
  AND src.channel_generation IS NOT DISTINCT FROM i.channel_generation AND src.trigger_event_id IS NOT DISTINCT FROM i.trigger_event_id
  AND src.web_group_member_epoch IS NOT DISTINCT FROM i.web_group_member_epoch
  AND src.delegated_from_input_id IS NOT DISTINCT FROM i.delegated_from_input_id
  AND src.card_handoff_id IS NOT DISTINCT FROM i.card_handoff_id
  AND NOT EXISTS(SELECT FROM manager_human_requests h WHERE h.id=src.human_request_id AND h.state='revised')
- AND manager_input_actor_allowed(src.id)
+ AND manager_runtime_input_actor_allowed(src.id)
  AND (i.focus_task_id IS NULL OR EXISTS(
   SELECT FROM manager_task_card_inputs b JOIN manager_tasks k ON k.id=b.task_id
   JOIN manager_task_card_editions e ON (e.task_id,e.edition)=(k.id,k.card_edition)
@@ -449,11 +664,41 @@ CREATE FUNCTION public.manager_input_actor_before_card_handoff(input_id uuid) RE
     AND dst.stop_revision=0 AND dst.applied_stop_revision=0 AND g.status IN ('ready','failed')
     AND original.session_id=src.id AND first_input.session_id=dst.id AND manager_web_chat_allowed(c,i.submitted_by)
     AND original.submitted_by=i.submitted_by AND first_input.submitted_by=i.submitted_by
-    AND first_input.admission_epoch=i.admission_epoch AND original.admission_epoch=i.admission_epoch
-    AND manager_input_actor_before_task_cards(original.id) AND manager_input_actor_before_task_cards(first_input.id)
+    AND first_input.admission_epoch=i.admission_epoch AND (original.chat_admission_snapshot IS NOT NULL OR original.admission_epoch=i.admission_epoch)
+    AND manager_runtime_input_actor_allowed(original.id) AND manager_runtime_input_actor_allowed(first_input.id)
  ) ELSE manager_input_actor_before_task_cards(i.id) END
  FROM manager_inputs i LEFT JOIN platform_video_generations g ON g.id=i.video_generation_id WHERE i.id=$1;
 $_$;
+
+
+--
+-- Name: manager_input_actor_before_card_handoff_admission(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_input_actor_before_card_handoff_admission(input_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+ SELECT CASE
+ WHEN s.card_released_at IS NOT NULL THEN false
+ WHEN i.card_handoff_id IS NULL THEN manager_input_actor_before_card_handoff(i.id)
+ ELSE EXISTS (
+  SELECT FROM manager_task_card_handoffs h JOIN manager_tasks k ON k.id=h.task_id
+  JOIN platform_agents target ON target.id=h.target_agent_id
+  JOIN platform_agents sender ON sender.id=h.source_agent_id
+  JOIN manager_inputs authority ON authority.id=h.authority_input_id
+  JOIN manager_sessions origin ON origin.id=authority.session_id
+  WHERE h.id=i.card_handoff_id AND h.state='committed' AND h.destination_session_id=s.id AND k.id=s.task_id
+  AND k.workspace_id=i.workspace_id AND target.workspace_id=k.workspace_id AND sender.workspace_id=k.workspace_id
+  AND s.agent_id=target.id AND target.enabled AND sender.enabled AND target.admission_epoch=i.admission_epoch
+  AND target.admission_epoch=h.target_epoch AND manager_work_receiver_allows(target.id,sender.id)
+  AND s.lifecycle='active' AND origin.lifecycle='active' AND manager_input_actor_before_card_handoff(authority.id)
+  AND (i.id=s.initial_input_id OR (i.card_control_supplement AND i.source_kind='system' AND i.focus_task_id=k.id) OR EXISTS(SELECT FROM manager_human_requests q WHERE q.id=i.human_request_id
+    AND q.resume_input_id=i.id AND q.session_id=s.id AND q.card_task_id=k.id
+    AND q.state IN ('approved','revised') AND manager_task_card_confirmation_current(q,s)
+    AND manager_human_recipient_name(q.workspace_id,q.agent_id,q.recipient,false) IS NOT NULL))
+ ) END
+ FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id WHERE i.id=input_id;
+$$;
 
 
 --
@@ -535,6 +780,17 @@ $_$;
 
 
 --
+-- Name: manager_input_actor_before_task_admission(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_input_actor_before_task_admission(input uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $$
+ SELECT CASE WHEN c.web_group_id IS NULL THEN manager_input_actor_before_web_groups(i.id) ELSE manager_web_group_actor_allowed(c.id,i.submitted_by) AND EXISTS(SELECT 1 FROM platform_web_group_members gm WHERE gm.group_id=c.web_group_id AND gm.user_id=i.submitted_by AND gm.admission_epoch=i.web_group_member_epoch) END
+ FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id JOIN manager_conversations c ON c.id=s.conversation_id WHERE i.id=input; $$;
+
+
+--
 -- Name: manager_input_actor_before_task_cards(uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -545,13 +801,13 @@ CREATE FUNCTION public.manager_input_actor_before_task_cards(input_id uuid) RETU
    SELECT FROM platform_video_generations g JOIN manager_inputs src ON src.id=g.input_id
    JOIN manager_sessions s ON s.id=g.session_id JOIN platform_agents a ON a.id=s.agent_id
    WHERE g.id=i.video_generation_id AND g.status IN ('ready','failed') AND g.session_id=i.session_id AND g.workspace_id=i.workspace_id
-   AND src.session_id=i.session_id AND src.seq<i.seq AND src.admission_epoch=i.admission_epoch AND a.admission_epoch=i.admission_epoch AND a.enabled
+   AND src.session_id=i.session_id AND src.seq<i.seq AND src.admission_epoch=i.admission_epoch AND manager_execution_epoch_matches(src.id,a.admission_epoch)
    AND s.lifecycle='active' AND s.stop_revision=g.stop_revision AND s.applied_stop_revision=g.stop_revision
    AND src.submitted_by IS NOT DISTINCT FROM i.submitted_by AND src.channel_principal_id IS NOT DISTINCT FROM i.channel_principal_id
    AND src.channel_generation IS NOT DISTINCT FROM i.channel_generation AND src.trigger_event_id IS NOT DISTINCT FROM i.trigger_event_id
    AND src.web_group_member_epoch IS NOT DISTINCT FROM i.web_group_member_epoch
    AND NOT EXISTS(SELECT FROM manager_human_requests h WHERE h.id=src.human_request_id AND h.state='revised')
-   AND manager_input_actor_allowed(src.id)) END FROM manager_inputs i WHERE i.id=input_id;
+   AND manager_runtime_input_actor_allowed(src.id)) END FROM manager_inputs i WHERE i.id=input_id;
 $$;
 
 
@@ -559,11 +815,11 @@ $$;
 -- Name: manager_input_actor_before_task_spaces(uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.manager_input_actor_before_task_spaces(input uuid) RETURNS boolean
+CREATE FUNCTION public.manager_input_actor_before_task_spaces(input_id uuid) RETURNS boolean
     LANGUAGE sql STABLE
-    AS $$
- SELECT CASE WHEN c.web_group_id IS NULL THEN manager_input_actor_before_web_groups(i.id) ELSE manager_web_group_actor_allowed(c.id,i.submitted_by) AND EXISTS(SELECT 1 FROM platform_web_group_members gm WHERE gm.group_id=c.web_group_id AND gm.user_id=i.submitted_by AND gm.admission_epoch=i.web_group_member_epoch) END
- FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id JOIN manager_conversations c ON c.id=s.conversation_id WHERE i.id=input; $$;
+    AS $_$
+ SELECT COALESCE(manager_ordinary_task_from_admitted_chat($1),manager_input_actor_before_task_admission($1));
+$_$;
 
 
 --
@@ -609,28 +865,9 @@ $_$;
 
 CREATE FUNCTION public.manager_input_actor_before_web_card_comment(input_id uuid) RETURNS boolean
     LANGUAGE sql STABLE
-    AS $$
- SELECT CASE
- WHEN s.card_released_at IS NOT NULL THEN false
- WHEN i.card_handoff_id IS NULL THEN manager_input_actor_before_card_handoff(i.id)
- ELSE EXISTS (
-  SELECT FROM manager_task_card_handoffs h JOIN manager_tasks k ON k.id=h.task_id
-  JOIN platform_agents target ON target.id=h.target_agent_id
-  JOIN platform_agents sender ON sender.id=h.source_agent_id
-  JOIN manager_inputs authority ON authority.id=h.authority_input_id
-  JOIN manager_sessions origin ON origin.id=authority.session_id
-  WHERE h.id=i.card_handoff_id AND h.state='committed' AND h.destination_session_id=s.id AND k.id=s.task_id
-  AND k.workspace_id=i.workspace_id AND target.workspace_id=k.workspace_id AND sender.workspace_id=k.workspace_id
-  AND s.agent_id=target.id AND target.enabled AND sender.enabled AND target.admission_epoch=i.admission_epoch
-  AND target.admission_epoch=h.target_epoch AND manager_work_receiver_allows(target.id,sender.id)
-  AND s.lifecycle='active' AND origin.lifecycle='active' AND manager_input_actor_before_card_handoff(authority.id)
-  AND (i.id=s.initial_input_id OR (i.card_control_supplement AND i.source_kind='system' AND i.focus_task_id=k.id) OR EXISTS(SELECT FROM manager_human_requests q WHERE q.id=i.human_request_id
-    AND q.resume_input_id=i.id AND q.session_id=s.id AND q.card_task_id=k.id
-    AND q.state IN ('approved','revised') AND manager_task_card_confirmation_current(q,s)
-    AND manager_human_recipient_name(q.workspace_id,q.agent_id,q.recipient,false) IS NOT NULL))
- ) END
- FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id WHERE i.id=input_id;
-$$;
+    AS $_$
+ SELECT COALESCE(manager_admitted_card_handoff_input_live($1),manager_input_actor_before_card_handoff_admission($1));
+$_$;
 
 
 --
@@ -924,6 +1161,33 @@ $_$;
 
 
 --
+-- Name: manager_ordinary_task_from_admitted_chat(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_ordinary_task_from_admitted_chat(input_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $_$
+ SELECT CASE WHEN dst.task_execution_epoch IS NULL OR dst.mode<>'task' OR dst.card_handoff_execution
+  OR src.chat_admission_snapshot IS NULL OR dst.trigger_id IS NOT NULL THEN NULL ELSE
+  COALESCE(manager_admitted_chat_input_live(src.id),false)
+  AND manager_execution_epoch_matches(i.id,a.admission_epoch)
+  AND dst.lifecycle='active' AND dst.card_released_at IS NULL
+  AND i.status NOT IN ('rejected','canceled') AND i.seq>dst.stop_input_seq
+  AND i.submitted_by IS NOT DISTINCT FROM src.submitted_by
+  AND i.channel_principal_id IS NOT DISTINCT FROM src.channel_principal_id
+  AND i.channel_generation IS NOT DISTINCT FROM src.channel_generation
+  AND i.web_group_member_epoch IS NOT DISTINCT FROM src.web_group_member_epoch
+ END
+ FROM manager_inputs i JOIN manager_sessions dst ON dst.id=i.session_id AND dst.workspace_id=i.workspace_id
+ JOIN platform_agents a ON a.id=dst.agent_id JOIN manager_tasks k ON k.id=dst.task_id AND k.workspace_id=dst.workspace_id
+ JOIN manager_sessions chat ON chat.id=k.source_chat_session_id AND chat.mode='chat'
+  AND chat.workspace_id=dst.workspace_id AND chat.conversation_id=dst.conversation_id AND chat.agent_id=dst.agent_id
+ JOIN manager_inputs src ON src.id=k.source_chat_input_id AND src.session_id=chat.id
+ WHERE i.id=$1;
+$_$;
+
+
+--
 -- Name: manager_planned_task_input_guard(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -975,6 +1239,49 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: manager_runtime_input_actor_allowed(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_runtime_input_actor_allowed(input_id uuid) RETURNS boolean
+    LANGUAGE plpgsql STABLE
+    AS $_$
+BEGIN
+ RETURN COALESCE(manager_admitted_chat_input_live($1),manager_admitted_task_report_live($1),manager_input_actor_allowed($1),false);
+END;
+$_$;
+
+
+--
+-- Name: manager_runtime_input_admission_allowed(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_runtime_input_admission_allowed(input_id uuid) RETURNS boolean
+    LANGUAGE plpgsql STABLE
+    AS $_$
+BEGIN
+ RETURN COALESCE(manager_admitted_chat_input_live($1),manager_admitted_task_report_live($1),manager_input_admission_allowed($1),false);
+END;
+$_$;
+
+
+--
+-- Name: manager_set_task_execution_epoch(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_set_task_execution_epoch() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ IF NEW.mode='task' AND jsonb_typeof(NEW.configuration->'capabilities')='object' THEN
+  SELECT a.chat_lifecycle_epoch INTO NEW.task_execution_epoch FROM platform_agents a
+   WHERE a.id=NEW.agent_id AND a.workspace_id=NEW.workspace_id;
+ END IF;
+ RETURN NEW;
+END;
+$$;
 
 
 --
@@ -1115,6 +1422,29 @@ $$;
 
 
 --
+-- Name: manager_task_report_origin_live(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_task_report_origin_live(report_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $_$
+ SELECT CASE WHEN origin.chat_admission_snapshot IS NULL THEN NULL ELSE
+ manager_admitted_chat_input_live(origin.id) AND origin.session_id=r.target_session_id
+  AND origin.workspace_id=r.workspace_id AND dst.mode='chat'
+  AND dst.workspace_id=r.workspace_id AND dst.conversation_id=k.conversation_id
+  AND src.session_id=execution.id AND src.workspace_id=r.workspace_id AND execution.mode='task'
+  AND k.workspace_id=r.workspace_id AND k.source_chat_input_id=origin.id AND k.source_chat_session_id=dst.id
+ END
+ FROM manager_task_reports r JOIN manager_sessions dst ON dst.id=r.target_session_id
+ LEFT JOIN manager_inputs origin ON origin.id=r.origin_chat_input_id
+ JOIN manager_inputs src ON src.id=r.source_input_id
+ JOIN manager_sessions execution ON execution.id=src.session_id
+ JOIN manager_tasks k ON k.id=execution.task_id
+ WHERE r.id=$1;
+$_$;
+
+
+--
 -- Name: manager_task_space_actor_allowed(uuid, text, uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1144,22 +1474,38 @@ $$;
 
 
 --
+-- Name: manager_trigger_handoff_version_live(uuid, uuid, uuid, bigint); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.manager_trigger_handoff_version_live(trigger_id uuid, workspace_id uuid, agent_id uuid, binding_version bigint) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $_$
+ SELECT EXISTS(SELECT FROM manager_triggers tr WHERE tr.id=$1 AND tr.workspace_id=$2 AND tr.agent_id=$3
+  AND tr.enabled AND $4 BETWEEN tr.min_execution_version AND tr.version);
+$_$;
+
+
+--
 -- Name: manager_trigger_input_allowed(uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
 CREATE FUNCTION public.manager_trigger_input_allowed(input_id uuid) RETURNS boolean
     LANGUAGE sql STABLE
-    AS $$
- SELECT EXISTS(SELECT 1 FROM manager_inputs i JOIN manager_trigger_events e ON e.id=i.trigger_event_id
+    AS $_$
+ SELECT EXISTS(SELECT FROM manager_inputs i JOIN manager_trigger_events e ON e.id=i.trigger_event_id
  JOIN manager_sessions s ON s.id=i.session_id JOIN manager_tasks k ON k.id=s.task_id
  JOIN manager_triggers t ON t.id=e.trigger_id JOIN platform_agents a ON a.id=t.agent_id
  JOIN manager_task_spaces p ON p.id=s.task_space_id
- WHERE i.id=input_id AND t.enabled AND a.enabled AND p.lifecycle='active'
- AND e.workspace_id=i.workspace_id AND s.workspace_id=t.workspace_id AND s.agent_id=t.agent_id
- AND e.binding_version=t.version AND s.trigger_id=t.id AND s.trigger_version=t.version
- AND k.trigger_id=t.id AND k.trigger_version=t.version AND e.task_id=k.id AND e.session_id=s.id
- AND e.input_id=i.id AND e.status='accepted' AND i.submitted_by IS NULL AND i.channel_principal_id IS NULL);
-$$;
+ WHERE i.id=$1 AND t.enabled AND a.enabled AND p.lifecycle='active' AND s.lifecycle='active'
+ AND e.workspace_id=t.workspace_id AND e.workspace_id=i.workspace_id AND e.agent_id=t.agent_id
+ AND s.workspace_id=t.workspace_id AND s.agent_id=t.agent_id
+ AND k.workspace_id=t.workspace_id AND k.agent_id=t.agent_id AND p.workspace_id=t.workspace_id
+ AND k.task_space_id=p.id AND s.trigger_id=t.id AND k.trigger_id=t.id
+ AND k.trigger_version=s.trigger_version AND s.trigger_version>=t.min_execution_version
+ AND e.binding_version BETWEEN s.trigger_version AND t.version
+ AND e.task_id=k.id AND e.session_id=s.id AND e.input_id=i.id AND e.status='accepted'
+ AND i.submitted_by IS NULL AND i.channel_principal_id IS NULL);
+$_$;
 
 
 --
@@ -1492,6 +1838,22 @@ CREATE FUNCTION public.platform_assistant_default_model(w uuid) RETURNS TABLE(mo
         FROM platform_proxy_models WHERE is_default AND enabled AND validated
     ) candidate
     ORDER BY candidate.priority, COALESCE(candidate.local_id,candidate.official_id) LIMIT 1
+$$;
+
+
+--
+-- Name: platform_bump_chat_lifecycle_epoch(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.platform_bump_chat_lifecycle_epoch() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ IF NEW.enabled IS DISTINCT FROM OLD.enabled THEN
+  NEW.chat_lifecycle_epoch := OLD.chat_lifecycle_epoch+1;
+ END IF;
+ RETURN NEW;
+END;
 $$;
 
 
@@ -2255,6 +2617,7 @@ CREATE TABLE public.manager_chat_schedules (
     version bigint DEFAULT 1 NOT NULL,
     next_due timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    authorization_input_id uuid,
     CONSTRAINT manager_chat_schedules_check CHECK (((status = 'active'::text) = (next_due IS NOT NULL))),
     CONSTRAINT manager_chat_schedules_status_check CHECK ((status = ANY (ARRAY['active'::text, 'paused'::text, 'canceled'::text, 'completed'::text]))),
     CONSTRAINT manager_chat_schedules_version_check CHECK ((version > 0))
@@ -2682,12 +3045,16 @@ CREATE TABLE public.manager_inputs (
     retired_legacy_work boolean DEFAULT false NOT NULL,
     card_control_supplement boolean DEFAULT false NOT NULL,
     process_completion_id uuid,
+    chat_admission_snapshot jsonb,
+    chat_admission_key text,
+    chat_lifecycle_epoch bigint,
     CONSTRAINT manager_card_control_supplement CHECK (((NOT card_control_supplement) OR ((source_kind = 'system'::text) AND (focus_task_id IS NOT NULL) AND trigger_agent_loop AND (delivery_mode = 'queue'::text)))),
     CONSTRAINT manager_card_handoff_input CHECK (((card_handoff_id IS NULL) OR ((source_kind = ANY (ARRAY['system'::text, 'human_confirmation'::text])) AND trigger_agent_loop AND (delivery_mode = 'queue'::text)))),
     CONSTRAINT manager_human_resume_input CHECK (((human_request_id IS NULL) OR ((source_kind = 'human_confirmation'::text) AND trigger_agent_loop AND (delivery_mode = 'queue'::text) AND (confirmation_request_id IS NULL)))),
     CONSTRAINT manager_input_actor CHECK ((((num_nonnulls(submitted_by, channel_principal_id, trigger_event_id, notification_id, work_assignment_id, card_handoff_id) + (retired_legacy_work)::integer) = 1) AND ((channel_principal_id IS NULL) = (channel_generation IS NULL)))),
     CONSTRAINT manager_inputs_attachments_check CHECK ((jsonb_typeof(attachments) = 'array'::text)),
     CONSTRAINT manager_inputs_channel_history_count_check CHECK (((channel_history_count >= 0) AND (channel_history_count <= 100))),
+    CONSTRAINT manager_inputs_chat_admission_pair CHECK ((((chat_admission_snapshot IS NULL) AND (chat_admission_key IS NULL) AND (chat_lifecycle_epoch IS NULL)) OR ((chat_admission_snapshot IS NOT NULL) AND (jsonb_typeof(chat_admission_snapshot) = 'object'::text) AND (chat_admission_key IS NOT NULL) AND (chat_admission_key ~ '^[a-f0-9]{64}$'::text) AND (chat_lifecycle_epoch IS NOT NULL) AND (chat_lifecycle_epoch > 0) AND (source_kind = 'user'::text) AND trigger_agent_loop AND (human_request_id IS NULL) AND (confirmation_request_id IS NULL) AND (work_submission_id IS NULL) AND (focus_task_id IS NULL) AND (trigger_event_id IS NULL)))),
     CONSTRAINT manager_inputs_check CHECK (((confirmation_request_id IS NULL) = (confirmed IS NULL))),
     CONSTRAINT manager_inputs_check1 CHECK (((confirmation_request_id IS NULL) OR ((source_kind = 'user'::text) AND trigger_agent_loop))),
     CONSTRAINT manager_inputs_check2 CHECK (((video_generation_id IS NULL) OR ((source_kind = 'system'::text) AND (delivery_mode = 'queue'::text) AND trigger_agent_loop))),
@@ -2867,6 +3234,10 @@ CREATE TABLE public.manager_task_card_handoffs (
     destination_session_id uuid,
     error_code text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    source_lifecycle_epoch bigint,
+    target_lifecycle_epoch bigint,
+    target_capabilities jsonb,
+    CONSTRAINT manager_card_handoff_admission CHECK ((((source_lifecycle_epoch IS NULL) AND (target_lifecycle_epoch IS NULL) AND (target_capabilities IS NULL)) OR ((source_lifecycle_epoch IS NOT NULL) AND (source_lifecycle_epoch > 0) AND (target_lifecycle_epoch IS NOT NULL) AND (target_lifecycle_epoch > 0) AND (target_capabilities IS NOT NULL) AND (jsonb_typeof(target_capabilities) = 'object'::text)))),
     CONSTRAINT manager_task_card_handoffs_check CHECK ((source_agent_id <> target_agent_id)),
     CONSTRAINT manager_task_card_handoffs_check1 CHECK (((state = 'committed'::text) = (destination_session_id IS NOT NULL))),
     CONSTRAINT manager_task_card_handoffs_state_check CHECK ((state = ANY (ARRAY['preparing'::text, 'safe'::text, 'committed'::text, 'blocked'::text, 'cancelled'::text])))
@@ -2983,8 +3354,9 @@ CREATE TABLE public.manager_task_reports (
     target_input_id uuid,
     reason text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    origin_chat_input_id uuid,
     CONSTRAINT manager_task_reports_check CHECK (((status = 'admitted'::text) = (target_input_id IS NOT NULL))),
-    CONSTRAINT manager_task_reports_status_check CHECK ((status = ANY (ARRAY['admitted'::text, 'suppressed'::text])))
+    CONSTRAINT manager_task_reports_status_check CHECK ((status = ANY (ARRAY['received'::text, 'admitted'::text, 'suppressed'::text])))
 );
 
 
@@ -3240,6 +3612,8 @@ CREATE TABLE public.manager_triggers (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     last_verified_at timestamp with time zone,
+    min_execution_version bigint DEFAULT 1 NOT NULL,
+    CONSTRAINT manager_triggers_execution_version_check CHECK (((min_execution_version > 0) AND (min_execution_version <= version))),
     CONSTRAINT manager_triggers_kind_check CHECK ((kind = ANY (ARRAY['schedule'::text, 'webhook'::text]))),
     CONSTRAINT manager_triggers_name_check CHECK (((length(name) >= 1) AND (length(name) <= 100))),
     CONSTRAINT manager_triggers_version_check CHECK ((version > 0))
@@ -3866,6 +4240,7 @@ CREATE TABLE public.platform_agents (
     follows_default_model boolean DEFAULT false NOT NULL,
     harness text DEFAULT 'pi'::text NOT NULL,
     reasoning_effort text DEFAULT ''::text NOT NULL,
+    chat_lifecycle_epoch bigint DEFAULT 1 NOT NULL,
     CONSTRAINT platform_agents_admission_epoch_check CHECK ((admission_epoch > 0)),
     CONSTRAINT platform_agents_avatar_check CHECK ((length(avatar) <= 100)),
     CONSTRAINT platform_agents_check CHECK (((source_agent_template_version_id IS NOT NULL) OR (template_parameters = '{}'::jsonb))),
@@ -8254,6 +8629,13 @@ CREATE UNIQUE INDEX manager_task_progress_plan_version_ux ON public.manager_sess
 
 
 --
+-- Name: manager_task_reports_received; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX manager_task_reports_received ON public.manager_task_reports USING btree (created_at, id) WHERE (status = 'received'::text);
+
+
+--
 -- Name: manager_task_space_sessions; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -8996,6 +9378,13 @@ CREATE TRIGGER manager_session_chat_intermediate AFTER INSERT ON public.manager_
 
 
 --
+-- Name: manager_sessions manager_sessions_task_execution_epoch; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER manager_sessions_task_execution_epoch BEFORE INSERT ON public.manager_sessions FOR EACH ROW EXECUTE FUNCTION public.manager_set_task_execution_epoch();
+
+
+--
 -- Name: manager_tasks manager_task_agent_owner; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -9007,6 +9396,13 @@ CREATE TRIGGER manager_task_agent_owner BEFORE INSERT OR UPDATE ON public.manage
 --
 
 CREATE TRIGGER manager_task_sandbox_owner BEFORE INSERT OR UPDATE ON public.manager_conversation_sandboxes FOR EACH ROW EXECUTE FUNCTION public.manager_check_task_sandbox();
+
+
+--
+-- Name: manager_triggers manager_triggers_execution_version; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER manager_triggers_execution_version BEFORE UPDATE OF enabled ON public.manager_triggers FOR EACH ROW EXECUTE FUNCTION public.manager_bump_trigger_execution_version();
 
 
 --
@@ -9028,6 +9424,13 @@ CREATE TRIGGER manager_work_cancel_event AFTER UPDATE OF status ON public.manage
 --
 
 CREATE TRIGGER manager_work_started AFTER INSERT ON public.manager_turns FOR EACH ROW EXECUTE FUNCTION public.manager_work_started();
+
+
+--
+-- Name: platform_agents platform_agents_chat_lifecycle_epoch; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER platform_agents_chat_lifecycle_epoch BEFORE UPDATE OF enabled ON public.platform_agents FOR EACH ROW EXECUTE FUNCTION public.platform_bump_chat_lifecycle_epoch();
 
 
 --
@@ -9311,6 +9714,14 @@ ALTER TABLE ONLY public.manager_chat_schedule_runs
 
 ALTER TABLE ONLY public.manager_chat_schedule_runs
     ADD CONSTRAINT manager_chat_schedule_runs_task_id_fkey FOREIGN KEY (task_id) REFERENCES public.manager_tasks(id) ON DELETE SET NULL;
+
+
+--
+-- Name: manager_chat_schedules manager_chat_schedules_authorization_input_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_chat_schedules
+    ADD CONSTRAINT manager_chat_schedules_authorization_input_id_fkey FOREIGN KEY (authorization_input_id) REFERENCES public.manager_inputs(id);
 
 
 --
@@ -10351,6 +10762,14 @@ ALTER TABLE ONLY public.manager_task_plan_operations
 
 ALTER TABLE ONLY public.manager_task_plan_operations
     ADD CONSTRAINT manager_task_plan_operations_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.platform_workspaces(id);
+
+
+--
+-- Name: manager_task_reports manager_task_reports_origin_chat_input_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_task_reports
+    ADD CONSTRAINT manager_task_reports_origin_chat_input_id_fkey FOREIGN KEY (origin_chat_input_id) REFERENCES public.manager_inputs(id);
 
 
 --

@@ -19,6 +19,7 @@ type Assignment struct {
 	Generation   int64  `json:"generation,string"`
 }
 type HarnessConfig struct {
+	FrozenTaskAdmission        bool                      `json:"-"`
 	ReasoningEffort            string                    `json:"reasoning_effort,omitempty"`
 	XiaohongshuToken           string                    `json:"xiaohongshu_token,omitempty"`
 	ScheduleTimezone           string                    `json:"schedule_timezone,omitempty"`
@@ -83,7 +84,8 @@ type HarnessConfig struct {
 	FixedChatCatalog           bool    `json:"fixed_chat_catalog,omitempty"`
 	ChatCatalogTaskCards       bool    `json:"chat_catalog_task_cards,omitempty"`
 	ChatCatalogPrivate         bool    `json:"-"`
-	ChatCatalogGroup           bool    `json:"-"`
+	ChatCatalogGroup           bool    `json:"chat_catalog_group,omitempty"`
+	ChatAdmissionKey           string  `json:"chat_admission_key,omitempty"`
 	ChatPromptSections         bool    `json:"-"`
 	ChatTurnInstruction        *string `json:"chat_turn_instruction,omitempty"`
 }

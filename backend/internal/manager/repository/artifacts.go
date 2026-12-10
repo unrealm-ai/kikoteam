@@ -102,18 +102,31 @@ func (s *Store) OfferArtifacts(ctx context.Context, scope service.DelegationScop
 	return a, tx.Commit()
 }
 
-const artifactSelectionTurn = `SELECT t.id` + delegationFrom + ` AND i.channel_principal_id=$5 AND i.channel_generation=$6 AND ` + effectiveDelegatingInput + `=$7`
+var artifactSelectionTurn = `SELECT t.id` + delegationFrom + `
+ AND i.channel_principal_id=$5 AND i.channel_generation=$6 AND ` + delegationTurnOwnership + `
+ AND ` + pinnedDelegatingInput("$7")
+
+// A handoff may write into a different execution conversation. The original
+// destination only receives that task's published Card files in the reported
+// source Input's edition, falling back to the immutable handoff edition for
+// historical inputs with no Card input row.
+const reportedHandoffArtifact = `(task.card_handoff_execution AND EXISTS(
+ SELECT FROM manager_task_card_handoffs h JOIN manager_task_card_artifacts ca
+  ON ca.task_id=h.task_id AND ca.artifact_id=f.id AND ca.edition=COALESCE((
+   SELECT bound.edition FROM manager_task_card_inputs bound WHERE bound.input_id=r.source_input_id AND bound.task_id=h.task_id
+  ),h.edition)
+ WHERE h.task_id=task.task_id AND h.destination_session_id=task.id AND h.state='committed'))`
 
 // Use the same eligible set for selection and its recovery list. The active
-// source is resolved again in the same query snapshot as the candidate rows.
+// source is verified in the same query snapshot as the candidate rows.
 // $8 enables an exact, explicitly requested historical chat artifact, never
 // enumeration from recovery. Its owner is attested by the original user turn.
-const artifactSelectionScope = `WITH active AS (` + artifactSelectionTurn + ` AND manager_input_actor_allowed($7)),
+var artifactSelectionScope = `WITH active AS (` + artifactSelectionTurn + `),
  eligible AS (
  SELECT f.id AS artifact_id,n.id AS inbox_id,NULL::uuid AS report_id
  FROM active JOIN manager_task_artifacts f ON f.turn_id=active.id
  JOIN manager_channel_inbox n ON n.input_id=$7 AND n.conversation_id=(SELECT conversation_id FROM manager_sessions WHERE id=$1)
- WHERE n.principal_id=$5 AND n.connection_generation=$6 AND manager_ordinary_chat_input(n.input_id)
+ WHERE n.principal_id=$5 AND n.connection_generation=$6 AND manager_ordinary_chat_source(n.input_id)
  UNION ALL SELECT f.id,n.id,NULL::uuid
  FROM active JOIN manager_task_artifacts f ON f.turn_id=active.id
  JOIN manager_inputs completion ON completion.id=$7 AND completion.session_id=$1 AND completion.turn_id=active.id
@@ -121,7 +134,7 @@ const artifactSelectionScope = `WITH active AS (` + artifactSelectionTurn + ` AN
  JOIN manager_channel_inbox n ON n.input_id=p.reply_origin_input_id
  JOIN manager_sessions chat ON chat.id=completion.session_id AND chat.conversation_id=n.conversation_id
  WHERE n.principal_id=$5 AND n.connection_generation=$6 AND n.status='accepted'
- AND manager_ordinary_chat_input(n.input_id) AND manager_input_actor_allowed(n.input_id)
+ AND manager_ordinary_chat_source(n.input_id) AND manager_runtime_input_actor_allowed(n.input_id)
  UNION ALL SELECT f.id,n.id,NULL::uuid
  FROM active JOIN manager_task_artifacts f ON f.id=$8::uuid
  JOIN manager_turns src ON src.id=f.turn_id AND src.session_id=$1
@@ -135,31 +148,33 @@ const artifactSelectionScope = `WITH active AS (` + artifactSelectionTurn + ` AN
  AND n.principal_id=$5 AND n.connection_generation=$6 AND n.status='accepted'
  AND (n.binding_id,n.external_tenant_id,n.external_chat_id,n.chat_type,n.thread_id)
      IS NOT DISTINCT FROM (original.binding_id,original.external_tenant_id,original.external_chat_id,original.chat_type,original.thread_id)
- AND manager_ordinary_chat_input(owner.id) AND manager_ordinary_chat_input(n.input_id)
+ AND manager_ordinary_chat_input(owner.id) AND manager_ordinary_chat_source(n.input_id)
  AND NOT EXISTS(SELECT FROM manager_inputs u WHERE u.turn_id=src.id AND u.context_state='committed'
    AND u.source_kind='user' AND (u.channel_principal_id IS DISTINCT FROM owner.channel_principal_id
      OR u.channel_generation IS DISTINCT FROM owner.channel_generation))
  UNION ALL SELECT ra.artifact_id,n.id AS inbox_id,r.id AS report_id
  FROM active JOIN manager_inputs received ON received.turn_id=active.id
- JOIN manager_task_reports r ON r.target_input_id=received.id JOIN manager_report_artifacts ra ON ra.report_id=r.id
+ JOIN manager_task_reports r ON r.id=received.report_id AND r.target_input_id=received.id AND r.status='admitted'
+ JOIN manager_report_artifacts ra ON ra.report_id=r.id
  JOIN manager_task_artifacts f ON f.id=ra.artifact_id AND f.turn_id=r.source_turn_id
- JOIN manager_sessions chat ON chat.id=received.session_id AND r.target_session_id=chat.id
- JOIN manager_inputs origin ON origin.id=r.source_input_id JOIN manager_sessions task ON task.id=origin.session_id
- JOIN manager_tasks k ON k.id=task.task_id JOIN manager_channel_inbox n ON n.input_id=k.source_chat_input_id
- WHERE (received.id=(SELECT input_id FROM manager_turns WHERE id=active.id) OR received.context_state='committed')
+ JOIN manager_sessions chat ON chat.id=received.session_id AND r.target_session_id=chat.id AND r.workspace_id=chat.workspace_id AND received.workspace_id=chat.workspace_id
+ JOIN manager_inputs origin ON origin.id=r.source_input_id AND origin.workspace_id=chat.workspace_id AND origin.turn_id=f.turn_id
+ JOIN manager_sessions task ON task.id=origin.session_id AND task.workspace_id=chat.workspace_id
+ JOIN manager_tasks k ON k.id=task.task_id AND k.workspace_id=chat.workspace_id
+ JOIN manager_channel_inbox n ON n.input_id=k.source_chat_input_id AND n.status='accepted'
+ WHERE received.source_kind='task_report' AND (received.id=(SELECT input_id FROM manager_turns WHERE id=active.id) OR received.context_state='committed')
  AND chat.id=$1 AND k.source_chat_session_id=chat.id AND k.conversation_id=chat.conversation_id
- AND (task.conversation_id=chat.conversation_id OR (task.card_handoff_execution
-     AND EXISTS(SELECT FROM manager_task_card_handoffs h WHERE h.task_id=k.id AND h.destination_session_id=task.id AND h.state='committed')
-     AND EXISTS(SELECT FROM manager_task_card_artifacts ca WHERE ca.task_id=k.id AND ca.artifact_id=f.id)))
+ AND (task.conversation_id=chat.conversation_id OR ` + reportedHandoffArtifact + `)
  AND n.conversation_id=chat.conversation_id AND n.principal_id=$5 AND n.connection_generation=$6
- AND manager_input_actor_allowed(origin.id) AND manager_channel_actor_allowed(n.principal_id,n.conversation_id,n.connection_generation)
+ AND COALESCE(manager_admitted_task_report_live(received.id),
+     manager_input_actor_allowed(origin.id) AND manager_channel_actor_allowed(n.principal_id,n.conversation_id,n.connection_generation))
  UNION ALL SELECT o.artifact_id,n.id,NULL::uuid
  FROM active JOIN manager_artifact_offers o ON o.chat_turn_id=active.id
  JOIN manager_channel_inbox n ON n.input_id=o.input_id JOIN manager_inputs u ON u.id=o.input_id
  JOIN manager_task_artifacts f ON f.id=o.artifact_id JOIN manager_turns src ON src.id=f.turn_id
  JOIN manager_inputs auth ON auth.id=src.input_id JOIN manager_sessions task ON task.id=src.session_id
  JOIN manager_tasks k ON k.id=task.task_id
- WHERE o.input_id=$7 AND n.principal_id=$5 AND n.connection_generation=$6 AND u.source_kind='user' AND manager_input_actor_allowed(u.id)
+ WHERE o.input_id=$7 AND n.principal_id=$5 AND n.connection_generation=$6 AND u.source_kind='user'
  AND src.status IN ('completed','failed','interrupted','canceled') AND k.source_chat_session_id=$1
  AND task.conversation_id=n.conversation_id AND auth.channel_principal_id=$5 AND auth.channel_generation=$6
  AND manager_input_actor_allowed(auth.id))
@@ -297,10 +312,19 @@ func (s *Store) ReadDeliveryArtifact(ctx context.Context, id, lease string, cont
 		return a, nil, service.Fail("lease_lost", 409, "投递身份无效")
 	}
 	var workspace string
-	err = s.DB.QueryRowContext(ctx, `SELECT f.id,f.version,f.name,f.media_type,f.size_bytes,b.workspace_id FROM manager_channel_deliveries d JOIN manager_channel_inbox n ON n.id=d.inbox_id
+	err = s.DB.QueryRowContext(ctx, `SELECT f.id,f.version,f.name,f.media_type,f.size_bytes,b.workspace_id FROM manager_channel_deliveries d
+ JOIN manager_channel_inbox n ON n.id=d.inbox_id AND n.binding_id=d.binding_id AND n.connection_generation=d.connection_generation AND n.status='accepted'
  JOIN platform_channel_bindings b ON b.id=d.binding_id JOIN platform_agents a ON a.id=b.agent_id JOIN manager_task_artifacts f ON f.id=d.artifact_id
- JOIN manager_turns src ON src.id=f.turn_id JOIN manager_artifact_selections sel ON sel.artifact_id=f.id AND sel.inbox_id=n.id AND d.kind='artifact:'||sel.chat_turn_id||':'||f.id
- WHERE d.id=$1 AND d.lease_token=$2 AND d.status='sending' AND d.lease_until>now() AND manager_input_actor_allowed(src.input_id) AND `+deliveryAllowedExpression, id, lease).Scan(&a.ID, &a.Version, &a.Name, &a.MediaType, &a.Size, &workspace)
+ JOIN manager_turns src ON src.id=f.turn_id AND src.workspace_id=b.workspace_id
+ JOIN manager_artifact_selections sel ON sel.artifact_id=f.id AND sel.inbox_id=n.id AND d.kind='artifact:'||sel.chat_turn_id||':'||f.id
+ LEFT JOIN manager_task_reports report ON report.id=sel.report_id AND report.workspace_id=b.workspace_id
+  AND report.source_turn_id=src.id AND report.source_input_id=src.input_id AND report.status='admitted'
+  AND (report.origin_chat_input_id IS NULL OR report.origin_chat_input_id=n.input_id)
+  AND EXISTS(SELECT FROM manager_report_artifacts files WHERE files.report_id=report.id AND files.artifact_id=f.id)
+ WHERE d.id=$1 AND d.lease_token=$2 AND d.status='sending' AND d.lease_until>now()
+ AND (sel.report_id IS NULL OR report.id IS NOT NULL)
+ AND COALESCE(manager_admitted_task_report_live(report.target_input_id),manager_runtime_input_actor_allowed(src.input_id))
+ AND `+deliveryAllowedExpression, id, lease).Scan(&a.ID, &a.Version, &a.Name, &a.MediaType, &a.Size, &workspace)
 	if err != nil {
 		return a, nil, visibleError(err)
 	}

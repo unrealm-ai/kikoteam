@@ -54,7 +54,15 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		applyTestMigrations(t, ctx, db, "000141_runtime_wake.sql", "000142_terminal_turn_gate.sql")
 		// The current recipient picker reads this independent platform switch.
 		// It does not change the older handoff schema under test.
-		applyTestMigrations(t, ctx, db, "000152_employee_owned_harness.sql", "000153_platform_developer_mode.sql")
+		applyTestMigrations(t, ctx, db, "000152_employee_owned_harness.sql", "000154_chat_admission.sql")
+		// Readiness for calls setting up the 137 fixture uses its historical
+		// epoch rule. Install the production helper, and all its dependencies,
+		// only after the pending record has been created under that schema.
+		reviewExec(t, db, `CREATE FUNCTION manager_execution_epoch_matches(input_id uuid, legacy_epoch bigint)
+ RETURNS boolean LANGUAGE sql STABLE AS $$
+ SELECT a.enabled AND i.admission_epoch=$2 FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id
+ JOIN platform_agents a ON a.id=s.agent_id WHERE i.id=$1;
+ $$`)
 	}
 	check := func(err error) {
 		t.Helper()
@@ -267,7 +275,22 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
  SELECT $1,k.id,k.card_edition,s.id,$2,$3,$3,s.agent_id,target.id,target.admission_epoch,s.stop_revision,$4,$5
  FROM manager_tasks k JOIN manager_sessions s ON s.id=$6 JOIN platform_agents target ON target.id=$7 WHERE k.id=$8`,
 				legacyID, turn, scope.InputID, args.OperationID, facts, scope.Identity.SessionID, destination, card.ID)
+			// Fixture setup had loaded the Bash wrappers for current Go
+			// queries. Restore the historical wrappers before exercising
+			// migration 140, then replay the real migrations in order.
+			for _, name := range []string{"000148_process_completion_receipt_queue.sql", "000147_bash_process_completions.sql"} {
+				sqlFile, e := os.ReadFile(filepath.Join("../../../../event-hub/database/postgres/migrations", name))
+				check(e)
+				_, down, ok := strings.Cut(string(sqlFile), "-- +goose Down")
+				if !ok {
+					t.Fatalf("missing historical down migration: %s", name)
+				}
+				reviewExec(t, db, down)
+			}
 			applyTestMigrations(t, ctx, db, "000137_task_card_control_input.sql", "000140_task_card_web_comments.sql")
+			applyTestMigrations(t, ctx, db, "000142_terminal_turn_gate.sql", "000148_process_completion_receipt_queue.sql")
+			reviewExec(t, db, "DROP FUNCTION manager_execution_epoch_matches(uuid,bigint)")
+			applyTestMigrations(t, ctx, db, "000154_chat_admission.sql", "000158_task_execution_admission.sql")
 			out = map[string]string{"id": legacyID, "task_id": card.ID}
 		} else {
 			out, err = store.CardHandoffTool(ctx, scope, "card_handoff_prepare", args)
@@ -745,6 +768,18 @@ func testTaskCardCrossEmployeeHandoff(t *testing.T, source string) {
 		check(db.QueryRow(`SELECT status,text FROM manager_trigger_notifications WHERE source_input_id=$1 AND conversation_id=$2`, last, noticeConversation).Scan(&status, &content))
 		if status != "sent" || !strings.Contains(content, "public result") {
 			t.Fatalf("wrong trigger handoff notice: %s %q", status, content)
+		}
+		var live bool
+		reviewExec(t, db, "UPDATE manager_triggers SET version=version+1 WHERE id=$1", binding.ID)
+		check(db.QueryRow("SELECT manager_input_admission_allowed($1)", last).Scan(&live))
+		if !live {
+			t.Fatal("ordinary trigger edit invalidated the already accepted recipient")
+		}
+		reviewExec(t, db, "UPDATE manager_triggers SET enabled=false WHERE id=$1", binding.ID)
+		reviewExec(t, db, "UPDATE manager_triggers SET enabled=true WHERE id=$1", binding.ID)
+		check(db.QueryRow("SELECT manager_input_admission_allowed($1)", last).Scan(&live))
+		if live {
+			t.Fatal("recipient retained trigger task rights after explicit trigger disable")
 		}
 	} else {
 		reviewExec(t, db, `UPDATE manager_turns SET status='completed',finished_at=now(),result_summary='核对完毕' WHERE id=$1`, finalTurn)

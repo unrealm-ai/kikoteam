@@ -117,6 +117,12 @@ type RuntimeResources struct {
 // Effective intersects each original package with that same package's current
 // grant. It never flattens caller scopes across packages or adds new resources.
 func (s *RuntimeService) Effective(ctx context.Context, w, actor, employee string, snapshot *ExecutionCapabilities) ([]CapabilityPackage, error) {
+	if (admittedChatInput(ctx) != "" || admittedTaskInput(ctx) != "") && snapshot != nil {
+		// Manager already selected the execution-specific pins at admission.
+		// Resource transactions still validate the active input and the exact
+		// resource/credential, without recomputing package defaults.
+		return slices.Clone(snapshot.Packages), nil
+	}
 	out := []CapabilityPackage{}
 	_, group := WebGroupExecutionFrom(ctx)
 	_, space := TaskSpaceExecutionFrom(ctx)

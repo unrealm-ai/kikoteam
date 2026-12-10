@@ -75,7 +75,7 @@ func (t *sessionTx) CheckDelegatedInput() error {
 	var pending []byte
 	err := t.tx.QueryRowContext(t.ctx, `SELECT i.attachments <> '[]'::jsonb,r.required_refs
  FROM manager_inputs i LEFT JOIN manager_delegation_attachment_retries r ON r.source_input_id=i.id AND r.destination=$4
- WHERE i.id=$1 AND i.session_id=$2 AND i.workspace_id=$3 AND i.source_kind='user' AND i.trigger_agent_loop AND manager_input_actor_allowed(i.id)
+ WHERE i.id=$1 AND i.session_id=$2 AND i.workspace_id=$3 AND i.source_kind='user' AND i.trigger_agent_loop AND manager_runtime_input_actor_allowed(i.id)
  AND ((NOT $6 AND i.submitted_by=$5 AND i.channel_principal_id IS NULL)
  OR ($6 AND i.channel_principal_id=$5 AND i.channel_generation=$7))`,
 		t.target.SourceInputID, t.target.Source.SessionID, t.target.Workspace, a.destination, t.target.Actor, isChannel, channel.Generation).Scan(&hasFiles, &pending)

@@ -290,6 +290,43 @@ func TestTaskSpaceHistoryDoesNotGrantHandoffReceiverAccess(t *testing.T) {
 	if _, err := history.Get(ctx, receiverID, manager.TaskSpaceHistoryDetailArgs{TaskID: sibling.TaskID}); err == nil {
 		t.Fatal("handoff receiver could read another business trigger card")
 	}
+
+	write := manager.TriggerWrite{Kind: trigger.Kind, Enabled: true, Version: trigger.Version, Config: trigger.Config, AllowedActions: trigger.AllowedActions, Name: "ordinary edit"}
+	edited, err := store.SaveTrigger(ctx, workspace, actor, agent, trigger.ID, write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var allowed bool
+	if err = store.DB.QueryRow(`SELECT manager_runtime_input_actor_allowed($1)`, input).Scan(&allowed); err != nil || !allowed {
+		t.Fatal("ordinary edit fenced the transferred card", allowed, err)
+	}
+
+	// The same grouping can hold another trigger's task. Revocation must
+	// use the exact originating trigger/card, not the shared TaskSpace.
+	write.Version, write.Enabled = 0, false
+	unrelated, err := store.SaveTrigger(ctx, workspace, actor, agent, "", write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unrelatedCredential, err := store.CreateTriggerCredential(ctx, workspace, actor, agent, unrelated.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write.Version, write.Enabled = unrelated.Version, true
+	unrelated, err = store.SaveTrigger(ctx, workspace, actor, agent, unrelated.ID, write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherTask := historyBusinessTask(t, store, unrelated, unrelatedCredential, "unrelated-origin", key, space.ID)
+	if err = store.RevokeTriggerCredential(ctx, workspace, actor, agent, edited.ID, credential.KeyID); err != nil {
+		t.Fatal(err)
+	}
+	var stop, otherStop int64
+	err = store.DB.QueryRow(`SELECT manager_runtime_input_actor_allowed($1),dst.stop_revision,other.stop_revision
+ FROM manager_sessions dst,manager_sessions other WHERE dst.id=$2 AND other.id=$3`, input, session, otherTask.SessionID).Scan(&allowed, &stop, &otherStop)
+	if err != nil || allowed || stop != 1 || otherStop != 0 {
+		t.Fatal("hard revoke must stop exactly its own transferred card", allowed, stop, otherStop, err)
+	}
 }
 
 func historyBusinessTask(t *testing.T, store *managerrepo.Store, trigger manager.Trigger, credential manager.TriggerCredential, event, key, space string) manager.TriggerReceipt {

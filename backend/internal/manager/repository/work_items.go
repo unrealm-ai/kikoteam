@@ -78,8 +78,8 @@ func lockWorkSource(ctx context.Context, tx *sql.Tx, scoped service.WorkScope) (
  AND t.assignment_id=$3 AND t.generation=$4 AND t.status='running' AND i.status='started'
  AND (s.mode='task' OR (s.mode='chat' AND i.source_kind='user' AND i.trigger_agent_loop
  AND NOT EXISTS(SELECT FROM manager_human_chat_inputs x WHERE x.input_id=i.id)) OR `+webCardCommentInput+` OR `+processCompletionCardInput+` OR `+approvedCardWorkInput+`) AND s.lifecycle='active' AND COALESCE(c.lifecycle,p.lifecycle)='active'
- AND s.stop_revision=s.applied_stop_revision AND a.enabled AND i.admission_epoch=a.admission_epoch
- AND manager_input_actor_allowed(i.id) FOR UPDATE OF s`, id.SessionID, id.EngineID, id.AssignmentID, id.Generation, scoped.InputID).
+ AND s.stop_revision=s.applied_stop_revision AND a.enabled AND manager_execution_epoch_matches(i.id,a.admission_epoch)
+ AND manager_runtime_input_actor_allowed(i.id) FOR UPDATE OF s`, id.SessionID, id.EngineID, id.AssignmentID, id.Generation, scoped.InputID).
 		Scan(&v.workspace, &v.agent, &v.turn, &v.stopRev, &v.authority, &v.assignment, &v.submission, &v.focusedCard, &v.role)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && v.role == "" {
 		return v, service.Fail("work_tool_forbidden", 403, "当前执行无事项工具权限")

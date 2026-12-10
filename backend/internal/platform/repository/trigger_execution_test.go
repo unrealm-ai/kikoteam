@@ -110,8 +110,17 @@ func TestTriggerRuntimeProofAndPackageScope(t *testing.T) {
 	if _, err = db.Exec(`UPDATE manager_triggers SET version=2 WHERE id=$1`, g.TriggerID); err != nil {
 		t.Fatal(err)
 	}
+	if err := check(g, "", employee, true); err != nil {
+		t.Fatal("ordinary edit interrupted the accepted trigger event", err)
+	}
+	if check(admission, "", employee, false) == nil {
+		t.Fatal("unaccepted event could be snapshotted after configuration changed")
+	}
+	if _, err = db.Exec(`UPDATE manager_triggers SET min_execution_version=3,version=3 WHERE id=$1`, g.TriggerID); err != nil {
+		t.Fatal(err)
+	}
 	if check(g, "", employee, true) == nil {
-		t.Fatal("old trigger version revived")
+		t.Fatal("revoked trigger version revived")
 	}
 	raw, err := json.Marshal(p)
 	if err != nil || !strings.Contains(string(raw), "trigger_scope") {

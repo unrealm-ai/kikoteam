@@ -26,102 +26,78 @@ type reportSource struct {
 	unknown    bool
 	queued     int
 
-	workspace, conversation, target, input, task, actor, status, text string
-	channel                                                           *string
-	generation                                                        int64
-	allowed, privateRecipient                                         bool
-	reasonCode                                                        string
-	cardState, cardResult                                             string
-	cardCurrent                                                       bool
-	confirmation                                                      *reportConfirmation
-	finishedAt                                                        time.Time
+	workspace, conversation, target, input, task, actor, status, text, origin string
+	channel                                                                   *string
+	generation                                                                int64
+	privateRecipient                                                          bool
+	reasonCode                                                                string
+	cardState, cardResult                                                     string
+	cardCurrent                                                               bool
+	confirmation                                                              *reportConfirmation
+	finishedAt                                                                time.Time
 }
 
+// Persist the trusted terminal receipt before trying to wake the original
+// conversation. The same source can be reconciled after a full queue or a
+// transient write failure without creating another report or executing again.
 func (s *Store) ReportTaskResult(ctx context.Context, r service.TaskResult) (service.TaskReport, error) {
 	started := time.Now()
-	inserted := false
 	var src reportSource
-	err := s.DB.QueryRowContext(ctx, `SELECT i.workspace_id,k.conversation_id,k.source_chat_session_id,i.id,k.id,COALESCE(origin.submitted_by::text,origin.channel_principal_id::text,i.submitted_by::text,i.channel_principal_id::text),COALESCE(origin.channel_principal_id,i.channel_principal_id),COALESCE(origin.channel_generation,i.channel_generation,0),CASE WHEN t.error->>'code'='awaiting_confirmation' THEN 'awaiting_confirmation' ELSE COALESCE(t.status,i.status) END,COALESCE(t.result_summary,''),COALESCE(t.error->>'code',i.rejection_reason,i.cancel_reason,''),s.background_process_count,COALESCE(t.has_unknown_tool_results,false),(SELECT count(*) FROM manager_inputs pending WHERE pending.session_id=s.id AND pending.status='queued'),manager_input_actor_allowed(i.id) AND i.admission_epoch=a.admission_epoch AND a.enabled,COALESCE(t.finished_at,i.finished_at) FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id JOIN manager_tasks k ON k.id=s.task_id JOIN platform_agents a ON a.id=s.agent_id LEFT JOIN manager_turns t ON t.input_id=i.id LEFT JOIN manager_task_card_handoffs h ON h.id=i.card_handoff_id LEFT JOIN manager_inputs origin ON origin.id=h.authority_input_id WHERE s.mode='task' AND k.source_chat_session_id IS NOT NULL AND i.report_enabled AND `+ordinaryTaskResult+` AND (($1::uuid IS NOT NULL AND t.id=$1 AND t.status IN ('completed','failed','canceled','interrupted')) OR ($2::uuid IS NOT NULL AND i.id=$2 AND i.turn_id IS NULL AND i.status IN ('rejected','canceled')))`, nullID(r.TurnID), nullID(r.InputID)).Scan(&src.workspace, &src.conversation, &src.target, &src.input, &src.task, &src.actor, &src.channel, &src.generation, &src.status, &src.text, &src.reasonCode, &src.background, &src.unknown, &src.queued, &src.allowed, &src.finishedAt)
+	err := s.DB.QueryRowContext(ctx, `SELECT i.workspace_id,k.conversation_id,k.source_chat_session_id,i.id,k.id,
+ COALESCE((CASE WHEN orig.id IS NOT NULL THEN COALESCE(orig.submitted_by,orig.channel_principal_id)
+ ELSE COALESCE(handoff_authority.submitted_by,handoff_authority.channel_principal_id,i.submitted_by,i.channel_principal_id) END)::text,''),
+ CASE WHEN orig.id IS NOT NULL THEN orig.channel_principal_id ELSE COALESCE(handoff_authority.channel_principal_id,i.channel_principal_id) END,
+ COALESCE(CASE WHEN orig.id IS NOT NULL THEN orig.channel_generation ELSE COALESCE(handoff_authority.channel_generation,i.channel_generation) END,0),
+ COALESCE(orig.id::text,''),
+ CASE WHEN t.error->>'code'='awaiting_confirmation' THEN 'awaiting_confirmation' ELSE COALESCE(t.status,i.status) END,
+ COALESCE(t.result_summary,''),COALESCE(t.error->>'code',i.rejection_reason,i.cancel_reason,''),s.background_process_count,
+ COALESCE(t.has_unknown_tool_results,false),(SELECT count(*) FROM manager_inputs pending WHERE pending.session_id=s.id AND pending.status='queued'),
+ COALESCE(t.finished_at,i.finished_at)
+ FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id AND s.workspace_id=i.workspace_id
+ JOIN manager_tasks k ON k.id=s.task_id AND k.workspace_id=i.workspace_id
+ LEFT JOIN manager_turns t ON t.input_id=i.id AND t.session_id=s.id AND t.workspace_id=i.workspace_id
+ LEFT JOIN manager_task_card_handoffs h ON h.id=i.card_handoff_id
+ LEFT JOIN manager_inputs handoff_authority ON handoff_authority.id=h.authority_input_id
+ LEFT JOIN manager_inputs orig ON orig.id=k.source_chat_input_id AND orig.workspace_id=i.workspace_id AND orig.session_id=k.source_chat_session_id
+   AND orig.chat_admission_snapshot IS NOT NULL
+ WHERE s.mode='task' AND k.source_chat_session_id IS NOT NULL AND i.report_enabled AND `+ordinaryTaskResult+`
+ AND (($1::uuid IS NOT NULL AND t.id=$1 AND t.status IN ('completed','failed','canceled','interrupted'))
+   OR ($2::uuid IS NOT NULL AND i.id=$2 AND i.turn_id IS NULL AND i.status IN ('rejected','canceled')))`, nullID(r.TurnID), nullID(r.InputID)).
+		Scan(&src.workspace, &src.conversation, &src.target, &src.input, &src.task, &src.actor, &src.channel, &src.generation,
+			&src.origin, &src.status, &src.text, &src.reasonCode, &src.background, &src.unknown, &src.queued, &src.finishedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return service.TaskReport{}, service.Fail("result_not_ready", 409, "任务结果尚未提交或没有可回报来源")
 	}
 	if err != nil {
 		return service.TaskReport{}, err
 	}
-	if src.channel != nil {
-		ctx = service.WithChannelActor(ctx, service.ChannelActor{ID: *src.channel, Generation: src.generation})
+	if _, err = s.DB.ExecContext(ctx, `INSERT INTO manager_task_reports(id,workspace_id,source_input_id,source_turn_id,target_session_id,status,origin_chat_input_id)
+ VALUES($1,$2,$3,$4,$5,'received',$6) ON CONFLICT(source_input_id) DO NOTHING`,
+		service.NewID(), src.workspace, src.input, nullID(r.TurnID), src.target, nullID(src.origin)); err != nil {
+		return service.TaskReport{}, err
 	}
+
 	var out service.TaskReport
+	finalized := false
+	// This is an internal receipt, not yet a channel user's business request.
+	// Resolve the original destination under its locks before adding the
+	// verified actor context needed to insert a channel report input.
 	err = s.withDispatchSession(ctx, service.Target{Workspace: src.workspace, Actor: src.actor, Session: src.target}, func(value service.SessionTx) error {
-		out = service.TaskReport{}
-		inserted = false
+		finalized = false
 		tx := value.(*sessionTx)
-		e := tx.tx.QueryRowContext(ctx, `SELECT id,status,target_input_id,reason FROM manager_task_reports WHERE source_input_id=$1`, src.input).Scan(&out.ID, &out.Status, &out.TargetInputID, &out.Reason)
-		if e == nil {
-			return nil
-		}
-		if !errors.Is(e, sql.ErrNoRows) {
+		e := tx.tx.QueryRowContext(ctx, `SELECT id,status,target_input_id,reason FROM manager_task_reports
+ WHERE source_input_id=$1 AND target_session_id=$2 AND workspace_id=$3 FOR UPDATE`, src.input, src.target, src.workspace).
+			Scan(&out.ID, &out.Status, &out.TargetInputID, &out.Reason)
+		if e != nil || out.Status != "received" {
 			return e
 		}
-		// Revalidate under the target admission locks; never revive revoked work.
-		if e = tx.tx.QueryRowContext(ctx, `SELECT manager_input_actor_allowed(i.id) AND i.admission_epoch=a.admission_epoch AND a.enabled FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id JOIN platform_agents a ON a.id=s.agent_id WHERE i.id=$1`, src.input).Scan(&src.allowed); e != nil {
+		if e = s.admitTaskReport(ctx, tx, src, r, &out); e != nil {
 			return e
 		}
-		out.ID = service.NewID()
-		out.Status = "admitted"
-		reason := ""
-		st := tx.State()
-		if st.Conversation.Lifecycle != "active" || st.Session.Lifecycle != "active" {
-			reason = "target_archived"
-		} else if !src.allowed || !st.AgentEnabled {
-			reason = "access_revoked"
-		}
-		if reason != "" {
-			out.Status = "suppressed"
-			out.Reason = &reason
-		} else {
-			if st.Session.Execution.QueuedInputCount >= 100 {
-				return service.Fail("session_queue_full", 429, "主会话队列暂满")
-			}
-			if r.TurnID != "" {
-				src.artifacts, e = turnArtifacts(ctx, tx.tx, r.TurnID)
-				if e != nil {
-					return e
-				}
-			}
-			if e = loadReportCard(ctx, tx.tx, &src); e != nil {
-				return e
-			}
-			src.privateRecipient, src.confirmation = false, nil
-			if e = loadReportPresentation(ctx, tx.tx, &src, r.TurnID); e != nil {
-				return e
-			}
-			text := taskReportText(src, r)
-			i, e := tx.InsertInput(service.Input{ID: service.NewID(), SessionID: src.target, SubmittedBy: src.actor, Text: text, Status: "queued", DeliveryMode: "queue", SourceKind: "task_report", ReportID: &out.ID, CreatedAt: time.Now().UTC()})
-			if e != nil {
-				return e
-			}
-			out.TargetInputID = &i.ID
-			if e = tx.Event("input.updated", &i.ID, nil, service.InputFields(i)); e != nil {
-				return e
-			}
-			if e = tx.SnapshotEvent(); e != nil {
-				return e
-			}
-		}
-		_, e = tx.tx.ExecContext(ctx, `INSERT INTO manager_task_reports(id,workspace_id,source_input_id,source_turn_id,target_session_id,status,target_input_id,reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, out.ID, src.workspace, src.input, nullID(r.TurnID), src.target, out.Status, out.TargetInputID, out.Reason)
-		if e != nil {
-			return e
-		}
-		for _, artifact := range src.artifacts {
-			if _, e = tx.tx.ExecContext(ctx, `INSERT INTO manager_report_artifacts(report_id,artifact_id) VALUES($1,$2)`, out.ID, artifact.ID); e != nil {
-				return e
-			}
-		}
-		inserted = true
+		finalized = out.Status != "received"
 		return nil
 	})
-	if err == nil && inserted {
+	if err == nil && finalized {
 		targetInput := ""
 		if out.TargetInputID != nil {
 			targetInput = *out.TargetInputID
@@ -133,6 +109,74 @@ func (s *Store) ReportTaskResult(ctx context.Context, r service.TaskResult) (ser
 	}
 	return out, err
 }
+
+func (s *Store) admitTaskReport(ctx context.Context, tx *sessionTx, src reportSource, r service.TaskResult, out *service.TaskReport) error {
+	st := tx.State()
+	reason := ""
+	switch {
+	case st.Conversation.Lifecycle != "active" || st.Session.Lifecycle != "active":
+		reason = "target_archived"
+	case !st.AgentEnabled:
+		reason = "access_revoked"
+	default:
+		var allowed bool
+		e := tx.tx.QueryRowContext(ctx, `SELECT COALESCE(manager_task_report_origin_live($2),
+ manager_input_actor_allowed(i.id) AND i.admission_epoch=a.admission_epoch AND a.enabled,false)
+ AND exec.card_released_at IS NULL AND a.enabled
+ AND (exec.task_execution_epoch IS NULL OR exec.task_execution_epoch=a.chat_lifecycle_epoch)
+ FROM manager_inputs i JOIN manager_sessions exec ON exec.id=i.session_id JOIN platform_agents a ON a.id=exec.agent_id
+ WHERE i.id=$1`, src.input, out.ID).Scan(&allowed)
+		if e != nil {
+			return e
+		}
+		if !allowed {
+			reason = "access_revoked"
+		}
+	}
+	if reason != "" {
+		_, err := tx.tx.ExecContext(ctx, "UPDATE manager_task_reports SET status='suppressed',reason=$2 WHERE id=$1", out.ID, reason)
+		out.Status, out.Reason = "suppressed", &reason
+		return err
+	}
+	if st.Session.Execution.QueuedInputCount >= 100 {
+		// The receipt is durable already; reconciliation retries the wake.
+		return nil
+	}
+	if src.channel != nil {
+		tx.ctx = service.WithChannelActor(tx.ctx, service.ChannelActor{ID: *src.channel, Generation: src.generation})
+	}
+	var err error
+	if r.TurnID != "" {
+		src.artifacts, err = turnArtifacts(ctx, tx.tx, r.TurnID)
+		if err != nil {
+			return err
+		}
+	}
+	if err = loadReportCard(ctx, tx.tx, &src); err != nil {
+		return err
+	}
+	if err = loadReportPresentation(ctx, tx.tx, &src, r.TurnID); err != nil {
+		return err
+	}
+	i, err := tx.InsertInput(service.Input{ID: service.NewID(), SessionID: src.target, SubmittedBy: src.actor, Text: taskReportText(src, r), Status: "queued", DeliveryMode: "queue", SourceKind: "task_report", ReportID: &out.ID, CreatedAt: time.Now().UTC()})
+	if err != nil {
+		return err
+	}
+	if _, err = tx.tx.ExecContext(ctx, "UPDATE manager_task_reports SET status='admitted',target_input_id=$2 WHERE id=$1", out.ID, i.ID); err != nil {
+		return err
+	}
+	for _, artifact := range src.artifacts {
+		if _, err = tx.tx.ExecContext(ctx, "INSERT INTO manager_report_artifacts(report_id,artifact_id) VALUES($1,$2)", out.ID, artifact.ID); err != nil {
+			return err
+		}
+	}
+	if err = tx.Event("input.updated", &i.ID, nil, service.InputFields(i)); err != nil {
+		return err
+	}
+	out.Status, out.TargetInputID = "admitted", &i.ID
+	return tx.SnapshotEvent()
+}
+
 func nullID(v string) any {
 	if v == "" {
 		return nil
@@ -314,7 +358,10 @@ func taskReportedBlocker(text string) string {
 }
 
 func (s *Store) ReconcileTaskReports(ctx context.Context, limit int) (int, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT t.id,i.id FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id JOIN manager_tasks k ON k.id=s.task_id LEFT JOIN manager_turns t ON t.input_id=i.id WHERE k.source_chat_session_id IS NOT NULL AND i.report_enabled AND `+ordinaryTaskResult+` AND i.finished_at<now()-interval '10 seconds' AND ((t.status IN ('completed','failed','interrupted','canceled')) OR (i.turn_id IS NULL AND i.status IN ('rejected','canceled'))) AND NOT EXISTS(SELECT 1 FROM manager_task_reports r WHERE r.source_input_id=i.id) ORDER BY i.finished_at,i.id LIMIT $1`, limit)
+	rows, err := s.DB.QueryContext(ctx, `SELECT t.id,i.id FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id JOIN manager_tasks k ON k.id=s.task_id LEFT JOIN manager_turns t ON t.input_id=i.id WHERE k.source_chat_session_id IS NOT NULL AND i.report_enabled AND `+ordinaryTaskResult+` AND i.finished_at<now()-interval '10 seconds' AND ((t.status IN ('completed','failed','interrupted','canceled')) OR (i.turn_id IS NULL AND i.status IN ('rejected','canceled'))) AND NOT EXISTS(SELECT FROM manager_task_reports r WHERE r.source_input_id=i.id AND
+ (r.status<>'received' OR EXISTS(SELECT FROM manager_sessions chat JOIN platform_agents a ON a.id=chat.agent_id WHERE chat.id=r.target_session_id
+   AND chat.lifecycle='active' AND a.enabled AND (SELECT count(*) FROM manager_inputs q WHERE q.session_id=chat.id AND q.status='queued')>=100)))
+ ORDER BY i.finished_at,i.id LIMIT $1`, limit)
 	if err != nil {
 		return 0, err
 	}
@@ -339,9 +386,9 @@ func (s *Store) ReconcileTaskReports(ctx context.Context, limit int) (int, error
 	count := 0
 	var failed error
 	for _, r := range items {
-		if _, e := s.ReportTaskResult(ctx, r); e != nil {
+		if out, e := s.ReportTaskResult(ctx, r); e != nil {
 			failed = errors.Join(failed, e)
-		} else {
+		} else if out.Status != "received" {
 			count++
 		}
 	}

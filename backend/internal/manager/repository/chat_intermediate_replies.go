@@ -71,13 +71,13 @@ func (s *Store) materializeChatIntermediate(ctx context.Context, id string) (boo
    AND b.identity_epoch=n.identity_epoch AND b.external_tenant_id=n.external_tenant_id
  WHERE p.message_id=$1 AND e.event->>'source_kind'='chat_intermediate' AND e.event->>'status'='completed'
  AND s.mode='chat' AND s.lifecycle='active' AND c.lifecycle='active' AND t.status IN ('running','completed')
- AND a.enabled AND i.admission_epoch=a.admission_epoch AND root.admission_epoch=a.admission_epoch
+ AND a.enabled AND manager_execution_epoch_matches(i.id,a.admission_epoch) AND manager_execution_epoch_matches(root.id,a.admission_epoch)
  AND i.seq>s.stop_input_seq AND root.seq>s.stop_input_seq AND i.status IN ('started','processed')
  AND (i.context_state='committed' OR (i.id=root.id AND i.context_state IS NULL))
  AND i.submitted_by IS NOT DISTINCT FROM root.submitted_by
  AND i.channel_principal_id IS NOT DISTINCT FROM root.channel_principal_id
  AND i.channel_generation IS NOT DISTINCT FROM root.channel_generation
- AND manager_ordinary_chat_input(root.id) AND manager_ordinary_chat_input(i.id)
+ AND (manager_ordinary_chat_source(root.id) AND manager_runtime_input_actor_allowed(root.id)) AND (manager_ordinary_chat_source(i.id) AND manager_runtime_input_actor_allowed(i.id))
  AND ((p.web_group AND c.web_group_id IS NOT NULL AND i.submitted_by IS NOT NULL)
    OR (NOT p.web_group AND b.id IS NOT NULL))`, claimed).Scan(&v.workspace, &v.agent, &v.name, &v.group, &v.inbox, &v.binding, &v.generation, &v.text)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -121,8 +121,8 @@ func publishWebGroupIntermediate(ctx context.Context, tx *sql.Tx, id string, v i
  JOIN manager_inputs i ON i.id=(e.event->>'input_id')::uuid AND i.session_id=s.id
  JOIN platform_agents a ON a.id=s.agent_id
  WHERE p.message_id=$1 AND s.lifecycle='active' AND a.enabled
- AND i.admission_epoch=a.admission_epoch AND i.seq>s.stop_input_seq
- AND manager_ordinary_chat_input(i.id))`, id).Scan(&allowed); err != nil || !allowed {
+ AND manager_execution_epoch_matches(i.id,a.admission_epoch) AND i.seq>s.stop_input_seq
+ AND (manager_ordinary_chat_source(i.id) AND manager_runtime_input_actor_allowed(i.id)))`, id).Scan(&allowed); err != nil || !allowed {
 		return err
 	}
 	seq, err := nextWebGroupSeq(ctx, tx, group)

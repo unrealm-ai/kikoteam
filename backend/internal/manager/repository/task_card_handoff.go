@@ -15,9 +15,9 @@ import (
 )
 
 type cardHandoff struct {
-	id, task, session, turn, input, authority, sender, receiver, workspace, facts string
-	edition                                                                       int
-	epoch, stop                                                                   int64
+	id, task, session, sender, receiver, workspace, facts string
+	edition                                               int
+	capabilities                                          []byte
 }
 
 func cardHandoffText(v string, max int) bool {
@@ -169,9 +169,12 @@ func (s *Store) cardHandoffTool(ctx context.Context, hs service.HumanRuntimeScop
 	if !service.ValidID(args.TargetEmployeeID) || !cardHandoffText(args.Summary, 4000) || !cardHandoffText(args.OperationID, 160) {
 		return nil, service.Fail("invalid_argument", 400, "请选择接手员工并填写已发生的事实")
 	}
-	var epoch int64
-	err = tx.QueryRowContext(ctx, `SELECT a.admission_epoch FROM platform_agents a WHERE a.id=$1 AND a.workspace_id=$2
- AND a.id<>$3 AND manager_work_receiver_allows(a.id,$3) AND `+cardHandoffReceiverReady("$4", "$5")+` FOR SHARE OF a`, args.TargetEmployeeID, src.workspace, src.agent, platform.HarnessProtocols("pi"), platform.HarnessProtocols("codex")).Scan(&epoch)
+	var epoch, sourceLifecycle, targetLifecycle int64
+	err = tx.QueryRowContext(ctx, `SELECT a.admission_epoch,sender.chat_lifecycle_epoch,a.chat_lifecycle_epoch
+ FROM platform_agents a JOIN platform_agents sender ON sender.id=$3 AND sender.workspace_id=$2
+ WHERE a.id=$1 AND a.workspace_id=$2 AND sender.enabled AND a.id<>sender.id
+ AND manager_work_receiver_allows(a.id,sender.id) AND `+cardHandoffReceiverReady("$4", "$5")+` FOR SHARE OF a,sender`,
+		args.TargetEmployeeID, src.workspace, src.agent, platform.HarnessProtocols("pi"), platform.HarnessProtocols("codex")).Scan(&epoch, &sourceLifecycle, &targetLifecycle)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, cardHandoffConflict()
 	}
@@ -183,11 +186,15 @@ func (s *Store) cardHandoffTool(ctx context.Context, hs service.HumanRuntimeScop
 		return cardHandoffFileSource{source: src, project: scope}, e
 	}
 	id = service.NewID()
+	caps, err := s.snapshotCardHandoffCapabilities(ctx, tx, id, src, args.TargetEmployeeID)
+	if err != nil {
+		return nil, err
+	}
 	changed, err := tx.ExecContext(ctx, `INSERT INTO manager_task_card_handoffs(id,task_id,edition,source_session_id,source_turn_id,source_input_id,authority_input_id,
- source_agent_id,target_agent_id,target_epoch,source_stop_revision,operation_id,facts)
- SELECT $1,$2,$3,$4,$5,$6,COALESCE(p.authority_input_id,$7),$8,$9,$10,$11,$12,$13
+ source_agent_id,target_agent_id,target_epoch,source_stop_revision,operation_id,facts,source_lifecycle_epoch,target_lifecycle_epoch,target_capabilities)
+ SELECT $1,$2,$3,$4,$5,$6,COALESCE(p.authority_input_id,$7),$8,$9,$10,$11,$12,$13,$14,$15,$16
  FROM manager_inputs i LEFT JOIN manager_task_card_handoffs p ON p.id=i.card_handoff_id WHERE i.id=$7
- ON CONFLICT DO NOTHING`, id, card.ID, card.Edition, src.session, src.turn, src.input, src.authority, src.agent, args.TargetEmployeeID, epoch, src.stopRev, args.OperationID, args.Summary)
+ ON CONFLICT DO NOTHING`, id, card.ID, card.Edition, src.session, src.turn, src.input, src.authority, src.agent, args.TargetEmployeeID, epoch, src.stopRev, args.OperationID, args.Summary, sourceLifecycle, targetLifecycle, caps)
 	if err != nil {
 		return nil, err
 	}
@@ -205,6 +212,19 @@ func (s *Store) cardHandoffTool(ctx context.Context, hs service.HumanRuntimeScop
 		return nil, err
 	}
 	return map[string]string{"id": id, "task_id": card.ID, "state": "preparing"}, tx.Commit()
+}
+
+func (s *Store) snapshotCardHandoffCapabilities(ctx context.Context, tx *sql.Tx, id string, src workSource, receiver string) ([]byte, error) {
+	caps := platform.ExecutionCapabilities{ID: service.NewID(), Packages: []platform.CapabilityPackage{}, Accounts: []platform.RuntimeAccountPin{}}
+	if s.SnapshotCapabilities != nil {
+		var err error
+		scope := platform.WithWorkExecution(ctx, platform.WorkExecution{AssignmentID: id, SourceAgentID: src.agent})
+		caps, err = s.SnapshotCapabilities(scope, tx, src.workspace, "", receiver)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(caps)
 }
 
 // Receiver readiness follows the recipient's engine and model, not the sender's
@@ -236,10 +256,9 @@ func (s *Store) commitNextCardHandoff(ctx context.Context) (bool, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 	var h cardHandoff
-	err = tx.QueryRowContext(ctx, `SELECT h.id,h.task_id,h.edition,h.source_session_id,h.source_turn_id,h.source_input_id,
- h.authority_input_id,h.source_agent_id,h.target_agent_id,h.target_epoch,h.source_stop_revision,k.workspace_id,h.facts
+	err = tx.QueryRowContext(ctx, `SELECT h.id,h.task_id,h.edition,h.source_session_id,h.source_agent_id,h.target_agent_id,k.workspace_id,h.facts,h.target_capabilities
  FROM manager_task_card_handoffs h JOIN manager_tasks k ON k.id=h.task_id
- WHERE h.state='safe' ORDER BY h.created_at,h.id FOR UPDATE OF h SKIP LOCKED LIMIT 1`).Scan(&h.id, &h.task, &h.edition, &h.session, &h.turn, &h.input, &h.authority, &h.sender, &h.receiver, &h.epoch, &h.stop, &h.workspace, &h.facts)
+ WHERE h.state='safe' ORDER BY h.created_at,h.id FOR UPDATE OF h SKIP LOCKED LIMIT 1`).Scan(&h.id, &h.task, &h.edition, &h.session, &h.sender, &h.receiver, &h.workspace, &h.facts, &h.capabilities)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -270,21 +289,33 @@ func (s *Store) commitNextCardHandoff(ctx context.Context) (bool, error) {
 
 func (s *Store) dispatchCardHandoff(ctx context.Context, tx *sql.Tx, h cardHandoff) error {
 	var mode, title, originSpace, handoffSpace, creator string
+	var receiverEpoch int64
 	var okay bool
 	err := tx.QueryRowContext(ctx, `SELECT s.mode,k.card_title,COALESCE(k.task_space_id::text,''),COALESCE(k.handoff_task_space_id::text,''),
  COALESCE(s.created_by,(SELECT m.user_id FROM platform_members m WHERE m.workspace_id=s.workspace_id AND m.role='owner' AND m.status='active' LIMIT 1))::text,
- s.lifecycle='active' AND s.card_released_at IS NULL AND s.stop_revision=$5 AND s.applied_stop_revision=s.stop_revision
+ a.admission_epoch,s.lifecycle='active' AND COALESCE(cv.lifecycle,space.lifecycle)='active' AND s.card_released_at IS NULL AND s.stop_revision=h.source_stop_revision AND s.applied_stop_revision=s.stop_revision
  AND s.background_process_count=0 AND s.block_reason IS NULL AND t.status='interrupted' AND t.error->>'code'='awaiting_work_commit'
- AND NOT t.has_unknown_tool_results AND e.state IN ('working','awaiting_files') AND a.admission_epoch=$6
+ AND NOT t.has_unknown_tool_results AND e.state IN ('working','awaiting_files')
  AND NOT EXISTS(SELECT FROM manager_capability_calls active WHERE active.turn_id=t.id AND active.status='authorized')
- AND manager_input_actor_allowed(authority_input.id) AND manager_work_receiver_allows(a.id,s.agent_id) AND `+cardHandoffReceiverReady("$9", "$10")+`
- FROM manager_sessions s JOIN manager_turns t ON t.id=$2 AND t.session_id=s.id
- JOIN manager_inputs authority_input ON authority_input.id=$3 AND authority_input.session_id=s.id
- JOIN manager_tasks k ON k.id=$4 AND k.card_title IS NOT NULL JOIN manager_task_card_editions e ON (e.task_id,e.edition)=(k.id,k.card_edition)
- JOIN platform_agents a ON a.id=$7 AND a.workspace_id=k.workspace_id
- WHERE s.id=$1 AND k.card_edition=$8
+ AND CASE WHEN h.target_lifecycle_epoch IS NOT NULL THEN
+   a.enabled AND a.chat_lifecycle_epoch=h.target_lifecycle_epoch
+   AND sender.enabled AND sender.chat_lifecycle_epoch=h.source_lifecycle_epoch
+   AND COALESCE(manager_admitted_chat_input_live(source.id),manager_ordinary_task_from_admitted_chat(source.id),true)
+   AND (k.trigger_id IS NULL OR manager_trigger_handoff_version_live(k.trigger_id,k.workspace_id,k.agent_id,k.trigger_version))
+ ELSE a.admission_epoch=h.target_epoch AND manager_input_actor_allowed(source.id) AND manager_work_receiver_allows(a.id,s.agent_id) AND `+cardHandoffReceiverReady("$2", "$3")+` END
+ FROM manager_task_card_handoffs h
+ JOIN manager_sessions s ON s.id=h.source_session_id AND s.agent_id=h.source_agent_id
+ LEFT JOIN manager_conversations cv ON cv.id=s.conversation_id AND cv.workspace_id=s.workspace_id
+ LEFT JOIN manager_task_spaces space ON space.id=s.task_space_id AND space.workspace_id=s.workspace_id
+ JOIN manager_turns t ON t.id=h.source_turn_id AND t.session_id=s.id AND t.workspace_id=s.workspace_id
+ JOIN manager_inputs source ON source.id=h.source_input_id AND source.id=t.input_id AND source.session_id=s.id
+ JOIN manager_tasks k ON k.id=h.task_id AND k.workspace_id=s.workspace_id AND k.card_title IS NOT NULL
+ JOIN manager_task_card_editions e ON (e.task_id,e.edition)=(k.id,k.card_edition)
+ JOIN platform_agents a ON a.id=h.target_agent_id AND a.workspace_id=k.workspace_id
+ JOIN platform_agents sender ON sender.id=h.source_agent_id AND sender.workspace_id=k.workspace_id
+ WHERE h.id=$1 AND h.state='safe' AND h.fenced_at IS NOT NULL AND k.card_edition=h.edition
  AND (s.task_id=k.id OR (s.id=k.source_chat_session_id AND NOT EXISTS(SELECT FROM manager_sessions ex WHERE ex.task_id=k.id AND ex.card_released_at IS NULL)))
- FOR UPDATE OF s,k FOR SHARE OF a`, h.session, h.turn, h.input, h.task, h.stop, h.epoch, h.receiver, h.edition, platform.HarnessProtocols("pi"), platform.HarnessProtocols("codex")).Scan(&mode, &title, &originSpace, &handoffSpace, &creator, &okay)
+ FOR UPDATE OF s,k FOR SHARE OF a,sender`, h.id, platform.HarnessProtocols("pi"), platform.HarnessProtocols("codex")).Scan(&mode, &title, &originSpace, &handoffSpace, &creator, &receiverEpoch, &okay)
 	if err != nil {
 		return err
 	}
@@ -313,7 +344,7 @@ func (s *Store) dispatchCardHandoff(ctx context.Context, tx *sql.Tx, h cardHando
 	st := sessionTx{ctx: platform.WithWorkExecution(ctx, platform.WorkExecution{AssignmentID: h.id, SourceAgentID: h.sender}), tx: tx, store: s,
 		target: service.Target{Workspace: h.workspace, Session: newSession, AgentID: h.receiver, TaskSpaceID: space}}
 	st.state.AgentID = h.receiver
-	cfg, err := st.Configuration("task")
+	cfg, err := cardHandoffConfiguration(&st, h.capabilities)
 	if err != nil {
 		return err
 	}
@@ -361,7 +392,7 @@ func (s *Store) dispatchCardHandoff(ctx context.Context, tx *sql.Tx, h cardHando
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO manager_inputs(id,workspace_id,session_id,seq,text,source_kind,delivery_mode,admission_epoch,
  card_handoff_id,focus_task_id,report_enabled) VALUES($1,$2,$3,1,$4,'system','queue',$5,$6,$7,$8)`,
-		newInput, h.workspace, newSession, brief, h.epoch, h.id, h.task, originalActor != nil); err != nil {
+		newInput, h.workspace, newSession, brief, receiverEpoch, h.id, h.task, originalActor != nil); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO manager_task_card_inputs(input_id,task_id,edition) VALUES($1,$2,$3)`, newInput, h.task, h.edition); err != nil {
@@ -377,4 +408,35 @@ func (s *Store) dispatchCardHandoff(ctx context.Context, tx *sql.Tx, h cardHando
 		return err
 	}
 	return cardVersion(ctx, tx, cardBinding{ID: h.task})
+}
+
+// Fresh model availability is a resource check, not a re-admission of the
+// recipient's accepted ability package. Pre-migration handoffs retain their
+// existing dispatch semantics.
+func cardHandoffConfiguration(st *sessionTx, frozen []byte) (service.Configuration, error) {
+	if len(frozen) == 0 {
+		return st.Configuration("task")
+	}
+	cfg, err := st.modelConfiguration("task")
+	if err != nil {
+		return cfg, err
+	}
+	var caps platform.ExecutionCapabilities
+	if err := json.Unmarshal(frozen, &caps); err != nil {
+		return cfg, err
+	}
+	cfg.Capabilities = &caps
+	for _, pack := range caps.Packages {
+		for _, pin := range pack.Skills {
+			if !slices.Contains(cfg.Skills, pin.SkillID) {
+				cfg.Skills = append(cfg.Skills, pin.SkillID)
+			}
+		}
+		for _, pin := range pack.Plugins {
+			if !slices.Contains(cfg.Plugins, pin.PluginID) {
+				cfg.Plugins = append(cfg.Plugins, pin.PluginID)
+			}
+		}
+	}
+	return cfg, nil
 }

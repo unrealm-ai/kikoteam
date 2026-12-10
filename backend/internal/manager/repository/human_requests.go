@@ -189,13 +189,13 @@ const runtimeActorQuery = ` FROM manager_sessions s
  LEFT JOIN manager_task_spaces p ON p.id=s.task_space_id
  WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND i.id=$5
  AND s.lifecycle='active' AND COALESCE(c.lifecycle,p.lifecycle)='active' AND a.enabled
- AND s.stop_revision=s.applied_stop_revision AND i.status='started' AND i.admission_epoch=a.admission_epoch
- AND (manager_input_actor_allowed(i.id) OR manager_human_chat_input_allowed(i.id))`
+ AND s.stop_revision=s.applied_stop_revision AND i.status='started' AND manager_execution_epoch_matches(i.id,a.admission_epoch)
+ AND (manager_runtime_input_actor_allowed(i.id) OR manager_human_chat_input_allowed(i.id))`
 
 // Unlike the confirmation-only DM path, an external group message must
 // already have ordinary chat admission. This does not grant access to any request.
 const groupHumanInput = `(c.channel_binding_id IS NOT NULL AND c.channel_chat_type='group'
- AND i.channel_principal_id IS NOT NULL AND manager_ordinary_chat_input(i.id))`
+ AND i.channel_principal_id IS NOT NULL AND (manager_ordinary_chat_source(i.id) AND manager_runtime_input_actor_allowed(i.id)))`
 
 const humanActorQuery = runtimeActorQuery + ` AND s.mode='chat' AND (` + privateHumanInput + ` OR ` + groupHumanInput + `)`
 
@@ -215,7 +215,7 @@ func (s *Store) HumanTaskTool(ctx context.Context, scope service.HumanRuntimeSco
 		return nil, err
 	}
 	defer tx.Rollback() //nolint:errcheck // Commit handles success.
-	scope, err = lockRuntimeActor(ctx, tx, scope, runtimeActorQuery+` AND ((s.mode='task' AND EXISTS(SELECT FROM manager_tasks k WHERE k.id=s.task_id AND k.card_title IS NOT NULL)) OR manager_ordinary_chat_input(i.id) OR `+webCardCommentInput+`
+	scope, err = lockRuntimeActor(ctx, tx, scope, runtimeActorQuery+` AND ((s.mode='task' AND EXISTS(SELECT FROM manager_tasks k WHERE k.id=s.task_id AND k.card_title IS NOT NULL)) OR (manager_ordinary_chat_source(i.id) AND manager_runtime_input_actor_allowed(i.id)) OR `+webCardCommentInput+`
  OR EXISTS(SELECT FROM manager_human_requests r WHERE r.id=i.human_request_id AND r.resume_input_id=i.id AND r.card_task_id IS NOT NULL))`)
 	if err != nil {
 		return nil, err

@@ -40,9 +40,40 @@ func (s *Store) CardSourceAttachments(ctx context.Context, scope service.Delegat
 
 const delegationTables = ` FROM manager_sessions s JOIN manager_conversations c ON c.id=s.conversation_id JOIN platform_agents a ON a.id=s.agent_id JOIN manager_turns t ON t.id=s.active_turn_id JOIN manager_inputs i ON i.id=t.input_id`
 const delegationFrom = delegationTables + delegationFilter
-const delegationFilter = ` WHERE manager_input_actor_allowed(i.id) AND NOT EXISTS(SELECT FROM manager_human_chat_inputs h WHERE h.input_id=i.id) AND s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND s.mode='chat' AND s.lifecycle='active' AND c.lifecycle='active' AND a.enabled AND i.status='started' AND i.admission_epoch=a.admission_epoch AND (s.stop_revision=s.applied_stop_revision OR i.seq>s.stop_input_seq)`
+const delegationFilter = ` WHERE NOT EXISTS(SELECT FROM manager_human_chat_inputs h WHERE h.input_id=i.id) AND s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4 AND s.mode='chat' AND s.lifecycle='active' AND c.lifecycle='active' AND a.enabled AND i.status='started'
+ AND (s.stop_revision=s.applied_stop_revision OR i.seq>s.stop_input_seq)
+ AND CASE
+  WHEN i.chat_admission_snapshot IS NOT NULL THEN manager_admitted_chat_input_live(i.id)
+  WHEN i.source_kind='task_report' THEN COALESCE(manager_admitted_task_report_live(i.id),
+     manager_input_actor_allowed(i.id) AND i.admission_epoch=a.admission_epoch)
+  ELSE manager_input_actor_allowed(i.id) AND manager_execution_epoch_matches(i.id,a.admission_epoch)
+ END`
 
 const effectiveDelegatingInput = `COALESCE((SELECT u.id FROM manager_inputs u WHERE u.turn_id=t.id AND u.source_kind='user' AND u.trigger_agent_loop AND u.context_state='committed' ORDER BY u.seq DESC LIMIT 1),i.id)`
+
+// The connection is authorized for the root of a specific live turn. For a
+// tool request, capture one committed source under that root. Writes validate
+// that same source, not which message happens to be latest at commit time.
+const delegationTurnOwnership = `t.status='running' AND t.session_id=s.id AND t.workspace_id=s.workspace_id
+ AND t.assignment_id=s.assignment_id AND t.generation=s.generation AND i.turn_id=t.id AND i.session_id=s.id`
+
+func pinnedDelegatingInput(source string) string {
+	return `EXISTS(SELECT FROM manager_inputs pinned WHERE pinned.id=` + source + `
+ AND pinned.session_id=s.id AND pinned.workspace_id=s.workspace_id AND pinned.turn_id=t.id AND pinned.status='started'
+ AND (pinned.id=i.id OR (
+   s.stop_revision=s.applied_stop_revision AND pinned.seq>i.seq AND pinned.seq>s.stop_input_seq
+   AND i.context_state='committed' AND pinned.context_state='committed'
+   AND pinned.submitted_by IS NOT DISTINCT FROM i.submitted_by
+   AND pinned.channel_principal_id IS NOT DISTINCT FROM i.channel_principal_id
+   AND pinned.channel_generation IS NOT DISTINCT FROM i.channel_generation
+   AND manager_ordinary_chat_source(i.id) AND manager_ordinary_chat_source(pinned.id)
+   AND pinned.chat_admission_key IS NOT DISTINCT FROM i.chat_admission_key
+   AND CASE WHEN i.chat_admission_snapshot IS NOT NULL THEN
+        pinned.chat_lifecycle_epoch=i.chat_lifecycle_epoch
+    AND pinned.web_group_member_epoch IS NOT DISTINCT FROM i.web_group_member_epoch
+   ELSE pinned.admission_epoch=i.admission_epoch AND manager_input_actor_allowed(pinned.id)
+   END)))`
+}
 
 const delegationReportTask = `COALESCE((SELECT k.id::text FROM manager_task_reports r JOIN manager_inputs src ON src.id=r.source_input_id
  JOIN manager_sessions ex ON ex.id=src.session_id JOIN manager_tasks k ON k.id=ex.task_id
@@ -52,34 +83,77 @@ const delegationReportTask = `COALESCE((SELECT k.id::text FROM manager_task_repo
 const chatIsGroup = `(c.web_group_id IS NOT NULL OR COALESCE(c.channel_chat_type='group',false))`
 
 func (s *Store) DelegationSource(ctx context.Context, v service.DelegationIdentity) (service.DelegationScope, error) {
+	return s.delegationSource(ctx, v, false)
+}
+
+// ConversationDelegationSource is the fixed-catalogue MCP path. The signed
+// identity is a durable root anchor, not a promise that the root is the latest
+// user message or authority to act for any speaker in the same conversation.
+func (s *Store) ConversationDelegationSource(ctx context.Context, v service.DelegationIdentity) (service.DelegationScope, error) {
+	if !service.ValidID(v.InputID) {
+		return service.DelegationScope{}, delegationInputChanged()
+	}
+	return s.delegationSource(ctx, v, true)
+}
+
+func delegationInputChanged() error {
+	return service.Fail("delegation_input_changed", 409, "本次委派的来源输入已改变")
+}
+
+func (s *Store) delegationSource(ctx context.Context, v service.DelegationIdentity, conversation bool) (service.DelegationScope, error) {
 	out := service.DelegationScope{Identity: v}
 	var principal *string
 	var generation int64
-	var webGroup bool
-	err := s.DB.QueryRowContext(ctx, `SELECT s.workspace_id,COALESCE(i.submitted_by,i.channel_principal_id),s.conversation_id,s.agent_id,a.name,a.role,i.channel_principal_id,COALESCE(i.channel_generation,0),`+effectiveDelegatingInput+`,c.web_group_id IS NOT NULL,`+chatIsGroup+`,i.source_kind='task_report' AND NOT EXISTS(SELECT 1 FROM manager_inputs u WHERE u.turn_id=t.id AND u.source_kind='user' AND u.trigger_agent_loop AND u.context_state='committed'),`+delegationReportTask+delegationFrom, v.SessionID, v.EngineID, v.AssignmentID, v.Generation).Scan(&out.WorkspaceID, &out.ActorID, &out.ConversationID, &out.AgentID, &out.Name, &out.Role, &principal, &generation, &out.InputID, &webGroup, &out.Group, &out.ReportOnly, &out.ReportTaskID)
+	var webGroup, pinned bool
+	source, from, pin := effectiveDelegatingInput, delegationFrom, "true"
+	args := []any{v.SessionID, v.EngineID, v.AssignmentID, v.Generation}
+	if conversation {
+		source = "candidate.input_id"
+		from = delegationTables + ` CROSS JOIN LATERAL (SELECT ` + effectiveDelegatingInput + ` AS input_id) candidate` + delegationFilter
+		pin = `(i.id=$5 AND ` + delegationTurnOwnership + ` AND ` + pinnedDelegatingInput(source) + `)`
+		args = append(args, v.InputID)
+	}
+	err := s.DB.QueryRowContext(ctx, `SELECT s.workspace_id,COALESCE(i.submitted_by,i.channel_principal_id),s.conversation_id,s.agent_id,a.name,a.role,i.channel_principal_id,COALESCE(i.channel_generation,0),`+source+`,c.web_group_id IS NOT NULL,`+chatIsGroup+`,i.source_kind='task_report' AND `+source+`=i.id,`+delegationReportTask+`,`+pin+from, args...).Scan(&out.WorkspaceID, &out.ActorID, &out.ConversationID, &out.AgentID, &out.Name, &out.Role, &principal, &generation, &out.InputID, &webGroup, &out.Group, &out.ReportOnly, &out.ReportTaskID, &pinned)
+	if err != nil {
+		return out, visibleError(err)
+	}
+	if !pinned || !conversation && v.InputID != "" && out.InputID != v.InputID {
+		return out, delegationInputChanged()
+	}
+	if conversation {
+		out.Identity.InputID = out.InputID
+	}
 	if webGroup {
 		out.WebGroup = &service.WebGroupExecution{ConversationID: out.ConversationID}
 	}
 	if principal != nil {
 		out.Channel = &service.ChannelActor{ID: *principal, Generation: generation}
 	}
-	if err == nil && v.InputID != "" && out.InputID != v.InputID {
-		return out, service.Fail("delegation_input_changed", 409, "本次委派的来源输入已改变")
-	}
-	return out, visibleError(err)
+	return out, nil
 }
 func (s *Store) lockDelegationSource(ctx context.Context, tx *sql.Tx, target service.Target) error {
 	v := target.Source
 	var workspace, actor, conversation, inputID string
-	err := tx.QueryRowContext(ctx, `SELECT s.workspace_id,COALESCE(i.submitted_by,i.channel_principal_id),s.conversation_id,`+effectiveDelegatingInput+delegationFrom+` AND (i.source_kind='user' OR EXISTS(SELECT 1 FROM manager_inputs u WHERE u.turn_id=t.id AND u.source_kind='user' AND u.context_state='committed')) FOR SHARE OF s`, v.SessionID, v.EngineID, v.AssignmentID, v.Generation).Scan(&workspace, &actor, &conversation, &inputID)
+	var pinned bool
+	source, isPinned := effectiveDelegatingInput, "true"
+	args := []any{v.SessionID, v.EngineID, v.AssignmentID, v.Generation}
+	if v.InputID != "" {
+		if !service.ValidID(v.InputID) {
+			return delegationInputChanged()
+		}
+		source = "$5::uuid"
+		isPinned = "(" + delegationTurnOwnership + " AND " + pinnedDelegatingInput(source) + ")"
+		args = append(args, v.InputID)
+	}
+	err := tx.QueryRowContext(ctx, `SELECT s.workspace_id,COALESCE(i.submitted_by,i.channel_principal_id),s.conversation_id,`+source+`,`+isPinned+delegationFrom+` AND (i.source_kind='user' OR EXISTS(SELECT 1 FROM manager_inputs u WHERE u.turn_id=t.id AND u.source_kind='user' AND u.context_state='committed')) FOR SHARE OF s`, args...).Scan(&workspace, &actor, &conversation, &inputID, &pinned)
 	if err != nil {
 		return visibleError(err)
 	}
 	if workspace != target.Workspace || actor != target.Actor || conversation != target.Conversation {
 		return service.Fail("resource_not_found", 404, "委派来源不匹配")
 	}
-	if target.SourceInputID != "" && target.SourceInputID != inputID {
-		return service.Fail("delegation_input_changed", 409, "本次委派的来源输入已改变")
+	if !pinned || target.SourceInputID != "" && target.SourceInputID != inputID {
+		return delegationInputChanged()
 	}
 	return nil
 }

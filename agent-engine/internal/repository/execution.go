@@ -24,7 +24,7 @@ type Work struct {
 	EngineID, WorkspaceID, ConversationID, AgentID, Mode string
 	TriggerID                                            string
 	TaskSpaceID, TaskID                                  string
-	LegacyTaskSandbox, CardHandoffExecution              bool
+	LegacyTaskSandbox, CardHandoffExecution, ChatGroup   bool
 	NativeSessionID                                      *string
 	Lifecycle, ParentLifecycle                           string
 	StopSeq, StopRevision, AppliedStopRevision           int64
@@ -62,8 +62,9 @@ func (s *Store) Refresh(ctx context.Context, a Assignment) (Work, error) {
 	err := s.DB.QueryRowContext(ctx, `SELECT s.workspace_id,COALESCE(s.conversation_id::text,''),COALESCE(s.task_space_id::text,''),COALESCE(s.task_id::text,''),COALESCE(s.trigger_id::text,''),s.agent_id,s.mode,s.native_session_id,s.lifecycle,COALESCE(c.lifecycle,sp.lifecycle),s.stop_input_seq,s.stop_revision,s.applied_stop_revision,s.active_turn_id,s.background_process_count,s.block_reason,s.legacy_task_sandbox,s.card_handoff_execution,(SELECT k.source_chat_session_id FROM manager_tasks k WHERE k.id=s.task_id),
  COALESCE((SELECT q.delivery_mode='steer' AND q.source_kind<>'task_report'
  FROM manager_inputs q WHERE q.session_id=s.id AND q.status='queued' AND q.trigger_agent_loop ORDER BY q.seq LIMIT 1),false),
- EXISTS(SELECT FROM manager_inputs q WHERE q.session_id=s.id AND q.status='queued')
- FROM manager_sessions s LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces sp ON sp.id=s.task_space_id WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4`, a.SessionID, s.EngineID, a.AssignmentID, a.Generation).Scan(&v.WorkspaceID, &v.ConversationID, &v.TaskSpaceID, &v.TaskID, &v.TriggerID, &v.AgentID, &v.Mode, &v.NativeSessionID, &v.Lifecycle, &v.ParentLifecycle, &v.StopSeq, &v.StopRevision, &v.AppliedStopRevision, &v.ActiveTurnID, &v.BackgroundCount, &v.BlockReason, &v.LegacyTaskSandbox, &v.CardHandoffExecution, &v.ReportToChat, &v.SteeringQueued, &v.PendingInput)
+ EXISTS(SELECT FROM manager_inputs q WHERE q.session_id=s.id AND q.status='queued'),
+ s.mode='chat' AND COALESCE(c.web_group_id IS NOT NULL OR c.channel_chat_type='group',false)
+ FROM manager_sessions s LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces sp ON sp.id=s.task_space_id WHERE s.id=$1 AND s.engine_id=$2 AND s.assignment_id=$3 AND s.generation=$4`, a.SessionID, s.EngineID, a.AssignmentID, a.Generation).Scan(&v.WorkspaceID, &v.ConversationID, &v.TaskSpaceID, &v.TaskID, &v.TriggerID, &v.AgentID, &v.Mode, &v.NativeSessionID, &v.Lifecycle, &v.ParentLifecycle, &v.StopSeq, &v.StopRevision, &v.AppliedStopRevision, &v.ActiveTurnID, &v.BackgroundCount, &v.BlockReason, &v.LegacyTaskSandbox, &v.CardHandoffExecution, &v.ReportToChat, &v.SteeringQueued, &v.PendingInput, &v.ChatGroup)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, ErrStale
 	}
@@ -164,7 +165,7 @@ func (s *Store) Claim(ctx context.Context, w Work, newID string) (*Turn, error) 
 		return nil, err
 	}
 	// Reject stale accepted epochs even if the employee was quickly re-enabled.
-	rows, err := tx.QueryContext(ctx, `UPDATE manager_inputs i SET status='rejected',context_state=CASE WHEN context_state IS NOT NULL THEN 'absent' ELSE NULL END,rejection_reason=CASE WHEN NOT (manager_input_admission_allowed(i.id) OR manager_human_chat_input_allowed(i.id)) THEN 'access_revoked' ELSE 'agent_disabled' END,finished_at=now() WHERE session_id=$1 AND status='queued' AND (NOT $2 OR admission_epoch<>$3 OR NOT (manager_input_admission_allowed(i.id) OR manager_human_chat_input_allowed(i.id))) RETURNING id,seq,rejection_reason`, w.SessionID, enabled, epoch)
+	rows, err := tx.QueryContext(ctx, `UPDATE manager_inputs i SET status='rejected',context_state=CASE WHEN context_state IS NOT NULL THEN 'absent' ELSE NULL END,rejection_reason=CASE WHEN NOT (manager_runtime_input_admission_allowed(i.id) OR manager_human_chat_input_allowed(i.id)) THEN 'access_revoked' ELSE 'agent_disabled' END,finished_at=now() WHERE session_id=$1 AND status='queued' AND (NOT $2 OR NOT manager_execution_epoch_matches(i.id,$3) OR NOT (manager_runtime_input_admission_allowed(i.id) OR manager_human_chat_input_allowed(i.id))) RETURNING id,seq,rejection_reason`, w.SessionID, enabled, epoch)
 	if err != nil {
 		return nil, err
 	}
@@ -298,13 +299,13 @@ func chatIntermediateInput(ctx context.Context, tx *sql.Tx, w Work, t Turn) (str
  JOIN platform_agents a ON a.id=s.agent_id
  WHERE root.id=$1 AND turn.id=$2 AND s.id=$3 AND turn.status='running'
  AND s.lifecycle='active' AND s.stop_revision=s.applied_stop_revision AND a.enabled
- AND root.status='started' AND root.seq>s.stop_input_seq AND root.admission_epoch=a.admission_epoch
- AND v.status='started' AND v.seq>=root.seq AND v.admission_epoch=a.admission_epoch
+ AND root.status='started' AND root.seq>s.stop_input_seq AND manager_execution_epoch_matches(root.id,a.admission_epoch)
+ AND v.status='started' AND v.seq>=root.seq AND manager_execution_epoch_matches(v.id,a.admission_epoch)
  AND (v.context_state='committed' OR (v.id=root.id AND v.context_state IS NULL))
  AND v.submitted_by IS NOT DISTINCT FROM root.submitted_by
  AND v.channel_principal_id IS NOT DISTINCT FROM root.channel_principal_id
  AND v.channel_generation IS NOT DISTINCT FROM root.channel_generation
- AND manager_ordinary_chat_input(root.id) AND manager_ordinary_chat_input(v.id)
+ AND (manager_ordinary_chat_source(root.id) AND manager_runtime_input_actor_allowed(root.id)) AND (manager_ordinary_chat_source(v.id) AND manager_runtime_input_actor_allowed(v.id))
  ORDER BY v.seq DESC LIMIT 1),'')`, t.Input.ID, t.ID, w.SessionID).Scan(&id)
 	return id, err
 }

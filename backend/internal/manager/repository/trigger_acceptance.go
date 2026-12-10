@@ -47,7 +47,7 @@ func (s *Store) acceptTriggerTx(ctx context.Context, tx *sql.Tx, b service.Trigg
 	if q.TriggerID != b.ID || q.BindingVersion != b.Version || !b.Enabled {
 		return out, service.Fail("trigger_binding_changed", 403, "触发器已停用或配置已变化")
 	}
-	if q.Command.EventID != q.EventID || len(q.BodyHash) != 64 || q.Command.EntityID != "" && q.Command.EntityID != b.AgentID || !slices.Contains(b.AllowedActions, q.Command.Action) {
+	if q.Command.EventID != q.EventID || len(q.BodyHash) != 64 || q.Command.EntityID != "" && q.Command.EntityID != b.AgentID {
 		return out, service.Fail("trigger_target_forbidden", 403, "触发目标或动作不可用")
 	}
 	var enabled bool
@@ -72,6 +72,9 @@ func (s *Store) acceptTriggerTx(ctx context.Context, tx *sql.Tx, b service.Trigg
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return out, err
+	}
+	if !slices.Contains(b.AllowedActions, q.Command.Action) {
+		return out, service.Fail("trigger_target_forbidden", 403, "触发目标或动作不可用")
 	}
 	eid := service.NewID()
 	payload, err := json.Marshal(q.Command)
@@ -168,9 +171,16 @@ func (s *Store) createTriggerTask(ctx context.Context, tx *sql.Tx, b service.Tri
 func (s *Store) updateTriggerTask(ctx context.Context, tx *sql.Tx, b service.Trigger, q service.TriggerAcceptance, eid string) (service.TriggerReceipt, error) {
 	out := service.TriggerReceipt{TaskID: q.Command.TaskID}
 	var space string
-	err := tx.QueryRowContext(ctx, `SELECT task_space_id FROM manager_tasks WHERE id=$1 AND workspace_id=$2 AND agent_id=$3 AND trigger_id=$4 AND trigger_version=$5`, out.TaskID, b.WorkspaceID, b.AgentID, b.ID, b.Version).Scan(&space)
-	if err != nil {
+	var taskVersion int64
+	err := tx.QueryRowContext(ctx, `SELECT k.task_space_id,k.trigger_version FROM manager_tasks k
+ JOIN manager_triggers tr ON tr.id=k.trigger_id AND tr.workspace_id=k.workspace_id AND tr.agent_id=k.agent_id
+ WHERE k.id=$1 AND k.workspace_id=$2 AND k.agent_id=$3 AND k.trigger_id=$4
+ AND k.trigger_version BETWEEN tr.min_execution_version AND $5`, out.TaskID, b.WorkspaceID, b.AgentID, b.ID, b.Version).Scan(&space, &taskVersion)
+	if errors.Is(err, sql.ErrNoRows) {
 		return out, service.Fail("trigger_task_forbidden", 403, "任务不属于当前触发器")
+	}
+	if err != nil {
+		return out, err
 	}
 	var lifecycle string
 	if err = tx.QueryRowContext(ctx, `SELECT lifecycle FROM manager_task_spaces WHERE id=$1 FOR UPDATE`, space).Scan(&lifecycle); err != nil {
@@ -208,7 +218,7 @@ func (s *Store) updateTriggerTask(ctx context.Context, tx *sql.Tx, b service.Tri
 	if !errors.Is(err, sql.ErrNoRows) {
 		return out, err
 	}
-	if err = tx.QueryRowContext(ctx, `SELECT id FROM manager_sessions WHERE task_id=$1 AND trigger_id=$2 AND trigger_version=$3 AND lifecycle='active' FOR UPDATE`, out.TaskID, b.ID, b.Version).Scan(&out.SessionID); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT id FROM manager_sessions WHERE task_id=$1 AND trigger_id=$2 AND trigger_version=$3 AND lifecycle='active' FOR UPDATE`, out.TaskID, b.ID, taskVersion).Scan(&out.SessionID); err != nil {
 		return out, visibleError(err)
 	}
 	out.TaskSpaceID = space
@@ -262,16 +272,26 @@ func cancelTriggerSession(t *sessionTx, reason string) error {
 	return t.Stop(false)
 }
 func (s *Store) stopTriggerSessions(ctx context.Context, tx *sql.Tx, b service.Trigger) error {
-	rows, err := tx.QueryContext(ctx, `SELECT id,task_space_id FROM manager_sessions WHERE trigger_id=$1 AND lifecycle='active' ORDER BY task_space_id,id`, b.ID)
+	// An explicit trigger revoke reaches the current execution of its own card,
+	// including a committed receiver, but never another task in the same space.
+	const currentScope = ` FROM manager_sessions s WHERE s.task_id=$1 AND s.workspace_id=$2 AND s.task_space_id=$3
+ AND s.mode='task' AND s.lifecycle='active' AND s.card_released_at IS NULL
+ AND (s.trigger_id=$4 OR s.card_handoff_execution)`
+	rows, err := tx.QueryContext(ctx, `SELECT k.id,k.task_space_id FROM manager_tasks k
+ WHERE k.trigger_id=$1 AND k.workspace_id=$2 AND k.agent_id=$3
+ AND EXISTS(SELECT FROM manager_sessions s WHERE s.task_id=k.id AND s.workspace_id=k.workspace_id AND s.task_space_id=k.task_space_id
+  AND s.mode='task' AND s.lifecycle='active' AND s.card_released_at IS NULL
+  AND (s.trigger_id=k.trigger_id OR s.card_handoff_execution))
+ ORDER BY k.task_space_id,k.id`, b.ID, b.WorkspaceID, b.AgentID)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = rows.Close() }() //nolint:errcheck // Explicit close below.
-	type target struct{ id, space string }
+	type target struct{ task, space string }
 	var targets []target
 	for rows.Next() {
 		var v target
-		if err = rows.Scan(&v.id, &v.space); err != nil {
+		if err = rows.Scan(&v.task, &v.space); err != nil {
 			return errors.Join(err, rows.Close())
 		}
 		targets = append(targets, v)
@@ -281,13 +301,27 @@ func (s *Store) stopTriggerSessions(ctx context.Context, tx *sql.Tx, b service.T
 	}
 	for _, v := range targets {
 		var ignored string
-		if err = tx.QueryRowContext(ctx, `SELECT id FROM manager_task_spaces WHERE id=$1 FOR UPDATE`, v.space).Scan(&ignored); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT id FROM manager_task_spaces WHERE id=$1 AND workspace_id=$2 FOR NO KEY UPDATE`, v.space, b.WorkspaceID).Scan(&ignored); err != nil {
 			return err
 		}
-		if err = tx.QueryRowContext(ctx, `SELECT id FROM manager_sessions WHERE id=$1 FOR UPDATE`, v.id).Scan(&ignored); err != nil {
+		var session, employee string
+		// If a concurrent handoff just released the locked source, locate the
+		// committed receiver in a fresh read. Regardless, the trigger execution
+		// floor already fences tool access on old authority after commit.
+		for attempt := 0; attempt < 2; attempt++ {
+			err = tx.QueryRowContext(ctx, `SELECT s.id,s.agent_id`+currentScope+` FOR UPDATE OF s`,
+				v.task, b.WorkspaceID, v.space, b.ID).Scan(&session, &employee)
+			if !errors.Is(err, sql.ErrNoRows) {
+				break
+			}
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
 			return err
 		}
-		t := &sessionTx{ctx: ctx, tx: tx, store: s, target: service.Target{Workspace: b.WorkspaceID, TaskSpaceID: v.space, AgentID: b.AgentID, Session: v.id}}
+		t := &sessionTx{ctx: ctx, tx: tx, store: s, target: service.Target{Workspace: b.WorkspaceID, TaskSpaceID: v.space, AgentID: employee, Session: session}}
 		if err = t.refresh(); err != nil {
 			return err
 		}

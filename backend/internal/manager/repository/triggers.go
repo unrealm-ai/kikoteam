@@ -200,11 +200,17 @@ func (s *Store) updateTrigger(ctx context.Context, tx *sql.Tx, w, agent, id stri
 			return service.Fail("trigger_credential_required", 409, "缺少有效凭据")
 		}
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE manager_triggers SET enabled=$2,config=$3,allowed_actions=$4,notification_targets=$5,name=$6,version=version+1,next_due=NULL,updated_at=clock_timestamp() WHERE id=$1`, id, q.Enabled, q.Config, actions, q.NotificationTargets, q.Name)
+	_, err = tx.ExecContext(ctx, `UPDATE manager_triggers SET enabled=$2,config=$3,allowed_actions=$4,notification_targets=$5,name=$6,version=version+1,
+ min_execution_version=CASE WHEN $7 THEN version+1 ELSE min_execution_version END,next_due=NULL,updated_at=clock_timestamp() WHERE id=$1`, id, q.Enabled, q.Config, actions, q.NotificationTargets, q.Name, q.SigningToken != nil)
 	if err != nil {
 		return err
 	}
-	return s.stopTriggerSessions(ctx, tx, old)
+	// Ordinary edits affect new admissions. Disabling or rotating a signer
+	// ends already admitted work as well, so it cannot resume after re-enable.
+	if old.Enabled && !q.Enabled || q.SigningToken != nil {
+		return s.stopTriggerSessions(ctx, tx, old)
+	}
+	return nil
 }
 func (s *Store) GetTrigger(ctx context.Context, w, actor, agent, id string) (service.Trigger, error) {
 	var out service.Trigger

@@ -339,3 +339,92 @@ func TestTriggerGroupTargetsUseEmployeeNotOperatorMembership(t *testing.T) {
 		t.Fatal("removed employee remains target", targets, e)
 	}
 }
+
+// Real ingress assertions: an editable rule is a version for future events,
+// while pausing or revoking credentials invalidates old authority durably.
+func TestTriggerAcceptedVersionSurvivesEditButNotHardRevocation(t *testing.T) {
+	st, _, w, actor, agent, initial, token := triggerFixture(t)
+	ctx := t.Context()
+	firstCommand := manager.TriggerCommand{Version: 1, EventID: "first-version", Action: "create_task", Description: "original instruction"}
+	first, err := signedTrigger(t, st, initial, token, firstCommand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := manager.TriggerWrite{Kind: initial.Kind, Version: initial.Version, Enabled: true, Config: initial.Config, AllowedActions: initial.AllowedActions, Name: "updated"}
+	updated, err := st.SaveTrigger(ctx, w, actor, agent, initial.ID, write)
+	if err != nil || updated.Version != initial.Version+1 {
+		t.Fatal(updated, err)
+	}
+	assertScope := func(input string, wantVersion, wantStop int64, allowed bool) {
+		t.Helper()
+		var version, stop int64
+		var usable bool
+		err := st.DB.QueryRow(`SELECT e.binding_version,s.stop_revision,manager_trigger_input_allowed(i.id)
+ FROM manager_inputs i JOIN manager_sessions s ON s.id=i.session_id
+ JOIN manager_trigger_events e ON e.id=i.trigger_event_id WHERE i.id=$1`, input).Scan(&version, &stop, &usable)
+		if err != nil || version != wantVersion || stop != wantStop || allowed != usable {
+			t.Fatalf("version=%d stop=%d allowed=%t; want %d/%d/%t: %v", version, stop, usable, wantVersion, wantStop, allowed, err)
+		}
+	}
+	assertScope(first.InputID, initial.Version, 0, true)
+	dup, err := signedTrigger(t, st, updated, token, firstCommand)
+	if err != nil || !dup.Duplicate || dup.InputID != first.InputID {
+		t.Fatal("replay after edit did not preserve receipt", dup, err)
+	}
+	newCommand := firstCommand
+	newCommand.EventID, newCommand.Description = "next-version", "updated instruction"
+	second, err := signedTrigger(t, st, updated, token, newCommand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertScope(second.InputID, updated.Version, 0, true)
+	supp, err := signedTrigger(t, st, updated, token, manager.TriggerCommand{Version: 1, EventID: "supplement-prior", Action: "supplement_task", TaskID: first.TaskID, Description: "continue the prior task"})
+	if err != nil || supp.SessionID != first.SessionID || supp.InputID == "" {
+		t.Fatal(supp, err)
+	}
+	assertScope(supp.InputID, updated.Version, 0, true)
+	write.Enabled, write.Version = false, updated.Version
+	paused, err := st.SaveTrigger(ctx, w, actor, agent, initial.ID, write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertScope(first.InputID, initial.Version, 1, false)
+	write.Enabled, write.Version = true, paused.Version
+	resumed, err := st.SaveTrigger(ctx, w, actor, agent, initial.ID, write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertScope(second.InputID, updated.Version, 1, false)
+	if _, err = signedTrigger(t, st, resumed, token, manager.TriggerCommand{Version: 1, EventID: "invalid-old-task", Action: "supplement_task", TaskID: second.TaskID, Description: "must not resume"}); err == nil {
+		t.Fatal("new event revived a task from a revoked generation")
+	}
+
+	// Two active keys support overlap. Revoking the old key creates a hard
+	// generation boundary even if authenticated ingress can continue on key B.
+	secondToken, err := st.CreateTriggerCredential(ctx, w, actor, agent, initial.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstCommand.EventID = "before-rotation"
+	third, err := signedTrigger(t, st, resumed, token, firstCommand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = st.RevokeTriggerCredential(ctx, w, actor, agent, initial.ID, token.KeyID); err != nil {
+		t.Fatal(err)
+	}
+	assertScope(third.InputID, resumed.Version, 1, false)
+	next, err := st.GetTrigger(ctx, w, actor, agent, initial.ID)
+	if err != nil || next.Version != resumed.Version+1 {
+		t.Fatal(next, err)
+	}
+	firstCommand.EventID = "after-rotation"
+	fourth, err := signedTrigger(t, st, next, secondToken, firstCommand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = st.RevokeTriggerCredential(ctx, w, actor, agent, initial.ID, token.KeyID); err != nil {
+		t.Fatal(err)
+	}
+	assertScope(fourth.InputID, next.Version, 0, true)
+}

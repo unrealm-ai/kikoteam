@@ -26,8 +26,8 @@ const inputAttachmentScope = `WITH authority AS (
  AND manager_turn_accepts_tool_calls(t.id) AND t.assignment_id=$3 AND t.generation=$4 AND t.status='running' AND i.status='started' AND i.turn_id=t.id
  AND (s.mode='task' OR (i.id=NULLIF($5,'')::uuid AND (manager_ordinary_chat_source(i.id) OR ` + processCompletionInput + `)))
  AND s.lifecycle='active' AND c.lifecycle='active'
- AND s.stop_revision=s.applied_stop_revision AND a.enabled AND i.admission_epoch=a.admission_epoch
- AND manager_input_actor_allowed(i.id)
+ AND s.stop_revision=s.applied_stop_revision AND a.enabled AND manager_execution_epoch_matches(i.id,a.admission_epoch)
+ AND manager_runtime_input_actor_allowed(i.id)
  ), grants AS (
  SELECT q.*,g.seq,g.attachments FROM authority q
  JOIN manager_inputs g ON g.session_id=q.id AND g.source_kind='user' AND g.status IN ('started','processed')
@@ -37,7 +37,7 @@ const inputAttachmentScope = `WITH authority AS (
  AND (NOT q.receipt_only OR (g.turn_id=q.turn_id AND g.status='started'
  AND g.seq>GREATEST(q.root_seq,q.stop_input_seq) AND g.admission_epoch=q.admission_epoch
  AND g.context_state='committed' AND g.delivery_mode='steer' AND manager_ordinary_chat_source(g.id)))
- AND manager_input_actor_allowed(g.id)
+ AND manager_runtime_input_actor_allowed(g.id)
  )`
 
 const attachmentByID = inputAttachmentScope + ` SELECT q.workspace_id,q.agent_id,q.conversation_id,`

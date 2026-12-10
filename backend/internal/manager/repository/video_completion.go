@@ -33,7 +33,7 @@ func (s *Store) NotifyVideo(ctx context.Context, tx *sql.Tx, id, status string) 
  FROM platform_video_generations g JOIN manager_inputs i ON i.id=g.input_id JOIN manager_sessions s ON s.id=g.session_id JOIN platform_agents a ON a.id=s.agent_id
  LEFT JOIN manager_conversations c ON c.id=s.conversation_id LEFT JOIN manager_task_spaces p ON p.id=s.task_space_id
  WHERE g.id=$1 AND s.lifecycle='active' AND coalesce(c.lifecycle,p.lifecycle)='active' AND s.stop_revision=g.stop_revision
- AND s.stop_revision=s.applied_stop_revision AND a.enabled AND a.admission_epoch=i.admission_epoch AND manager_input_actor_allowed(i.id)
+ AND s.stop_revision=s.applied_stop_revision AND manager_execution_epoch_matches(i.id,a.admission_epoch) AND manager_runtime_input_actor_allowed(i.id)
  AND NOT EXISTS(SELECT FROM manager_human_requests h WHERE h.id=i.human_request_id AND h.state='revised')
  AND i.work_assignment_id IS NULL AND i.notification_id IS NULL FOR UPDATE OF s`, id).Scan(&workspace, &session, &conversation, &source, &mode, &turn)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -72,7 +72,7 @@ func (s *Store) NotifyVideo(ctx context.Context, tx *sql.Tx, id, status string) 
 		err = tx.QueryRowContext(ctx, `SELECT ex.id,CASE WHEN ex.id=$3 THEN $4::uuid ELSE ex.initial_input_id END FROM manager_tasks k
  JOIN manager_sessions ex ON ex.task_id=k.id AND ex.card_released_at IS NULL JOIN manager_task_card_editions ed ON (ed.task_id,ed.edition)=(k.id,k.card_edition)
  WHERE k.id=$1 AND ed.edition=$2 AND ed.state='working' AND ex.lifecycle='active' AND ex.stop_revision=ex.applied_stop_revision
- AND (ex.id=$3 OR ex.stop_revision=0) AND manager_input_actor_allowed(ex.initial_input_id) FOR UPDATE OF k,ex`, card.ID, card.Edition, session, source).Scan(&session, &source)
+ AND (ex.id=$3 OR ex.stop_revision=0) AND manager_runtime_input_actor_allowed(ex.initial_input_id) FOR UPDATE OF k,ex`, card.ID, card.Edition, session, source).Scan(&session, &source)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

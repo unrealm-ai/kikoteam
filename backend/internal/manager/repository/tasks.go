@@ -355,7 +355,7 @@ func (s *Store) TaskReports(ctx context.Context, w, actor, id string, f service.
 		return []service.TaskReportEntry{}, nil
 	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT r.id,i.id,i.seq,t.id,CASE WHEN t.error->>'code'='awaiting_confirmation' THEN 'awaiting_confirmation' ELSE COALESCE(t.status,i.status) END,
- CASE WHEN r.id IS NOT NULL THEN r.status WHEN k.source_chat_session_id IS NULL THEN 'not_applicable' WHEN NOT i.report_enabled THEN 'not_enabled' ELSE 'pending' END,
+ CASE WHEN r.status='received' THEN 'pending' WHEN r.id IS NOT NULL THEN r.status WHEN k.source_chat_session_id IS NULL THEN 'not_applicable' WHEN NOT i.report_enabled THEN 'not_enabled' ELSE 'pending' END,
  r.reason,
  CASE WHEN target.id IS NOT NULL AND EXISTS(SELECT 1 `+sessionFrom+` WHERE s.id=r.target_session_id AND s.workspace_id=$1 AND `+sessionRead(ctx, actor)+`) THEN jsonb_build_object('session_id',r.target_session_id,'input_id',target.id,'input_status',target.status,'context_state',target.context_state,'turn_id',target.turn_id,'turn_status',target_turn.status) ELSE NULL END,
  r.created_at, `+turnSupplementJSON+`

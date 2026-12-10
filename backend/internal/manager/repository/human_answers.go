@@ -20,13 +20,13 @@ const humanRecipientStillConfigured = `EXISTS(SELECT 1 FROM platform_agent_human
  AND h.recipients @> jsonb_build_array(jsonb_build_object('id',r.question->>'recipient_id','ref',r.recipient)))`
 
 const humanAnswerTarget = `r.card_task_id IS NOT NULL AND r.workspace_id=$1 AND ($3='' OR r.agent_id::text=$3)
- AND (NOT $4 OR CASE WHEN $5::text<>'' THEN (manager_input_actor_allowed(NULLIF($5::text,'')::uuid)
+ AND (NOT $4 OR CASE WHEN $5::text<>'' THEN (manager_runtime_input_actor_allowed(NULLIF($5::text,'')::uuid)
  OR manager_human_chat_input_allowed(NULLIF($5::text,'')::uuid))
  ELSE manager_human_channel_inbox_current(NULLIF($6::text,'')::uuid,$2) END)
  AND manager_human_recipient_matches(r.workspace_id,r.agent_id,r.recipient,$2,$4) AND ` + humanRecipientStillConfigured
 
 const humanRequestActive = `s.lifecycle='active' AND COALESCE(c.lifecycle,p.lifecycle)='active'
- AND s.stop_revision=r.stop_revision AND manager_input_actor_allowed(r.authority_input_id)
+ AND s.stop_revision=r.stop_revision AND manager_runtime_input_actor_allowed(r.authority_input_id)
  AND (r.card_task_id IS NULL OR manager_task_card_confirmation_current(r,s))`
 
 type humanViewer struct {

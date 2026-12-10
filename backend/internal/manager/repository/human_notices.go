@@ -16,7 +16,7 @@ const humanNoticeReady = `r.state='pending' AND r.fenced_at IS NOT NULL AND r.ve
  AND s.lifecycle='active' AND (r.card_task_id IS NOT NULL OR s.active_turn_id IS NULL) AND s.stop_revision=s.applied_stop_revision
  AND COALESCE(c.lifecycle,p.lifecycle)='active' AND s.stop_revision=r.stop_revision
  AND (r.card_task_id IS NULL OR manager_task_card_confirmation_current(r,s))
- AND manager_input_actor_allowed(r.authority_input_id)
+ AND manager_runtime_input_actor_allowed(r.authority_input_id)
  AND (` + humanRecipientStillConfigured + `)
  AND manager_human_recipient_name(r.workspace_id,r.agent_id,r.recipient,false) IS NOT NULL
  AND b.enabled AND b.external_tenant_id=n.tenant_id AND b.connection_generation=n.connection_generation AND b.config_revision=n.config_revision AND b.identity_epoch=n.identity_epoch`
@@ -197,7 +197,7 @@ const populateHumanNotices = `INSERT INTO manager_human_notices(request_id,reque
  AND (` + humanRecipientStillConfigured + `)
  AND (r.card_task_id IS NOT NULL OR s.active_turn_id IS NULL) AND s.stop_revision=s.applied_stop_revision
  AND (r.card_task_id IS NULL OR manager_task_card_confirmation_current(r,s))
- AND b.provider IN ('feishu','wecom','dingtalk') AND manager_input_actor_allowed(r.authority_input_id)
+ AND b.provider IN ('feishu','wecom','dingtalk') AND manager_runtime_input_actor_allowed(r.authority_input_id)
  AND manager_human_recipient_name(r.workspace_id,r.agent_id,r.recipient,false) IS NOT NULL
  AND NOT EXISTS (SELECT 1 FROM manager_human_notices n WHERE n.request_id=r.id AND n.request_version=r.version AND n.recipient=r.recipient)
  ORDER BY r.created_at,r.id LIMIT 50 ON CONFLICT(request_id,request_version,recipient) DO NOTHING`

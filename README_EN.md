@@ -1,6 +1,7 @@
 <div align="center">
   <h1><img src="web/public/brand/mark.svg" alt="KIKO" height="36" align="absmiddle" />&nbsp; KIKO · KikoTeam</h1>
   <p>An open-source enterprise AI employee platform that packages role responsibilities, Skill SOPs, and business MCP tools into dedicated AI teammates collaborating across Web, Feishu (Lark), DingTalk, and WeCom.</p>
+  <p>Use your existing Codex subscription to summon an AI employee that takes on tasks, follows through, and reports back when the work is done.</p>
   <p><a href="README.md">简体中文</a> · <b>English</b></p>
   <p>
     <a href="https://www.kikoteam.com/en/">Website</a> ·

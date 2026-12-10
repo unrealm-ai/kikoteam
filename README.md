@@ -1,6 +1,7 @@
 <div align="center">
   <h1><img src="web/public/brand/mark.svg" alt="KIKO" height="36" align="absmiddle" />&nbsp; KIKO · KikoTeam</h1>
   <p>开源企业级 AI 员工平台，把岗位职责、Skill 工作方法与业务 MCP 工具配置成团队专属「AI 员工」，在 Web 与飞书、钉钉、企业微信中随时协作。</p>
+  <p>用你已有的 Codex 订阅，召唤一个能接单、会跟进、做完主动回报的 AI 员工。</p>
   <p><b>简体中文</b> · <a href="README_EN.md">English</a></p>
   <p>
     <a href="https://www.kikoteam.com/">官方站点</a> ·

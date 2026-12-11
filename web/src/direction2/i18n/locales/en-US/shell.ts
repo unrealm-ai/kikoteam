@@ -2,9 +2,9 @@ import type zh from '../zh-CN/shell';
 
 const shell: Record<keyof typeof zh, string> = {
   'localFirstRun.title': 'Use local Codex for KIKO Assistant?',
-  'localFirstRun.body': 'Codex is signed in on this computer. If you confirm, KIKO will verify the connection, add {model} to this workspace, and set it as the model for KIKO Assistant. The assistant will use your local Codex account allowance. KIKO will not copy or upload your Codex sign-in credentials or change any other employee\'s model.',
-  'localFirstRun.skipNote': 'If you choose Not now, KIKO will not add a model or link it to the assistant. You can configure a model manually later in model settings.',
-  'localFirstRun.accept': 'Use local Codex',
+  'localFirstRun.body': 'KIKO Assistant will use the selected model to handle requests. Usage counts toward the Codex account you’re signed in to.',
+  'localFirstRun.model': 'Model',
+  'localFirstRun.accept': 'Confirm',
   'localFirstRun.decline': 'Not now',
   'localFirstRun.failed': 'Setup could not be completed. Try again or choose Not now.',
 

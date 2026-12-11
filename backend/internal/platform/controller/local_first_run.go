@@ -51,7 +51,8 @@ func (s *Server) localFirstRunDecision(_ http.ResponseWriter, r *http.Request) (
 		return nil, 0, err
 	}
 	var req struct {
-		Accept *bool `json:"accept"`
+		Accept  *bool  `json:"accept"`
+		ModelID string `json:"model_id"`
 	}
 	if err := decode(r, &req); err != nil {
 		return nil, 0, err
@@ -59,5 +60,5 @@ func (s *Server) localFirstRunDecision(_ http.ResponseWriter, r *http.Request) (
 	if req.Accept == nil {
 		return nil, 0, service.Fail("invalid_request", 400, "请选择是否使用本地 Codex")
 	}
-	return nil, http.StatusNoContent, s.LocalFirstRun.Decide(r.Context(), r.PathValue("workspace_id"), a.ID, *req.Accept)
+	return nil, http.StatusNoContent, s.LocalFirstRun.Decide(r.Context(), r.PathValue("workspace_id"), a.ID, *req.Accept, req.ModelID)
 }

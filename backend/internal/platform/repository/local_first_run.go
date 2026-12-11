@@ -159,7 +159,7 @@ func (s *LocalFirstRunStore) Bind(ctx context.Context, w, actor, model string, r
 		t := raw.(*modelTx)
 		var candidate string
 		err := t.tx.QueryRowContext(ctx, localOffer+" FOR UPDATE OF f", w, actor).Scan(&candidate)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && (candidate == "" || candidate != model) {
+		if errors.Is(err, sql.ErrNoRows) || err == nil && candidate == "" {
 			return service.Fail("local_first_run_offer_unavailable", 409, "本地 Codex 配置已处理或不可用")
 		}
 		if err != nil {
@@ -175,7 +175,7 @@ func (s *LocalFirstRunStore) Bind(ctx context.Context, w, actor, model string, r
 		if err := s.createAssistant(ctx, t, p.ID); err != nil {
 			return err
 		}
-		_, err = t.tx.ExecContext(ctx, `UPDATE platform_local_first_run SET choice='bound' WHERE singleton`)
+		_, err = t.tx.ExecContext(ctx, `UPDATE platform_local_first_run SET choice='bound',model_id=$1 WHERE singleton`, model)
 		return err
 	})
 }

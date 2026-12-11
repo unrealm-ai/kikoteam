@@ -97,9 +97,12 @@ func expiredFirstRunLink() error {
 	return Fail("local_first_run_login_invalid", 401, "本地自动登录链接无效或已过期")
 }
 
-func (s *LocalFirstRun) Decide(ctx context.Context, workspace, actor string, accept bool) error {
+func (s *LocalFirstRun) Decide(ctx context.Context, workspace, actor string, accept bool, selected string) error {
 	if !accept {
 		return s.Store.Decline(ctx, workspace, actor)
+	}
+	if selected != "" && !validFirstRunModel(selected) {
+		return Fail("invalid_request", 400, "本地 Codex 模型 ID 无效")
 	}
 	if s.Verifier == nil {
 		return Fail("local_first_run_offer_unavailable", 409, "本地 Codex 配置已处理或不可用")
@@ -112,12 +115,17 @@ func (s *LocalFirstRun) Decide(ctx context.Context, workspace, actor string, acc
 	if model == "" {
 		return Fail("local_first_run_offer_unavailable", 409, "本地 Codex 配置已处理或不可用")
 	}
+	if selected != "" {
+		model = selected
+	}
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
 		// The lease is short and will expire after a failed release.
 		_ = s.Store.Release(cleanup, workspace, actor, lease)
 	}()
+	// Verify checks that the signed-in Codex account currently advertises
+	// the exact selection before doing a disposable connectivity test.
 	reasoning, err := s.Verifier.Verify(ctx, model)
 	if err != nil || reasoning == nil {
 		return Fail("local_first_run_codex_failed", 422, "本地 Codex 连接测试失败")

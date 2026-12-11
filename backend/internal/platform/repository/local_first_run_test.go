@@ -28,7 +28,7 @@ func (p *firstRunProbe) DefaultModel(context.Context) (string, error) {
 
 func (p *firstRunProbe) Verify(_ context.Context, id string) (*service.CodexReasoning, error) {
 	p.verify++
-	if p.fail || id != "test-sol" {
+	if p.fail || id != "test-sol" && id != "test-astra" {
 		return nil, errors.New("model unavailable")
 	}
 	return &service.CodexReasoning{Default: "medium", Options: []string{"medium"}}, nil
@@ -125,10 +125,18 @@ func TestLocalFirstRunHTTP(t *testing.T) {
 				request("POST", choice, `{"accept":true}`, cookie, origin, 422)
 				check(0, "", "pending")
 				probe.fail = false
-				request("POST", choice, `{"accept":true}`, cookie, origin, 204)
+				request("POST", choice, `{"accept":true,"model_id":"missing-model"}`, cookie, origin, 422)
+				check(0, "", "pending")
+				request("POST", choice, `{"accept":true,"model_id":"test-astra"}`, cookie, origin, 204)
 				check(1, "codex", "bound")
+				var picked, boundModel string
+				if err := db.QueryRow(`SELECT f.model_id,p.model_id FROM platform_local_first_run f
+ JOIN platform_workspaces w ON w.id=f.workspace_id JOIN platform_agents a ON a.id=w.assistant_agent_id
+ JOIN platform_model_profiles p ON p.id=a.model_profile_id`).Scan(&picked, &boundModel); err != nil || picked != "test-astra" || boundModel != picked {
+					t.Fatalf("selected model was not bound: picked=%q bound=%q err=%v", picked, boundModel, err)
+				}
 				request("POST", choice, `{"accept":true}`, cookie, origin, 409)
-				if probe.verify != 2 {
+				if probe.verify != 3 {
 					t.Fatal("verify should be attempted only while pending")
 				}
 			case "decline":

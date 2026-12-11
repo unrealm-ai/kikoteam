@@ -10,6 +10,8 @@
 ## 核心入口
 - [KIKO 官方网站与云平台（中文）](https://www.kikoteam.com/): 在线体验 3 个交互式样例沙盒与 AI 员工市场
 - [KIKO Official Homepage (English)](https://www.kikoteam.com/en/): Open-source enterprise AI employee cloud platform overview
+- [KIKO 天使企业 0 号共创计划（中文）](https://www.kikoteam.com/angel/): 限邀 5 家 5 至 30 人成长型团队，从 Day 0 提供 3 至 6 个月免费深度陪跑
+- [KIKO Angel Enterprise Program (English)](https://www.kikoteam.com/en/angel/): Free Day-0 co-creation program for 5 growing teams of 5 to 30 people
 - [AI 员工模板市场（中文）](https://www.kikoteam.com/templates/): 开源内置 7 个官方岗位模板与能力包（[Markdown 索引](https://www.kikoteam.com/templates/index.md)）
 - [AI Employee Templates (English)](https://www.kikoteam.com/en/templates/): 7 open-source role templates ([index.md](https://www.kikoteam.com/en/templates/index.md))
 - [官方文档中心（中文）](https://www.kikoteam.com/docs/): 平台概览、快速上手、IM 渠道、Skill/MCP、治理与开源部署（[Markdown 索引](https://www.kikoteam.com/docs/index.md)）

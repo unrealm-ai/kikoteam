@@ -2,6 +2,7 @@
 
 - **官方名称**：KIKO 企业级 AI 员工云平台（英文/品牌：KikoTeam / Kikoteam）
 - **官方网站**：https://www.kikoteam.com/（English: https://www.kikoteam.com/en/）
+- **天使企业共创计划**：https://www.kikoteam.com/angel/（English: https://www.kikoteam.com/en/angel/）
 - **模板市场**：https://www.kikoteam.com/templates/（English: https://www.kikoteam.com/en/templates/）
 - **文档中心**：https://www.kikoteam.com/docs/（English: https://www.kikoteam.com/en/docs/）
 - **官方博客**：https://www.kikoteam.com/blog/（English: https://www.kikoteam.com/en/blog/）

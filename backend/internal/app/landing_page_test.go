@@ -445,7 +445,9 @@ func TestWebFilesServesEnglishLandingAndPublicTemplates(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
 		"index.html":                               "<!doctype html><title>SPA</title>",
+		"angel/index.html":                         "<!doctype html><html lang=\"zh-CN\"><h1>KIKO 天使企业 0 号共创计划</h1>",
 		"en/index.html":                            "<!doctype html><html lang=\"en\"><h1>KIKO English</h1>",
+		"en/angel/index.html":                      "<!doctype html><html lang=\"en\"><h1>KIKO Angel Enterprise Program</h1>",
 		"templates/index.html":                     "<!doctype html><h1>AI 员工模板市场</h1>",
 		"templates/index.md":                       "# AI 员工模板市场\n",
 		"templates/business-analyst/index.html":    "<!doctype html><h1>经营数据分析师</h1>",
@@ -472,8 +474,12 @@ func TestWebFilesServesEnglishLandingAndPublicTemplates(t *testing.T) {
 		req  string
 		want string
 	}{
+		{"/angel", "/angel/"},
+		{"/angel/index.html", "/angel/"},
 		{"/en", "/en/"},
 		{"/en/index.html", "/en/"},
+		{"/en/angel", "/en/angel/"},
+		{"/en/angel/index.html", "/en/angel/"},
 		{"/templates", "/templates/"},
 		{"/templates/business-analyst", "/templates/business-analyst/"},
 		{"/en/templates", "/en/templates/"},
@@ -491,7 +497,9 @@ func TestWebFilesServesEnglishLandingAndPublicTemplates(t *testing.T) {
 		wantCT string
 		substr string
 	}{
+		{"/angel/", "text/html; charset=utf-8", "KIKO 天使企业 0 号共创计划"},
 		{"/en/", "text/html; charset=utf-8", "KIKO English"},
+		{"/en/angel/", "text/html; charset=utf-8", "KIKO Angel Enterprise Program"},
 		{"/templates/", "text/html; charset=utf-8", "AI 员工模板市场"},
 		{"/templates/index.md", "text/markdown; charset=utf-8", "# AI 员工模板市场"},
 		{"/templates/business-analyst/", "text/html; charset=utf-8", "经营数据分析师"},
@@ -508,7 +516,7 @@ func TestWebFilesServesEnglishLandingAndPublicTemplates(t *testing.T) {
 		}
 	}
 
-	for _, missing := range []string{"/templates/missing/", "/en/templates/missing/"} {
+	for _, missing := range []string{"/angel/missing/", "/en/angel/missing/", "/templates/missing/", "/en/templates/missing/"} {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, missing, nil))
 		if w.Code != http.StatusNotFound {

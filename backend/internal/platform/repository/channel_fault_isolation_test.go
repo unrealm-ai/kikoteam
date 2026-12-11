@@ -72,12 +72,18 @@ func TestChannelInboxDefersOnlyTheContendedConversation(t *testing.T) {
 	first := receive("a-first", "alice")
 	next := receive("a-next", "alice")
 	other := receive("b-first", "bob")
+	reviewExec(t, db, `UPDATE manager_channel_inbox SET status='processing',lease_token=$2,lease_until=now()-interval '1 second' WHERE id=$1`, first, manager.NewID())
 	tx := channelTestLock(t, db, `SELECT p.id FROM manager_channel_principals p JOIN manager_channel_inbox n ON n.principal_id=p.id WHERE n.id=$1 FOR UPDATE OF p`, old)
 	step, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	channelTestRequire(t, store.ProcessChannelInbox(step, svc))
 	channelTestRequire(t, store.ProcessChannelInbox(step, svc))
-	channelTestInboxStatus(t, db, first, "pending")
+	channelTestInboxStatus(t, db, first, "processing")
+	var workerReleased bool
+	channelTestRequire(t, db.QueryRowContext(ctx, `SELECT lease_token IS NULL AND lease_until>now() FROM manager_channel_inbox WHERE id=$1`, first).Scan(&workerReleased))
+	if !workerReleased {
+		t.Fatal("deferral renewed an expired claim token")
+	}
 	channelTestInboxStatus(t, db, next, "pending")
 	channelTestInboxStatus(t, db, other, "accepted")
 	channelTestRequire(t, tx.Rollback())

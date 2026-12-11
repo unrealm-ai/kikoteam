@@ -212,7 +212,9 @@ func (s *Store) ProcessChannelInboxOne(ctx context.Context, m *service.Service, 
 		}
 		return false, errors.Join(err, rollbackErr)
 	}
-	if _, deferErr := tx.ExecContext(ctx, `UPDATE manager_channel_inbox SET lease_until=clock_timestamp()+interval '30 seconds' WHERE id=$1`, w.ID); deferErr != nil {
+	// This is a delay, not a renewed claim. Do not extend the token
+	// of an expired worker whose processing row was selected.
+	if _, deferErr := tx.ExecContext(ctx, `UPDATE manager_channel_inbox SET lease_token=NULL,lease_until=clock_timestamp()+interval '30 seconds' WHERE id=$1`, w.ID); deferErr != nil {
 		return false, errors.Join(err, deferErr)
 	}
 	if deferErr := tx.Commit(); deferErr != nil {

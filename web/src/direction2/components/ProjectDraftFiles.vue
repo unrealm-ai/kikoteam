@@ -60,54 +60,58 @@ const picker = ref<HTMLInputElement>();
   margin: 0;
 }
 .pick {
-  border: 1px solid #DFDDD6;
-  background: var(--id-bg-surface);
-  color: var(--id-text-secondary);
-  border-radius: var(--id-radius-pill);
-  height: 27px;
-  padding: 0 10px;
-  font-size: 12px;
+  border: 0;
+  background: var(--gb-bg-secondary, rgba(28, 28, 28, 0.06));
+  color: var(--gb-text-secondary, var(--id-text-secondary));
+  border-radius: 9999px;
+  height: 30px;
+  padding: 0 11px;
+  font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  transition: background-color var(--id-transition-fast), border-color var(--id-transition-fast), color var(--id-transition-fast);
+  gap: 4px;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 .pick:hover:not(:disabled) {
-  background: var(--id-bg-hover);
-  border-color: var(--id-border-strong);
-  color: var(--id-text-primary);
+  background: var(--gb-bg-secondary-hover, rgba(28, 28, 28, 0.10));
+  color: var(--gb-text-primary, #1C1C1C);
 }
 .pick:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 .chip {
-  border: 1px solid var(--id-border-subtle);
-  background: var(--id-bg-muted);
-  color: var(--id-text-primary);
-  border-radius: var(--id-radius-md);
-  padding: 4px 8px;
+  border: 0;
+  background: var(--gb-bg-elevated, #FFFFFF);
+  box-shadow: inset 0 0 0 0.5px var(--gb-border-secondary, rgba(28, 28, 28, 0.12)), 0 1px 2px rgba(28, 28, 28, 0.04);
+  color: var(--gb-text-primary, #1C1C1C);
+  border-radius: 10px;
+  padding: 4px 9px;
   font-size: 12px;
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 .chip [role='alert'] {
-  color: var(--id-status-danger);
+  color: var(--gb-danger-text, var(--id-status-danger));
 }
 .chip [role='status'] {
-  color: var(--id-accent-primary);
-  font-family: var(--id-font-mono);
+  color: var(--gb-accent-text, var(--id-accent-primary));
+  font-family: var(--gb-font-mono, var(--id-font-mono));
   font-variant-numeric: tabular-nums;
 }
 .chip button {
   background: transparent;
   border: 0;
-  color: var(--id-text-muted);
+  color: var(--gb-text-tertiary, var(--id-text-muted));
   cursor: pointer;
-  padding: 0 2px;
-  border-radius: 4px;
+  padding: 0 3px;
+  border-radius: 9999px;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 .chip button:hover:not(:disabled) {
-  color: var(--id-text-primary);
+  background: var(--gb-bg-secondary, rgba(28, 28, 28, 0.06));
+  color: var(--gb-text-primary, #1C1C1C);
 }
 </style>

@@ -244,9 +244,9 @@ defineExpose({ refresh, busy });
   flex-direction: column;
   gap: 10px;
   padding: 12px 14px;
-  background: var(--id-bg-subtle);
-  border: 1px solid var(--id-border-subtle);
-  border-radius: var(--id-radius-lg);
+  background: var(--gb-bg-drawer, #F8F8F8);
+  border: 1px solid var(--gb-border-tertiary, rgba(28, 28, 28, 0.08));
+  border-radius: 16px;
   overflow: hidden;
 }
 .file-tree.embedded {
@@ -255,20 +255,20 @@ defineExpose({ refresh, busy });
   min-height: 0;
   border: 0;
   border-radius: 0;
-  padding: 10px 14px 12px;
+  padding: 10px 14px 14px;
 }
 .file-tree header {
   display: flex;
   align-items: center;
   gap: 6px;
   padding-bottom: 8px;
-  border-bottom: 1px solid var(--id-border-hairline);
+  border-bottom: 1px solid var(--gb-border-quaternary, rgba(28, 28, 28, 0.06));
 }
 .file-tree strong {
   flex: 1;
   font-size: 13px;
   font-weight: 600;
-  color: var(--id-text-primary);
+  color: var(--gb-text-primary, #1C1C1C);
 }
 .tree-upload-row {
   display: flex;
@@ -277,8 +277,8 @@ defineExpose({ refresh, busy });
 }
 .tree-dir-hint {
   font-size: 11px;
-  color: var(--id-text-muted);
-  font-family: var(--id-font-mono);
+  color: var(--gb-text-tertiary, rgba(28, 28, 28, 0.54));
+  font-family: var(--gb-font-mono, var(--id-font-mono));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -286,16 +286,16 @@ defineExpose({ refresh, busy });
 .file-tree button {
   background: transparent;
   border: 0;
-  color: var(--id-text-secondary);
+  color: var(--gb-text-secondary, rgba(28, 28, 28, 0.68));
   cursor: pointer;
-  padding: 6px 8px;
-  border-radius: 8px;
-  font-size: 12px;
-  transition: background-color var(--id-transition-fast), color var(--id-transition-fast);
+  padding: 6px 9px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
 .file-tree button:hover:not(:disabled) {
-  background: var(--id-bg-hover);
-  color: var(--id-text-primary);
+  background: var(--gb-bg-hover, rgba(28, 28, 28, 0.06));
+  color: var(--gb-text-primary, #1C1C1C);
 }
 .file-tree button:disabled {
   opacity: 0.45;
@@ -304,7 +304,7 @@ defineExpose({ refresh, busy });
 .file-tree nav {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   flex: 1;
   min-height: 70px;
   overflow: auto;
@@ -313,7 +313,7 @@ defineExpose({ refresh, busy });
 .file-tree.has-selected nav {
   flex: 0 1 auto;
   max-height: 196px;
-  border-bottom: 1px solid var(--id-border-subtle);
+  border-bottom: 1px solid var(--gb-border-quaternary, rgba(28, 28, 28, 0.06));
   padding-bottom: 10px;
 }
 .file-tree nav button {
@@ -321,12 +321,12 @@ defineExpose({ refresh, busy });
   align-items: center;
   gap: 7px;
   text-align: left;
-  color: var(--id-text-primary);
+  color: var(--gb-text-primary, #1C1C1C);
   line-height: 1.45;
-  border: 1px solid transparent;
+  border: 0;
 }
 .file-tree nav button span:first-child {
-  color: var(--id-text-muted);
+  color: var(--gb-text-tertiary, rgba(28, 28, 28, 0.54));
   flex-shrink: 0;
 }
 .entry-name {
@@ -338,41 +338,40 @@ defineExpose({ refresh, busy });
 }
 .entry-size {
   font-size: 11px;
-  font-family: var(--id-font-mono);
+  font-family: var(--gb-font-mono, var(--id-font-mono));
   font-variant-numeric: tabular-nums;
-  color: var(--id-text-muted);
+  color: var(--gb-text-quaternary, rgba(28, 28, 28, 0.40));
   flex-shrink: 0;
 }
 .tree-empty {
   padding: 6px 10px;
   font-size: 12px;
-  color: var(--id-text-muted);
+  color: var(--gb-text-tertiary, rgba(28, 28, 28, 0.54));
 }
 .file-tree nav .selected {
-  background: var(--id-bg-surface);
-  border-color: var(--id-border-strong);
-  box-shadow: 0 1px 3px rgba(28, 25, 23, 0.05);
-  color: var(--id-text-primary);
+  background: var(--gb-bg-elevated, #FFFFFF);
+  box-shadow: var(--gb-shadow-active-item, 0 0 0 0.5px rgba(28, 28, 28, 0.08), 0 1px 3px rgba(28, 28, 28, 0.06));
+  color: var(--gb-text-primary, #1C1C1C);
   font-weight: 600;
 }
 .file-tree nav .selected span:first-child {
-  color: var(--id-text-primary);
+  color: var(--gb-text-primary, #1C1C1C);
 }
 .live-preview {
   flex: 1;
   min-height: 140px;
-  background: var(--id-bg-surface);
-  border: 1px solid var(--id-border-subtle);
-  border-radius: 12px;
-  box-shadow: 0 2px 8px rgba(28, 25, 23, 0.03);
+  background: var(--gb-bg-elevated, #FFFFFF);
+  border: 0;
+  border-radius: 16px;
+  box-shadow: var(--gb-shadow-card, 0 0 0 0.5px rgba(28, 28, 28, 0.09), 0 2px 8px rgba(28, 28, 28, 0.04));
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 .preview-bar {
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--id-border-hairline);
-  background: #FCFCFA;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--gb-border-quaternary, rgba(28, 28, 28, 0.06));
+  background: var(--gb-bg-chrome, #FCFCFC);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -384,21 +383,21 @@ defineExpose({ refresh, busy });
   gap: 6px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--id-text-primary);
+  color: var(--gb-text-primary, #1C1C1C);
   flex-shrink: 0;
 }
 .preview-pill {
   font-size: 10px;
   font-weight: 600;
-  color: #059669;
-  background: #ECFDF5;
-  padding: 1px 6px;
-  border-radius: 4px;
+  color: var(--gb-accent-text, #0B6DD3);
+  background: var(--gb-accent-soft, rgba(30, 134, 252, 0.09));
+  padding: 1.5px 6px;
+  border-radius: 9999px;
 }
 .preview-name {
   font-size: 11px;
-  font-family: var(--id-font-mono);
-  color: var(--id-text-muted);
+  font-family: var(--gb-font-mono, var(--id-font-mono));
+  color: var(--gb-text-tertiary, rgba(28, 28, 28, 0.54));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -411,25 +410,25 @@ defineExpose({ refresh, busy });
   font-size: 12px;
 }
 .preview-content :deep(.session-markdown) {
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.65;
 }
 .preview-plain {
   margin: 0;
-  font-family: var(--id-font-mono);
+  font-family: var(--gb-font-mono, var(--id-font-mono));
   font-size: 11.5px;
   line-height: 1.6;
-  color: var(--id-text-secondary);
+  color: var(--gb-text-secondary, rgba(28, 28, 28, 0.68));
   white-space: pre-wrap;
   word-break: break-word;
 }
 .preview-state {
-  color: var(--id-text-muted);
+  color: var(--gb-text-tertiary, rgba(28, 28, 28, 0.54));
   font-size: 12px;
   line-height: 1.6;
 }
 .file-tree footer {
-  padding-top: 2px;
+  padding-top: 4px;
   display: flex;
   flex-direction: row;
   gap: 8px;
@@ -437,40 +436,39 @@ defineExpose({ refresh, busy });
 .file-tree .wide {
   flex: 1;
   height: 34px;
-  background: var(--id-text-primary);
-  border: 1px solid var(--id-text-primary);
-  color: var(--id-text-inverse);
-  font-weight: 600;
-  border-radius: 9px;
+  background: var(--gb-bg-primary, #1C1C1C);
+  border: 0;
+  color: var(--gb-text-on-primary, #FFFFFF);
+  font-weight: 500;
+  border-radius: 9999px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0 10px;
+  padding: 0 12px;
 }
 .file-tree .wide:hover:not(:disabled) {
-  background: #292524;
-  border-color: #292524;
-  color: var(--id-text-inverse);
+  background: var(--gb-bg-primary-hover, #363636);
+  color: var(--gb-text-on-primary, #FFFFFF);
 }
 .file-tree .dl-btn {
   height: 34px;
-  padding: 0 12px;
-  background: var(--id-bg-surface);
-  border: 1px solid var(--id-border-strong);
-  color: var(--id-text-secondary);
+  padding: 0 13px;
+  background: var(--gb-bg-elevated, #FFFFFF);
+  box-shadow: inset 0 0 0 0.5px var(--gb-border-secondary, rgba(28, 28, 28, 0.14));
+  color: var(--gb-text-primary, #1C1C1C);
   font-weight: 500;
-  border-radius: 9px;
+  border-radius: 9999px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
 }
 .file-tree .dl-btn:hover {
-  background: var(--id-bg-hover);
-  color: var(--id-text-primary);
+  background: var(--gb-bg-elevated-hover, #F1F1F1);
+  color: var(--gb-text-primary, #1C1C1C);
 }
 .file-tree [role='alert'] {
-  color: var(--id-status-danger);
+  color: var(--gb-danger-text, var(--id-status-danger));
   font-size: 12px;
 }
 @media (max-width: 1200px) {

@@ -46,10 +46,69 @@ function url(file: PublishedArtifact) {
 </template>
 
 <style scoped>
-.published-artifacts{list-style:none;margin:10px 0;padding:0;display:grid;gap:10px}
-li{min-width:0;overflow:hidden;border:1px solid var(--id-border-subtle);border-radius:9px}
-img,video{display:block;max-width:100%;max-height:360px;object-fit:contain;aspect-ratio:16/9;margin:auto;background:var(--id-bg-subtle)}
-.file-row{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:9px 12px}
-.file-row span{margin-right:auto;min-width:0;overflow-wrap:anywhere}small{display:block;color:var(--id-text-muted)}
-.file-row a,button{color:var(--id-accent-primary);font:inherit;font-size:12px;background:none;border:0;cursor:pointer}
+.published-artifacts {
+  list-style: none;
+  margin: 10px 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+li {
+  min-width: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 14px;
+  background: var(--gb-bg-elevated, var(--id-bg-surface));
+  box-shadow: var(--gb-shadow-card, 0 0 0 0.5px rgba(28, 28, 28, 0.09), 0 1px 4px rgba(28, 28, 28, 0.04));
+}
+img, video {
+  display: block;
+  max-width: 100%;
+  max-height: 360px;
+  object-fit: contain;
+  aspect-ratio: 16 / 9;
+  margin: auto;
+  background: var(--gb-bg-quaternary, rgba(28, 28, 28, 0.04));
+}
+.file-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--gb-border-quaternary, rgba(28, 28, 28, 0.06));
+}
+.file-row span {
+  margin-right: auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.file-row strong {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--gb-text-primary, var(--id-text-primary));
+}
+small {
+  display: block;
+  font-size: 11.5px;
+  color: var(--gb-text-tertiary, var(--id-text-muted));
+}
+.file-row a,
+.file-row button {
+  color: var(--gb-text-primary, #1C1C1C);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  background: var(--gb-bg-secondary, rgba(28, 28, 28, 0.06));
+  border: 0;
+  border-radius: 9999px;
+  padding: 4px 10px;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+.file-row a:hover,
+.file-row button:hover {
+  background: var(--gb-bg-secondary-hover, rgba(28, 28, 28, 0.11));
+}
 </style>

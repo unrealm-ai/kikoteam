@@ -408,16 +408,19 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
       <div class="sidebar-top">
         <div class="sidebar-title-row">
           <h2>{{ t('chat.platform.sidebar.title') }} <span class="sidebar-count-pill">{{ sidebarAgents.length }}</span></h2>
-          <NButton v-if="agents.length" size="tiny" type="primary" secondary @click="newChatOpen = true">{{ t('chat.platform.sidebar.newChat') }}</NButton>
+          <NButton v-if="agents.length" size="tiny" round secondary class="gb-new-chat-btn" @click="newChatOpen = true">{{ t('chat.platform.sidebar.newChat') }}</NButton>
         </div>
-        <NInput v-model:value="search" size="small" clearable :placeholder="t('chat.platform.sidebar.searchPlaceholder')" />
+        <NInput v-model:value="search" size="small" round clearable class="gb-sidebar-search" :placeholder="t('chat.platform.sidebar.searchPlaceholder')" />
       </div>
-      <p v-if="listError" class="error">{{ listError }} <NButton size="tiny" @click="loadAgents">{{ t('common.action.retry') }}</NButton></p>
-      <NSkeleton v-if="loading" text :repeat="4" />
+      <p v-if="listError" class="error gb-sidebar-error">{{ listError }} <NButton size="tiny" round @click="loadAgents">{{ t('common.action.retry') }}</NButton></p>
+      <div v-if="loading" class="gb-sidebar-skeleton"><NSkeleton text :repeat="4" /></div>
       <div class="sidebar-items">
         <WorkspaceMcpChats :workspace="activeWorkspaceId" :selected="selectedConversationId" @select="c => emit('selectConversation',c)" />
         <button v-for="agent in filtered" :key="agent.id" class="employee" :class="{ selected: selected === agent.id }" @click="selectDirectEmployee(agent.id)">
-          <D2EmployeeAvatar :name="agent.name" :preset="agent.avatar" :identity-key="agent.id" :assistant="agent.is_assistant" size="md" />
+          <span class="gb-emp-avatar-wrap">
+            <D2EmployeeAvatar :name="agent.name" :preset="agent.avatar" :identity-key="agent.id" :assistant="agent.is_assistant" size="sm" />
+            <span v-if="selected === agent.id && runningTasksCount > 0" class="gb-avatar-corner-dot" aria-hidden="true" />
+          </span>
           <span class="emp-meta">
             <span class="emp-name-row">
               <strong>{{ agent.name }}</strong>
@@ -429,7 +432,7 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
         </button>
         <div v-if="!loading && !filtered.length" class="sidebar-empty">
           <p class="muted">{{ t('chat.platform.sidebar.empty') }}</p>
-          <NButton v-if="unstartedCount > 0" size="tiny" secondary @click="newChatOpen = true">{{ t('chat.platform.sidebar.startFromList') }}</NButton>
+          <NButton v-if="unstartedCount > 0" size="tiny" round secondary @click="newChatOpen = true">{{ t('chat.platform.sidebar.startFromList') }}</NButton>
         </div>
       </div>
     </aside>
@@ -438,11 +441,15 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
       <div class="panels">
         <div class="chat-column" @dragenter="dragEnter" @dragover="dragFiles($event)&&$event.preventDefault()" @dragleave="dragDepth=Math.max(0,dragDepth-1)" @drop="dropFiles">
           <header v-if="!chatID" class="unified-fallback-header">
-            <NButton class="back" size="small" @click="mobileChat = false">{{ t('chat.platform.header.backToList') }}</NButton>
-            <D2EmployeeAvatar v-if="employee" :name="employee.name" :preset="employee.avatar" :identity-key="employee.id" :assistant="employee.is_assistant || assistantChat" :assistant-busy="assistantChat ? assistantBusy : undefined" size="sm" />
-            <div class="fallback-heading">
-              <strong>{{ employee?.name || t('chat.platform.header.selectEmployee') }}</strong>
-              <span class="muted">{{ employee?.role || t('chat.platform.header.defaultSubtitle') }}</span>
+            <div class="fallback-leading">
+              <NButton class="back" size="small" round secondary @click="mobileChat = false">{{ t('chat.platform.header.backToList') }}</NButton>
+            </div>
+            <div class="fallback-center-pill">
+              <D2EmployeeAvatar v-if="employee" :name="employee.name" :preset="employee.avatar" :identity-key="employee.id" :assistant="employee.is_assistant || assistantChat" :assistant-busy="assistantChat ? assistantBusy : undefined" size="xs" />
+              <div class="fallback-heading">
+                <strong>{{ employee?.name || t('chat.platform.header.selectEmployee') }}</strong>
+                <span class="muted">{{ employee?.role || t('chat.platform.header.defaultSubtitle') }}</span>
+              </div>
             </div>
             <div class="fallback-actions">
               <button
@@ -466,8 +473,8 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
             <NButton v-if="canConfigureModels" text type="primary" @click="emit('configureModels')">{{ t('chat.platform.modelRequired.action') }}</NButton>
             <span v-else>{{ t('chat.platform.modelRequired.contactAdmin') }}</span>
           </NAlert>
-          <p v-if="error" class="error" role="alert">{{ error }} <NButton v-if="!conversation" @click="open">{{ t('chat.session.reload') }}</NButton></p>
-          <NSkeleton v-if="opening" text :repeat="4" />
+          <p v-if="error" class="error gb-chat-error" role="alert">{{ error }} <NButton v-if="!conversation" size="tiny" round @click="open">{{ t('chat.session.reload') }}</NButton></p>
+          <div v-if="opening" class="gb-opening-skeleton"><NSkeleton text :repeat="4" /></div>
           <template v-else-if="conversation">
             <ManagerSessionPanel
               v-if="chatID" ref="chatPanel" docked-tasks
@@ -498,7 +505,7 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
               @open-task="openTask"
             >
               <template #header-prefix>
-                <NButton class="back" size="small" @click="mobileChat = false">{{ t('chat.platform.header.backToList') }}</NButton>
+                <NButton class="back" size="small" round secondary @click="mobileChat = false">{{ t('chat.platform.header.backToList') }}</NButton>
               </template>
               <template #header-actions>
                 <TraceEntryActions v-if="canTrace && conversation" :workspace="activeWorkspaceId" kind="conversation" :id="conversation.id" :label="t('chat.platform.header.traceConversationLabel')" />
@@ -523,7 +530,9 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
             <section v-else-if="conversation.lifecycle === 'active'" class="new-chat">
               <div class="new-chat-body">
                 <div class="welcome-card">
-                  <D2EmployeeAvatar v-if="employee" :name="employee.name" :preset="employee.avatar" :identity-key="employee.id" :assistant="employee.is_assistant || assistantChat" :assistant-busy="assistantChat ? assistantBusy : undefined" size="lg" />
+                  <div class="welcome-avatar-halo">
+                    <D2EmployeeAvatar v-if="employee" :name="employee.name" :preset="employee.avatar" :identity-key="employee.id" :assistant="employee.is_assistant || assistantChat" :assistant-busy="assistantChat ? assistantBusy : undefined" size="lg" />
+                  </div>
                   <h3>{{ t('chat.platform.welcome.title', { name: employee?.name ?? '' }) }}</h3>
                   <p class="muted">{{ employee?.role ? t('chat.platform.welcome.descWithRole', { role: employee.role, name: employee?.name ?? '' }) : t('chat.platform.welcome.desc', { name: employee?.name ?? '' }) }}</p>
                   <div v-if="!modelRequired" class="quick-prompts">
@@ -534,7 +543,7 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
               </div>
               <footer class="new-chat-footer">
                 <div class="composer-card">
-                  <NInput v-model:value="firstText" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" :disabled="sending || !employee?.enabled" :placeholder="t('chat.platform.firstPlaceholder')" @keydown.enter.exact="onFirstEnter" />
+                  <NInput v-model:value="firstText" type="textarea" :autosize="{ minRows: 1, maxRows: 6 }" :disabled="sending || !employee?.enabled" :placeholder="t('chat.platform.firstPlaceholder')" @keydown.enter.exact="onFirstEnter" />
                   <div class="composer-actions">
                     <div v-if="filesAvailable" class="composer-attachments">
                       <ProjectDraftFiles :draft="draft" :disabled="locked" />
@@ -603,7 +612,7 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
             <div class="task-list-heading">
               <div class="task-heading-row">
                 <h3>{{ taskID ? t('chat.inspector.aria') : t('chat.platform.tasks.sessionTitle') }}</h3>
-                <NButton v-if="taskID" size="tiny" secondary @click="followNewCards = false; taskID = ''">{{ t('chat.platform.tasks.switchTask') }}</NButton>
+                <NButton v-if="taskID" size="tiny" round secondary @click="followNewCards = false; taskID = ''">{{ t('chat.platform.tasks.switchTask') }}</NButton>
               </div>
               <p v-if="tasksError" class="error">{{ tasksError }}</p>
             </div>
@@ -613,7 +622,7 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
                 <small>{{ task.card ? taskCardState(task).label : workItemProgress(task.execution) || (task.execution.required_actions?.length ? t('chat.platform.tasks.pendingConfirm') : sessionStatus(task.execution.state)) }} · {{ sessionStatus(task.lifecycle) }}</small>
               </button>
               <p v-if="!tasks.length" class="muted">{{ t('chat.platform.tasks.empty') }}</p>
-              <NButton v-if="taskCursor" size="small" @click="refreshTasks(true)">{{ t('chat.platform.tasks.loadMore') }}</NButton>
+              <NButton v-if="taskCursor" size="small" round secondary @click="refreshTasks(true)">{{ t('chat.platform.tasks.loadMore') }}</NButton>
             </div>
             <div v-if="taskID && detailTaskID" class="task-detail">
               <SessionTaskInspector ref="inspector" v-if="inspected && !inspectDetails" :key="inspected.task_id" :workspace="activeWorkspaceId" :task="inspected" :can-revise="!locked" @revise="reviseSelected" @changed="refreshTasks()" @details="$event ? openTask({kind:'task',id:$event}) : inspectDetails=true" />
@@ -627,7 +636,7 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
     <NModal v-model:show="newChatOpen" preset="card" :title="t('chat.platform.newChatModal.title')" style="width: min(440px, 94vw)">
       <div class="new-chat-modal-body">
         <p class="muted" style="margin:0 0 10px">{{ t('chat.platform.newChatModal.desc') }}</p>
-        <NInput v-model:value="modalSearch" size="small" clearable :placeholder="t('chat.platform.newChatModal.searchPlaceholder')" style="margin-bottom:10px" />
+        <NInput v-model:value="modalSearch" size="small" round clearable :placeholder="t('chat.platform.newChatModal.searchPlaceholder')" style="margin-bottom:10px" />
         <div class="modal-agent-list">
           <button v-for="agent in modalAgents" :key="agent.id" type="button" class="modal-agent-item" @click="startAgentChat(agent.id)">
             <D2EmployeeAvatar :name="agent.name" :preset="agent.avatar" :identity-key="agent.id" :assistant="agent.is_assistant" size="sm" />
@@ -644,102 +653,828 @@ onUnmounted(() => { generation++; controller.abort(); listController.abort(); if
   </div>
 </template>
 <style scoped>
-.conversation-workspace{display:flex;gap:0;height:100%;min-height:540px;color:var(--id-text-primary);background:var(--id-bg-surface)}
-.employee-list{width:248px;flex-shrink:0;border:0;border-right:1px solid #ECEAE4;border-radius:0;background:var(--id-bg-subtle);display:flex;flex-direction:column;overflow:hidden}
-.sidebar-top{padding:14px 12px 10px;border-bottom:1px solid #ECEAE4;background:var(--id-bg-subtle);display:flex;flex-direction:column;gap:9px}
-.sidebar-title-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
-h2{font-size:14px;font-weight:600;margin:0;display:flex;align-items:center;gap:6px}
-.sidebar-count-pill{font-size:11px;font-family:var(--id-font-mono);font-variant-numeric:tabular-nums;padding:1px 7px;border-radius:var(--id-radius-pill);background:#ECEAE4;color:var(--id-text-secondary);font-weight:600}
-h3{font-size:14px;margin:0}
-.sidebar-items{flex:1;overflow:auto;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
-.sidebar-empty{padding:24px 12px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:8px}
-.employee,.task{display:flex;align-items:flex-start;gap:10px;width:100%;padding:10px;text-align:left;cursor:pointer;background:transparent;border:1px solid transparent;border-radius:11px;color:var(--id-text-primary);transition:background-color var(--id-transition-fast),border-color var(--id-transition-fast),box-shadow var(--id-transition-fast)}
-.employee:hover,.task:hover{background:rgba(255,255,255,0.75)}
-.employee.selected{background:var(--id-bg-surface);border-color:#A7F3D0;box-shadow:0 2px 8px rgba(16,185,129,0.08)}
-.task.selected{background:var(--id-bg-surface);border-color:var(--id-border-strong);box-shadow:0 1px 4px rgba(28,25,23,0.06)}
-.emp-meta{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
-.emp-name-row{display:flex;align-items:center;gap:6px;min-width:0}
-.employee strong,.task strong{display:block;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mini-ai{font-size:10px;font-family:var(--id-font-mono);color:#047857;background:#ECFDF5;padding:0 5px;border-radius:4px;font-weight:600;flex-shrink:0}
-.employee small,.task small{display:block;font-size:11.5px;color:var(--id-text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.emp-running-tag{color:var(--id-accent-primary) !important;font-weight:500;margin-top:2px}
-.chat-area{flex:1;min-width:0;display:flex;flex-direction:column;gap:0;overflow:hidden;background:var(--id-bg-surface)}
-.unified-fallback-header{display:flex;align-items:center;gap:12px;min-height:58px;padding:10px 22px;border:0;border-bottom:1px solid var(--id-border-hairline);border-radius:0;background:var(--id-bg-surface);flex-wrap:wrap}
-.fallback-heading{flex:1;min-width:120px;display:flex;flex-direction:column;gap:2px}
-.fallback-heading strong{font-size:14.5px;font-weight:600}
-.fallback-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.drawer-toggle-btn{height:32px;padding:0 12px;border-radius:8px;border:1px solid #DFDDD6;background:var(--id-bg-surface);color:var(--id-text-primary);font-size:12.5px;font-weight:600;display:inline-flex;align-items:center;gap:7px;cursor:pointer;transition:background-color var(--id-transition-fast),border-color var(--id-transition-fast),color var(--id-transition-fast)}
-.drawer-toggle-btn:hover{background:var(--id-bg-subtle);border-color:var(--id-border-strong)}
-.drawer-toggle-btn.active{background:var(--id-text-primary);border-color:var(--id-text-primary);color:var(--id-text-inverse)}
-.drawer-toggle-count{font-size:11px;font-family:var(--id-font-mono);font-variant-numeric:tabular-nums;padding:0 6px;border-radius:999px;background:var(--id-bg-muted);color:var(--id-text-secondary);font-weight:600}
-.drawer-toggle-btn.active .drawer-toggle-count{background:rgba(255,255,255,0.18);color:var(--id-text-inverse)}
-.archived-banner{margin:8px 22px 0;padding:8px 14px;border:1px solid var(--id-border-subtle);border-radius:var(--id-radius-md);background:var(--id-bg-subtle)}
-.panels{position:relative;display:flex;gap:0;flex:1;min-height:0;min-width:0}
-.chat-column{position:relative;display:flex;flex-direction:column;flex:1;min-width:0;min-height:0}
-.chat-column > :deep(.session-panel){height:auto;min-height:0;border:0;border-radius:0}
-.drop-hint{pointer-events:none;position:absolute;z-index:2;bottom:145px;left:16px;right:16px;padding:32px;display:grid;justify-items:center;gap:8px;border:2px dashed var(--id-accent-primary);border-radius:12px;background:var(--id-bg-surface);color:var(--id-accent-primary);box-shadow:var(--id-shadow-lg)}
-.drop-hint span{font-size:32px}.drop-hint strong{font-size:18px}
-.new-chat{flex:1;border:0;border-radius:0;background:var(--id-bg-surface);display:flex;flex-direction:column;overflow:hidden;min-height:0}
-.new-chat-body{flex:1;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--id-bg-surface);overflow:auto}
-.welcome-card{max-width:440px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px}
-.welcome-card h3{font-size:16px;font-weight:600;color:var(--id-text-primary);margin-top:4px}
-.welcome-card p{margin:0;line-height:1.6}
-.quick-prompts{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:6px}
-.prompt-chip{border:1px solid var(--id-border-subtle);background:var(--id-bg-subtle);color:var(--id-text-secondary);border-radius:var(--id-radius-pill);padding:6px 13px;font-size:12px;cursor:pointer;transition:border-color var(--id-transition-fast),color var(--id-transition-fast),background-color var(--id-transition-fast)}
-.prompt-chip:hover{border-color:var(--id-border-strong);background:var(--id-bg-surface);color:var(--id-text-primary)}
-.new-chat-footer{padding:8px clamp(18px,3vw,36px) 16px;background:var(--id-bg-surface);border-top:0}
-.composer-card{width:100%;max-width:740px;margin:0 auto;background:var(--id-bg-subtle);border:1px solid #DFDDD6;border-radius:14px;padding:10px 14px 9px;box-shadow:0 2px 10px rgba(28,25,23,0.03);transition:border-color var(--id-transition-fast),box-shadow var(--id-transition-fast)}
-.composer-card:focus-within{border-color:var(--id-border-strong);box-shadow:0 3px 14px rgba(28,25,23,0.06)}
-.composer-attachments{flex:1 1 auto;min-width:0}
-.composer-card :deep(.n-input){--n-border:none !important;--n-border-hover:none !important;--n-border-focus:none !important;--n-box-shadow-focus:none !important;--n-color:transparent !important;--n-color-focus:transparent !important}
-.composer-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:6px;padding-top:6px;flex-wrap:wrap}
-.composer-right-controls{margin-left:auto;display:flex;align-items:center;gap:8px;flex-shrink:0}
-.composer-hint{color:var(--id-text-placeholder);font-size:11px}
-.send-exec-btn{--n-color:#1C1917 !important;--n-color-hover:#292524 !important;--n-color-pressed:#0C0A09 !important;--n-color-disabled:#A8A29E !important;--n-border:1px solid #1C1917 !important;--n-border-hover:1px solid #292524 !important;--n-border-pressed:1px solid #0C0A09 !important;--n-border-disabled:1px solid #A8A29E !important}
-.collab-drawer{width:clamp(310px,26vw,382px);flex-shrink:0;background:var(--id-bg-subtle);border-left:1px solid #ECEAE4;display:flex;flex-direction:column;min-height:0;overflow:hidden}
-.collab-drawer.has-task-detail{width:clamp(380px,34vw,480px)}
-.collab-drawer-header{height:58px;flex-shrink:0;padding:0 14px;border-bottom:1px solid #ECEAE4;background:var(--id-bg-surface);display:flex;align-items:center;justify-content:space-between;gap:8px}
-.collab-drawer-tabs{background:#F4F3EE;padding:3px;border-radius:9px;display:inline-flex;align-items:center;gap:2px}
-.collab-tab{height:28px;padding:0 11px;border-radius:7px;border:0;background:transparent;font-size:12.5px;font-weight:500;color:var(--id-text-muted);cursor:pointer;white-space:nowrap;transition:background-color var(--id-transition-fast),color var(--id-transition-fast),box-shadow var(--id-transition-fast)}
-.collab-tab:hover{color:var(--id-text-primary)}
-.collab-tab.active{background:var(--id-bg-surface);color:var(--id-text-primary);font-weight:600;box-shadow:0 1px 3px rgba(28,25,23,0.08)}
-.collab-drawer-actions{display:flex;align-items:center;gap:4px;flex-shrink:0}
-.drawer-icon-btn{width:28px;height:28px;border:0;border-radius:7px;background:transparent;color:var(--id-text-muted);font-size:14px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:background-color var(--id-transition-fast),color var(--id-transition-fast)}
-.drawer-icon-btn:hover:not(:disabled){background:var(--id-bg-hover);color:var(--id-text-primary)}
-.drawer-icon-btn:disabled{opacity:0.45;cursor:default}
-.tasks{flex:1;min-height:0;width:100%;border:0;border-radius:0;background:var(--id-bg-subtle);overflow:hidden;display:flex;flex-direction:column}
-.tasks.has-detail{width:100%}
-.task-list-heading{padding:12px 14px 8px;border-bottom:1px solid var(--id-border-hairline)}
-.task-heading-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.task-list-heading p{margin:4px 0 0}
-.task-list-heading h3 span{color:var(--id-text-muted);font-size:11px;margin-left:5px}
-.task-list{padding:10px 12px;overflow:auto;min-height:0;display:flex;flex-direction:column;gap:6px}
-.has-detail .task-list{flex-direction:row;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;max-height:54px;flex-shrink:0;padding:6px 10px;background:var(--id-bg-subtle);border-bottom:1px solid var(--id-border-subtle)}
-.task{flex-direction:column;align-items:flex-start;gap:3px;padding:11px 12px;border:1px solid var(--id-border-subtle);background:var(--id-bg-surface);border-radius:11px}
-.has-detail .task{width:auto;max-width:190px;flex-shrink:0;padding:5px 10px}
-.has-detail .task.selected{border-color:var(--id-border-strong);background:var(--id-bg-surface)}
-.has-detail .task small{display:none}
-.task-detail{flex:1;min-height:0;display:flex}
-.task-detail :deep(.session-panel){border:0;border-radius:0;min-height:340px}
-.task-detail :deep(.messages){padding:16px}
-.task-detail :deep(.composer-hint){display:none}
-.modal-agent-list{display:flex;flex-direction:column;gap:6px;max-height:320px;overflow:auto}
-.modal-agent-item{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border-radius:var(--id-radius-md);border:1px solid var(--id-border-subtle);background:var(--id-bg-surface);text-align:left;cursor:pointer;color:inherit;transition:border-color var(--id-transition-fast),background-color var(--id-transition-fast)}
-.modal-agent-item:hover{border-color:var(--id-accent-primary);background:var(--id-bg-subtle)}
-.modal-agent-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
-.modal-agent-info strong{font-size:13px;font-weight:600}
-.modal-agent-info small{font-size:12px;color:var(--id-text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.modal-agent-cue{font-size:12px;color:var(--id-accent-primary);font-weight:500;flex-shrink:0}
-.muted{font-size:12px;color:var(--id-text-muted)}
-.assistant-model-required{margin:12px 16px}.assistant-model-required p{margin:0 0 6px}
-.error{font-size:13px;color:var(--id-status-danger)}
-.back{display:none}
-button:focus-visible{outline:2px solid var(--id-accent-primary);outline-offset:2px}
-@media(max-width:1400px){.employee-list{width:214px}}
-@media(max-width:1200px){.task-detail :deep(.session-panel){min-height:0}.collab-drawer{position:absolute;top:0;right:0;bottom:0;z-index:20;width:min(382px,100%);max-width:100%;border-left:1px solid #ECEAE4;box-shadow:-6px 0 24px rgba(28,25,23,0.12)}.collab-drawer.has-task-detail{width:min(460px,100%)}.task-list{max-height:none}.task-detail{flex:1;min-height:0}}
-@media(max-width:640px){.conversation-workspace{height:100%;min-height:0}.employee-list{width:100%;border-right:0}.chat-area{display:none}.mobile-chat .employee-list{display:none}.mobile-chat .chat-area{display:flex}.back{display:inline-flex}}
-.tasks.is-fullscreen{position:fixed;inset:0;z-index:1200;width:100vw;height:100dvh;max-width:none;border:0;border-radius:0;background:var(--id-bg-surface)}
-.tasks.is-fullscreen .task-list-heading,.tasks.is-fullscreen .task-list{display:none}
-.tasks.is-fullscreen .task-detail{flex:1;height:100%;min-height:0;border-top:0}
-.tasks.is-fullscreen .task-detail :deep(.composer-hint){display:inline}
+.conversation-workspace {
+  display: flex;
+  gap: 0;
+  height: 100%;
+  min-height: 540px;
+  color: var(--gb-text-primary);
+  background: var(--gb-bg-pane);
+}
+
+/* 1. Grok Bot Cool-Neutral Roster Sidebar (#F5F5F5) */
+.employee-list {
+  width: 256px;
+  flex-shrink: 0;
+  border: 0;
+  border-right: 1px solid var(--gb-border-tertiary);
+  border-radius: 0;
+  background: var(--gb-bg-sidebar);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.sidebar-top {
+  padding: 14px 12px 10px;
+  background: var(--gb-bg-sidebar);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sidebar-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-inline: 2px;
+}
+h2 {
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--gb-text-primary);
+}
+.sidebar-count-pill {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 7px;
+  border-radius: 9999px;
+  background: var(--gb-bg-secondary);
+  color: var(--gb-text-tertiary);
+  font-weight: 600;
+}
+.gb-new-chat-btn {
+  --n-color: var(--gb-bg-secondary) !important;
+  --n-color-hover: var(--gb-bg-secondary-hover) !important;
+  --n-text-color: var(--gb-text-primary) !important;
+  --n-border: none !important;
+  font-weight: 500 !important;
+}
+.gb-sidebar-search :deep(.n-input) {
+  --n-color: rgba(28, 28, 28, 0.055) !important;
+  --n-color-focus: #FFFFFF !important;
+  --n-border: 1px solid transparent !important;
+  --n-border-hover: 1px solid rgba(28, 28, 28, 0.10) !important;
+  --n-border-focus: 1px solid rgba(28, 28, 28, 0.18) !important;
+  --n-box-shadow-focus: 0 1px 4px rgba(28, 28, 28, 0.06) !important;
+  --n-text-color: var(--gb-text-primary) !important;
+  --n-placeholder-color: var(--gb-text-quaternary) !important;
+}
+.gb-sidebar-error,
+.gb-sidebar-skeleton {
+  padding: 0 12px 8px;
+}
+h3 { font-size: 14px; margin: 0; }
+.sidebar-items {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 10px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sidebar-empty {
+  padding: 28px 12px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Grok Bot Roster Row (expandedRosterV2: 54px min-height, 12px radius, 10px gap) */
+.employee {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 54px;
+  padding: 9px;
+  text-align: left;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 12px;
+  color: var(--gb-text-primary);
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+.employee:hover {
+  background: var(--gb-bg-hover);
+}
+.employee.selected {
+  background: var(--gb-bg-elevated);
+  box-shadow: var(--gb-shadow-active-item);
+}
+.gb-emp-avatar-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.gb-avatar-corner-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 9px;
+  height: 9px;
+  border-radius: 9999px;
+  background: var(--gb-accent);
+  box-shadow: 0 0 0 2px var(--gb-bg-elevated);
+  animation: gb-pulse-ring 1.6s ease-in-out infinite;
+}
+.emp-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.emp-name-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.employee strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--gb-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.employee.selected strong {
+  font-weight: 600;
+}
+.mini-ai {
+  font-size: 10px;
+  font-family: var(--gb-font-mono);
+  color: var(--gb-text-tertiary);
+  background: var(--gb-bg-secondary);
+  padding: 0 5px;
+  border-radius: 9999px;
+  font-weight: 600;
+  line-height: 16px;
+  flex-shrink: 0;
+}
+.employee small {
+  display: block;
+  font-size: 12px;
+  color: var(--gb-text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.emp-running-tag {
+  color: var(--gb-accent-text) !important;
+  font-weight: 500;
+  margin-top: 1px;
+}
+
+/* 2. Pure White Main Chat Pane & Floating Fallback Header */
+.chat-area {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow: hidden;
+  background: var(--gb-bg-pane);
+}
+.panels {
+  position: relative;
+  display: flex;
+  gap: 0;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.chat-column {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: var(--gb-bg-pane);
+}
+.chat-column > :deep(.session-panel) {
+  height: auto;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+}
+.unified-fallback-header {
+  position: relative;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(max-content, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 60px;
+  padding: 10px 16px;
+  background: var(--gb-bg-pane);
+}
+.fallback-leading {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.fallback-center-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px;
+  max-width: min(440px, 60vw);
+  padding: 4px 14px 4px 7px;
+  border-radius: 9999px;
+  background: var(--gb-bg-elevated);
+  box-shadow: var(--gb-shadow-pill-resting);
+}
+.fallback-heading {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.fallback-heading strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--gb-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fallback-heading .muted {
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fallback-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Grok Bot Frosted Pill Drawer Toggle Button */
+.drawer-toggle-btn {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.90);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--gb-shadow-pill-resting);
+  color: var(--gb-text-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 140ms ease, box-shadow 140ms ease, color 140ms ease;
+}
+.drawer-toggle-btn:hover {
+  background: var(--gb-bg-elevated-hover);
+}
+.drawer-toggle-btn.active {
+  background: var(--gb-bg-primary);
+  box-shadow: none;
+  color: var(--gb-text-on-primary);
+}
+.drawer-toggle-count {
+  font-size: 11px;
+  font-family: var(--gb-font-mono);
+  font-variant-numeric: tabular-nums;
+  padding: 0 6px;
+  border-radius: 9999px;
+  background: var(--gb-bg-secondary);
+  color: var(--gb-text-secondary);
+  font-weight: 600;
+}
+.drawer-toggle-btn.active .drawer-toggle-count {
+  background: rgba(255, 255, 255, 0.18);
+  color: var(--gb-text-on-primary);
+}
+
+.archived-banner {
+  margin: 8px 22px 0;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: var(--gb-bg-quaternary);
+  box-shadow: inset 0 0 0 0.5px var(--gb-border-tertiary);
+}
+.gb-chat-error,
+.gb-opening-skeleton {
+  padding: 12px 24px;
+}
+
+/* Grok Bot Drag-and-Drop Overlay (exact sand-chat-drop-overlay) */
+.drop-hint {
+  pointer-events: none;
+  position: absolute;
+  z-index: 20;
+  inset: 10px;
+  padding: 32px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1.5px dashed var(--gb-accent);
+  border-radius: 16px;
+  background-color: rgba(255, 255, 255, 0.88);
+  background-image: linear-gradient(var(--gb-accent-soft), var(--gb-accent-soft));
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--gb-accent-text);
+  animation: gb-overlay-fade 120ms ease-out;
+}
+.drop-hint span { font-size: 28px; line-height: 1; }
+.drop-hint strong { font-size: 16px; font-weight: 600; }
+.drop-hint small { color: var(--gb-text-secondary); }
+
+/* 3. Minimalist Grok Bot Welcome / New Chat Stage */
+.new-chat {
+  flex: 1;
+  border: 0;
+  border-radius: 0;
+  background: var(--gb-bg-pane);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+}
+.new-chat-body {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--gb-bg-pane);
+  overflow: auto;
+}
+.welcome-card {
+  max-width: 480px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.welcome-avatar-halo {
+  padding: 4px;
+  border-radius: 9999px;
+  background: var(--gb-bg-elevated);
+  box-shadow: var(--gb-shadow-island);
+}
+.welcome-card h3 {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--gb-text-primary);
+  margin-top: 6px;
+}
+.welcome-card p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--gb-text-tertiary);
+}
+.quick-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.prompt-chip {
+  border: 0;
+  background: var(--gb-bg-elevated);
+  box-shadow: var(--gb-shadow-pill-resting);
+  color: var(--gb-text-secondary);
+  border-radius: 9999px;
+  padding: 8px 15px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease, transform 140ms var(--gb-ease-out);
+}
+.prompt-chip:hover {
+  background: var(--gb-bg-elevated-hover);
+  color: var(--gb-text-primary);
+  box-shadow: var(--gb-shadow-pill);
+  transform: translateY(-1px);
+}
+.new-chat-footer {
+  padding: 12px clamp(16px, 4vw, 36px) 18px;
+  background: var(--gb-bg-pane);
+  border-top: 0;
+}
+.composer-card {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  background: var(--gb-bg-elevated);
+  border: 0;
+  border-radius: 24px;
+  padding: 11px 12px 9px 16px;
+  box-shadow: var(--gb-shadow-island);
+  transition: box-shadow 180ms var(--gb-ease-out);
+}
+.composer-card:focus-within {
+  box-shadow: var(--gb-shadow-island-focus);
+}
+.composer-attachments { flex: 1 1 auto; min-width: 0; }
+.composer-card :deep(.n-input) {
+  --n-border: none !important;
+  --n-border-hover: none !important;
+  --n-border-focus: none !important;
+  --n-box-shadow-focus: none !important;
+  --n-color: transparent !important;
+  --n-color-focus: transparent !important;
+  --n-text-color: var(--gb-text-primary) !important;
+  --n-placeholder-color: var(--gb-text-quaternary) !important;
+  --n-caret-color: var(--gb-text-primary) !important;
+  --n-font-size: 15px !important;
+}
+.composer-card :deep(.n-input__textarea-el) {
+  padding: 2px 2px;
+  line-height: 22px;
+  font-size: 15px;
+}
+.composer-card :deep(.n-input__textarea-el::placeholder),
+.composer-card :deep(.n-input__placeholder) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.composer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 2px;
+  flex-wrap: wrap;
+}
+.composer-right-controls {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+.composer-hint {
+  color: var(--gb-text-quaternary);
+  font-size: 11.5px;
+  margin-right: 2px;
+}
+.send-exec-btn {
+  width: 32px !important;
+  height: 32px !important;
+  --n-color: var(--gb-bg-primary) !important;
+  --n-color-hover: var(--gb-bg-primary-hover) !important;
+  --n-color-pressed: #000000 !important;
+  --n-color-disabled: var(--gb-bg-primary-disabled) !important;
+  --n-border: none !important;
+  --n-border-hover: none !important;
+  --n-border-pressed: none !important;
+  --n-border-disabled: none !important;
+  --n-text-color: var(--gb-text-on-primary) !important;
+  --n-text-color-disabled: rgba(28, 28, 28, 0.30) !important;
+}
+
+/* 4. Grok Bot Right Info Pane / Task Thread Drawer */
+.collab-drawer {
+  width: clamp(310px, 26vw, 384px);
+  flex-shrink: 0;
+  background: var(--gb-bg-drawer);
+  border-left: 1px solid var(--gb-border-tertiary);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.collab-drawer.has-task-detail {
+  width: clamp(380px, 34vw, 480px);
+}
+.collab-drawer-header {
+  height: 60px;
+  flex-shrink: 0;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--gb-border-quaternary);
+  background: var(--gb-bg-drawer);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.collab-drawer-tabs {
+  background: var(--gb-bg-secondary);
+  padding: 3px;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.collab-tab {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  border: 0;
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--gb-text-tertiary);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+.collab-tab:hover { color: var(--gb-text-primary); }
+.collab-tab.active {
+  background: var(--gb-bg-elevated);
+  color: var(--gb-text-primary);
+  font-weight: 600;
+  box-shadow: var(--gb-shadow-active-item);
+}
+.collab-drawer-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.drawer-icon-btn {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--gb-text-tertiary);
+  font-size: 14px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.drawer-icon-btn:hover:not(:disabled) {
+  background: var(--gb-bg-hover);
+  color: var(--gb-text-primary);
+}
+.drawer-icon-btn:disabled { opacity: 0.4; cursor: default; }
+
+.tasks {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  background: var(--gb-bg-drawer);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.tasks.has-detail { width: 100%; }
+.task-list-heading {
+  padding: 12px 14px 8px;
+  border-bottom: 1px solid var(--gb-border-quaternary);
+}
+.task-heading-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.task-list-heading p { margin: 4px 0 0; }
+.task-list-heading h3 span {
+  color: var(--gb-text-tertiary);
+  font-size: 11.5px;
+  margin-left: 5px;
+}
+.task-list {
+  padding: 10px 12px;
+  overflow: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.has-detail .task-list {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-height: 54px;
+  flex-shrink: 0;
+  padding: 8px 10px;
+  background: var(--gb-bg-drawer);
+  border-bottom: 1px solid var(--gb-border-quaternary);
+}
+.task {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  padding: 11px 13px;
+  text-align: left;
+  cursor: pointer;
+  border: 0;
+  background: var(--gb-bg-elevated);
+  box-shadow: var(--gb-shadow-card);
+  border-radius: 14px;
+  color: var(--gb-text-primary);
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+.task:hover {
+  background: var(--gb-bg-elevated-hover);
+}
+.task.selected {
+  background: var(--gb-bg-elevated);
+  box-shadow: 0 0 0 1px var(--gb-text-primary), 0 2px 6px rgba(28, 28, 28, 0.08);
+}
+.task strong {
+  display: block;
+  width: 100%;
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task small {
+  display: block;
+  width: 100%;
+  font-size: 11.5px;
+  color: var(--gb-text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.has-detail .task {
+  width: auto;
+  max-width: 190px;
+  flex-shrink: 0;
+  padding: 5px 11px;
+  border-radius: 9999px;
+}
+.has-detail .task.selected {
+  background: var(--gb-bg-primary);
+  color: var(--gb-text-on-primary);
+  box-shadow: none;
+}
+.has-detail .task small { display: none; }
+.task-detail { flex: 1; min-height: 0; display: flex; }
+.task-detail :deep(.session-panel) { border: 0; border-radius: 0; min-height: 340px; }
+.task-detail :deep(.messages) { padding: 14px 16px; }
+.task-detail :deep(.composer-hint) { display: none; }
+
+/* Start Chat Modal Items */
+.modal-agent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 320px;
+  overflow: auto;
+}
+.modal-agent-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 0;
+  background: var(--gb-bg-quaternary);
+  box-shadow: inset 0 0 0 0.5px var(--gb-border-tertiary);
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+.modal-agent-item:hover {
+  background: var(--gb-bg-hover);
+  box-shadow: inset 0 0 0 0.5px var(--gb-border-primary);
+}
+.modal-agent-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.modal-agent-info strong { font-size: 13.5px; font-weight: 600; }
+.modal-agent-info small {
+  font-size: 12px;
+  color: var(--gb-text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.modal-agent-cue {
+  font-size: 12px;
+  color: var(--gb-accent-text);
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.muted { font-size: 12px; color: var(--gb-text-tertiary); }
+.assistant-model-required { margin: 12px 16px; }
+.assistant-model-required p { margin: 0 0 6px; }
+.error { font-size: 13px; color: var(--gb-danger-text); }
+.back { display: none; }
+button:focus-visible { outline: 2px solid var(--gb-focus-ring); outline-offset: 2px; }
+
+@media (max-width: 1400px) {
+  .employee-list { width: 224px; }
+}
+@media (max-width: 1320px) {
+  .unified-fallback-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .fallback-leading:empty { display: none; }
+  .fallback-center-pill {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: min(380px, 56%);
+  }
+}
+@media (max-width: 1200px) {
+  .task-detail :deep(.session-panel) { min-height: 0; }
+  .collab-drawer {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 20;
+    width: min(384px, 100%);
+    max-width: 100%;
+    border-left: 1px solid var(--gb-border-tertiary);
+    box-shadow: -8px 0 28px rgba(28, 28, 28, 0.10);
+  }
+  .collab-drawer.has-task-detail { width: min(460px, 100%); }
+  .task-list { max-height: none; }
+  .task-detail { flex: 1; min-height: 0; }
+}
+@media (max-width: 760px) {
+  .unified-fallback-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 0;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--gb-border-quaternary);
+  }
+  .fallback-center-pill {
+    flex: 1 1 160px;
+    max-width: none;
+    min-height: 36px;
+    padding: 3px 10px 3px 5px;
+    box-shadow: none;
+    background: var(--gb-bg-quaternary);
+  }
+}
+@media (max-width: 640px) {
+  .conversation-workspace { height: 100%; min-height: 0; }
+  .employee-list { width: 100%; border-right: 0; }
+  .chat-area { display: none; }
+  .mobile-chat .employee-list { display: none; }
+  .mobile-chat .chat-area { display: flex; }
+  .back { display: inline-flex; }
+}
+.tasks.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  border: 0;
+  border-radius: 0;
+  background: var(--gb-bg-pane);
+}
+.tasks.is-fullscreen .task-list-heading,
+.tasks.is-fullscreen .task-list { display: none; }
+.tasks.is-fullscreen .task-detail {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  border-top: 0;
+}
+.tasks.is-fullscreen .task-detail :deep(.composer-hint) { display: inline; }
 </style>

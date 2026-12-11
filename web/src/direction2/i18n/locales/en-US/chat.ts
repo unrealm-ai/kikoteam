@@ -409,6 +409,9 @@ const chat: Record<keyof typeof zh, string> = {
   'session.placeholder.task': 'Add follow-up instructions to run in sequence...',
   'session.placeholder.chat': 'Send a message — you can keep chatting while tasks run',
   'session.composerHint': 'Enter to send · Shift + Enter for new line',
+  'session.copyMessage': 'Copy message',
+  'session.copiedMessage': 'Message copied',
+  'session.scrollToBottom': 'Scroll to bottom',
 
   // Platform conversations view
   'platform.error.agentPageDuplicate': 'Duplicate employee page response or invalid page number',
@@ -473,6 +476,7 @@ const chat: Record<keyof typeof zh, string> = {
   'conversations.title': 'Workspace Conversations',
   'conversations.subtitle': 'Select an AI employee to send instructions or follow up on tasks.',
   'conversations.manageCurrentEmployee': 'Manage current employee',
+  'conversations.manageShort': 'Configure',
   'conversations.error.title': 'Unable to load workspace conversations',
   'conversations.error.retry': 'Retry',
   'conversations.sidebar.title': 'Available AI employees',
@@ -504,6 +508,9 @@ const chat: Record<keyof typeof zh, string> = {
   'single.error.loadSessionTitle': 'Unable to load conversation with "{name}"',
   'single.error.reloadSession': 'Reload session',
   'single.emptyHint': 'No collaboration history yet. Send instructions directly to "{name}" below.',
+  'single.emptyTitle': 'Start collaborating with "{name}"',
+  'single.emptyHintWithRole': '{role}. No collaboration history yet. Send instructions directly to "{name}" below.',
+  'single.composerHint': 'Enter to send · Shift/Ctrl+Enter for new line',
   'single.thinking.collapse': 'Collapse ▲',
   'single.thinking.expand': 'Expand details ▼',
   'single.linkedTask': 'Linked task: ',

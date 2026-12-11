@@ -50,22 +50,46 @@ function contentURL(id: string) {
   </template>
 </template>
 <style scoped>
-.artifact-tiles { display: grid; gap: 5px; margin: 8px 0; }
-.artifact-tile { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: var(--id-radius-md); background: var(--id-bg-subtle); color: var(--id-text-primary); text-decoration: none; }
-.artifact-tile:hover { background: var(--id-bg-hover); }
-.artifact-tile img { width: 54px; height: 54px; flex: none; object-fit: cover; border-radius: 5px; background: var(--id-bg-muted); }
+.artifact-tiles { display: grid; gap: 6px; margin: 10px 0; }
+.artifact-tile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: var(--gb-bg-quaternary, rgba(28, 28, 28, 0.04));
+  box-shadow: inset 0 0 0 0.5px var(--gb-border-tertiary, rgba(28, 28, 28, 0.08));
+  color: var(--gb-text-primary, var(--id-text-primary));
+  text-decoration: none;
+  transition: background-color 140ms ease;
+}
+.artifact-tile:hover { background: var(--gb-bg-hover, rgba(28, 28, 28, 0.06)); }
+.artifact-tile img {
+  width: 56px;
+  height: 56px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 10px;
+  background: var(--gb-bg-secondary, var(--id-bg-muted));
+  box-shadow: inset 0 0 0 0.5px rgba(28, 28, 28, 0.10);
+}
 .artifact-tile span { min-width: 0; }
 .artifact-tile strong, .artifact-tile small { display: block; overflow-wrap: anywhere; }
-.artifact-tile small { margin-top: 3px; color: var(--id-text-secondary); font-size: 11px; }
+.artifact-tile strong { font-size: 13px; font-weight: 500; }
+.artifact-tile small { margin-top: 2px; color: var(--gb-text-tertiary, var(--id-text-secondary)); font-size: 11.5px; }
 figure {
   margin: 0 18px 16px;
 }
-img {
+figure img {
   display: block;
   max-width: 100%;
   max-height: 28rem;
+  border-radius: 14px;
+  box-shadow: 0 0 0 0.5px rgba(28, 28, 28, 0.10);
 }
 figcaption {
-  margin-top: 0.5rem;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--gb-text-tertiary, var(--id-text-muted));
 }
 </style>

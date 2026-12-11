@@ -2110,6 +2110,9 @@ function openApproval(id: string) {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  border: 1px solid rgba(28, 28, 28, 0.08);
+  border-radius: 16px;
+  box-shadow: 0 4px 20px rgba(28, 28, 28, 0.05), 0 1px 3px rgba(28, 28, 28, 0.03);
 }
 .shell-loading-skeleton {
   display: flex;

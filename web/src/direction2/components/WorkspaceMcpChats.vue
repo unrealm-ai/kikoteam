@@ -35,7 +35,49 @@ async function load(more: boolean) {
   </details>
 </template>
 <style scoped>
-details{padding:8px 10px;color:var(--id-text-primary);font-size:13px}summary{cursor:pointer;font-weight:600}
-.thread{display:grid;text-align:left;gap:3px;border:0;border-radius:6px;background:transparent;padding:8px;width:100%;cursor:pointer;color:inherit}
-.thread:hover,.thread[aria-current]{background:var(--id-bg-canvas,#f3f4f6)}small,p{color:#69717b}
+details {
+  padding: 6px 8px;
+  margin-bottom: 4px;
+  border-radius: 12px;
+  color: var(--gb-text-primary, var(--id-text-primary));
+  font-size: 12.5px;
+}
+details[open] {
+  background: rgba(28, 28, 28, 0.03);
+}
+summary {
+  cursor: pointer;
+  font-weight: 500;
+  color: var(--gb-text-secondary, rgba(28, 28, 28, 0.68));
+  padding: 4px 4px;
+  border-radius: 8px;
+}
+summary:hover {
+  color: var(--gb-text-primary, #1C1C1C);
+}
+.thread {
+  display: grid;
+  text-align: left;
+  gap: 2px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  padding: 7px 9px;
+  margin-top: 2px;
+  width: 100%;
+  cursor: pointer;
+  color: inherit;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+.thread:hover {
+  background: var(--gb-bg-hover, rgba(28, 28, 28, 0.055));
+}
+.thread[aria-current] {
+  background: var(--gb-bg-elevated, #FFFFFF);
+  box-shadow: var(--gb-shadow-active-item, 0 0 0 0.5px rgba(28, 28, 28, 0.08), 0 1px 3px rgba(28, 28, 28, 0.06));
+}
+small, p {
+  color: var(--gb-text-tertiary, rgba(28, 28, 28, 0.54));
+  font-size: 11.5px;
+}
 </style>

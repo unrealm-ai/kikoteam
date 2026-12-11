@@ -117,28 +117,15 @@ function onTurnCompleted(updatedSession: EmployeeConversationSession) {
 
 <template>
   <div class="d2-conversations-page">
-    <div class="conv-header">
-      <div>
-        <h2 class="view-title">{{ t('chat.conversations.title') }}</h2>
-        <p class="view-subtitle">
-          {{ t('chat.conversations.subtitle') }}
-        </p>
-      </div>
-      <NButton size="small" secondary @click="emit('navigate', 'employees', 'overview', selectedEmployee?.id)">
-        {{ t('chat.conversations.manageCurrentEmployee') }}
-      </NButton>
-    </div>
-
-    <!-- 首屏加载骨架屏 -->
     <div v-if="isLoading && !hasLoadedOnce" class="conversations-layout skeleton-conv-layout">
       <div class="chat-employee-sidebar skeleton-sidebar">
         <div class="sidebar-header">
           <NSkeleton text style="width: 60%; height: 18px;" />
-          <NSkeleton text style="width: 100%; height: 28px; margin-top: 8px;" />
+          <NSkeleton text style="width: 100%; height: 30px; border-radius: 999px; margin-top: 8px;" />
         </div>
         <div class="sidebar-emp-list">
           <div v-for="i in 3" :key="i" class="skeleton-emp-item">
-            <NSkeleton circle style="width: 32px; height: 32px; flex-shrink: 0;" />
+            <NSkeleton circle style="width: 36px; height: 36px; flex-shrink: 0;" />
             <div style="flex: 1; display: flex; flex-direction: column; gap: 6px;">
               <NSkeleton text style="width: 65%; height: 14px;" />
               <NSkeleton text style="width: 90%; height: 12px;" />
@@ -148,40 +135,51 @@ function onTurnCompleted(updatedSession: EmployeeConversationSession) {
       </div>
       <div class="conv-main-slot skeleton-chat-slot">
         <div class="skeleton-chat-head">
-          <NSkeleton text style="width: 240px; height: 20px;" />
-          <NSkeleton text style="width: 120px; height: 26px;" />
+          <NSkeleton text style="width: 220px; height: 36px; border-radius: 999px; margin: 0 auto;" />
         </div>
         <div class="skeleton-chat-body">
-          <NSkeleton text style="width: 58%; height: 64px; border-radius: 8px;" />
-          <NSkeleton text style="width: 44%; height: 48px; border-radius: 8px; align-self: flex-end;" />
-          <NSkeleton text style="width: 66%; height: 72px; border-radius: 8px;" />
+          <NSkeleton text style="width: 56%; height: 54px; border-radius: 18px;" />
+          <NSkeleton text style="width: 42%; height: 42px; border-radius: 18px; align-self: flex-end;" />
+          <NSkeleton text style="width: 64%; height: 64px; border-radius: 18px;" />
         </div>
       </div>
     </div>
 
-    <!-- 首屏可恢复错误态 -->
     <div v-else-if="loadError && !hasLoadedOnce" class="error-state-card">
       <div class="error-state-title">{{ t('chat.conversations.error.title') }}</div>
       <div class="error-state-desc">{{ loadError }}</div>
-      <NButton type="primary" size="small" :loading="isLoading" @click="loadChatDirectory()">
+      <NButton type="primary" round size="small" :loading="isLoading" @click="loadChatDirectory()">
         {{ t('chat.conversations.error.retry') }}
       </NButton>
     </div>
 
     <div v-else class="conversations-layout" :class="`mobile-pane-${mobileActivePane}`">
-      <!-- 外部跨员工对话切换列表 -->
       <aside class="chat-employee-sidebar">
         <div class="sidebar-header">
           <div class="sh-top">
-            <strong class="sh-title">{{ t('chat.conversations.sidebar.title') }}</strong>
-            <span class="sidebar-count-pill">{{ t('chat.conversations.sidebar.count', { count: filteredEmployees.length }) }}</span>
+            <div class="sh-title-group">
+              <strong class="sh-title">{{ t('chat.platform.sidebar.title') }}</strong>
+              <span class="sidebar-count-pill">{{ filteredEmployees.length }}</span>
+            </div>
+            <NButton
+              v-if="selectedEmployee"
+              size="tiny"
+              round
+              secondary
+              class="gb-manage-btn"
+              :title="t('chat.conversations.manageCurrentEmployee')"
+              @click="emit('navigate', 'employees', 'overview', selectedEmployee?.id)"
+            >
+              {{ t('chat.conversations.manageShort') }}
+            </NButton>
           </div>
           <NInput
             v-model:value="searchQuery"
             size="small"
+            round
+            class="gb-sidebar-search"
             :placeholder="t('chat.conversations.sidebar.searchPlaceholder')"
             clearable
-            style="margin-top: 8px;"
           />
         </div>
 
@@ -211,7 +209,7 @@ function onTurnCompleted(updatedSession: EmployeeConversationSession) {
                   v-for="ch in emp.channels"
                   :key="ch.platform"
                   :platform="ch.platform"
-                  :size="13"
+                  :size="12"
                   :title="ch.platformName"
                 />
                 <span class="emp-item-role" :title="emp.role">{{ emp.role }}</span>
@@ -222,7 +220,6 @@ function onTurnCompleted(updatedSession: EmployeeConversationSession) {
         </div>
       </aside>
 
-      <!-- 右侧：该 AI 员工唯一的持久 1:1 对话框 -->
       <div class="conv-main-slot">
         <EmployeeSingleChatBox
           v-if="selectedEmployee"
@@ -233,7 +230,7 @@ function onTurnCompleted(updatedSession: EmployeeConversationSession) {
         <div v-else class="conv-empty-slot">
           <NEmpty :description="t('chat.conversations.emptySlot')">
             <template #extra>
-              <NButton type="primary" size="small" @click="emit('navigate', 'employees', 'create')">
+              <NButton type="primary" round size="small" @click="emit('navigate', 'employees', 'create')">
                 {{ t('chat.conversations.createEmployee') }}
               </NButton>
             </template>
@@ -248,41 +245,29 @@ function onTurnCompleted(updatedSession: EmployeeConversationSession) {
 .d2-conversations-page {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-}
-.conv-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-}
-.view-title {
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  color: var(--id-text-primary);
-  margin: 0 0 4px 0;
-}
-.view-subtitle {
-  font-size: 13px;
-  color: var(--id-text-secondary);
-  margin: 0;
+  height: 100%;
+  min-height: 0;
+  background: var(--gb-bg-pane);
+  color: var(--gb-text-primary);
 }
 .conversations-layout {
   display: flex;
-  gap: 16px;
+  gap: 0;
   align-items: stretch;
-  height: calc(100vh - 156px);
-  min-height: 520px;
+  height: 100%;
+  min-height: min(520px, calc(100vh - 156px));
+  flex: 1;
+  overflow: hidden;
 }
 .chat-employee-sidebar {
-  width: 248px;
+  width: 256px;
   flex-shrink: 0;
-  border: 1px solid var(--id-border-subtle);
-  border-radius: var(--id-radius-lg);
+  border: 0;
+  border-right: 1px solid var(--gb-border-tertiary);
+  border-radius: 0;
   display: flex;
   flex-direction: column;
-  background: var(--id-bg-surface);
+  background: var(--gb-bg-sidebar);
   overflow: hidden;
   height: 100%;
 }
@@ -292,38 +277,64 @@ function onTurnCompleted(updatedSession: EmployeeConversationSession) {
   }
 }
 .sidebar-header {
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--id-border-subtle);
-  background: var(--id-bg-subtle);
+  padding: 14px 12px 10px;
+  background: var(--gb-bg-sidebar);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 .sh-top {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 13px;
-  color: var(--id-text-primary);
+  gap: 8px;
+  padding-inline: 2px;
+}
+.sh-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .sh-title {
+  font-size: 14.5px;
   font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--gb-text-primary);
 }
 .sidebar-count-pill {
-  font-size: 12px;
-  font-family: var(--id-font-mono);
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
-  font-weight: 500;
-  color: var(--id-text-secondary);
-  background: var(--id-bg-muted);
-  border: 1px solid var(--id-border-subtle);
-  padding: 1px 8px;
-  border-radius: var(--id-radius-pill);
+  font-weight: 600;
+  color: var(--gb-text-tertiary);
+  background: var(--gb-bg-secondary);
+  padding: 1px 7px;
+  border-radius: 9999px;
+}
+.gb-manage-btn {
+  --n-color: var(--gb-bg-secondary) !important;
+  --n-color-hover: var(--gb-bg-secondary-hover) !important;
+  --n-text-color: var(--gb-text-secondary) !important;
+  --n-text-color-hover: var(--gb-text-primary) !important;
+  --n-border: none !important;
+  font-weight: 500 !important;
+}
+.gb-sidebar-search :deep(.n-input) {
+  --n-color: rgba(28, 28, 28, 0.055) !important;
+  --n-color-focus: #FFFFFF !important;
+  --n-border: 1px solid transparent !important;
+  --n-border-hover: 1px solid rgba(28, 28, 28, 0.10) !important;
+  --n-border-focus: 1px solid rgba(28, 28, 28, 0.18) !important;
+  --n-box-shadow-focus: 0 1px 4px rgba(28, 28, 28, 0.06) !important;
+  --n-text-color: var(--gb-text-primary) !important;
+  --n-placeholder-color: var(--gb-text-quaternary) !important;
 }
 .sidebar-emp-list {
   flex: 1;
   overflow-y: auto;
-  padding: 8px;
+  padding: 4px 10px 20px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 .sidebar-empty {
   padding: 36px 12px;
@@ -332,33 +343,34 @@ function onTurnCompleted(updatedSession: EmployeeConversationSession) {
   width: 100%;
   text-align: left;
   background: transparent;
-  border: 1px solid transparent;
+  border: 0;
   font: inherit;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
-  padding: 10px;
-  border-radius: var(--id-radius-md);
+  min-height: 58px;
+  padding: 9px;
+  border-radius: 12px;
   cursor: pointer;
-  transition: background-color var(--id-transition-fast), border-color var(--id-transition-fast);
+  transition: background-color 140ms ease, box-shadow 140ms ease;
 }
 .sidebar-emp-item:hover {
-  background: var(--id-bg-hover);
+  background: var(--gb-bg-hover);
 }
 .sidebar-emp-item:focus-visible {
-  outline: none;
-  box-shadow: var(--id-focus-ring);
+  outline: 2px solid var(--gb-focus-ring);
+  outline-offset: -2px;
 }
 .sidebar-emp-item.active {
-  background: var(--id-bg-muted);
-  border-color: var(--id-border-strong);
+  background: var(--gb-bg-elevated);
+  box-shadow: var(--gb-shadow-active-item);
 }
 .emp-item-main {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 .emp-item-top {
   display: flex;
@@ -367,13 +379,16 @@ function onTurnCompleted(updatedSession: EmployeeConversationSession) {
   gap: 6px;
 }
 .emp-item-name {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--id-text-primary);
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--gb-text-primary);
   display: inline-flex;
   align-items: center;
   gap: 5px;
   min-width: 0;
+}
+.sidebar-emp-item.active .emp-item-name {
+  font-weight: 600;
 }
 .emp-item-name-text {
   overflow: hidden;
@@ -381,25 +396,20 @@ function onTurnCompleted(updatedSession: EmployeeConversationSession) {
   white-space: nowrap;
 }
 .mini-ai {
-  font-size: 12px;
-  font-family: var(--id-font-mono);
-  font-weight: 500;
-  color: var(--id-text-secondary);
-  background: var(--id-bg-muted);
-  border: 1px solid var(--id-border-subtle);
+  font-size: 10px;
+  font-family: var(--gb-font-mono);
+  font-weight: 600;
+  color: var(--gb-text-tertiary);
+  background: var(--gb-bg-secondary);
   padding: 0 5px;
-  border-radius: var(--id-radius-sm);
-  line-height: 1.4;
+  border-radius: 9999px;
+  line-height: 16px;
   flex-shrink: 0;
 }
-.sidebar-emp-item.active .mini-ai {
-  background: var(--id-bg-surface);
-}
 .emp-item-time {
-  font-family: var(--id-font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
-  color: var(--id-text-muted);
+  font-size: 11px;
+  color: var(--gb-text-quaternary);
   flex-shrink: 0;
 }
 .emp-item-channels {
@@ -409,15 +419,15 @@ function onTurnCompleted(updatedSession: EmployeeConversationSession) {
   min-width: 0;
 }
 .emp-item-role {
-  font-size: 12px;
-  color: var(--id-text-secondary);
+  font-size: 11.5px;
+  color: var(--gb-text-tertiary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .emp-item-msg {
   font-size: 12px;
-  color: var(--id-text-muted);
+  color: var(--gb-text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -426,15 +436,14 @@ function onTurnCompleted(updatedSession: EmployeeConversationSession) {
   flex: 1;
   min-width: 0;
   height: 100%;
+  background: var(--gb-bg-pane);
 }
 .conv-empty-slot {
   height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--id-bg-surface);
-  border: 1px solid var(--id-border-subtle);
-  border-radius: var(--id-radius-lg);
+  background: var(--gb-bg-pane);
 }
 
 /* Skeleton & Error States */
@@ -445,31 +454,33 @@ function onTurnCompleted(updatedSession: EmployeeConversationSession) {
   padding: 10px;
 }
 .skeleton-chat-slot {
-  background: var(--id-bg-surface);
-  border: 1px solid var(--id-border-subtle);
-  border-radius: var(--id-radius-lg);
+  background: var(--gb-bg-pane);
   display: flex;
   flex-direction: column;
 }
 .skeleton-chat-head {
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--id-border-subtle);
+  padding: 12px 16px;
   display: flex;
-  justify-content: space-between;
+  justify-content: center;
   align-items: center;
 }
 .skeleton-chat-body {
   flex: 1;
+  max-width: 720px;
+  width: 100%;
+  margin: 0 auto;
   padding: 20px;
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 .error-state-card {
-  background: var(--id-bg-surface);
-  border: 1px solid var(--id-status-danger-border);
-  border-radius: var(--id-radius-lg);
-  padding: 40px 24px;
+  max-width: 440px;
+  margin: auto;
+  background: var(--gb-bg-elevated);
+  box-shadow: var(--gb-shadow-island);
+  border-radius: 20px;
+  padding: 36px 24px;
   text-align: center;
   display: flex;
   flex-direction: column;
@@ -479,17 +490,17 @@ function onTurnCompleted(updatedSession: EmployeeConversationSession) {
 .error-state-title {
   font-size: 15px;
   font-weight: 600;
-  color: var(--id-text-primary);
+  color: var(--gb-text-primary);
 }
 .error-state-desc {
   font-size: 13px;
-  color: var(--id-text-secondary);
+  color: var(--gb-text-secondary);
 }
 
 @media (max-width: 960px) {
   .conversations-layout {
     flex-direction: column;
-    height: auto;
+    height: 100%;
     min-height: 0;
   }
   .conversations-layout.mobile-pane-chat .chat-employee-sidebar {
@@ -500,21 +511,12 @@ function onTurnCompleted(updatedSession: EmployeeConversationSession) {
   }
   .chat-employee-sidebar {
     width: 100%;
-    height: auto;
-    max-height: calc(100vh - 200px);
-    min-height: 360px;
+    height: 100%;
+    border-right: 0;
   }
   .conv-main-slot {
-    height: auto;
-    min-height: 500px;
-  }
-}
-
-@media (max-width: 760px) {
-  .conv-header {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
+    height: 100%;
+    min-height: 0;
   }
 }
 </style>

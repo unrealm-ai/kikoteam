@@ -178,15 +178,137 @@ function answer(confirmed: boolean) {
 </template>
 
 <style scoped>
-.task-card{min-width:0;background:var(--id-bg-surface);border:1px solid var(--id-border-subtle);border-radius:12px;padding:16px;overflow-wrap:anywhere}
-header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}h3{margin:4px 0;font-size:16px}small,summary{color:var(--id-text-muted);font-size:12px}
-.state{white-space:nowrap;padding:4px 9px;background:var(--id-bg-muted);border-radius:12px;font-size:12px}.state[data-state=delivered]{color:var(--id-status-success);background:var(--id-status-success-soft)}
-.card-progress{margin:12px 0;padding:10px 12px;background:var(--id-bg-muted);border-radius:8px;font-size:13px}
-.card-progress details,.card-progress :deep(.step-progress){padding:0;border:0}
-.card-progress details[open] :deep(.step-progress){padding-top:9px}
-.card-progress summary strong{color:var(--id-text-primary);margin-right:10px}.record,.facts{margin:6px 0 0;color:var(--id-text-secondary);font-size:12px}
-.question{margin:10px 0;padding:10px 12px;background:var(--id-bg-muted);border-radius:8px}.question p{margin:0}.question button{margin-right:16px}
-details{border-top:1px solid var(--id-border-subtle);padding:9px 0}summary,button{cursor:pointer}p{white-space:pre-wrap}footer{justify-content:flex-start;flex-wrap:wrap}
-button{border:0;background:transparent;color:var(--id-accent-primary);font:inherit;font-size:13px;padding:5px 0}button:disabled{opacity:.5}
-.accept{padding:6px 12px;border-radius:6px;background:var(--id-accent-primary);color:white}
+.task-card {
+  min-width: 0;
+  background: var(--gb-bg-elevated, var(--id-bg-surface));
+  border: 0;
+  box-shadow: var(--gb-shadow-island, 0 0 0 0.5px rgba(28, 28, 28, 0.10), 0 2px 10px rgba(28, 28, 28, 0.05));
+  border-radius: 20px;
+  padding: 16px 18px;
+  color: var(--gb-text-primary, var(--id-text-primary));
+  overflow-wrap: anywhere;
+}
+header, footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+h3 {
+  margin: 4px 0 0;
+  font-size: 15.5px;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+  color: var(--gb-text-primary, var(--id-text-primary));
+}
+small, summary {
+  color: var(--gb-text-tertiary, var(--id-text-muted));
+  font-size: 12px;
+}
+.state {
+  white-space: nowrap;
+  padding: 3px 10px;
+  background: var(--gb-bg-secondary, var(--id-bg-muted));
+  color: var(--gb-text-secondary, var(--id-text-secondary));
+  border-radius: 9999px;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.state[data-state=delivered] {
+  color: var(--gb-success-text, var(--id-status-success));
+  background: var(--gb-success-soft, var(--id-status-success-soft));
+}
+.state[data-state=review],
+.state[data-state=working] {
+  color: var(--gb-accent-text, var(--id-accent-primary));
+  background: var(--gb-accent-soft, var(--id-accent-primary-soft));
+}
+.state[data-state=blocked] {
+  color: var(--gb-danger-text, var(--id-status-danger));
+  background: var(--gb-danger-soft, var(--id-status-danger-soft));
+}
+.card-progress {
+  margin: 12px 0;
+  padding: 11px 13px;
+  background: var(--gb-bg-quaternary, var(--id-bg-muted));
+  box-shadow: inset 0 0 0 0.5px var(--gb-border-quaternary, rgba(28, 28, 28, 0.06));
+  border-radius: 14px;
+  font-size: 13px;
+}
+.card-progress details,
+.card-progress :deep(.step-progress) {
+  padding: 0;
+  border: 0;
+}
+.card-progress details[open] :deep(.step-progress) {
+  padding-top: 9px;
+}
+.card-progress summary strong {
+  color: var(--gb-text-primary, var(--id-text-primary));
+  margin-right: 10px;
+}
+.record, .facts {
+  margin: 6px 0 0;
+  color: var(--gb-text-secondary, var(--id-text-secondary));
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.question {
+  margin: 10px 0;
+  padding: 11px 13px;
+  background: var(--gb-bg-quaternary, var(--id-bg-muted));
+  box-shadow: inset 0 0 0 0.5px var(--gb-border-tertiary, rgba(28, 28, 28, 0.08));
+  border-radius: 14px;
+}
+.question p { margin: 0 0 8px; }
+.question button {
+  margin-right: 8px;
+  padding: 5px 12px;
+  border-radius: 9999px;
+  background: var(--gb-bg-elevated, #FFFFFF);
+  box-shadow: inset 0 0 0 0.5px var(--gb-border-secondary, rgba(28, 28, 28, 0.14));
+  color: var(--gb-text-primary, #1C1C1C);
+  font-weight: 500;
+}
+.question button:hover:not(:disabled) {
+  background: var(--gb-bg-elevated-hover, #F1F1F1);
+}
+details {
+  border-top: 1px solid var(--gb-border-quaternary, rgba(28, 28, 28, 0.06));
+  padding: 10px 0;
+}
+summary, button { cursor: pointer; }
+summary:hover { color: var(--gb-text-primary, var(--id-text-primary)); }
+p { white-space: pre-wrap; font-size: 13.5px; line-height: 1.6; }
+footer {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--gb-border-quaternary, rgba(28, 28, 28, 0.06));
+}
+button {
+  border: 0;
+  background: var(--gb-bg-secondary, rgba(28, 28, 28, 0.06));
+  color: var(--gb-text-primary, #1C1C1C);
+  border-radius: 9999px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 6px 12px;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+button:hover:not(:disabled) {
+  background: var(--gb-bg-secondary-hover, rgba(28, 28, 28, 0.11));
+}
+button:disabled { opacity: .45; cursor: default; }
+.accept {
+  padding: 6px 14px;
+  border-radius: 9999px;
+  background: var(--gb-bg-primary, #1C1C1C);
+  color: var(--gb-text-on-primary, #FFFFFF);
+}
+.accept:hover:not(:disabled) {
+  background: var(--gb-bg-primary-hover, #363636);
+}
 </style>

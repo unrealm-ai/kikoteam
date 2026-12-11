@@ -218,7 +218,9 @@ test('management observes descendants, pending stdin after cancellation and old-
   f.restart();
   const lost = await f.activity();
   assert.equal(lost.verified, true);
-  assert.ok(lost.unknown > 0);
+  const recovered = (await f.call('bash_poll', { process_id: id })).structuredContent;
+  assert.equal(recovered.state, 'lost');
+  assert.equal(recovered.output_complete, false);
   assert.ok(lost.revision > busy.revision);
 });
 
@@ -436,14 +438,19 @@ test('late lost exit frame preserves real group proof and never replays the comm
   assert.equal(await readFile(join(f.cwd, 'execution-count'), 'utf8'), 'once');
 });
 
-test('recovery never adopts or respawns an old live process; lost records consume quota', async (t) => {
+test('recovery never adopts an unattested old process; unresolved records consume quota', async (t) => {
   const f = await fixture(t);
   const origin = context();
   const started = await f.start('echo $$ > original-pid; sleep 20', {}, origin);
   const id = started.structuredContent.process_id;
   await delay(100);
   assert.ok(Number(await readFile(join(f.cwd, 'original-pid'), 'utf8')) > 0);
-  f.restart();
+  f.editStore((db) => {
+    const row = db.prepare('SELECT body FROM processes WHERE id=?').get(id);
+    const record = JSON.parse(row.body);
+    delete record.process_domain; // A ledger created before the new witness.
+    db.prepare('UPDATE processes SET body=? WHERE id=?').run(JSON.stringify(record), id);
+  });
   const lost = await f.call('bash_poll', { process_id: id });
   assert.equal(lost.structuredContent.state, 'lost');
   assert.equal(lost.structuredContent.group_quiescent, null);

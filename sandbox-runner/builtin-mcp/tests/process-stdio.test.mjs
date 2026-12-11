@@ -269,7 +269,9 @@ test('SIGKILL of the Server recovers the same start result and marks live state 
   assert.deepEqual(replay.structuredContent, started.structuredContent);
   const poll = await f.call('bash_poll', { process_id: id });
   assert.equal(poll.structuredContent.state, 'lost');
-  assert.equal(poll.structuredContent.group_quiescent, null);
+  // The supervisor may already have settled by the time stdio reconnects.
+  assert.ok([null, true].includes(poll.structuredContent.group_quiescent));
+  assert.equal(poll.structuredContent.output_complete, false);
   assert.equal((await f.call('bash_list', {})).structuredContent.items.length, 1);
 });
 

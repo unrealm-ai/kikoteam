@@ -30,7 +30,7 @@ function manage(socketPath, method, path, value) {
   });
 }
 
-async function fixture(t) {
+async function fixture(t, { recoveryOnly = false } = {}) {
   const root = await mkdtemp('/tmp/builtin-http-');
   const cwd = join(root, 'work');
   await mkdir(cwd);
@@ -76,7 +76,12 @@ async function fixture(t) {
     );
     child = spawn(
       process.execPath,
-      ['--disable-warning=ExperimentalWarning', 'dist/http-main.js', '--config', config],
+      [
+        '--disable-warning=ExperimentalWarning',
+        recoveryOnly ? 'tests/recovery-http-server.mjs' : 'dist/http-main.js',
+        '--config',
+        config,
+      ],
       { cwd: new URL('..', import.meta.url), stdio: ['ignore', 'ignore', 'pipe'] },
     );
     logs = '';
@@ -241,31 +246,48 @@ test(
   'crashed HTTP builtin keeps the gate until the original group exits; never replays',
   supported,
   async (t) => {
-    const f = await fixture(t);
+    const f = await fixture(t, { recoveryOnly: true });
     assert.equal((await f.manage('POST', '/execution-window', f.window)).status, 200);
     const first = await f.client(f.window.access_token);
     const started = await first.callTool({
       name: 'bash_start',
       arguments: {
-        command: 'trap "" TERM; printf once >> count; while test ! -e finish; do sleep .05; done',
+        command:
+          'trap "" TERM; printf once >> count; printf "%s" "$PPID" > supervisor; while test ! -e finish; do sleep .05; done',
         yield_time_ms: 50,
       },
     });
     assert.equal(started.structuredContent.state, 'running');
     for (let n = 0; n < 100; n++) {
-      if (await stat(join(f.cwd, 'count')).catch(() => undefined)) break;
+      if (await stat(join(f.cwd, 'supervisor')).catch(() => undefined)) break;
       await delay(20);
     }
     assert.equal(await readFile(join(f.cwd, 'count'), 'utf8'), 'once');
     await first.close();
+    const supervisor = Number(await readFile(join(f.cwd, 'supervisor'), 'utf8'));
+    assert.ok(Number.isSafeInteger(supervisor) && supervisor > 1);
+    const owned = spawnSync('/bin/ps', ['-p', String(supervisor), '-o', 'command='], {
+      encoding: 'utf8',
+    }).stdout;
+    assert.match(owned, /supervisor-entry\.js/);
+    assert.ok(owned.includes(f.root));
 
-    await f.restart();
-    const live = (await f.manage('GET', '/state')).body;
-    assert.equal(live.verified, true);
-    assert.equal(live.unknown, 1, 'old group still exists');
-    assert.equal((await f.manage('POST', '/execution-window', f.window)).status, 409);
-
-    await writeFile(join(f.cwd, 'finish'), '');
+    // Hold this test's actual supervisor until the new HTTP process opens.
+    // Its real five-second cleanup deadline is unrelated to fixture startup time.
+    process.kill(supervisor, 'SIGSTOP');
+    try {
+      await f.restart();
+      const live = (await f.manage('GET', '/state')).body;
+      assert.equal(live.verified, true);
+      assert.equal(live.unknown, 1, 'old group still exists');
+      assert.equal((await f.manage('POST', '/execution-window', f.window)).status, 409);
+    } finally {
+      try {
+        await writeFile(join(f.cwd, 'finish'), '');
+      } finally {
+        process.kill(supervisor, 'SIGCONT');
+      }
+    }
     let settled;
     for (let n = 0; n < 130; n++) {
       settled = (await f.manage('GET', '/state')).body;

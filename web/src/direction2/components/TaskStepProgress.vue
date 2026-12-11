@@ -42,26 +42,28 @@ const summaryStep = computed(() => activeSteps.value.length === 1 ? activeSteps.
 </template>
 
 <style scoped>
-.step-progress { min-width: 0; padding: 13px 16px; color: var(--id-text-primary); }
+.step-progress { min-width: 0; padding: 12px 16px; color: var(--gb-text-primary, var(--id-text-primary)); }
 .step-heading, .metric { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .step-heading strong { font-size: 13px; font-weight: 600; }
-.step-heading span, time, small, .metric span { color: var(--id-text-muted); font-size: 11px; }
-p { margin: 3px 0 0; color: var(--id-text-secondary); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.step-heading span, time, small, .metric span { color: var(--gb-text-tertiary, var(--id-text-muted)); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+p { margin: 3px 0 0; color: var(--gb-text-secondary, var(--id-text-secondary)); font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
 .summary { margin-top: 6px; }
 .timeline { margin: 8px 0 0; padding: 0; list-style: none; }
-.timeline li { position: relative; display: grid; grid-template-columns: 16px minmax(0,1fr); gap: 9px; padding: 7px 8px; border-radius: 6px; }
-.timeline li:not(:last-child)::after { content: ''; position: absolute; left: 15px; top: 24px; bottom: -8px; width: 1px; background: var(--id-border-subtle); }
-.marker { z-index: 1; box-sizing: border-box; width: 15px; height: 15px; margin-top: 2px; display: grid; place-items: center; border: 1.5px solid var(--id-border-strong); border-radius: 50%; background: var(--id-bg-surface); font: bold 10px/1 sans-serif; }
-.done .marker { color: white; border-color: var(--id-status-success); background: var(--id-status-success); }
-.in_progress { background: var(--id-accent-primary-soft); }
-.in_progress .marker { border: 3px solid var(--id-accent-primary); }
-.in_progress .step-label { color: var(--id-accent-primary); font-weight: 600; }
-.pending, .skipped { color: var(--id-text-muted); }
-.submitted .in_progress {background:transparent}.submitted .in_progress .marker {border:1px solid var(--id-border-strong)}.submitted .in_progress .step-label {color:var(--id-text-secondary)}
+.timeline li { position: relative; display: grid; grid-template-columns: 16px minmax(0,1fr); gap: 9px; padding: 7px 9px; border-radius: 10px; }
+.timeline li:not(:last-child)::after { content: ''; position: absolute; left: 16px; top: 24px; bottom: -8px; width: 1px; background: var(--gb-border-tertiary, rgba(28, 28, 28, 0.08)); }
+.marker { z-index: 1; box-sizing: border-box; width: 15px; height: 15px; margin-top: 2px; display: grid; place-items: center; border: 1.5px solid var(--gb-border-primary, rgba(28, 28, 28, 0.22)); border-radius: 50%; background: var(--gb-bg-elevated, #FFFFFF); font: bold 10px/1 sans-serif; }
+.done .marker { color: white; border-color: var(--gb-success, #10AB61); background: var(--gb-success, #10AB61); }
+.in_progress { background: var(--gb-accent-soft, rgba(30, 134, 252, 0.09)); }
+.in_progress .marker { border: 3px solid var(--gb-accent, #1680F3); }
+.in_progress .step-label { color: var(--gb-accent-text, #0B6DD3); font-weight: 600; }
+.pending, .skipped { color: var(--gb-text-tertiary, var(--id-text-muted)); }
+.submitted .in_progress { background: transparent; }
+.submitted .in_progress .marker { border: 1px solid var(--gb-border-primary, rgba(28, 28, 28, 0.22)); }
+.submitted .in_progress .step-label { color: var(--gb-text-secondary, var(--id-text-secondary)); }
 .step-label { font-size: 13px; line-height: 19px; overflow-wrap: anywhere; }
 small { margin-left: 6px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .metric { margin-top: 5px; flex-wrap: wrap; }
-.metric progress { flex: 1; min-width: 24px; height: 5px; accent-color: var(--id-accent-primary); }
+.metric progress { flex: 1; min-width: 24px; height: 5px; accent-color: var(--gb-accent, #1680F3); }
 time { display: block; margin-top: 8px; }
 </style>

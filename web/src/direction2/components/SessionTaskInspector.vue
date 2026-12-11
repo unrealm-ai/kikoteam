@@ -31,13 +31,77 @@ defineExpose({ openLive });
 </template>
 
 <style scoped>
-.inspector{display:flex;flex-direction:column;min-width:0;min-height:0;width:100%;background:var(--id-bg-surface)}
-nav{display:flex;gap:18px;padding:0 18px;border-bottom:1px solid var(--id-border-subtle)}
-button{background:transparent;border:0;color:var(--id-text-secondary);cursor:pointer;font:inherit;font-size:13px}
-nav button{padding:12px 0;border-bottom:2px solid transparent}
-button[aria-pressed=true]{color:var(--id-text-primary);border-color:var(--id-accent-primary);font-weight:600}
-button:disabled,time,small,.muted{color:var(--id-text-muted)}
-.overview,.timeline{overflow:auto;overscroll-behavior:contain;padding:16px;min-height:0}
-.overview :deep(.task-card){border:0;padding:0}
-.recent{display:block;max-width:100%;margin:10px 0;text-align:left;color:var(--id-accent-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.inspector {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  background: var(--gb-bg-pane, var(--id-bg-surface));
+}
+nav {
+  display: flex;
+  gap: 4px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--gb-border-quaternary, rgba(28, 28, 28, 0.06));
+  background: var(--gb-bg-drawer, #F8F8F8);
+}
+button {
+  background: transparent;
+  border: 0;
+  color: var(--gb-text-tertiary, var(--id-text-secondary));
+  cursor: pointer;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+nav button {
+  padding: 5px 12px;
+  border-radius: 9999px;
+}
+nav button:hover:not(:disabled) {
+  color: var(--gb-text-primary, #1C1C1C);
+  background: var(--gb-bg-hover, rgba(28, 28, 28, 0.055));
+}
+nav button[aria-pressed=true] {
+  background: var(--gb-bg-elevated, #FFFFFF);
+  color: var(--gb-text-primary, #1C1C1C);
+  font-weight: 600;
+  box-shadow: var(--gb-shadow-active-item, 0 0 0 0.5px rgba(28, 28, 28, 0.08), 0 1px 3px rgba(28, 28, 28, 0.06));
+}
+button:disabled, time, small, .muted {
+  color: var(--gb-text-quaternary, var(--id-text-muted));
+  cursor: default;
+}
+.overview, .timeline {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px;
+  min-height: 0;
+}
+.overview :deep(.task-card) {
+  border: 0;
+  box-shadow: none;
+  border-radius: 0;
+  padding: 0;
+}
+.recent {
+  display: inline-block;
+  max-width: 100%;
+  margin: 10px 0 2px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  background: var(--gb-accent-soft, rgba(30, 134, 252, 0.09));
+  text-align: left;
+  color: var(--gb-accent-text, #0B6DD3);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.recent:hover {
+  background: rgba(30, 134, 252, 0.14);
+}
 </style>

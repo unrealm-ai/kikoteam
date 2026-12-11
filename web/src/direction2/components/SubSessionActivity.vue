@@ -125,24 +125,122 @@ watch(() => props.visible, async visible => { if (visible && following.value) { 
 </template>
 
 <style scoped>
-.activity-stream{min-width:0;display:flex;flex-direction:column;min-height:0;color:var(--id-text-primary)}
-.compact{border:1px solid var(--id-border-subtle);border-radius:8px;background:var(--id-bg-sunken,var(--id-bg-surface));overflow:hidden}
-header,footer{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 12px;font-size:12px}
-header span,time,small{color:var(--id-text-secondary);font-size:11px}
-.streaming{color:var(--id-status-success)}.streaming:before{content:'';display:inline-block;width:6px;height:6px;margin-right:5px;border-radius:50%;background:currentColor}
-summary{cursor:pointer;color:var(--id-text-secondary)}details p{white-space:pre-wrap}
-.activity-viewport{overflow:auto;overscroll-behavior:contain;overflow-anchor:none;scrollbar-gutter:stable;min-height:0;padding:0 10px;background:var(--id-bg-surface)}
-.compact .activity-viewport{height:96px;flex:none}
-.compact.expanded .activity-viewport{height:clamp(180px,34vh,350px)}
-article{display:flex;gap:10px;align-items:baseline;font-size:12px;line-height:18px;padding:7px 0}
-article div{min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}
-article strong{font-weight:600;margin-right:7px}
-.compact:not(.expanded) article div{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-time{white-space:nowrap;font-variant-numeric:tabular-nums}
-article span{color:var(--id-text-secondary)}
-article:last-child strong,button{color:var(--id-accent-primary)}
-.compact article:last-child{background:var(--id-accent-primary-soft)}
-button{border:0;background:transparent;font:inherit;font-size:12px;cursor:pointer}
-footer{border-top:1px solid var(--id-border-subtle)}
-p{font-size:12px;color:var(--id-text-secondary)}
+.activity-stream {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  color: var(--gb-text-primary, var(--id-text-primary));
+}
+.compact {
+  border: 0;
+  border-radius: 16px;
+  background: var(--gb-bg-elevated, var(--id-bg-surface));
+  box-shadow: var(--gb-shadow-card, 0 0 0 0.5px rgba(28, 28, 28, 0.09), 0 2px 8px rgba(28, 28, 28, 0.04));
+  overflow: hidden;
+}
+header, footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 13px;
+  font-size: 12px;
+  background: var(--gb-bg-chrome, #FCFCFC);
+}
+header {
+  border-bottom: 1px solid var(--gb-border-quaternary, rgba(28, 28, 28, 0.06));
+}
+header span, time, small {
+  color: var(--gb-text-tertiary, var(--id-text-secondary));
+  font-size: 11px;
+}
+.streaming {
+  color: var(--gb-success-text, var(--id-status-success));
+  font-weight: 500;
+}
+.streaming:before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--gb-success, currentColor);
+  animation: gb-pulse-ring 1.6s ease-in-out infinite;
+}
+summary {
+  cursor: pointer;
+  color: var(--gb-text-tertiary, var(--id-text-secondary));
+}
+details p { white-space: pre-wrap; }
+.activity-viewport {
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  scrollbar-gutter: stable;
+  min-height: 0;
+  padding: 4px 12px;
+  background: var(--gb-bg-pane, var(--id-bg-surface));
+}
+.compact .activity-viewport { height: 96px; flex: none; }
+.compact.expanded .activity-viewport { height: clamp(180px, 34vh, 350px); }
+article {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  font-size: 12.5px;
+  line-height: 18px;
+  padding: 7px 6px;
+  border-radius: 8px;
+}
+article div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+article strong {
+  font-weight: 600;
+  margin-right: 7px;
+  color: var(--gb-text-primary, var(--id-text-primary));
+}
+.compact:not(.expanded) article div {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-family: var(--gb-font-mono, var(--id-font-mono));
+}
+article span { color: var(--gb-text-secondary, var(--id-text-secondary)); }
+article:last-child strong,
+button {
+  color: var(--gb-accent-text, var(--id-accent-primary));
+}
+.compact article:last-child {
+  background: var(--gb-accent-soft, rgba(30, 134, 252, 0.08));
+}
+button {
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 9999px;
+  transition: background-color 140ms ease;
+}
+button:hover {
+  background: var(--gb-bg-secondary, rgba(28, 28, 28, 0.06));
+}
+footer {
+  border-top: 1px solid var(--gb-border-quaternary, rgba(28, 28, 28, 0.06));
+}
+p {
+  font-size: 12px;
+  color: var(--gb-text-tertiary, var(--id-text-secondary));
+}
 </style>

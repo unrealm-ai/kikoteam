@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { NButton, NInput, NSkeleton, useMessage, type InputInst } from 'naive-ui';
 import D2EmployeeAvatar from './D2EmployeeAvatar.vue';
 import D2ChannelLogo from './D2ChannelLogo.vue';
+import ConversationControlIcon from './ConversationControlIcon.vue';
 import { chatApi, getOrCreateActionIdempotencyKey, clearActionIdempotencyKey } from '../api';
 import { useI18n, type MessageKey } from '../i18n';
 import { getEmployeeStatusMeta, getExecutionEngineMeta, getTaskStatusMeta } from '../utils/presentation';
@@ -22,14 +23,29 @@ const emit = defineEmits<{
 const message = useMessage();
 const messagesScrollRef = ref<HTMLElement | null>(null);
 const chatInputRef = ref<InputInst | null>(null);
+const isScrolled = ref(false);
+const atBottom = ref(true);
 
-function scrollToBottom() {
+function scrollToBottom(smooth = false) {
   void nextTick(() => {
     const el = messagesScrollRef.value;
     if (el) {
-      el.scrollTop = el.scrollHeight;
+      if (smooth && typeof el.scrollTo === 'function') {
+        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+      } else {
+        el.scrollTop = el.scrollHeight;
+      }
+      isScrolled.value = el.scrollTop > 12;
+      atBottom.value = true;
     }
   });
+}
+
+function handleMessagesScroll() {
+  const el = messagesScrollRef.value;
+  if (!el) return;
+  isScrolled.value = el.scrollTop > 12;
+  atBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight <= 80;
 }
 
 // 严格一对一唯一持久会话：一个用户 <-> 一个 AI 员工仅存在唯一的持久对话窗口
@@ -392,14 +408,30 @@ function handleChatInputKeydown(e: KeyboardEvent) {
   e.preventDefault();
   void sendChatMessage();
 }
+
+const annotatedMessages = computed(() => {
+  const list = session.value.messages;
+  return list.map((msg, idx) => {
+    const prev = idx > 0 ? list[idx - 1] : null;
+    const next = idx < list.length - 1 ? list[idx + 1] : null;
+    const continuedPrev = !!prev && prev.sender === msg.sender;
+    const continuedNext = !!next && next.sender === msg.sender;
+    return {
+      msg,
+      continuedPrev,
+      continuedNext,
+      isRunStart: !continuedPrev,
+      isRunEnd: !continuedNext
+    };
+  });
+});
 </script>
 
 <template>
   <div class="single-chat-shell">
     <div class="chat-viewport-card">
-      <!-- 对话顶部栏：紧凑展示核心状态与岗位说明 -->
-      <div class="chat-header-bar">
-        <div class="ch-info-left">
+      <div class="chat-header-bar" :class="{ 'is-scrolled': isScrolled }">
+        <div class="ch-leading">
           <button
             type="button"
             class="mobile-back-list-btn"
@@ -408,11 +440,13 @@ function handleChatInputKeydown(e: KeyboardEvent) {
           >
             {{ t('chat.single.backToList') }}
           </button>
-          <D2EmployeeAvatar :name="employee.name" :preset="employee.avatar" :identity-key="employee.id" size="sm" />
+        </div>
+
+        <div class="ch-center-pill" :class="{ 'is-elevated': isScrolled }" :title="employee.role">
+          <D2EmployeeAvatar :name="employee.name" :preset="employee.avatar" :identity-key="employee.id" size="xs" />
           <div class="ch-info-meta">
             <div class="ch-title-line">
               <strong class="ch-emp-name">{{ employee.name }}</strong>
-              <span class="ai-tag">AI</span>
               <span class="status-pill" :class="tagToneClass(getEmployeeStatusMeta(employee.status).tagType)">
                 <span class="status-dot" />
                 {{ getEmployeeStatusMeta(employee.status).label }}
@@ -428,63 +462,80 @@ function handleChatInputKeydown(e: KeyboardEvent) {
                   v-for="ch in employee.channels"
                   :key="ch.platform"
                   :platform="ch.platform"
-                  :size="15"
+                  :size="13"
                   :title="`${ch.platformName} (${ch.statusText})`"
                 />
               </div>
             </div>
-            <div class="ch-sub-line" :title="employee.role">
-              {{ employee.role }}
-            </div>
+            <div class="ch-sub-line">{{ employee.role }}</div>
           </div>
         </div>
+
         <div class="ch-actions">
-          <NButton size="small" secondary @click="showInSessionTasks = !showInSessionTasks">
-            {{ showInSessionTasks ? t('chat.platform.drawer.collapseTasksAria') : t('chat.platform.drawer.tasksTab', { count: session.sessionTasks.length }) }}
-          </NButton>
+          <button
+            type="button"
+            class="gb-tasks-toggle-btn"
+            :class="{ active: showInSessionTasks }"
+            @click="showInSessionTasks = !showInSessionTasks"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
+            <span>{{ showInSessionTasks ? t('chat.platform.drawer.collapseTasksAria') : t('chat.platform.drawer.tasksTab', { count: session.sessionTasks.length }) }}</span>
+          </button>
         </div>
       </div>
 
-      <!-- 消息滚动区 -->
-      <div ref="messagesScrollRef" class="chat-messages-scroll">
+      <div ref="messagesScrollRef" class="chat-messages-scroll" @scroll="handleMessagesScroll">
         <div v-if="isLoadingSession && !hasLoadedSession" class="chat-messages-inner chat-skeleton-list">
           <div class="skeleton-msg left">
-            <NSkeleton text style="width: 72%; height: 68px; border-radius: 8px;" />
+            <NSkeleton text style="width: 68%; height: 58px; border-radius: 18px;" />
           </div>
           <div class="skeleton-msg right">
-            <NSkeleton text style="width: 48%; height: 48px; border-radius: 8px;" />
+            <NSkeleton text style="width: 44%; height: 42px; border-radius: 18px;" />
           </div>
           <div class="skeleton-msg left">
-            <NSkeleton text style="width: 64%; height: 80px; border-radius: 8px;" />
+            <NSkeleton text style="width: 62%; height: 70px; border-radius: 18px;" />
           </div>
         </div>
 
         <div v-else-if="sessionLoadError && !hasLoadedSession" class="session-error-card">
           <div class="session-error-title">{{ t('chat.single.error.loadSessionTitle', { name: employee.name }) }}</div>
           <div class="session-error-desc">{{ sessionLoadError }}</div>
-          <NButton type="primary" size="small" :loading="isLoadingSession" @click="loadConversation(employee.id)">
+          <NButton type="primary" round size="small" :loading="isLoadingSession" @click="loadConversation(employee.id)">
             {{ t('chat.single.error.reloadSession') }}
           </NButton>
         </div>
 
         <div v-else class="chat-messages-inner">
           <div v-if="session.hasMoreMessages" class="load-older-bar">
-            <NButton size="small" secondary :loading="loadingOlder" @click="loadOlderMessages">
+            <NButton size="small" round secondary :loading="loadingOlder" @click="loadOlderMessages">
               {{ t('chat.session.loadOlder') }}
             </NButton>
           </div>
 
-          <div v-if="session.messages.length === 0 && !isGenerating" class="chat-empty-hint">
-            {{ t('chat.single.emptyHint', { name: employee.name }) }}
+          <div v-if="session.messages.length === 0 && !isGenerating" class="chat-empty-stage">
+            <div class="empty-avatar-halo">
+              <D2EmployeeAvatar :name="employee.name" :preset="employee.avatar" :identity-key="employee.id" size="lg" />
+            </div>
+            <h3>{{ t('chat.single.emptyTitle', { name: employee.name }) }}</h3>
+            <p class="chat-empty-hint">
+              {{ employee.role ? t('chat.single.emptyHintWithRole', { role: employee.role, name: employee.name }) : t('chat.single.emptyHint', { name: employee.name }) }}
+            </p>
           </div>
 
           <div
-            v-for="msg in session.messages"
+            v-for="{ msg, continuedPrev, continuedNext, isRunStart, isRunEnd } in annotatedMessages"
             :key="msg.id"
             class="chat-msg-row"
-            :class="msg.sender"
+            :class="[msg.sender, { 'continued-prev': continuedPrev, 'continued-next': continuedNext }]"
           >
-            <div class="msg-bubble">
+            <div v-if="msg.sender === 'assistant'" class="gb-avatar-gutter">
+              <D2EmployeeAvatar v-if="isRunEnd" :name="employee.name" :preset="employee.avatar" :identity-key="employee.id" size="xs" />
+            </div>
+            <div class="gb-msg-col" :class="msg.sender">
+              <div v-if="msg.sender === 'assistant' && isRunStart" class="gb-sender-row">
+                <strong>{{ employee.name }}</strong>
+                <span class="msg-time">{{ msg.time }}</span>
+              </div>
               <div v-if="msg.thinking" class="msg-thinking-box">
                 <button
                   type="button"
@@ -496,86 +547,132 @@ function handleChatInputKeydown(e: KeyboardEvent) {
                 </button>
                 <p v-if="expandedThinkingIds[msg.id]" class="thinking-content">{{ msg.thinking }}</p>
               </div>
-              <div class="msg-content">{{ msg.content }}</div>
-              <div v-if="msg.generatedTaskId" class="msg-task-pill">
-                <span>{{ t('chat.single.linkedTask') }}<code>{{ msg.generatedTaskId }}</code></span>
+              <div
+                class="msg-bubble"
+                :class="{ 'is-continued-prev': continuedPrev, 'is-continued-next': continuedNext }"
+              >
+                <div class="msg-content">{{ msg.content }}</div>
+                <div v-if="msg.generatedTaskId" class="msg-task-pill">
+                  <span>{{ t('chat.single.linkedTask') }}<code>{{ msg.generatedTaskId }}</code></span>
+                </div>
               </div>
-              <span class="msg-time">{{ msg.time }}</span>
+              <span v-if="msg.sender === 'user'" class="msg-time user-time">{{ msg.time }}</span>
             </div>
           </div>
 
           <div v-if="isGenerating" class="chat-msg-row assistant generating">
-            <div class="msg-bubble">
-              <div class="msg-thinking-box active">
-                <span class="th-label">
-                  {{ activeExecutionStatus === 'accepted' ? t('chat.single.status.starting') : t('chat.single.status.processing') }}
-                </span>
-                <p class="thinking-content">{{ activeThinkingText }}</p>
+            <div class="gb-avatar-gutter">
+              <D2EmployeeAvatar :name="employee.name" :preset="employee.avatar" :identity-key="employee.id" size="xs" />
+            </div>
+            <div class="gb-msg-col assistant">
+              <div class="msg-bubble generating-bubble">
+                <div class="msg-thinking-box active">
+                  <span class="th-label">
+                    {{ activeExecutionStatus === 'accepted' ? t('chat.single.status.starting') : t('chat.single.status.processing') }}
+                  </span>
+                  <p class="thinking-content">{{ activeThinkingText }}</p>
+                </div>
+                <div class="generating-footer">
+                  <div class="generating-dots">
+                    <span></span><span></span><span></span>
+                  </div>
+                  <NButton
+                    size="tiny"
+                    round
+                    type="error"
+                    secondary
+                    :loading="isInterrupting"
+                    :disabled="isInterrupting"
+                    @click="interruptGeneration"
+                  >
+                    {{ t('chat.single.interruptButton') }}
+                  </NButton>
+                </div>
               </div>
-              <div class="generating-dots">
-                <span></span><span></span><span></span>
-              </div>
-              <NButton
-                size="small"
-                type="warning"
-                secondary
-                :loading="isInterrupting"
-                :disabled="isInterrupting"
-                style="margin-top: 6px; align-self: flex-start;"
-                @click="interruptGeneration"
-              >
-                {{ t('chat.single.interruptButton') }}
-              </NButton>
             </div>
           </div>
 
           <div v-if="lastFailedUserMessage" class="chat-msg-row user error-row">
-            <div class="msg-bubble error-bubble">
-              <div class="msg-content">{{ lastFailedUserMessage }}</div>
-              <div class="error-retry-pill">
-                <span>{{ t('chat.single.error.retryHint') }}</span>
-                <NButton size="tiny" type="error" @click="retryLastMessage">{{ t('chat.session.send.retry') }}</NButton>
+            <div class="gb-msg-col user">
+              <div class="msg-bubble error-bubble">
+                <div class="msg-content">{{ lastFailedUserMessage }}</div>
+                <div class="error-retry-pill">
+                  <span>{{ t('chat.single.error.retryHint') }}</span>
+                  <NButton size="tiny" round type="error" @click="retryLastMessage">{{ t('chat.session.send.retry') }}</NButton>
+                </div>
               </div>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- 输入栏 -->
       <div class="chat-input-bar">
-        <div v-if="employee.status === 'disabled'" class="chat-disabled-banner">
-          {{ t('chat.single.disabledBanner') }}
-        </div>
-        <div v-else class="input-controls-flex">
-          <NInput
-            ref="chatInputRef"
-            v-model:value="chatInputText"
-            type="textarea"
-            :rows="2"
-            :placeholder="t('chat.single.inputPlaceholder', { name: employee.name })"
-            :disabled="isGenerating"
-            @keydown="handleChatInputKeydown"
-          />
-          <div class="input-actions-col">
-            <NButton
-              type="primary"
-              size="small"
-              :loading="isGenerating"
-              :disabled="!chatInputText.trim()"
-              @click="sendChatMessage()"
-            >
-              {{ t('chat.single.sendButton') }}
-            </NButton>
+        <button
+          v-if="!atBottom && session.messages.length > 0"
+          type="button"
+          class="gb-scroll-bottom-btn"
+          :aria-label="t('chat.session.scrollToBottom')"
+          :title="t('chat.session.scrollToBottom')"
+          @click="scrollToBottom(true)"
+        >
+          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4.5v10.5M5.75 11l4.25 4.25L14.25 11" /></svg>
+        </button>
+
+        <div class="gb-composer-wrap">
+          <div v-if="employee.status === 'disabled'" class="chat-disabled-banner">
+            {{ t('chat.single.disabledBanner') }}
+          </div>
+          <div v-else class="gb-composer-island">
+            <NInput
+              ref="chatInputRef"
+              v-model:value="chatInputText"
+              type="textarea"
+              :autosize="{ minRows: 1, maxRows: 6 }"
+              :placeholder="t('chat.single.inputPlaceholder', { name: employee.name })"
+              :disabled="isGenerating"
+              @keydown="handleChatInputKeydown"
+            />
+            <div class="input-actions-bar">
+              <span class="composer-hint">{{ t('chat.single.composerHint') }}</span>
+              <div class="input-actions-col">
+                <NButton
+                  v-if="isGenerating"
+                  size="small"
+                  circle
+                  type="error"
+                  class="gb-circle-cta is-stop"
+                  :loading="isInterrupting"
+                  :disabled="isInterrupting"
+                  :title="t('chat.single.interruptButton')"
+                  :aria-label="t('chat.single.interruptButton')"
+                  @click="interruptGeneration"
+                >
+                  <template #icon><ConversationControlIcon kind="stop" /></template>
+                </NButton>
+                <NButton
+                  type="primary"
+                  size="small"
+                  circle
+                  class="gb-circle-cta is-send"
+                  :loading="isGenerating"
+                  :disabled="!chatInputText.trim()"
+                  :title="t('chat.single.sendButton')"
+                  :aria-label="t('chat.single.sendButton')"
+                  @click="sendChatMessage()"
+                >
+                  <template #icon><ConversationControlIcon kind="send" /></template>
+                </NButton>
+              </div>
+            </div>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- 右侧可展开本会话生成任务面板 -->
     <div v-if="showInSessionTasks" class="session-tasks-panel">
       <div class="stp-header">
         <strong>{{ t('chat.single.tasksPanel.title', { count: session.sessionTasks.length }) }}</strong>
-        <button type="button" class="close-btn" :title="t('chat.single.tasksPanel.closeTitle')" @click="showInSessionTasks = false">✕</button>
+        <button type="button" class="close-btn" :title="t('chat.single.tasksPanel.closeTitle')" @click="showInSessionTasks = false">›</button>
       </div>
       <div class="stp-list">
         <div
@@ -608,73 +705,96 @@ function handleChatInputKeydown(e: KeyboardEvent) {
 <style scoped>
 .single-chat-shell {
   display: flex;
-  gap: 16px;
+  gap: 0;
   height: 100%;
   min-height: 520px;
   min-width: 0;
+  background: var(--gb-bg-pane);
 }
 .chat-viewport-card {
+  position: relative;
   flex: 1;
   min-width: 0;
-  border: 1px solid var(--id-border-subtle);
-  border-radius: var(--id-radius-lg);
+  border: 0;
+  border-radius: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--id-bg-surface);
+  background: var(--gb-bg-pane);
 }
+
+/* 1. Grok Bot Floating Header Bar */
 .chat-header-bar {
-  display: flex;
-  justify-content: space-between;
+  position: absolute;
+  top: 0;
+  inset-inline: 0;
+  z-index: 12;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(max-content, 1fr);
   align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
-  background: var(--id-bg-surface);
-  border-bottom: 1px solid var(--id-border-subtle);
+  gap: 8px;
+  min-height: 60px;
+  padding: 10px 16px;
+  background: linear-gradient(to bottom, #FFFFFF 52%, rgba(255, 255, 255, 0.86) 76%, rgba(255, 255, 255, 0));
+  pointer-events: none;
 }
-.ch-info-left {
+.ch-leading,
+.ch-center-pill,
+.ch-actions {
+  pointer-events: auto;
+}
+.ch-leading {
   display: flex;
   align-items: center;
-  gap: 12px;
   min-width: 0;
+}
+.ch-center-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px;
+  max-width: min(460px, 62vw);
+  padding: 4px 14px 4px 7px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: var(--gb-shadow-pill-resting);
+  transition: box-shadow 180ms var(--gb-ease-out), background-color 180ms var(--gb-ease-out);
+}
+.ch-center-pill.is-elevated {
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: var(--gb-shadow-pill);
 }
 .ch-info-meta {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 1px;
   min-width: 0;
 }
 .ch-title-line {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
 }
 .ch-emp-name {
   font-size: 14px;
   font-weight: 600;
-  color: var(--id-text-primary);
-}
-.ai-tag {
-  font-size: 12px;
-  font-family: var(--id-font-mono);
-  font-weight: 500;
-  color: var(--id-text-secondary);
-  background: var(--id-bg-muted);
-  border: 1px solid var(--id-border-subtle);
-  padding: 0 5px;
-  border-radius: var(--id-radius-sm);
-  line-height: 1.4;
+  letter-spacing: -0.01em;
+  color: var(--gb-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ch-model-txt {
-  font-size: 12px;
-  font-family: var(--id-font-mono);
-  color: var(--id-text-secondary);
-  background: var(--id-bg-subtle);
-  border: 1px solid var(--id-border-hairline);
+  font-size: 11px;
+  font-family: var(--gb-font-mono);
+  color: var(--gb-text-tertiary);
+  background: var(--gb-bg-secondary);
   padding: 1px 6px;
-  border-radius: var(--id-radius-sm);
-  max-width: 150px;
+  border-radius: 9999px;
+  max-width: 140px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -682,18 +802,19 @@ function handleChatInputKeydown(e: KeyboardEvent) {
 .mobile-back-list-btn {
   display: none;
   appearance: none;
-  background: var(--id-bg-subtle);
-  border: 1px solid var(--id-border-subtle);
-  color: var(--id-text-primary);
-  border-radius: var(--id-radius-md);
-  padding: 4px 8px;
+  background: var(--gb-bg-elevated);
+  border: 0;
+  box-shadow: var(--gb-shadow-pill-resting);
+  color: var(--gb-text-primary);
+  border-radius: 9999px;
+  padding: 6px 11px;
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   flex-shrink: 0;
 }
 .mobile-back-list-btn:hover {
-  background: var(--id-bg-muted);
+  background: var(--gb-bg-elevated-hover);
 }
 @media (max-width: 960px) {
   .mobile-back-list-btn {
@@ -704,175 +825,250 @@ function handleChatInputKeydown(e: KeyboardEvent) {
 .ch-channels-strip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding-left: 8px;
-  border-left: 1px solid var(--id-border-subtle);
+  gap: 4px;
 }
 .ch-sub-line {
-  font-size: 12px;
-  color: var(--id-text-secondary);
+  font-size: 11.5px;
+  line-height: 15px;
+  color: var(--gb-text-tertiary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .ch-actions {
   display: flex;
+  justify-content: flex-end;
   gap: 8px;
   flex-shrink: 0;
 }
-
-/* Shared Micro Status Pill */
-.status-pill {
+.gb-tasks-toggle-btn {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.90);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--gb-shadow-pill-resting);
+  color: var(--gb-text-primary);
+  font-size: 12.5px;
+  font-weight: 500;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+.gb-tasks-toggle-btn:hover {
+  background: var(--gb-bg-elevated-hover);
+}
+.gb-tasks-toggle-btn.active {
+  background: var(--gb-bg-primary);
+  color: var(--gb-text-on-primary);
+  box-shadow: none;
+}
+
+/* Status Pill */
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
   font-weight: 500;
   line-height: 1.3;
-  padding: 2px 8px;
-  border-radius: var(--id-radius-pill);
-  border: 1px solid var(--id-border-subtle);
-  background: var(--id-bg-muted);
-  color: var(--id-text-secondary);
+  padding: 1.5px 7px;
+  border-radius: 9999px;
+  background: var(--gb-bg-secondary);
+  color: var(--gb-text-secondary);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .status-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--id-text-muted);
+  background: var(--gb-text-tertiary);
   flex-shrink: 0;
 }
-.status-pill.info {
-  background: var(--id-status-info-soft);
-  border-color: var(--id-status-info-border);
-  color: var(--id-status-info);
-}
-.status-pill.info .status-dot { background: var(--id-status-info-dot); }
-.status-pill.warning {
-  background: var(--id-status-warning-soft);
-  border-color: var(--id-status-warning-border);
-  color: var(--id-status-warning);
-}
-.status-pill.warning .status-dot { background: var(--id-status-warning-dot); }
-.status-pill.success {
-  background: var(--id-status-success-soft);
-  border-color: var(--id-status-success-border);
-  color: var(--id-status-success);
-}
-.status-pill.success .status-dot { background: var(--id-status-success-dot); }
-.status-pill.danger {
-  background: var(--id-status-danger-soft);
-  border-color: var(--id-status-danger-border);
-  color: var(--id-status-danger);
-}
-.status-pill.danger .status-dot { background: var(--id-status-danger-dot); }
-.status-pill.neutral {
-  background: var(--id-bg-muted);
-  border-color: var(--id-border-subtle);
-  color: var(--id-text-secondary);
-}
+.status-pill.info { background: var(--gb-accent-soft); color: var(--gb-accent-text); }
+.status-pill.info .status-dot { background: var(--gb-accent); }
+.status-pill.warning { background: var(--gb-warn-soft); color: var(--gb-warn-text); }
+.status-pill.warning .status-dot { background: var(--gb-warn); }
+.status-pill.success { background: var(--gb-success-soft); color: var(--gb-success-text); }
+.status-pill.success .status-dot { background: var(--gb-success); }
+.status-pill.danger { background: var(--gb-danger-soft); color: var(--gb-danger-text); }
+.status-pill.danger .status-dot { background: var(--gb-danger); }
+.status-pill.neutral { background: var(--gb-bg-secondary); color: var(--gb-text-secondary); }
 
+/* 2. Pure White Message Canvas & Signature Bubbles */
 .chat-messages-scroll {
   flex: 1;
-  padding: 20px;
+  padding: 78px clamp(18px, 4vw, 40px) 168px;
   overflow-y: auto;
-  background: var(--id-bg-subtle);
+  background: var(--gb-bg-pane);
+  scrollbar-gutter: stable;
 }
 .chat-messages-inner {
-  max-width: 780px;
+  max-width: 720px;
   width: 100%;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 0;
 }
 .load-older-bar {
   text-align: center;
-  margin-bottom: 4px;
+  margin-bottom: 14px;
+}
+.chat-empty-stage {
+  margin: 64px auto 24px;
+  max-width: 440px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.empty-avatar-halo {
+  padding: 4px;
+  border-radius: 9999px;
+  background: var(--gb-bg-elevated);
+  box-shadow: var(--gb-shadow-island);
+}
+.chat-empty-stage h3 {
+  margin: 6px 0 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--gb-text-primary);
 }
 .chat-empty-hint {
-  text-align: center;
-  padding: 48px 16px;
-  font-size: 13px;
-  color: var(--id-text-muted);
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--gb-text-tertiary);
 }
 .chat-skeleton-list {
-  gap: 16px;
+  gap: 14px;
 }
-.skeleton-msg {
-  display: flex;
-}
+.skeleton-msg { display: flex; }
 .skeleton-msg.left { justify-content: flex-start; }
 .skeleton-msg.right { justify-content: flex-end; }
 .session-error-card {
-  max-width: 480px;
+  max-width: 440px;
   margin: 48px auto;
-  background: var(--id-bg-surface);
-  border: 1px solid var(--id-status-danger-border);
-  border-radius: var(--id-radius-lg);
-  padding: 24px;
+  background: var(--gb-bg-elevated);
+  box-shadow: var(--gb-shadow-island);
+  border-radius: 20px;
+  padding: 28px 24px;
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
 }
-.session-error-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--id-text-primary);
-}
-.session-error-desc {
-  font-size: 13px;
-  color: var(--id-text-secondary);
-}
+.session-error-title { font-size: 15px; font-weight: 600; color: var(--gb-text-primary); }
+.session-error-desc { font-size: 13px; color: var(--gb-text-secondary); }
 
 .chat-msg-row {
   display: flex;
+  align-items: flex-end;
+  gap: 8px;
   width: 100%;
+  margin-top: 14px;
 }
-.chat-msg-row.user {
-  justify-content: flex-end;
+.chat-msg-row:first-child { margin-top: 0; }
+.chat-msg-row.continued-prev { margin-top: 3px; }
+.chat-msg-row.user { justify-content: flex-end; }
+.chat-msg-row.assistant { justify-content: flex-start; }
+@media (prefers-reduced-motion: no-preference) {
+  .chat-msg-row {
+    animation: gb-msg-enter 200ms var(--gb-ease-spring) backwards;
+  }
 }
-.chat-msg-row.assistant {
-  justify-content: flex-start;
+
+.gb-avatar-gutter {
+  width: 26px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 2px;
 }
+.gb-msg-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: min(82%, 580px);
+}
+.gb-msg-col.user { align-items: flex-end; }
+.gb-msg-col.assistant { align-items: flex-start; }
+.gb-sender-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  padding-inline-start: 4px;
+}
+.gb-sender-row strong {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--gb-text-secondary);
+}
+
 .msg-bubble {
-  max-width: 82%;
-  padding: 12px 14px;
-  border-radius: var(--id-radius-lg);
-  font-size: 13px;
-  line-height: 1.6;
+  max-width: 100%;
+  padding: 8px 14px;
+  border-radius: var(--gb-bubble-radius);
+  font-size: var(--gb-prose-size);
+  line-height: var(--gb-prose-line);
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 .chat-msg-row.user .msg-bubble {
-  background: var(--id-bg-terminal-header);
-  color: var(--id-bg-canvas);
-  border-bottom-right-radius: 2px;
+  background-color: var(--gb-bubble-user-fill);
+  background-image: var(--gb-bubble-user-sheen);
+  color: var(--gb-bubble-user-text);
+}
+.chat-msg-row.user .msg-bubble.is-continued-prev {
+  border-top-right-radius: var(--gb-bubble-radius-grouped);
+}
+.chat-msg-row.user .msg-bubble.is-continued-next {
+  border-bottom-right-radius: var(--gb-bubble-radius-grouped);
 }
 .chat-msg-row.assistant .msg-bubble {
-  background: var(--id-bg-surface);
-  color: var(--id-text-primary);
-  border: 1px solid var(--id-border-subtle);
-  border-bottom-left-radius: 2px;
+  background-color: var(--gb-bubble-agent-fill);
+  background-image: var(--gb-bubble-agent-sheen);
+  box-shadow: var(--gb-bubble-agent-shadow);
+  color: var(--gb-text-primary);
+}
+.chat-msg-row.assistant .msg-bubble.is-continued-prev {
+  border-top-left-radius: var(--gb-bubble-radius-grouped);
+}
+.chat-msg-row.assistant .msg-bubble.is-continued-next {
+  border-bottom-left-radius: var(--gb-bubble-radius-grouped);
 }
 .msg-content {
   white-space: pre-wrap;
   word-break: break-word;
 }
 .msg-thinking-box {
-  background: var(--id-bg-subtle);
-  border: 1px solid var(--id-border-subtle);
-  padding: 6px 10px;
-  border-radius: var(--id-radius-md);
-  font-size: 12px;
-  color: var(--id-text-secondary);
+  background: var(--gb-bg-quaternary);
+  box-shadow: inset 0 0 0 0.5px var(--gb-border-quaternary);
+  padding: 6px 11px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  color: var(--gb-text-secondary);
+  margin-bottom: 5px;
+  max-width: 100%;
 }
 .msg-thinking-box.active {
-  border-left: 3px solid var(--id-accent-primary);
+  background: var(--gb-bg-elevated);
+  box-shadow: inset 0 0 0 0.5px var(--gb-accent-border);
+  margin-bottom: 0;
 }
 .thinking-toggle-btn {
   width: 100%;
@@ -880,7 +1076,7 @@ function handleChatInputKeydown(e: KeyboardEvent) {
   border: none;
   padding: 0;
   font: inherit;
-  color: var(--id-text-secondary);
+  color: var(--gb-text-tertiary);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -888,51 +1084,43 @@ function handleChatInputKeydown(e: KeyboardEvent) {
   cursor: pointer;
   text-align: left;
 }
-.thinking-toggle-btn:hover {
-  color: var(--id-text-primary);
-}
-.th-label {
-  font-weight: 500;
-  color: var(--id-text-secondary);
-}
-.th-chevron {
-  font-size: 12px;
-  color: var(--id-text-muted);
-}
+.thinking-toggle-btn:hover { color: var(--gb-text-primary); }
+.th-label { font-weight: 500; color: var(--gb-text-secondary); }
+.th-chevron { font-size: 11.5px; color: var(--gb-text-quaternary); }
 .thinking-content {
   margin: 6px 0 0 0;
   padding-top: 6px;
-  border-top: 1px solid var(--id-border-hairline);
+  border-top: 1px solid var(--gb-border-quaternary);
   white-space: pre-line;
-  line-height: 1.5;
-  color: var(--id-text-secondary);
+  line-height: 1.55;
+  color: var(--gb-text-secondary);
 }
 .msg-task-pill {
   font-size: 12px;
-  background: var(--id-bg-subtle);
-  border: 1px solid var(--id-border-subtle);
-  color: var(--id-text-primary);
-  padding: 6px 10px;
-  border-radius: var(--id-radius-sm);
+  background: var(--gb-bg-elevated);
+  box-shadow: inset 0 0 0 0.5px var(--gb-border-secondary);
+  color: var(--gb-text-primary);
+  padding: 5px 10px;
+  border-radius: 10px;
 }
 .msg-task-pill code {
-  font-family: var(--id-font-mono);
-  color: var(--id-accent-primary);
+  font-family: var(--gb-font-mono);
+  color: var(--gb-accent-text);
 }
 .msg-time {
-  font-family: var(--id-font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
-  color: var(--id-text-muted);
-  align-self: flex-end;
+  font-size: 11px;
+  color: var(--gb-text-quaternary);
 }
-.chat-msg-row.user .msg-time {
-  color: var(--id-text-placeholder);
+.user-time {
+  margin-top: 4px;
+  padding-inline-end: 4px;
 }
 .error-bubble {
-  background: var(--id-status-danger-soft) !important;
-  border: 1px solid var(--id-status-danger-border) !important;
-  color: var(--id-status-danger) !important;
+  background: var(--gb-danger-soft) !important;
+  background-image: none !important;
+  box-shadow: inset 0 0 0 0.5px var(--gb-danger-border) !important;
+  color: var(--gb-danger-text) !important;
 }
 .error-retry-pill {
   display: flex;
@@ -942,7 +1130,13 @@ function handleChatInputKeydown(e: KeyboardEvent) {
   font-size: 12px;
   margin-top: 4px;
   padding-top: 6px;
-  border-top: 1px dashed var(--id-status-danger-border);
+  border-top: 1px dashed var(--gb-danger-border);
+}
+.generating-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 .generating-dots {
   display: inline-flex;
@@ -954,7 +1148,7 @@ function handleChatInputKeydown(e: KeyboardEvent) {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--id-accent-primary);
+  background: var(--gb-accent);
   animation: pulse-dot 1.2s infinite ease-in-out;
 }
 .generating-dots span:nth-child(2) { animation-delay: 0.2s; }
@@ -964,85 +1158,190 @@ function handleChatInputKeydown(e: KeyboardEvent) {
   40% { opacity: 1; transform: scale(1.1); }
 }
 
+/* 3. Grok Bot Floating Bottom Prompt Island */
 .chat-input-bar {
-  padding: 12px 16px;
-  border-top: 1px solid var(--id-border-subtle);
-  background: var(--id-bg-surface);
+  position: absolute;
+  bottom: 0;
+  inset-inline: 0;
+  z-index: 12;
+  padding: 20px clamp(16px, 4vw, 36px) 16px;
+  background: linear-gradient(to top, #FFFFFF 64%, rgba(255, 255, 255, 0.90) 84%, rgba(255, 255, 255, 0));
+  pointer-events: none;
+}
+.gb-scroll-bottom-btn {
+  position: absolute;
+  top: -26px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  border: 0;
+  background: var(--gb-bg-elevated);
+  color: var(--gb-text-primary);
+  box-shadow: var(--gb-shadow-control);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background-color 140ms ease, transform 140ms var(--gb-ease-out);
+}
+.gb-scroll-bottom-btn:hover {
+  background: var(--gb-bg-elevated-hover);
+  transform: translateX(-50%) translateY(-1px);
+}
+.gb-composer-wrap {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  pointer-events: auto;
 }
 .chat-disabled-banner {
-  padding: 10px 12px;
-  background: var(--id-status-warning-soft);
-  border: 1px solid var(--id-status-warning-border);
-  color: var(--id-status-warning);
-  font-size: 12px;
+  padding: 11px 16px;
+  background: var(--gb-warn-soft);
+  color: var(--gb-warn-text);
+  font-size: 12.5px;
   text-align: center;
-  border-radius: var(--id-radius-md);
+  border-radius: 16px;
 }
-.input-controls-flex {
+.gb-composer-island {
+  width: 100%;
+  background: var(--gb-bg-elevated);
+  border: 0;
+  border-radius: 24px;
+  padding: 11px 12px 9px 16px;
+  box-shadow: var(--gb-shadow-island);
+  transition: box-shadow 180ms var(--gb-ease-out);
+}
+.gb-composer-island:focus-within {
+  box-shadow: var(--gb-shadow-island-focus);
+}
+.gb-composer-island :deep(.n-input) {
+  --n-border: none !important;
+  --n-border-hover: none !important;
+  --n-border-focus: none !important;
+  --n-box-shadow-focus: none !important;
+  --n-color: transparent !important;
+  --n-color-focus: transparent !important;
+  --n-color-disabled: transparent !important;
+  --n-text-color: var(--gb-text-primary) !important;
+  --n-placeholder-color: var(--gb-text-quaternary) !important;
+  --n-caret-color: var(--gb-text-primary) !important;
+  --n-font-size: 15px !important;
+}
+.gb-composer-island :deep(.n-input__textarea-el) {
+  padding: 2px 2px;
+  line-height: 22px;
+  font-size: 15px;
+}
+.gb-composer-island :deep(.n-input__textarea-el::placeholder),
+.gb-composer-island :deep(.n-input__placeholder) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.input-actions-bar {
   display: flex;
-  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+.composer-hint {
+  font-size: 11.5px;
+  color: var(--gb-text-quaternary);
 }
 .input-actions-col {
   display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
+  align-items: center;
+  gap: 7px;
+  margin-left: auto;
+}
+.gb-circle-cta {
+  width: 32px !important;
+  height: 32px !important;
+}
+.gb-circle-cta.is-send {
+  --n-color: var(--gb-bg-primary) !important;
+  --n-color-hover: var(--gb-bg-primary-hover) !important;
+  --n-color-pressed: #000000 !important;
+  --n-color-disabled: var(--gb-bg-primary-disabled) !important;
+  --n-border: none !important;
+  --n-border-hover: none !important;
+  --n-border-disabled: none !important;
+  --n-text-color: var(--gb-text-on-primary) !important;
+  --n-text-color-disabled: rgba(28, 28, 28, 0.30) !important;
+}
+.gb-circle-cta.is-stop {
+  --n-color: var(--gb-danger) !important;
+  --n-color-hover: #C82532 !important;
+  --n-border: none !important;
+  --n-text-color: #FFFFFF !important;
 }
 
+/* 4. Right Info Pane (Tasks) */
 .session-tasks-panel {
-  width: 300px;
-  border: 1px solid var(--id-border-subtle);
-  border-radius: var(--id-radius-lg);
-  background: var(--id-bg-surface);
+  width: 320px;
+  border: 0;
+  border-left: 1px solid var(--gb-border-tertiary);
+  background: var(--gb-bg-drawer);
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
   overflow: hidden;
 }
 .stp-header {
+  height: 60px;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--id-border-subtle);
-  background: var(--id-bg-subtle);
-  font-size: 13px;
-  color: var(--id-text-primary);
+  padding: 0 14px;
+  border-bottom: 1px solid var(--gb-border-quaternary);
+  background: var(--gb-bg-drawer);
+  font-size: 13.5px;
+  color: var(--gb-text-primary);
 }
 .stp-header strong {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 .close-btn {
-  background: none;
+  width: 28px;
+  height: 28px;
+  background: transparent;
   border: none;
   cursor: pointer;
-  color: var(--id-text-muted);
-  font-size: 13px;
-  padding: 2px 6px;
-  border-radius: var(--id-radius-sm);
-  transition: background-color var(--id-transition-fast), color var(--id-transition-fast);
+  color: var(--gb-text-tertiary);
+  font-size: 15px;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 .close-btn:hover {
-  background: var(--id-bg-hover);
-  color: var(--id-text-primary);
+  background: var(--gb-bg-hover);
+  color: var(--gb-text-primary);
 }
 .close-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--id-focus-ring);
+  outline: 2px solid var(--gb-focus-ring);
+  outline-offset: 2px;
 }
 .stp-list {
   flex: 1;
-  padding: 10px;
+  padding: 12px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 .stp-task-card {
-  background: var(--id-bg-subtle);
-  border: 1px solid var(--id-border-subtle);
-  border-radius: var(--id-radius-md);
-  padding: 10px 12px;
+  background: var(--gb-bg-elevated);
+  border: 0;
+  box-shadow: var(--gb-shadow-card);
+  border-radius: 14px;
+  padding: 11px 13px;
   font-size: 12px;
   display: flex;
   flex-direction: column;
@@ -1055,88 +1354,105 @@ function handleChatInputKeydown(e: KeyboardEvent) {
   gap: 6px;
 }
 .stp-task-code {
-  font-family: var(--id-font-mono);
+  font-family: var(--gb-font-mono);
   font-variant-numeric: tabular-nums;
   font-size: 12px;
-  color: var(--id-text-primary);
+  color: var(--gb-text-primary);
   font-weight: 600;
 }
-.stp-tool {
-  margin: 0;
-  color: var(--id-text-secondary);
-}
-.stp-artifact {
-  margin: 0;
-  color: var(--id-text-primary);
-  font-weight: 500;
-}
+.stp-tool { margin: 0; color: var(--gb-text-secondary); }
+.stp-artifact { margin: 0; color: var(--gb-text-primary); font-weight: 500; }
 .stp-logs {
-  background: var(--id-bg-terminal);
-  border: 1px solid var(--id-border-strong);
-  color: var(--id-text-terminal);
+  background: #141416;
+  color: #E4E4E7;
   padding: 8px 10px;
-  border-radius: var(--id-radius-sm);
-  font-family: var(--id-font-mono);
-  font-size: 12px;
+  border-radius: 10px;
+  font-family: var(--gb-font-mono);
+  font-size: 11.5px;
   max-height: 88px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 3px;
-  line-height: 1.45;
+  line-height: 1.48;
 }
-.stp-no-logs {
-  color: var(--id-text-placeholder);
-}
+.stp-no-logs { color: rgba(255, 255, 255, 0.42); }
 .empty-note {
-  font-size: 12px;
-  color: var(--id-text-muted);
-  padding: 20px 12px;
+  font-size: 12.5px;
+  color: var(--gb-text-tertiary);
+  padding: 24px 12px;
   text-align: center;
 }
 
+@media (max-width: 1320px) {
+  .chat-header-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .ch-leading:empty {
+    display: none;
+  }
+  .ch-center-pill {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: min(400px, 58%);
+  }
+}
 @media (max-width: 900px) {
   .single-chat-shell {
     flex-direction: column;
     min-height: 460px;
   }
-  .chat-viewport-card {
-    min-height: 420px;
-  }
+  .chat-viewport-card { min-height: 420px; }
   .session-tasks-panel {
     width: 100%;
     max-height: 280px;
+    border-left: 0;
+    border-top: 1px solid var(--gb-border-tertiary);
   }
 }
-
 @media (max-width: 760px) {
-  .ch-channels-strip {
-    border-left: none;
-    padding-left: 0;
-  }
-}
-
-@media (max-width: 640px) {
   .chat-header-bar {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-  .ch-actions {
-    width: 100%;
+    position: relative;
+    top: auto;
+    inset-inline: auto;
+    display: flex;
     flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 0;
+    padding: 8px 12px;
+    background: var(--gb-bg-pane);
+    border-bottom: 1px solid var(--gb-border-quaternary);
+    pointer-events: auto;
+  }
+  .ch-center-pill {
+    flex: 1 1 160px;
+    max-width: none;
+    min-height: 36px;
+    padding: 3px 10px 3px 5px;
+    box-shadow: none;
+    background: var(--gb-bg-quaternary);
+  }
+  .ch-model-txt,
+  .ch-channels-strip,
+  .ch-sub-line,
+  .composer-hint {
+    display: none;
   }
   .chat-messages-scroll {
-    padding: 12px;
+    padding: 14px 12px 164px;
   }
-  .msg-bubble {
-    max-width: 92%;
+}
+@media (max-width: 640px) {
+  .gb-msg-col {
+    max-width: 90%;
   }
-  .input-controls-flex {
-    flex-direction: column;
-  }
-  .input-actions-col {
-    flex-direction: row;
-    justify-content: flex-end;
+  .chat-input-bar {
+    padding: 16px 10px 12px;
   }
 }
 </style>

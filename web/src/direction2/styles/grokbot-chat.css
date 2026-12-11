@@ -1,0 +1,152 @@
+/*
+ * Grok Bot Conversation Interaction Design System
+ * Replicates Grok Bot's monochrome Apple/macOS-inspired chat surface,
+ * specular message bubbles, floating header pill, elevated composer island,
+ * and translucent hairline elevation tokens inside KikoTeam's conversation views.
+ */
+
+.conversation-workspace,
+.session-panel,
+.d2-conversations-page,
+.single-chat-shell {
+  /* 1. Neutral Surfaces */
+  --gb-bg-pane: #FFFFFF;
+  --gb-bg-chrome: #FCFCFC;
+  --gb-bg-sidebar: #F5F5F5;
+  --gb-bg-drawer: #F8F8F8;
+  --gb-bg-elevated: #FFFFFF;
+  --gb-bg-elevated-hover: #F1F1F1;
+
+  /* 2. Interactive Neutral Fills */
+  --gb-bg-hover: rgba(28, 28, 28, 0.06);
+  --gb-bg-active: rgba(28, 28, 28, 0.08);
+  --gb-bg-primary: #1C1C1C;
+  --gb-bg-primary-hover: #363636;
+  --gb-bg-primary-disabled: rgba(28, 28, 28, 0.15);
+  --gb-bg-secondary: rgba(28, 28, 28, 0.06);
+  --gb-bg-secondary-hover: rgba(28, 28, 28, 0.10);
+  --gb-bg-secondary-active: rgba(28, 28, 28, 0.16);
+  --gb-bg-quaternary: rgba(28, 28, 28, 0.035);
+
+  /* 3. Transcript Message Bubbles */
+  --gb-bubble-user-fill: #1C1C1C;
+  --gb-bubble-user-sheen: linear-gradient(to bottom, rgba(255, 255, 255, 0.06), transparent);
+  --gb-bubble-user-text: #FFFFFF;
+  --gb-bubble-agent-fill: rgba(28, 28, 28, 0.055);
+  --gb-bubble-agent-sheen: linear-gradient(to bottom, rgba(255, 255, 255, 0.16), transparent);
+  --gb-bubble-agent-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -0.5px 0 rgba(255, 255, 255, 0.14),
+    inset 0 0 0 0.5px rgba(28, 28, 28, 0.06);
+  --gb-bubble-radius: 18px;
+  --gb-bubble-radius-grouped: 6px;
+
+  /* 4. Text Hierarchy */
+  --gb-text-primary: #1C1C1C;
+  --gb-text-secondary: rgba(28, 28, 28, 0.68);
+  --gb-text-tertiary: rgba(28, 28, 28, 0.54);
+  --gb-text-quaternary: rgba(28, 28, 28, 0.38);
+  --gb-text-on-primary: #FFFFFF;
+
+  /* 5. Hairline Translucent Borders */
+  --gb-border-primary: rgba(28, 28, 28, 0.22);
+  --gb-border-secondary: rgba(28, 28, 28, 0.12);
+  --gb-border-tertiary: rgba(28, 28, 28, 0.08);
+  --gb-border-quaternary: rgba(28, 28, 28, 0.06);
+  --gb-focus-ring: #1E86FC;
+
+  /* 6. Semantic Accents */
+  --gb-accent: #1680F3;
+  --gb-accent-hover: #126FD4;
+  --gb-accent-text: #0B6DD3;
+  --gb-accent-soft: rgba(30, 134, 252, 0.09);
+  --gb-accent-border: rgba(30, 134, 252, 0.22);
+
+  --gb-success: #10AB61;
+  --gb-success-text: #00854A;
+  --gb-success-soft: rgba(20, 193, 111, 0.10);
+  --gb-success-border: rgba(20, 193, 111, 0.22);
+
+  --gb-warn: #DA830E;
+  --gb-warn-text: #AA6300;
+  --gb-warn-soft: rgba(245, 147, 18, 0.10);
+  --gb-warn-border: rgba(245, 147, 18, 0.24);
+
+  --gb-danger: #E72E3B;
+  --gb-danger-text: #CD2834;
+  --gb-danger-soft: rgba(251, 43, 62, 0.09);
+  --gb-danger-border: rgba(251, 43, 62, 0.22);
+
+  /* 7. Typography */
+  --gb-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --gb-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "JetBrains Mono", monospace;
+  --gb-prose-size: 15px;
+  --gb-prose-line: 22px;
+  --gb-prose-pad-y: 7px;
+
+  /* 8. Multi-Layered Specular & Ambient Shadows */
+  --gb-shadow-pill-resting:
+    inset 0 0 0 0.5px rgba(28, 28, 28, 0.11),
+    0 1px 2px rgba(28, 28, 28, 0.04);
+  --gb-shadow-pill:
+    inset 0 0 0 0.5px rgba(28, 28, 28, 0.12),
+    0 2px 6px rgba(28, 28, 28, 0.07),
+    0 6px 16px rgba(28, 28, 28, 0.06);
+  --gb-shadow-island:
+    0 0 0 0.5px rgba(28, 28, 28, 0.11),
+    0 1px 4px rgba(28, 28, 28, 0.06),
+    0 6px 16px rgba(28, 28, 28, 0.04);
+  --gb-shadow-island-focus:
+    0 0 0 0.5px rgba(28, 28, 28, 0.16),
+    0 2px 8px rgba(28, 28, 28, 0.09),
+    0 12px 28px rgba(28, 28, 28, 0.08);
+  --gb-shadow-card:
+    0 0 0 0.5px rgba(28, 28, 28, 0.09),
+    0 1px 3px rgba(28, 28, 28, 0.05),
+    0 4px 12px rgba(28, 28, 28, 0.03);
+  --gb-shadow-control:
+    inset 0 0 0 0.5px rgba(28, 28, 28, 0.10),
+    0 1px 4px rgba(28, 28, 28, 0.10);
+  --gb-shadow-active-item:
+    0 0 0 0.5px rgba(28, 28, 28, 0.08),
+    0 1px 3px rgba(28, 28, 28, 0.06);
+
+  /* 9. Motion */
+  --gb-ease-spring: cubic-bezier(0.23, 1, 0.32, 1);
+  --gb-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  font-family: var(--gb-font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+@keyframes gb-msg-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes gb-overlay-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes gb-pulse-ring {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.18);
+    opacity: 0.72;
+  }
+}

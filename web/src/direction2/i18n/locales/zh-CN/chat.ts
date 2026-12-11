@@ -407,6 +407,9 @@ const chat = {
   'session.placeholder.task': '给此任务补充要求，按顺序接续执行...',
   'session.placeholder.chat': '发送消息，任务执行期间仍可继续对话',
   'session.composerHint': 'Enter 发送 · Shift + Enter 换行',
+  'session.copyMessage': '复制消息',
+  'session.copiedMessage': '已复制消息',
+  'session.scrollToBottom': '回到底部',
 
   // Platform conversations view
   'platform.error.agentPageDuplicate': '员工分页响应重复或页码错误',
@@ -471,6 +474,7 @@ const chat = {
   'conversations.title': '工作区对话',
   'conversations.subtitle': '选择 AI 员工下发工作指令或跟进协作进展。',
   'conversations.manageCurrentEmployee': '管理当前员工配置',
+  'conversations.manageShort': '配置',
   'conversations.error.title': '无法加载工作区对话列表',
   'conversations.error.retry': '重试加载',
   'conversations.sidebar.title': '可协作 AI 员工',
@@ -502,6 +506,9 @@ const chat = {
   'single.error.loadSessionTitle': '无法加载与「{name}」的会话',
   'single.error.reloadSession': '重新加载会话',
   'single.emptyHint': '暂无历史协同记录，请在下方输入框直接向「{name}」下达工作指令。',
+  'single.emptyTitle': '与「{name}」开始协作',
+  'single.emptyHintWithRole': '{role}。暂无历史协同记录，请在下方输入框直接向「{name}」下达工作指令。',
+  'single.composerHint': 'Enter 发送 · Shift/Ctrl+Enter 换行',
   'single.thinking.collapse': '收起 ▲',
   'single.thinking.expand': '展开详情 ▼',
   'single.linkedTask': '已关联任务：',

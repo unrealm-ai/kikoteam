@@ -10,7 +10,7 @@ const props = withDefaults(
     assistantBusy?: boolean | undefined;
     preset?: string | null | undefined;
     identityKey?: string | undefined;
-    size?: 'sm' | 'md' | 'lg' | 'xl' | undefined;
+    size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | undefined;
     rounded?: 'circle' | 'square' | undefined;
   }>(),
   {
@@ -70,6 +70,11 @@ const initial = computed(() => {
 }
 .d2-emp-avatar--square {
   border-radius: 10px;
+}
+.d2-emp-avatar--xs {
+  width: 26px;
+  height: 26px;
+  font-size: 11px;
 }
 .d2-emp-avatar--sm {
   width: 36px;

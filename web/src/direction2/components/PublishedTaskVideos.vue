@@ -44,11 +44,14 @@ function content(id: string) {
   width: 100%;
   max-width: 40rem;
   max-height: 24rem;
-  background: #111;
-  border-radius: 8px;
+  background: #141416;
+  border-radius: 14px;
+  box-shadow: 0 0 0 0.5px rgba(28, 28, 28, 0.12);
 }
 .published-video figcaption {
-  margin-top: 6px;
+  margin-top: 7px;
+  font-size: 12px;
+  color: var(--gb-text-tertiary, var(--id-text-muted));
   overflow-wrap: anywhere;
 }
 </style>

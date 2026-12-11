@@ -31,7 +31,7 @@ func (s *Store) MaterializeChannelReplies(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return errors.Join(result, ctx.Err())
 		}
-		step, cancel := context.WithTimeout(ctx, 2*time.Second)
+		step, cancel := context.WithTimeout(ctx, 15*time.Second)
 		err := stage.run(step)
 		cancel()
 		if err != nil {

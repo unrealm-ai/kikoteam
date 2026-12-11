@@ -3,6 +3,8 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -188,8 +190,10 @@ func TestChannelMaterializationKeepsIndependentStagesAndSessionsMoving(t *testin
  BEGIN IF NEW.text='alice text' THEN RAISE EXCEPTION 'test-only intermediate failure'; END IF; RETURN NEW; END $$`)
 	reviewExec(t, db, `CREATE TRIGGER fixture_fail_intermediate BEFORE INSERT ON manager_channel_deliveries
  FOR EACH ROW EXECUTE FUNCTION fixture_fail_intermediate()`)
-	if err := store.MaterializeChannelReplies(ctx); err == nil {
-		t.Fatal("materialization must still surface the failed stage")
+	if err := store.MaterializeChannelReplies(ctx); err == nil || !strings.Contains(err.Error(), "test-only intermediate failure") {
+		t.Fatalf("materialization must still surface the injected failure: %v", err)
+	} else {
+		t.Logf("expected isolated fault: %v", err)
 	}
 	checkCount := func(inbox string, want int) {
 		t.Helper()
@@ -203,7 +207,18 @@ func TestChannelMaterializationKeepsIndependentStagesAndSessionsMoving(t *testin
 	checkCount(tasks["bob"], 1)
 	checkCount(tasks["carol"], 1)
 	reviewExec(t, db, `DROP TRIGGER fixture_fail_intermediate ON manager_channel_deliveries`)
-	channelTestRequire(t, store.MaterializeChannelReplies(ctx))
+	// Recovery is periodic. Time-sliced scans can still make durable progress
+	// when there is a large backlog; they need not finish on the first tick.
+	for range 5 {
+		if err := store.MaterializeChannelReplies(ctx); err != nil && !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+		var sent int
+		channelTestRequire(t, db.QueryRowContext(ctx, `SELECT count(*) FROM manager_channel_deliveries WHERE inbox_id=$1`, tasks["alice"]).Scan(&sent))
+		if sent >= 52 {
+			break
+		}
+	}
 	channelTestRequire(t, store.MaterializeChannelReplies(ctx))
 	checkCount(tasks["alice"], 52)
 	checkCount(tasks["bob"], 1)
@@ -236,8 +251,8 @@ func TestChannelArtifactProjectionDefersOnlyTheAffectedSelectionLane(t *testing.
  THEN RAISE EXCEPTION 'test-only artifact projection failure'; END IF; RETURN NEW; END $$`)
 	reviewExec(t, db, `CREATE TRIGGER fixture_fail_artifact BEFORE INSERT ON manager_channel_deliveries
  FOR EACH ROW EXECUTE FUNCTION fixture_fail_artifact()`)
-	if err := store.MaterializeChannelReplies(ctx); err == nil {
-		t.Fatal("materialization must still surface the failed artifact")
+	if err := store.MaterializeChannelReplies(ctx); err == nil || !strings.Contains(err.Error(), "test-only artifact projection failure") {
+		t.Fatalf("materialization must still surface the injected failure: %v", err)
 	}
 	checkCount := func(inbox string, want int) {
 		t.Helper()

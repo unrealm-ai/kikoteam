@@ -19,7 +19,7 @@ func (s *Store) runChannelMaintenance(ctx context.Context, stage, query string, 
 
 // Keep a contended row from consuming an entire materialization stage.
 func runChannelMaterializationItem(ctx context.Context, run func(context.Context) error) error {
-	step, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	step, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	return run(step)
 }

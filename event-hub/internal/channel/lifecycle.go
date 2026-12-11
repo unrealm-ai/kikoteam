@@ -167,7 +167,7 @@ func RunGroupChecks(ctx context.Context, backend *Backend, lookup func(string) (
 			Items []groupCheck `json:"items"`
 		}
 		if err := backend.request(ctx, "POST", "/api/internal/v1/channel-groups/claim", nil, &batch); err != nil {
-			return err
+			return workerFailure("group_checks", "claim", err)
 		}
 		for _, j := range batch.Items {
 			if err := processGroupCheck(ctx, backend, lookup, checkFeishuMembership, j); err != nil {

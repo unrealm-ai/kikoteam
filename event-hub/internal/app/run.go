@@ -128,23 +128,32 @@ func Run(ctx context.Context, cfg Config, files fs.FS, work Work, logger *slog.L
 		workerDone <- work.Run(workCtx, session)
 	}()
 	workerFinished, monitorFinished := false, false
+	stopSource := "process_context"
 	select {
 	case <-runCtx.Done():
 		if ctx.Err() == nil {
 			retErr = context.Cause(runCtx)
 		}
 	case <-session.Context().Done():
+		stopSource = "leader_session"
 		retErr = context.Cause(session.Context())
 	case err := <-workerDone:
+		stopSource = "worker"
 		workerFinished = true
 		if err == nil {
 			err = errors.New("leader worker exited unexpectedly")
 		}
 		retErr = err
 	case err := <-monitorDone:
+		stopSource = "leader_monitor"
 		monitorFinished = true
 		retErr = fmt.Errorf("monitor: %w", err)
 	}
+	attrs := []any{"event", "shutdown.started", "source", stopSource, "session_pid", session.PID()}
+	if retErr != nil {
+		attrs = append(attrs, ErrorAttrs(retErr)...)
+	}
+	logger.Info("event hub shutdown started", attrs...)
 	set("stopping", session.PID())
 	graceful := ctx.Err() != nil && retErr == nil && session.Context().Err() == nil
 	if graceful {

@@ -290,11 +290,11 @@ func (s *Supervisor) Run(ctx context.Context, _ *election.Session) error {
 		case <-ctx.Done():
 			return nil
 		case <-deliveryDone:
-			return deliveryErr
+			return workerFailure("reply", "run", deliveryErr)
 		case <-historyDone:
-			return historyErr
+			return workerFailure("history", "run", historyErr)
 		case <-groupDone:
-			return groupErr
+			return workerFailure("group_checks", "run", groupErr)
 		case err := <-done:
 			if !errors.Is(err, http.ErrServerClosed) {
 				return errors.New("channel control server failed")

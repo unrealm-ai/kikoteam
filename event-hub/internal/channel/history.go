@@ -48,7 +48,7 @@ func runHistory(ctx context.Context, b *Backend, lookup func(string) (Binding, b
 			Items []channelhistory.Job `json:"items"`
 		}
 		if err := b.request(ctx, "POST", "/api/internal/v1/channel-history/claim", map[string]int{"limit": 1}, &batch); err != nil {
-			return err
+			return workerFailure("history", "claim", err)
 		}
 		for _, j := range batch.Items {
 			if err := processHistory(ctx, b, lookup, fetch, j); err != nil {

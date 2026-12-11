@@ -214,7 +214,7 @@ cd kikoteam
 | `./start.sh` / `./start.sh up` | 使用当前本地代码构建并启动 |
 | `./start.sh --update` | 快进拉取当前分支上游更新后再构建启动 |
 | `./start.sh status` | 查看各容器运行与健康检查状态 |
-| `./start.sh logs` | 查看服务日志 |
+| `./start.sh logs` | 查看本项目各容器的退出码、OOM、重启次数和当前错误分类、近期停止事件和服务日志 |
 | `./start.sh down` | 停止容器（保留数据库卷与 `~/.kiko` 工作目录） |
 
 </details>

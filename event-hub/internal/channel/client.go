@@ -74,7 +74,7 @@ func (b *Backend) request(ctx context.Context, method, path string, in, out any)
 	req.Header.Set("Content-Type", "application/json")
 	resp, e := b.HTTP.Do(req)
 	if e != nil {
-		return errors.New("channel backend unavailable")
+		return classifyBackendFailure(e)
 	}
 	defer resp.Body.Close() //nolint:errcheck // Read-only HTTP body cleanup.
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -82,7 +82,7 @@ func (b *Backend) request(ctx context.Context, method, path string, in, out any)
 	}
 	if out != nil {
 		if e = json.NewDecoder(io.LimitReader(resp.Body, responseLimit(path))).Decode(out); e != nil {
-			return errors.New("invalid channel backend response")
+			return backendInvalidResponse
 		}
 	}
 	return nil

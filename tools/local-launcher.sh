@@ -472,12 +472,67 @@ compose_xhs_exec() (
     compose_exec "$@"
 )
 
+# Probe only this Compose project's containers and print fixed diagnostic fields.
+# Docker runtime errors may contain arbitrary paths or values; classify, don't echo.
+docker_state_snapshot() (
+    project=kikoteam-local
+    ids=$("$DOCKER" ps -aq --filter "label=com.docker.compose.project=$project" 2>/dev/null) || return 1
+    [ -n "$ids" ] || return 0
+    set -f
+    # Docker returns one hex container ID per line. Positional arguments are the
+    # only inputs passed through to inspect; never print config, mounts or Env.
+    # shellcheck disable=SC2086
+    set -- $ids
+    for id do
+        case $id in ''|*[!0-9a-f]*) return 1 ;; esac
+    done
+    fmt='{{index .Config.Labels "com.docker.compose.service"}}|{{slice .Id 0 12}}|{{.State.Status}}|{{with index .State "Health"}}{{.Status}}{{else}}none{{end}}|{{.State.ExitCode}}|{{.State.OOMKilled}}|{{.RestartCount}}|{{.HostConfig.RestartPolicy.Name}}|{{.State.StartedAt}}|{{.State.FinishedAt}}|{{json .State.Error}}'
+    facts=$("$DOCKER" inspect --type container --format "$fmt" "$@" 2>/dev/null) || return 1
+    printf '%s\n' "$facts" | awk -F'|' '
+        $1 ~ /^[a-zA-Z0-9_-]+$/ && $2 ~ /^[a-f0-9]+$/ && NF >= 11 {
+            message = tolower($11)
+            for (i = 12; i <= NF; i++) message = message "|" tolower($i)
+            code = "none"
+            if (index(message, "alreadyexists") || index(message, "already exists")) code = "runtime_task_already_exists"
+            else if (index(message, "permission denied")) code = "runtime_permission_denied"
+            else if ($11 != "\"\"") code = "runtime_error"
+            printf "event=docker.container_state service=%s container=%s state=%s health=%s exit_code=%s oom_killed=%s restart_count=%s restart_policy=%s started_at=%s finished_at=%s error_code=%s\n", $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,code
+        }'
+)
+
+docker_recent_stops() (
+    until=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+    fmt='{{index .Actor.Attributes "com.docker.compose.service"}}|{{.Actor.ID}}|{{.Action}}|{{.Time}}|{{index .Actor.Attributes "exitCode"}}|{{index .Actor.Attributes "signal"}}'
+    events=$("$DOCKER" events --since 24h --until "$until" --filter type=container \
+        --filter label=com.docker.compose.project=kikoteam-local \
+        --filter event=die --filter event=stop --filter event=restart --filter event=oom --filter event=kill \
+        --format "$fmt" 2>/dev/null) || return 1
+    printf '%s\n' "$events" | awk -F'|' '
+        $1 ~ /^[a-zA-Z0-9_-]+$/ && $2 ~ /^[a-f0-9]+$/ && $3 ~ /^(die|stop|restart|oom|kill)$/ && $4 ~ /^[0-9]+$/ {
+            exit_code = ($5 ~ /^[0-9]+$/) ? $5 : "none"
+            signal = ($6 ~ /^[0-9]+$/) ? $6 : "none"
+            printf "event=docker.container_event service=%s container=%s action=%s time_unix=%s exit_code=%s signal=%s\n", $1,substr($2,1,12),$3,$4,exit_code,signal
+        }'
+)
+
+compose_diagnostics() {
+    run_step 'Docker container diagnostics' 8 docker_state_snapshot ||
+        printf '%s\n' 'Docker container diagnostics unavailable.' >&2
+    run_step 'Recent Docker stop events' 5 docker_recent_stops ||
+        printf '%s\n' 'Recent Docker stop events unavailable.' >&2
+}
+
 compose_step() {
     label=$1
     budget=$2
     shift 2
-    run_step "$label" "$budget" compose_exec "$@" ||
-        die 'Local startup failed. Check Docker Compose availability, ports and service logs; no data was deleted.'
+    if run_step "$label" "$budget" compose_exec "$@"; then
+        return 0
+    fi
+    case $1 in
+        up|stop|down) compose_diagnostics ;;
+    esac
+    die 'Local startup failed. Check Docker Compose availability, ports and service logs; no data was deleted.'
 }
 
 start_xhs_runtime() {
@@ -636,5 +691,5 @@ case $command in
         compose_include_xhs=yes compose_step 'Compose down' 180 --profile maintenance down
         stop_codex_watcher ;;
     status) compose_include_xhs=yes compose_step 'Compose status' 180 ps ;;
-    logs) compose_include_xhs=yes compose_step 'Compose logs' 180 logs --tail 100 ;;
+    logs) compose_diagnostics; compose_include_xhs=yes compose_step 'Compose logs' 180 logs --tail 100 ;;
 esac

@@ -55,6 +55,21 @@ class Launcher(unittest.TestCase):
         self.stub("docker", r"""
 printf '%s\n' "$*" >> "$TRACE"
 case "$*" in
+  'ps -aq --filter label=com.docker.compose.project=kikoteam-local')
+    [ "${DIAG_FIXTURE:-}" != yes ] || printf '%s\n' abcdef012345 012345abcdef
+    exit 0 ;;
+  'inspect --type container --format '*)
+    if [ "${DIAG_FIXTURE:-}" = yes ]; then
+      printf '%s\n' 'event-hub|abcdef012345|exited|none|1|false|4|unless-stopped|start-ts|finish-ts|"failed to create task: AlreadyExists | redact-secret"'
+      printf '%s\n' 'postgres|012345abcdef|exited|none|137|true|0|unless-stopped|start-ts|finish-ts|""'
+    fi
+    exit 0 ;;
+  'events --since 24h --until '*)
+    if [ "${DIAG_FIXTURE:-}" = yes ]; then
+      printf '%s\n' 'event-hub|abcdef012345|kill|1796940000||15'
+      printf '%s\n' 'event-hub|abcdef012345|die|1796940001|1|'
+    fi
+    exit 0 ;;
   'volume ls'*) [ "${OLD_VOLUME:-}" != yes ] || printf '%s\n' kikoteam-local-postgres-data; exit 0 ;;
   'volume inspect '*) [ "${OLD_VOLUME:-}" = yes ]; exit $? ;;
   *' build backend event-hub agent-engine'*) [ "${FAIL_BUILD:-}" != yes ]; exit $? ;;
@@ -118,6 +133,19 @@ exit 0
 
     def commands(self):
         return self.trace.read_text().splitlines() if self.trace.exists() else []
+
+    def test_logs_report_container_exit_and_restart_without_raw_runtime_text(self):
+        self.launch("init")
+        result = self.launch("logs", DIAG_FIXTURE="yes")
+        self.assertIn("service=event-hub container=abcdef012345 state=exited", result.stdout)
+        self.assertIn("exit_code=1 oom_killed=false restart_count=4", result.stdout)
+        self.assertIn("error_code=runtime_task_already_exists", result.stdout)
+        self.assertIn("exit_code=137 oom_killed=true", result.stdout)
+        self.assertIn("action=kill time_unix=1796940000 exit_code=none signal=15", result.stdout)
+        self.assertIn("action=die time_unix=1796940001 exit_code=1 signal=none", result.stdout)
+        self.assertNotIn("redact-secret", result.stdout + result.stderr)
+        self.assertTrue(self.commands()[-1].endswith(" logs --tail 100"))
+        self.assertIn("ps -aq --filter label=com.docker.compose.project=kikoteam-local", self.commands())
 
     def test_no_python_default_up_and_compose_order(self):
         (self.root / ".git").mkdir()

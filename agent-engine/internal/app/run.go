@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -15,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -82,17 +82,47 @@ func Load() (Config, error) {
 	return c, nil
 }
 
+type runtimeFailure struct {
+	operation string
+	cause     error
+}
+
+func (e *runtimeFailure) Error() string { return e.cause.Error() }
+func (e *runtimeFailure) Unwrap() error { return e.cause }
+
+func RuntimeFailureAttrs(err error) []any {
+	operation := "run"
+	var failure *runtimeFailure
+	if errors.As(err, &failure) {
+		operation = failure.operation
+	}
+	code := "operation_failed"
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		code = "timeout"
+	case errors.Is(err, context.Canceled):
+		code = "canceled"
+	case errors.Is(err, syscall.EADDRINUSE):
+		code = "address_in_use"
+	case errors.Is(err, os.ErrPermission):
+		code = "permission_denied"
+	case errors.Is(err, os.ErrNotExist):
+		code = "not_found"
+	}
+	return []any{"operation", operation, "error_code", code}
+}
+
 func Run(ctx context.Context, c Config, log *slog.Logger) error {
 	ctx, cancelWorkers := context.WithCancel(ctx)
 	defer cancelWorkers()
 	for _, name := range []string{"agent-engine/node_modules/.bin/pi", "agent-engine/scripts/pi.sh"} {
 		if _, err := os.Stat(filepath.Join(c.RepoRoot, name)); err != nil {
-			return fmt.Errorf("runtime dependency missing: %s", name)
+			return &runtimeFailure{"check_runtime_dependencies", err}
 		}
 	}
 	db, err := sql.Open("pgx", c.DSN)
 	if err != nil {
-		return err
+		return &runtimeFailure{"open_database", err}
 	}
 	defer func() {
 		if e := db.Close(); e != nil {
@@ -102,7 +132,7 @@ func Run(ctx context.Context, c Config, log *slog.Logger) error {
 	db.SetMaxOpenConns(20)
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", c.Address)
 	if err != nil {
-		return err
+		return &runtimeFailure{"listen_http", err}
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
@@ -127,11 +157,11 @@ func Run(ctx context.Context, c Config, log *slog.Logger) error {
 	id := runtime.NewID()
 	lifetime, err := lockLifetime(c.Root, id)
 	if err != nil {
-		return fmt.Errorf("lock Engine lifetime: %w", err)
+		return &runtimeFailure{"lock_engine_lifetime", err}
 	}
 	defer func() { _ = lifetime.Close() }() //nolint:errcheck // The kernel releases this descriptor on exit.
 	if err := runtime.ValidateNodeRoots(c.Root); err != nil {
-		return err
+		return &runtimeFailure{"validate_storage_roots", err}
 	}
 	backend := &integration.Backend{URL: c.BackendURL, Token: c.Token, EngineID: id, HTTP: &http.Client{Timeout: 15 * time.Second}}
 	sandboxes := &runtime.Sandboxes{Backend: backend, Lifetime: lifetime, Root: c.Root, Binary: filepath.Join(c.RepoRoot, "sandbox-runner/bin/sandbox-runner"), Builtin: filepath.Join(c.RepoRoot, "sandbox-runner/builtin-mcp/dist/http-main.js"), Log: log}
@@ -156,6 +186,7 @@ func Run(ctx context.Context, c Config, log *slog.Logger) error {
 	defer tick.Stop()
 	for {
 		if ctx.Err() != nil {
+			log.Info("Engine shutdown started", "event", "shutdown.started", "engine_id", id)
 			ready.Store(false)
 			cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			seq++
@@ -193,7 +224,7 @@ func Run(ctx context.Context, c Config, log *slog.Logger) error {
 		case <-ctx.Done():
 		case err = <-serveErr:
 			if !errors.Is(err, http.ErrServerClosed) {
-				return err
+				return &runtimeFailure{"serve_http", err}
 			}
 			return nil
 		case <-tick.C:

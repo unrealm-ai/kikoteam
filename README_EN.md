@@ -215,7 +215,7 @@ If local Codex is signed in and available, the workbench asks whether KIKO Assis
 | `./start.sh` / `./start.sh up` | Build and start using the local repository |
 | `./start.sh --update` | Fast-forward pull upstream changes on the current branch, then rebuild and start |
 | `./start.sh status` | Show container status and health checks |
-| `./start.sh logs` | Stream service logs |
+| `./start.sh logs` | Show this project’s container exit codes, OOM state, restart counts, current error categories, recent stop events, and service logs |
 | `./start.sh down` | Stop containers (preserves database volume and `~/.kiko` workspace directory) |
 
 </details>

@@ -35,7 +35,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	if err := app.Run(ctx, cfg, postgres.Files(), work, logger); err != nil {
-		logger.Error("event hub exited", append([]any{"event", "process.failed"}, app.ErrorAttrs(err)...)...)
+		logger.Error("event hub exited", append([]any{"event", "process.failed", "exit_code", 1}, app.ErrorAttrs(err)...)...)
 		os.Exit(1) // Also terminates workers that exceeded the shutdown budget.
+	}
+	// This context can only receive a process signal; its cause never contains user input.
+	if cause := context.Cause(ctx); cause != nil {
+		logger.Info("event hub stopped", "event", "process.stopped", "exit_code", 0, "reason", cause.Error())
 	}
 }

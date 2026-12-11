@@ -46,7 +46,7 @@ func runReplyDeliveries(ctx context.Context, b *Backend, lookup func(string) (Bi
 		func(ctx context.Context, limit int) (replyBatch, error) {
 			var batch replyBatch
 			err := b.request(ctx, "POST", b.deliveryPath()+"/claim", map[string]int{"limit": limit}, &batch)
-			return batch, err
+			return batch, workerFailure(b.deliveryKind(), "claim", err)
 		},
 		func(ctx context.Context, d Delivery) error {
 			if err := deliver(ctx, b, lookup, send, d); err != nil && ctx.Err() == nil && b.Logger != nil {

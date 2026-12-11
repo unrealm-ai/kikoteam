@@ -50,8 +50,14 @@ import (
 	"time"
 )
 
-func Run(stderr io.Writer, version string) int {
-	log := slog.New(slog.NewJSONHandler(stderr, nil)).With("service", "backend", "version", version)
+func Run(stderr io.Writer, version string) (exitCode int) {
+	log := slog.New(slog.NewJSONHandler(stderr, nil)).With("service", "backend", "version", version, "process_pid", os.Getpid())
+	started := false
+	defer func() {
+		if started {
+			log.Info("Backend exited", "event", "process.exited", "exit_code", exitCode)
+		}
+	}()
 	cfg, err := config.Load()
 	if err != nil {
 		log.Error("Invalid configuration", "event", "startup.invalid_config", "error_code", "invalid_config", "reason", err.Error())
@@ -320,7 +326,13 @@ func Run(stderr io.Writer, version string) int {
 			log.Error("Invitation dispatcher shutdown timed out", "event", "shutdown.delivery_timeout", "error_code", "shutdown_timeout")
 		}
 	}()
-	return serveHTTP(ctx, server, listener, log)
+	started = true
+	exitCode = serveHTTP(ctx, server, listener, log)
+	// NotifyContext was created from Background and has only signal causes here.
+	if cause := context.Cause(ctx); cause != nil {
+		log.Info("Backend stopping", "event", "shutdown.requested", "reason", cause.Error())
+	}
+	return exitCode
 }
 
 func serveHTTP(ctx context.Context, server *http.Server, listener net.Listener, log *slog.Logger) int {
@@ -334,6 +346,7 @@ func serveHTTP(ctx context.Context, server *http.Server, listener net.Listener, 
 			return 1
 		}
 	case <-ctx.Done():
+		log.Info("Backend HTTP shutdown started", "event", "shutdown.started")
 		shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
 		if err := server.Shutdown(shutdown); err != nil {

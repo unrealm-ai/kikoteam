@@ -4,67 +4,128 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 )
 
 type webGroupJob struct {
 	id, group, message, agent, actor, workspace string
-	seq, groupEpoch, agentEpoch, memberEpoch    int64
+	seq, groupEpoch, agentEpoch                 int64
 }
 
+const webGroupQueueLimit = 100
+
+type webGroupInboxCursor struct {
+	createdAt *time.Time
+	id        string
+}
+
+const webGroupInboxAuthorized = `EXISTS(
+ SELECT FROM platform_web_group_agents ga JOIN platform_web_group_members gm ON gm.group_id=ga.group_id
+ WHERE ga.group_id=n.group_id AND ga.agent_id=n.agent_id AND gm.user_id=n.sender_id
+   AND g.admission_epoch=n.group_epoch AND ga.admission_epoch=n.agent_epoch AND gm.admission_epoch=n.member_epoch
+   AND platform_web_group_agent_allowed(g.workspace_id,n.group_id,n.agent_id,n.sender_id)
+)`
+
+// A full live queue cannot accept its next message. The eligibility check is
+// only a scheduling hint: the transaction below still checks auth and capacity
+// under their original locks. A revoked head remains eligible for rejection.
+const webGroupInboxCandidate = `SELECT n.id,n.group_id,m.workspace_id,m.created_at
+ FROM manager_web_group_inbox n
+ JOIN manager_web_group_messages m ON m.id=n.message_id
+ JOIN platform_web_groups g ON g.id=n.group_id
+ WHERE n.status='pending'
+ AND ($1::timestamptz IS NULL OR (m.created_at,n.id)>($1,NULLIF($2,'')::uuid))
+ AND NOT EXISTS(SELECT FROM manager_web_group_inbox p
+  WHERE p.group_id=n.group_id AND p.agent_id=n.agent_id AND p.status='pending' AND p.message_seq<n.message_seq)
+ AND CASE WHEN EXISTS(
+  SELECT FROM manager_conversations c
+  JOIN manager_sessions s ON s.conversation_id=c.id AND s.mode='chat'
+  JOIN manager_inputs i ON i.session_id=s.id AND i.status='queued'
+  WHERE c.web_group_id=n.group_id AND c.agent_id=n.agent_id
+    AND c.web_group_epoch=n.group_epoch AND c.web_group_agent_epoch=n.agent_epoch
+  LIMIT 1 OFFSET $3
+ ) THEN NOT ` + webGroupInboxAuthorized + ` ELSE true END
+ ORDER BY m.created_at,n.id LIMIT 1 FOR SHARE OF g SKIP LOCKED`
+
 func (s *Store) ProcessWebGroupInbox(ctx context.Context) error {
-	var job webGroupJob
-	err := s.DB.QueryRowContext(ctx, `SELECT n.id,n.group_id,m.workspace_id FROM manager_web_group_inbox n JOIN manager_web_group_messages m ON m.id=n.message_id WHERE n.status='pending' AND NOT EXISTS(SELECT 1 FROM manager_web_group_inbox p WHERE p.group_id=n.group_id AND p.agent_id=n.agent_id AND p.status='pending' AND p.message_seq<n.message_seq) ORDER BY n.message_seq,n.id LIMIT 1`).Scan(&job.id, &job.group, &job.workspace)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+	var after webGroupInboxCursor
+	// Capacity is screened across all lanes in SQL. Bound race/lock retries
+	// within this call, walking past the skipped heads rather than busy looping.
+	for range 8 {
+		next, processed, err := s.tryWebGroupInbox(ctx, after)
+		var pg *pgconn.PgError
+		if err != nil {
+			if next.createdAt == nil || !errors.As(err, &pg) || pg.Code != "55P03" {
+				return err
+			}
+		} else if processed || next.createdAt == nil {
+			return nil
+		}
+		after = next
 	}
-	if err != nil {
-		return err
-	}
+	return nil
+}
+
+func (s *Store) tryWebGroupInbox(ctx context.Context, after webGroupInboxCursor) (webGroupInboxCursor, bool, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return webGroupInboxCursor{}, false, err
 	}
 	defer func() { _ = tx.Rollback() }() //nolint:errcheck // Commit owns success.
-	// Even archived groups are locked so stale work can be durably rejected.
-	var locked string
-	if err = tx.QueryRowContext(ctx, `SELECT id FROM platform_web_groups WHERE id=$1 FOR SHARE`, job.group).Scan(&locked); err != nil {
-		return err
-	}
-	err = tx.QueryRowContext(ctx, `SELECT message_id,agent_id,sender_id,message_seq,group_epoch,agent_epoch,member_epoch FROM manager_web_group_inbox WHERE id=$1 AND status='pending' FOR UPDATE SKIP LOCKED`, job.id).Scan(&job.message, &job.agent, &job.actor, &job.seq, &job.groupEpoch, &job.agentEpoch, &job.memberEpoch)
+	var job webGroupJob
+	var createdAt time.Time
+	err = tx.QueryRowContext(ctx, webGroupInboxCandidate, after.createdAt, after.id, webGroupQueueLimit-1).Scan(&job.id, &job.group, &job.workspace, &createdAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return webGroupInboxCursor{}, false, nil
 	}
 	if err != nil {
-		return err
+		return webGroupInboxCursor{}, false, err
 	}
+	next := webGroupInboxCursor{createdAt: &createdAt, id: job.id}
+	// Keep group-first lock order. The group scan skips unavailable group rows;
+	// bound waits on subsequent session, conversation and other row locks.
+	if _, err = tx.ExecContext(ctx, `SET LOCAL lock_timeout = '100ms'`); err != nil {
+		return next, false, err
+	}
+	processed, err := s.processWebGroupJob(ctx, tx, job)
+	return next, processed, err
+}
+
+func (s *Store) processWebGroupJob(ctx context.Context, tx *sql.Tx, job webGroupJob) (bool, error) {
 	var allowed bool
-	var floor int64
-	err = tx.QueryRowContext(ctx, `SELECT platform_web_group_agent_allowed(g.workspace_id,g.id,ga.agent_id,gm.user_id) AND g.admission_epoch=$4 AND ga.admission_epoch=$5 AND gm.admission_epoch=$6,0::bigint FROM platform_web_groups g JOIN platform_web_group_agents ga ON ga.group_id=g.id JOIN platform_web_group_members gm ON gm.group_id=g.id WHERE g.id=$1 AND ga.agent_id=$2 AND gm.user_id=$3`, job.group, job.agent, job.actor, job.groupEpoch, job.agentEpoch, job.memberEpoch).Scan(&allowed, &floor)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
+	err := tx.QueryRowContext(ctx, `SELECT n.message_id,n.agent_id,n.sender_id,n.message_seq,n.group_epoch,n.agent_epoch,`+webGroupInboxAuthorized+`
+ FROM manager_web_group_inbox n JOIN platform_web_groups g ON g.id=n.group_id
+ WHERE n.id=$1 AND n.status='pending' FOR UPDATE OF n SKIP LOCKED`, job.id).Scan(&job.message, &job.agent, &job.actor, &job.seq, &job.groupEpoch, &job.agentEpoch, &allowed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
 	}
 	if !allowed {
 		_, err = tx.ExecContext(ctx, `UPDATE manager_web_group_inbox SET status='rejected',error_code='authorization_changed',reply_done=true WHERE id=$1`, job.id)
 		if err != nil {
-			return err
+			return false, err
 		}
-		return tx.Commit()
+		return true, tx.Commit()
 	}
 	t, err := s.webGroupSession(ctx, tx, job)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if t.state.Session.Execution.QueuedInputCount >= 100 {
-		return nil
+	if t.state.Session.Execution.QueuedInputCount >= webGroupQueueLimit {
+		return false, nil
 	}
-	if err = s.appendWebGroupJob(ctx, tx, t, job, floor); err != nil {
-		return err
+	if err = s.appendWebGroupJob(ctx, tx, t, job, 0); err != nil {
+		return false, err
 	}
-	return tx.Commit()
+	return true, tx.Commit()
 }
+
 func (s *Store) webGroupSession(ctx context.Context, tx *sql.Tx, j webGroupJob) (*sessionTx, error) {
 	var conversation string
 	err := tx.QueryRowContext(ctx, `INSERT INTO manager_conversations(id,workspace_id,agent_id,created_by,web_group_id,web_group_epoch,web_group_agent_epoch) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(web_group_id,agent_id,web_group_epoch,web_group_agent_epoch) WHERE web_group_id IS NOT NULL DO UPDATE SET web_group_id=EXCLUDED.web_group_id RETURNING id`, service.NewID(), j.workspace, j.agent, j.actor, j.group, j.groupEpoch, j.agentEpoch).Scan(&conversation)
@@ -114,7 +175,7 @@ func (s *Store) appendWebGroupJob(ctx context.Context, tx *sql.Tx, t *sessionTx,
 	if !enabled || limit < 0 {
 		limit = 0
 	}
-	if remaining := 99 - t.state.Session.Execution.QueuedInputCount; remaining < limit {
+	if remaining := webGroupQueueLimit - 1 - t.state.Session.Execution.QueuedInputCount; remaining < limit {
 		limit = remaining
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT `+webMessageColumns+` FROM (SELECT * FROM manager_web_group_messages WHERE group_id=$1 AND seq>$2 AND seq<$3 ORDER BY seq DESC LIMIT $4) recent ORDER BY seq`, j.group, floor, j.seq, limit)

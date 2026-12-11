@@ -38,29 +38,15 @@ func RunHistory(ctx context.Context, b *Backend, lookup func(string) (Binding, b
 	return runHistory(ctx, b, lookup, fetchHistory)
 }
 func runHistory(ctx context.Context, b *Backend, lookup func(string) (Binding, bool), fetch historyFetch) error {
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	return runChannelPoll(ctx, b, "history", func(ctx context.Context) ([]channelhistory.Job, error) {
 		var batch struct {
 			Items []channelhistory.Job `json:"items"`
 		}
-		if err := b.request(ctx, "POST", "/api/internal/v1/channel-history/claim", map[string]int{"limit": 1}, &batch); err != nil {
-			return workerFailure("history", "claim", err)
-		}
-		for _, j := range batch.Items {
-			if err := processHistory(ctx, b, lookup, fetch, j); err != nil {
-				return err
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-		}
-	}
+		err := b.request(ctx, "POST", "/api/internal/v1/channel-history/claim", map[string]int{"limit": 1}, &batch)
+		return batch.Items, err
+	}, func(ctx context.Context, j channelhistory.Job) error {
+		return processHistory(ctx, b, lookup, fetch, j)
+	})
 }
 func historyBinding(ctx context.Context, lookup func(string) (Binding, bool), j channelhistory.Job) (Binding, bool) {
 	if ctx.Err() != nil {
@@ -118,10 +104,17 @@ func processHistory(ctx context.Context, b *Backend, lookup func(string) (Bindin
 			result.Items = append(result.Items, historyItem{RecordKey: m.RecordKey, ID: m.ID, SenderID: m.SenderID, SenderType: m.SenderType, Type: m.Type, Text: m.Text, TimeMS: m.TimeMS, SenderName: m.SenderName, SenderTenant: m.SenderTenant, SenderIDType: m.SenderIDType, Mentions: m.Mentions})
 		}
 	}
-	return b.request(ctx, "POST", path+"/complete", struct {
+	err = b.request(ctx, "POST", path+"/complete", struct {
 		LeaseToken string        `json:"lease_token"`
 		Snapshot   historyResult `json:"snapshot"`
 	}{j.LeaseToken, result}, nil)
+	var rejected *BackendError
+	if errors.As(err, &rejected) && rejected.Status == 409 {
+		// The snapshot deadline can pass after authorization. Manager already
+		// owns recovery of an expired lease; this is not an elected-term error.
+		return nil
+	}
+	return err
 }
 func fetchHistory(ctx context.Context, b Binding, j channelhistory.Job, gate channelhistory.Gate) (channelhistory.Snapshot, error) {
 	if b.Provider == "wecom" {

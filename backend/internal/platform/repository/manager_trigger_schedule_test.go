@@ -3,11 +3,12 @@ package repository
 import (
 	"context"
 	"encoding/json"
-	managerrepo "github.com/unrealm-ai/kikoteam/backend/internal/manager/repository"
-	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 	"sync"
 	"testing"
 	"time"
+
+	managerrepo "github.com/unrealm-ai/kikoteam/backend/internal/manager/repository"
+	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 )
 
 func TestTriggerScheduleAtomicOccurrenceAndRecovery(t *testing.T) {
@@ -119,6 +120,9 @@ func TestBusinessScheduleEditPauseAndDeniedOccurrence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err = store.InitializeTriggerSchedules(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
 	poll, err := store.PollTriggerSchedules(ctx, 100)
 	if err != nil {
 		t.Fatal(poll, err)
@@ -188,6 +192,9 @@ func TestTriggerSchedulePollOnlyDueAndDoesNotWaitForLocks(t *testing.T) {
 			poll.Items[0].NextDue.After(poll.ServerTime) {
 			t.Fatal(poll, err)
 		}
+	}
+	if err = store.InitializeTriggerSchedules(pollCtx, nil); err != nil {
+		t.Fatal(err)
 	}
 	var initialized, skipped *time.Time
 	if err = db.QueryRowContext(ctx, `SELECT

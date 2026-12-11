@@ -12,7 +12,7 @@ import (
 )
 
 func TestHistoryAuthorizationAndFallback(t *testing.T) {
-	for _, scenario := range []string{"ok", "fetch_failed", "revoked", "mutated"} {
+	for _, scenario := range []string{"ok", "fetch_failed", "revoked", "mutated", "completion_expired"} {
 		t.Run(scenario, func(t *testing.T) {
 			j := channelhistory.Job{TenantID: "tenant", ID: "job", LeaseToken: "lease", BindingID: "b", Generation: 1, Revision: 1, RulesVersion: 1, ChatID: "chat", TriggerID: "trigger", TriggerTimeMS: 1000, Limit: 10, Mode: "since_last_trigger"}
 			fetched, completed := false, false
@@ -52,6 +52,9 @@ func TestHistoryAuthorizationAndFallback(t *testing.T) {
 				}
 				if v.LeaseToken != "lease" || v.Snapshot.Status != want {
 					t.Errorf("bad completion %+v", v)
+				}
+				if scenario == "completion_expired" {
+					w.WriteHeader(http.StatusConflict)
 				}
 			}))
 			defer srv.Close()

@@ -176,6 +176,10 @@ backend 和 Engine 不执行迁移，不检查数据库结构版本或完整性�
 
 进程健康、备用状态、迁移中和业务运行状态分别报告；健康备用不因尚未当选而被存活探针反复重启，迁移中也不能报告为业务已运行。
 
+已进入运行阶段后，渠道回复领取、群历史补取和群核验在 Backend 暂时不可用时各自退避（1 秒起，最多 30 秒），由 `channel.worker_retry` 记录失败阶段和重试间隔。不关闭仍在接收的渠道连接，也不取消已领取的独立发送或回执核对。鉴权错误、协议错误和真实失锁不进入这条重试路径；领取超时也不表示任务未被领取，仍由 Backend 租约恢复。处理中单条任务暂时失败时记录 `channel.worker_item_pending`，由其原租约收尾，不拖慢下一批领取。
+
+Once running, reply claims, channel history and group checks back off independently when Backend is transiently unavailable (1 to 30 seconds). The `channel.worker_retry` event records the failed stage and retry delay. Active ingress, already-claimed sends and receipt reconciliation continue. Authentication and protocol failures and actual leadership loss are not retried by this path. Claim timeouts leave recovery to Backend leases. An individual transient processing failure is logged as `channel.worker_item_pending` and left to its lease without slowing subsequent claims.
+
 内部探针为匿名、只读的 `GET /livez`、`GET /readyz`、`GET /status`，契约见 [OpenAPI](contracts/openapi.yaml)。默认只监听 loopback；容器中如设为 `:8081`，应只允许集群运维探针访问，不发布到 backend 公网入口。`livez` 在竞选、备用、迁移、正常运行和收尾期间存活；`readyz` 只在 `standby` 或 `running` 返回 200，迁移、恢复和收尾返回 503。健康备用就绪不等于已经当选，也不等于目标版本迁移已完成。`status` 返回具体 `phase`、当选后的 PG `session_pid`、`workers_configured`；未配置渠道时为 `false`，配置渠道 Work 时为 `true`；不表示所有渠道已在线。响应带 `X-Request-ID`，错误体 `request_id` 与日志 `trace_id` 一致。未知路径返回 404，不支持的方法返回 405。
 
 持锁连接故障、健康检查超时或无法确认主身份时，立即停止产生新工作，取消当前迁移、调度与发送，关闭机器人连接及持锁连接，然后退出。不得在原业务循环仍运行时重连并恢复主身份；重启后从竞选流程开始。

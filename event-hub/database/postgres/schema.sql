@@ -3613,6 +3613,7 @@ CREATE TABLE public.manager_triggers (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     last_verified_at timestamp with time zone,
     min_execution_version bigint DEFAULT 1 NOT NULL,
+    schedule_init_retry_at timestamp with time zone,
     CONSTRAINT manager_triggers_execution_version_check CHECK (((min_execution_version > 0) AND (min_execution_version <= version))),
     CONSTRAINT manager_triggers_kind_check CHECK ((kind = ANY (ARRAY['schedule'::text, 'webhook'::text]))),
     CONSTRAINT manager_triggers_name_check CHECK (((length(name) >= 1) AND (length(name) <= 100))),

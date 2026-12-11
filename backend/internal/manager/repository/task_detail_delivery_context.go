@@ -12,17 +12,18 @@ import (
 func (s *Store) materializeTaskDetailContexts(ctx context.Context) error {
 	// Erase payloads even for deliveries canceled by binding cleanup or left
 	// unknown after their lease expired; never retain past the grant lifetime.
-	if _, err := s.DB.ExecContext(ctx, `UPDATE manager_task_detail_deliveries x SET sealed_url=NULL
- FROM manager_channel_deliveries d,manager_task_detail_grants g
- WHERE x.delivery_id=d.id AND x.grant_id=g.id AND x.sealed_url IS NOT NULL
- AND (d.status IN ('sent','failed','unknown','cancelled') OR g.revoked_at IS NOT NULL OR g.expires_at<=clock_timestamp())`); err != nil {
-		return err
-	}
+	s.runChannelMaintenance(ctx, "clear_task_detail_payload", `WITH picked AS MATERIALIZED (
+ SELECT x.delivery_id FROM manager_task_detail_deliveries x
+ JOIN manager_channel_deliveries d ON d.id=x.delivery_id JOIN manager_task_detail_grants g ON g.id=x.grant_id
+ WHERE x.sealed_url IS NOT NULL
+ AND (d.status IN ('sent','failed','unknown','cancelled') OR g.revoked_at IS NOT NULL OR g.expires_at<=clock_timestamp())
+ ORDER BY g.expires_at,x.delivery_id LIMIT $1 FOR UPDATE OF x SKIP LOCKED
+ ) UPDATE manager_task_detail_deliveries x SET sealed_url=NULL FROM picked WHERE x.delivery_id=picked.delivery_id`, channelMaintenanceBatch)
 	rows, err := s.DB.QueryContext(ctx, `SELECT x.delivery_id, i.session_id FROM manager_task_detail_deliveries x
  JOIN manager_channel_deliveries d ON d.id=x.delivery_id
  JOIN manager_inputs i ON i.id=x.source_input_id
  WHERE d.status='sent' AND x.presentation IS NOT NULL AND x.context_settled_at IS NULL
- ORDER BY d.confirmed_at,d.id LIMIT 25`)
+ ORDER BY row_number() OVER (PARTITION BY i.session_id ORDER BY d.confirmed_at,d.id),d.confirmed_at,d.id LIMIT 25`)
 	if err != nil {
 		return err
 	}
@@ -39,12 +40,21 @@ func (s *Store) materializeTaskDetailContexts(ctx context.Context) error {
 	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
+	var result error
+	skipped := make(map[string]bool)
 	for _, v := range items {
-		if err = s.admitTaskDetailContext(ctx, v.id, v.session); err != nil {
-			return err
+		if skipped[v.session] {
+			continue
+		}
+		if err = runChannelMaterializationItem(ctx, func(step context.Context) error {
+			return s.admitTaskDetailContext(step, v.id, v.session)
+		}); err != nil {
+			s.channelLog(ctx, "channel.materialization_retry", "stage", "task_detail_context", "session_id", v.session, "delivery_id", v.id, "error_code", channelErrorCode(err))
+			skipped[v.session] = true
+			result = errors.Join(result, err)
 		}
 	}
-	return nil
+	return result
 }
 
 type taskDetailContext struct {

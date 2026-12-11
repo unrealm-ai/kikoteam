@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { randomUUID, randomBytes } from 'node:crypto';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { request } from 'node:http';
@@ -30,7 +30,7 @@ function manage(socketPath, method, path, value) {
   });
 }
 
-async function fixture(t) {
+async function fixture(t, { recoveryOnly = false } = {}) {
   const root = await mkdtemp('/tmp/builtin-http-');
   const cwd = join(root, 'work');
   await mkdir(cwd);
@@ -59,50 +59,60 @@ async function fixture(t) {
   ];
   const discovery = randomBytes(32).toString('hex');
   const config = join(root, 'launch.json');
-  await writeFile(
-    config,
-    JSON.stringify({
-      launch_args: args,
-      host: '127.0.0.1',
-      port: 0,
-      allowed_hosts: ['127.0.0.1'],
-      discovery_token: discovery,
-    }),
-    { mode: 0o600 },
-  );
-  const child = spawn(
-    process.execPath,
-    ['--disable-warning=ExperimentalWarning', 'dist/http-main.js', '--config', config],
-    { cwd: new URL('..', import.meta.url), stdio: ['ignore', 'ignore', 'pipe'] },
-  );
-  let logs = '';
-  child.stderr.on('data', (data) => {
-    logs += data;
-  });
   const clients = [];
+  const socket = join(root, 'm.sock');
+  let child, url, logs;
+  async function launch() {
+    await writeFile(
+      config,
+      JSON.stringify({
+        launch_args: args,
+        host: '127.0.0.1',
+        port: 0,
+        allowed_hosts: ['127.0.0.1'],
+        discovery_token: discovery,
+      }),
+      { mode: 0o600 },
+    );
+    child = spawn(
+      process.execPath,
+      [
+        '--disable-warning=ExperimentalWarning',
+        recoveryOnly ? 'tests/recovery-http-server.mjs' : 'dist/http-main.js',
+        '--config',
+        config,
+      ],
+      { cwd: new URL('..', import.meta.url), stdio: ['ignore', 'ignore', 'pipe'] },
+    );
+    logs = '';
+    child.stderr.on('data', (data) => {
+      logs += data;
+    });
+    let port;
+    for (let n = 0; n < (recoveryOnly ? 600 : 200); n++) {
+      const line = logs.split('\n').find((line) => line.includes('Builtin HTTP MCP ready'));
+      if (line) {
+        port = JSON.parse(line).port;
+        break;
+      }
+      if (child.exitCode !== null) throw new Error('HTTP startup failed: ' + logs);
+      await delay(50);
+    }
+    assert.ok(port, 'HTTP did not become ready: ' + logs);
+    url = new URL(`http://127.0.0.1:${port}/mcp`);
+  }
   t.after(async () => {
     await Promise.allSettled(clients.map((client) => client.close()));
-    if (child.exitCode === null && child.signalCode === null) {
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, 'exit');
       child.kill('SIGTERM');
       const killed = setTimeout(() => child.kill('SIGKILL'), 14000);
-      await once(child, 'exit');
+      await exited;
       clearTimeout(killed);
     }
     await rm(root, { recursive: true, force: true });
   });
-  let port;
-  for (let n = 0; n < 200; n++) {
-    const line = logs.split('\n').find((line) => line.includes('Builtin HTTP MCP ready'));
-    if (line) {
-      port = JSON.parse(line).port;
-      break;
-    }
-    if (child.exitCode !== null) throw new Error('HTTP startup failed: ' + logs);
-    await delay(50);
-  }
-  assert.ok(port, 'HTTP did not become ready: ' + logs);
-  const url = new URL(`http://127.0.0.1:${port}/mcp`);
-  const socket = join(root, 'm.sock');
+  await launch();
   async function client(token) {
     const result = new Client(
       { name: 'builtin-http-test', version: '1' },
@@ -127,15 +137,28 @@ async function fixture(t) {
     access_token: randomBytes(32).toString('hex'),
   };
   return {
-    child,
+    get child() {
+      return child;
+    },
     root,
     cwd,
     logs: () => logs,
-    url,
+    get url() {
+      return url;
+    },
     client,
     discovery,
     window,
     manage: (method, path, value) => manage(socket, method, path, value),
+    async restart() {
+      const exited = once(child, 'exit');
+      child.kill('SIGKILL');
+      await exited;
+      await rm(socket);
+      args[args.indexOf('--runner-boot-id') + 1] = randomUUID();
+      args[args.indexOf('--connection-id') + 1] = randomUUID();
+      await launch();
+    },
   };
 }
 
@@ -216,6 +239,78 @@ test(
       name: 'bash_poll',
       arguments: { process_id: process.process_id, yield_time_ms: 1000 },
     });
+  },
+);
+
+test(
+  'crashed HTTP builtin keeps the gate until the original group exits; never replays',
+  { ...supported, timeout: 90_000 },
+  async (t) => {
+    const f = await fixture(t, { recoveryOnly: true });
+    assert.equal((await f.manage('POST', '/execution-window', f.window)).status, 200);
+    const first = await f.client(f.window.access_token);
+    const started = await first.callTool({
+      name: 'bash_start',
+      arguments: {
+        command:
+          'trap "" TERM; printf once >> count; printf "%s" "$PPID" > supervisor; while test ! -e finish; do sleep .05; done',
+        yield_time_ms: 50,
+      },
+    });
+    assert.equal(started.structuredContent.state, 'running');
+    for (let n = 0; n < 100; n++) {
+      if (await stat(join(f.cwd, 'supervisor')).catch(() => undefined)) break;
+      await delay(20);
+    }
+    assert.equal(await readFile(join(f.cwd, 'count'), 'utf8'), 'once');
+    await first.close();
+    const supervisor = Number(await readFile(join(f.cwd, 'supervisor'), 'utf8'));
+    assert.ok(Number.isSafeInteger(supervisor) && supervisor > 1);
+    const owned = spawnSync('/bin/ps', ['-p', String(supervisor), '-o', 'command='], {
+      encoding: 'utf8',
+    }).stdout;
+    assert.match(owned, /supervisor-entry\.js/);
+    assert.ok(owned.includes(f.root));
+
+    // Hold this test's actual supervisor until the new HTTP process opens.
+    // Its real five-second cleanup deadline is unrelated to fixture startup time.
+    process.kill(supervisor, 'SIGSTOP');
+    try {
+      await f.restart();
+      const live = (await f.manage('GET', '/state')).body;
+      assert.equal(live.verified, true);
+      assert.equal(live.unknown, 1, 'old group still exists');
+      assert.equal((await f.manage('POST', '/execution-window', f.window)).status, 409);
+    } finally {
+      try {
+        await writeFile(join(f.cwd, 'finish'), '');
+      } finally {
+        process.kill(supervisor, 'SIGCONT');
+      }
+    }
+    let settled;
+    for (let n = 0; n < 130; n++) {
+      settled = (await f.manage('GET', '/state')).body;
+      if (settled.verified && settled.unknown === 0 && settled.pending_writes === 0) break;
+      await delay(50);
+    }
+    assert.equal(
+      settled.active + settled.unknown + settled.pending_writes,
+      0,
+      JSON.stringify(settled),
+    );
+    assert.equal(settled.completions[0].outcome, 'unknown');
+    assert.equal(settled.completions[0].exit_code, null);
+    assert.equal((await f.manage('POST', '/execution-window', f.window)).status, 200);
+    const resumed = await f.client(f.window.access_token);
+    const result = await resumed.callTool({
+      name: 'bash_poll',
+      arguments: { process_id: started.structuredContent.process_id },
+    });
+    assert.equal(result.structuredContent.state, 'lost');
+    assert.equal(result.structuredContent.group_quiescent, true);
+    assert.equal(result.structuredContent.output_complete, false);
+    assert.equal(await readFile(join(f.cwd, 'count'), 'utf8'), 'once');
   },
 );
 

@@ -157,27 +157,13 @@ func processGroupCheck(ctx context.Context, backend *Backend, lookup func(string
 	return err
 }
 func RunGroupChecks(ctx context.Context, backend *Backend, lookup func(string) (Binding, bool)) error {
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	return runChannelPoll(ctx, backend, "group_checks", func(ctx context.Context) ([]groupCheck, error) {
 		var batch struct {
 			Items []groupCheck `json:"items"`
 		}
-		if err := backend.request(ctx, "POST", "/api/internal/v1/channel-groups/claim", nil, &batch); err != nil {
-			return workerFailure("group_checks", "claim", err)
-		}
-		for _, j := range batch.Items {
-			if err := processGroupCheck(ctx, backend, lookup, checkFeishuMembership, j); err != nil {
-				return err
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-		}
-	}
+		err := backend.request(ctx, "POST", "/api/internal/v1/channel-groups/claim", nil, &batch)
+		return batch.Items, err
+	}, func(ctx context.Context, j groupCheck) error {
+		return processGroupCheck(ctx, backend, lookup, checkFeishuMembership, j)
+	})
 }

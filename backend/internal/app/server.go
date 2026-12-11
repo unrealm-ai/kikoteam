@@ -298,6 +298,7 @@ func Run(stderr io.Writer, version string) (exitCode int) {
 	defer stopChannelNotifications()
 	stopDispatch := startRuntimeDispatch(ctx, managerStore, log, engineToken, dsn, channelServer.WakeReplies)
 	defer stopDispatch()
+	defer startTriggerScheduleInitialization(ctx, managerStore, log, hubToken)()
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
 		log.Error("HTTP listener failed", "event", "server.failed", "error_code", "listen_failed")

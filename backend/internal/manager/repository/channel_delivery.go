@@ -7,23 +7,48 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 )
 
+// The order still prefers intermediate text before final text and files, but
+// each stage's own provenance and pending predicates decide what is eligible.
 func (s *Store) MaterializeChannelReplies(ctx context.Context) error {
-	if err := s.materializeChatIntermediateReplies(ctx, false); err != nil {
-		return err
+	stages := []struct {
+		name string
+		run  func(context.Context) error
+	}{
+		{"intermediate", s.materializeChannelIntermediates},
+		{"task_detail_context", s.materializeTaskDetailContexts},
+		{"task_reply", s.materializeTaskReplies},
+		{"process_reply", s.materializeProcessCompletionReplies},
+		{"final_reply", s.materializeFinalChannelReplies},
+		{"artifact", s.materializeArtifactReplies},
 	}
-	if err := s.materializeTaskDetailContexts(ctx); err != nil {
-		return err
+	var result error
+	for _, stage := range stages {
+		if ctx.Err() != nil {
+			return errors.Join(result, ctx.Err())
+		}
+		step, cancel := context.WithTimeout(ctx, 15*time.Second)
+		err := stage.run(step)
+		cancel()
+		if err != nil {
+			s.channelLog(ctx, "channel.materialization_retry", "stage", stage.name, "error_code", channelErrorCode(err))
+			result = errors.Join(result, err)
+		}
 	}
-	if err := s.materializeTaskReplies(ctx); err != nil {
-		return err
-	}
-	if err := s.materializeProcessCompletionReplies(ctx); err != nil {
-		return err
-	}
+	return result
+}
+
+type finalChannelReply struct {
+	id, binding, input, rootInput, status, turn, provider, sessionID, turnID, handoffState string
+	generation                                                                             int64
+	cardConfirmation                                                                       bool
+}
+
+func (s *Store) materializeFinalChannelReplies(ctx context.Context) error {
 	// Start at the Turn's original Inbox. Choose the last user message admitted
 	// into its native context before completion. An existing reply covers the
 	// Turn, even if an older Backend delivered it to another Inbox.
@@ -54,19 +79,14 @@ func (s *Store) MaterializeChannelReplies(ctx context.Context) error {
  AND COALESCE(h.state,'') NOT IN ('preparing','safe')
  AND NOT EXISTS(SELECT FROM manager_chat_intermediate_replies p WHERE p.turn_id=t.id)
  AND NOT EXISTS(SELECT FROM manager_channel_deliveries d WHERE d.inbox_id=n.id AND d.kind='reply')
- ORDER BY n.created_at,n.id LIMIT 50`)
+ ORDER BY row_number() OVER (PARTITION BY s.id ORDER BY n.created_at,n.id),n.created_at,n.id LIMIT 50`)
 	if e != nil {
 		return e
 	}
 	defer func() { _ = rows.Close() }() //nolint:errcheck // Explicit closes report iteration/close failures.
-	type item struct {
-		id, binding, input, rootInput, status, turn, provider, sessionID, turnID, handoffState string
-		generation                                                                             int64
-		cardConfirmation                                                                       bool
-	}
-	items := []item{}
+	items := []finalChannelReply{}
 	for rows.Next() {
-		var v item
+		var v finalChannelReply
 		if e = rows.Scan(&v.id, &v.binding, &v.generation, &v.input, &v.rootInput, &v.status, &v.turn, &v.provider, &v.sessionID, &v.turnID, &v.handoffState, &v.cardConfirmation); e != nil {
 			return errors.Join(e, rows.Close())
 		}
@@ -78,79 +98,95 @@ func (s *Store) MaterializeChannelReplies(ctx context.Context) error {
 	if e = rows.Close(); e != nil {
 		return e
 	}
+	var result error
+	skipped := make(map[string]bool)
 	for _, v := range items {
-		evs, e := s.DB.QueryContext(ctx, `SELECT event FROM manager_session_events
+		if skipped[v.sessionID] {
+			continue
+		}
+		if err := runChannelMaterializationItem(ctx, func(step context.Context) error {
+			return s.materializeFinalChannelReply(step, v)
+		}); err != nil {
+			s.channelLog(ctx, "channel.materialization_retry", "stage", "final_reply", "inbox_id", v.id, "error_code", channelErrorCode(err))
+			skipped[v.sessionID] = true
+			result = errors.Join(result, err)
+		}
+	}
+	return result
+}
+
+func (s *Store) materializeFinalChannelReply(ctx context.Context, v finalChannelReply) error {
+	evs, e := s.DB.QueryContext(ctx, `SELECT event FROM manager_session_events
  WHERE session_id=$1 AND event->>'type'='agent.message' AND COALESCE(event->>'source_kind','') NOT IN ('reply_now','chat_intermediate')
  AND (event->>'turn_id'=$2 OR (event->>'turn_id' IS NULL AND event->>'input_id'=$3))
  AND (NOT $4 OR seq>(SELECT COALESCE(MAX(boundary.seq),9223372036854775807) FROM manager_session_events boundary
  WHERE boundary.session_id=$1 AND boundary.event->>'turn_id'=$2 AND boundary.event->>'type'='agent.tool_result'
  AND boundary.event->>'name' IN ('task_card_confirmation_request','task_card_handoff')))
  ORDER BY seq`, v.sessionID, v.turnID, v.rootInput, v.cardConfirmation || v.handoffState == "committed")
-		if e != nil {
-			return e
-		}
-		defer func() { _ = evs.Close() }() //nolint:errcheck // Each iteration explicitly closes before continuing.
-		texts := []string{}
-		for evs.Next() {
-			var raw []byte
-			if e = evs.Scan(&raw); e != nil {
-				return errors.Join(e, evs.Close())
-			}
-			var event struct {
-				Content []struct {
-					Type string `json:"type"`
-					Text string `json:"text"`
-				} `json:"content"`
-			}
-			if e = json.Unmarshal(raw, &event); e != nil {
-				return errors.Join(e, evs.Close())
-			}
-			for _, part := range event.Content {
-				if part.Type == "text" && part.Text != "" {
-					texts = append(texts, part.Text)
-				}
-			}
-		}
-		if e = evs.Err(); e != nil {
+	if e != nil {
+		return e
+	}
+	defer func() { _ = evs.Close() }() //nolint:errcheck // Each iteration explicitly closes before continuing.
+	texts := []string{}
+	for evs.Next() {
+		var raw []byte
+		if e = evs.Scan(&raw); e != nil {
 			return errors.Join(e, evs.Close())
 		}
-		if e = evs.Close(); e != nil {
-			return e
+		var event struct {
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
 		}
-		text, format := channelReplyContent(v.provider, v.status, v.turn, texts)
-		if v.status == "processed" && (v.handoffState == "committed" || v.cardConfirmation) {
-			if body := strings.TrimSpace(strings.Join(texts, "\n")); body != "" {
-				text, format = body, channelReplyFormat(v.provider, "completed", body)
-			} else if v.cardConfirmation {
-				text, format = "已发起人工确认，任务将在收到答复后继续。", "text"
-			} else {
-				text, format = "已完成交接，接手员工将继续处理。", "text"
+		if e = json.Unmarshal(raw, &event); e != nil {
+			return errors.Join(e, evs.Close())
+		}
+		for _, part := range event.Content {
+			if part.Type == "text" && part.Text != "" {
+				texts = append(texts, part.Text)
 			}
-		}
-		deliveryID := service.NewID()
-		state := "pending"
-		if v.turn == "completed" && strings.TrimSpace(strings.Join(texts, "\n")) == "" {
-			var hasIntermediate bool
-			if e = s.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM manager_session_events e JOIN manager_channel_deliveries d ON d.id=(e.event->>'message_id')::uuid
- WHERE e.session_id=$1 AND e.event->>'turn_id'=$2 AND e.event->>'source_kind'='chat_intermediate'
- AND d.status IN ('pending','leased','sending','accepted','unknown','sent'))`, v.sessionID, v.turnID).Scan(&hasIntermediate); e != nil {
-				return e
-			}
-			if hasIntermediate {
-				// A terminal bookkeeping row prevents retries of a turn with no new text.
-				state, text, format = "cancelled", "", "text"
-			}
-		}
-		result, e := s.DB.ExecContext(ctx, `INSERT INTO manager_channel_deliveries(id,inbox_id,binding_id,connection_generation,kind,text,content_format,status)
- VALUES($1,$2,$3,$4,'reply',$5,$6,$7) ON CONFLICT(inbox_id,kind) DO NOTHING`, deliveryID, v.id, v.binding, v.generation, text, format, state)
-		if e != nil {
-			return e
-		}
-		if n, e := result.RowsAffected(); e == nil && n > 0 {
-			s.channelLog(ctx, "channel.outbox_persisted", "provider", v.provider, "binding_id", v.binding, "inbox_id", v.id, "input_id", v.input, "session_id", v.sessionID, "turn_id", v.turnID, "delivery_id", deliveryID, "kind", "reply", "status", state)
 		}
 	}
-	return s.materializeArtifactReplies(ctx)
+	if e = evs.Err(); e != nil {
+		return errors.Join(e, evs.Close())
+	}
+	if e = evs.Close(); e != nil {
+		return e
+	}
+	text, format := channelReplyContent(v.provider, v.status, v.turn, texts)
+	if v.status == "processed" && (v.handoffState == "committed" || v.cardConfirmation) {
+		if body := strings.TrimSpace(strings.Join(texts, "\n")); body != "" {
+			text, format = body, channelReplyFormat(v.provider, "completed", body)
+		} else if v.cardConfirmation {
+			text, format = "已发起人工确认，任务将在收到答复后继续。", "text"
+		} else {
+			text, format = "已完成交接，接手员工将继续处理。", "text"
+		}
+	}
+	deliveryID := service.NewID()
+	state := "pending"
+	if v.turn == "completed" && strings.TrimSpace(strings.Join(texts, "\n")) == "" {
+		var hasIntermediate bool
+		if e = s.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM manager_session_events e JOIN manager_channel_deliveries d ON d.id=(e.event->>'message_id')::uuid
+ WHERE e.session_id=$1 AND e.event->>'turn_id'=$2 AND e.event->>'source_kind'='chat_intermediate'
+ AND d.status IN ('pending','leased','sending','accepted','unknown','sent'))`, v.sessionID, v.turnID).Scan(&hasIntermediate); e != nil {
+			return e
+		}
+		if hasIntermediate {
+			// A terminal bookkeeping row prevents retries of a turn with no new text.
+			state, text, format = "cancelled", "", "text"
+		}
+	}
+	result, e := s.DB.ExecContext(ctx, `INSERT INTO manager_channel_deliveries(id,inbox_id,binding_id,connection_generation,kind,text,content_format,status)
+ VALUES($1,$2,$3,$4,'reply',$5,$6,$7) ON CONFLICT(inbox_id,kind) DO NOTHING`, deliveryID, v.id, v.binding, v.generation, text, format, state)
+	if e != nil {
+		return e
+	}
+	if n, e := result.RowsAffected(); e == nil && n > 0 {
+		s.channelLog(ctx, "channel.outbox_persisted", "provider", v.provider, "binding_id", v.binding, "inbox_id", v.id, "input_id", v.input, "session_id", v.sessionID, "turn_id", v.turnID, "delivery_id", deliveryID, "kind", "reply", "status", state)
+	}
+	return nil
 }
 
 func channelReplyText(inputStatus, turnStatus string, texts []string) string {
@@ -256,41 +292,52 @@ const claimChannelDeliveriesSQL = `WITH eligible AS MATERIALIZED (
  SELECT d.id,d.created_at,d.status,d.lease_until,n.binding_id,n.connection_generation,
    n.external_tenant_id,n.external_chat_id,n.chat_type,n.thread_id
  FROM manager_channel_deliveries d JOIN manager_channel_inbox n ON n.id=d.inbox_id
- WHERE (d.status IN ('leased','sending') AND d.lease_until>now())
- OR ((d.status='pending' OR (d.status='leased' AND d.lease_until<now())) AND ` + claimableChannelPayload + `)
+ WHERE d.status='sending' OR (d.status='leased' AND d.lease_until>now())
+ OR ((d.status='pending' OR (d.status='leased' AND d.lease_until<now()))
+   AND (($3 AND d.artifact_id IS NOT NULL AND d.attempts >= $4) OR (` + claimableChannelPayload + `)))
  ), claimed AS (
  SELECT d.id FROM manager_channel_deliveries d JOIN eligible x ON x.id=d.id
  WHERE (d.status='pending' OR (d.status='leased' AND d.lease_until<now()))
  AND (x.status='pending' OR (x.status='leased' AND x.lease_until<now()))
+ AND ` + claimableChannelPayload + `
  AND (NOT $7 OR NOT EXISTS (
    SELECT 1 FROM eligible p
    WHERE p.id<>x.id
    AND (p.binding_id,p.connection_generation,p.external_tenant_id,p.external_chat_id,p.chat_type,p.thread_id)=
        (x.binding_id,x.connection_generation,x.external_tenant_id,x.external_chat_id,x.chat_type,x.thread_id)
-   AND ((p.status IN ('leased','sending') AND p.lease_until>now()) OR (p.created_at,p.id)<(x.created_at,x.id))
+   AND (p.status='sending' OR (p.status='leased' AND p.lease_until>now()) OR (p.created_at,p.id)<(x.created_at,x.id))
  ))
  ORDER BY d.created_at,d.id FOR UPDATE OF d SKIP LOCKED LIMIT $1),
  updated AS (UPDATE manager_channel_deliveries d SET status='leased',lease_token=gen_random_uuid(),lease_until=now()+interval '30 seconds',attempts=attempts+1,updated_at=now() FROM claimed WHERE d.id=claimed.id RETURNING d.*)
  SELECT ` + deliverySelect + ` FROM updated d JOIN manager_channel_inbox n ON n.id=d.inbox_id ORDER BY d.created_at,d.id`
 
+// Keep each maintenance pass bounded and independent of the claim. Until
+// settled, a locked, expired send or exhausted artifact can hold its own
+// destination head but never another destination's database transaction.
+func (s *Store) settleChannelDeliveries(ctx context.Context) {
+	s.runChannelMaintenance(ctx, "expire_sends", `WITH picked AS MATERIALIZED (
+ SELECT id FROM manager_channel_deliveries WHERE status='sending' AND lease_until<now()
+ ORDER BY lease_until,id LIMIT $1 FOR UPDATE SKIP LOCKED
+ ) UPDATE manager_channel_deliveries d SET status='unknown',error_code='send_lease_expired',updated_at=now()
+ FROM picked WHERE d.id=picked.id`, channelMaintenanceBatch)
+	s.runChannelMaintenance(ctx, "exhaust_artifacts", `WITH picked AS MATERIALIZED (
+ SELECT id FROM manager_channel_deliveries WHERE artifact_id IS NOT NULL AND attempts >= $1
+ AND (status='pending' OR (status='leased' AND lease_until<now()))
+ ORDER BY created_at,id LIMIT $2 FOR UPDATE SKIP LOCKED
+ ) UPDATE manager_channel_deliveries d SET status='failed',error_code='artifact_attempts_exhausted',lease_until=NULL,confirmed_at=now(),updated_at=now()
+ FROM picked WHERE d.id=picked.id`, maxArtifactDeliveryAttempts, channelMaintenanceBatch)
+}
+
 func (s *Store) ClaimChannelDeliveries(ctx context.Context, limit int, supportsMarkdown bool, supportsMedia ...bool) ([]service.ChannelDelivery, error) {
 	if limit < 1 || limit > 50 {
 		return nil, service.Fail("invalid_argument", 400, "投递批量无效")
 	}
+	s.settleChannelDeliveries(ctx)
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
 		return nil, e
 	}
 	defer func() { _ = tx.Rollback() }() //nolint:errcheck // Preserve operation error.
-	if _, e = tx.ExecContext(ctx, `UPDATE manager_channel_deliveries SET status='unknown',error_code='send_lease_expired',updated_at=now() WHERE status='sending' AND lease_until<now()`); e != nil {
-		return nil, e
-	}
-	if _, e = tx.ExecContext(ctx, `UPDATE manager_channel_deliveries
- SET status='failed',error_code='artifact_attempts_exhausted',lease_until=NULL,confirmed_at=now(),updated_at=now()
- WHERE artifact_id IS NOT NULL AND attempts >= $1
- AND (status='pending' OR (status='leased' AND lease_until<now()))`, maxArtifactDeliveryAttempts); e != nil {
-		return nil, e
-	}
 	media := len(supportsMedia) > 0 && supportsMedia[0]
 	taskDetail := len(supportsMedia) > 1 && supportsMedia[1]
 	taskDetailBody := len(supportsMedia) > 2 && supportsMedia[2]

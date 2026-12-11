@@ -293,17 +293,65 @@ func (s *Store) selectReplyFiles(ctx context.Context, scope service.DelegationSc
 	return map[string]any{"status": "queued_for_reply", "files": selected}, tx.Commit()
 }
 
-func (s *Store) materializeArtifactReplies(ctx context.Context) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO manager_channel_deliveries(id,inbox_id,binding_id,connection_generation,kind,text,content_format,artifact_id)
- SELECT gen_random_uuid(),n.id,n.binding_id,n.connection_generation,'artifact:'||sel.chat_turn_id||':'||a.id,'',
- CASE WHEN a.media_type IN ('image/png','image/jpeg','image/gif','image/webp') THEN 'image' ELSE 'file' END,a.id
- FROM manager_artifact_selections sel JOIN manager_task_artifacts a ON a.id=sel.artifact_id JOIN manager_turns reply ON reply.id=sel.chat_turn_id
+const channelArtifactReplyCandidate = ` FROM manager_artifact_selections sel JOIN manager_task_artifacts a ON a.id=sel.artifact_id JOIN manager_turns reply ON reply.id=sel.chat_turn_id
  JOIN manager_channel_inbox n ON n.id=sel.inbox_id WHERE (reply.status='completed' OR (reply.status IN ('failed','interrupted') AND EXISTS (
  SELECT FROM platform_video_generations g JOIN manager_sessions s ON s.id=g.session_id WHERE g.input_id=reply.input_id AND g.task_id IS NULL AND g.status='ready' AND g.notified
  AND s.stop_revision=g.stop_revision AND a.turn_id=reply.id AND a.path='outputs/videos/'||g.id||'.mp4' AND a.version=g.asset_version)))
  AND NOT EXISTS(SELECT FROM manager_chat_intermediate_replies p WHERE p.turn_id=reply.id)
- AND NOT EXISTS(SELECT FROM manager_channel_deliveries d WHERE d.inbox_id=n.id AND d.kind='artifact:'||sel.chat_turn_id||':'||a.id)
- ORDER BY sel.position ON CONFLICT(inbox_id,kind) DO NOTHING`)
+ AND NOT EXISTS(SELECT FROM manager_channel_deliveries d WHERE d.inbox_id=n.id AND d.kind='artifact:'||sel.chat_turn_id||':'||a.id)`
+
+func (s *Store) materializeArtifactReplies(ctx context.Context) error {
+	rows, err := s.DB.QueryContext(ctx, `SELECT sel.chat_turn_id,sel.inbox_id,sel.artifact_id`+channelArtifactReplyCandidate+`
+ ORDER BY sel.position LIMIT 50`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }() //nolint:errcheck // Explicit close checked below.
+	type lane struct{ turn, inbox string }
+	type item struct {
+		lane
+		artifact string
+	}
+	var pending []item
+	for rows.Next() {
+		var v item
+		if err = rows.Scan(&v.turn, &v.inbox, &v.artifact); err != nil {
+			return errors.Join(err, rows.Close())
+		}
+		pending = append(pending, v)
+	}
+	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	var result error
+	skipped := make(map[lane]bool)
+	for _, v := range pending {
+		if skipped[v.lane] {
+			continue
+		}
+		if err = runChannelMaterializationItem(ctx, func(step context.Context) error {
+			return s.materializeArtifactReply(step, v.turn, v.inbox, v.artifact)
+		}); err != nil {
+			s.channelLog(ctx, "channel.materialization_retry", "stage", "artifact", "inbox_id", v.inbox, "turn_id", v.turn, "artifact_id", v.artifact, "error_code", channelErrorCode(err))
+			skipped[v.lane] = true
+			result = errors.Join(result, err)
+		}
+	}
+	return result
+}
+
+func (s *Store) materializeArtifactReply(ctx context.Context, turn, inbox, artifact string) error {
+	// For ordinary completed turns, don't materialize a successor before the
+	// predecessor has an outbox row. On a failed/interrupted Turn only its
+	// eligible generated video can be projected.
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO manager_channel_deliveries(id,inbox_id,binding_id,connection_generation,kind,text,content_format,artifact_id)
+ SELECT gen_random_uuid(),n.id,n.binding_id,n.connection_generation,'artifact:'||sel.chat_turn_id||':'||a.id,'',
+ CASE WHEN a.media_type IN ('image/png','image/jpeg','image/gif','image/webp') THEN 'image' ELSE 'file' END,a.id`+channelArtifactReplyCandidate+`
+ AND (sel.chat_turn_id,sel.inbox_id,sel.artifact_id)=($1,$2,$3)
+ AND (reply.status<>'completed' OR NOT EXISTS (
+ SELECT FROM manager_artifact_selections prior WHERE prior.chat_turn_id=sel.chat_turn_id AND prior.inbox_id=sel.inbox_id AND prior.position<sel.position
+ AND NOT EXISTS (SELECT FROM manager_channel_deliveries d WHERE d.inbox_id=prior.inbox_id AND d.kind='artifact:'||prior.chat_turn_id||':'||prior.artifact_id)))
+ ON CONFLICT(inbox_id,kind) DO NOTHING`, turn, inbox, artifact)
 	return err
 }
 

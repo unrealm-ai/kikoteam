@@ -28,6 +28,49 @@ func (s *Store) materializeChatIntermediateReplies(ctx context.Context, webGroup
 	return nil
 }
 
+// Materialize a bounded snapshot rather than repeatedly picking a single
+// global head. A locked or failed item leaves only that native session pending.
+func (s *Store) materializeChannelIntermediates(ctx context.Context) error {
+	rows, err := s.DB.QueryContext(ctx, `SELECT message_id,session_id FROM manager_chat_intermediate_replies
+ WHERE NOT web_group ORDER BY created_at,message_id LIMIT 50`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }() //nolint:errcheck // Explicit close checked below.
+	type item struct{ id, session string }
+	var pending []item
+	for rows.Next() {
+		var v item
+		if err = rows.Scan(&v.id, &v.session); err != nil {
+			return errors.Join(err, rows.Close())
+		}
+		pending = append(pending, v)
+	}
+	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	var result error
+	skipped := make(map[string]bool)
+	for _, v := range pending {
+		if skipped[v.session] {
+			continue
+		}
+		var more bool
+		if err = runChannelMaterializationItem(ctx, func(step context.Context) error {
+			var problem error
+			more, problem = s.materializeChatIntermediate(step, v.id)
+			return problem
+		}); err != nil {
+			s.channelLog(ctx, "channel.materialization_retry", "stage", "intermediate", "session_id", v.session, "message_id", v.id, "error_code", channelErrorCode(err))
+			result = errors.Join(result, err)
+		}
+		if err != nil || !more {
+			skipped[v.session] = true
+		}
+	}
+	return result
+}
+
 type intermediateReply struct {
 	workspace, agent, name, group, inbox, binding, text string
 	generation                                          int64
@@ -40,7 +83,10 @@ func (s *Store) materializeChatIntermediate(ctx context.Context, id string) (boo
 	}
 	defer func() { _ = tx.Rollback() }()
 	var claimed string
-	err = tx.QueryRowContext(ctx, `SELECT message_id FROM manager_chat_intermediate_replies WHERE message_id=$1 FOR UPDATE SKIP LOCKED`, id).Scan(&claimed)
+	err = tx.QueryRowContext(ctx, `SELECT p.message_id FROM manager_chat_intermediate_replies p WHERE p.message_id=$1
+ AND (p.web_group OR NOT EXISTS (SELECT FROM manager_chat_intermediate_replies prior
+ WHERE NOT prior.web_group AND prior.session_id=p.session_id AND (prior.created_at,prior.message_id)<(p.created_at,p.message_id)))
+ FOR UPDATE OF p SKIP LOCKED`, id).Scan(&claimed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

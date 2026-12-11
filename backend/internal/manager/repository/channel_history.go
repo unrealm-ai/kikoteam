@@ -5,9 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 	"sort"
 	"unicode/utf8"
+
+	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 )
 
 // The caller holds the Conversation row lock. Reserve one immutable interval
@@ -128,18 +129,32 @@ func scanHistory(row scanner) (service.ChannelHistoryJob, error) {
 	}
 	return j, e
 }
+
+// Expiration is an independent, atomic maintenance step. A history job and
+// its Inbox move together; a worker holding either row must not delay an
+// unrelated fetch or Inbox claim.
+func (s *Store) expireChannelHistory(ctx context.Context) {
+	s.runChannelMaintenance(ctx, "expire_history", `WITH picked AS MATERIALIZED (
+ SELECT j.id FROM manager_channel_history_jobs j JOIN manager_channel_inbox n ON n.id=j.inbox_id
+ WHERE j.status<>'completed' AND j.deadline<now()
+ ORDER BY j.deadline,j.id LIMIT $1 FOR UPDATE OF j,n SKIP LOCKED
+ ), expired AS (
+ UPDATE manager_channel_history_jobs j SET status='completed',snapshot='{"status":"unavailable","items":[],"error_code":"history_deadline"}'
+ FROM picked WHERE j.id=picked.id RETURNING j.inbox_id
+ ) UPDATE manager_channel_inbox n SET status='pending',updated_at=now()
+ FROM expired WHERE n.id=expired.inbox_id AND n.status='history'`, channelMaintenanceBatch)
+}
+
 func (s *Store) ClaimChannelHistory(ctx context.Context, limit int) ([]service.ChannelHistoryJob, error) {
 	if limit < 1 || limit > 10 {
 		return nil, service.Fail("invalid_argument", 400, "历史批量无效")
 	}
+	s.expireChannelHistory(ctx)
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
 		return nil, e
 	}
 	defer func() { _ = tx.Rollback() }() //nolint:errcheck // Preserve operation error.
-	if _, e = tx.ExecContext(ctx, `WITH expired AS (UPDATE manager_channel_history_jobs SET status='completed',snapshot='{"status":"unavailable","items":[],"error_code":"history_deadline"}' WHERE status<>'completed' AND deadline<now() RETURNING inbox_id) UPDATE manager_channel_inbox n SET status='pending',updated_at=now() FROM expired WHERE n.id=expired.inbox_id AND n.status='history'`); e != nil {
-		return nil, e
-	}
 	rows, e := tx.QueryContext(ctx, `WITH picked AS (SELECT id FROM manager_channel_history_jobs WHERE deadline>now() AND (status='pending' OR (status='leased' AND lease_until<now())) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT $1), updated AS(UPDATE manager_channel_history_jobs j SET status='leased',lease_token=gen_random_uuid(),lease_until=LEAST(deadline,now()+interval '30 seconds') FROM picked WHERE j.id=picked.id RETURNING j.*) SELECT `+historySelect+` FROM updated j JOIN manager_channel_inbox n ON n.id=j.inbox_id`, limit)
 	if e != nil {
 		return nil, e

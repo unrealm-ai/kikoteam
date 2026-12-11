@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 )
 
@@ -26,9 +27,17 @@ func channelErrorCode(err error) string {
 		return "deadline_exceeded"
 	case errors.Is(err, context.Canceled):
 		return "context_cancelled"
-	default:
-		return "dependency_unavailable"
 	}
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) {
+		switch pg.Code {
+		case "55P03":
+			return "lock_timeout"
+		case "40P01":
+			return "deadlock"
+		}
+	}
+	return "dependency_unavailable"
 }
 
 func (s *Store) channelLog(ctx context.Context, event string, fields ...any) {
@@ -37,7 +46,7 @@ func (s *Store) channelLog(ctx context.Context, event string, fields ...any) {
 	}
 	level := slog.LevelInfo
 	switch event {
-	case "channel.inbox_processing_failed":
+	case "channel.inbox_processing_failed", "channel.maintenance_retry", "channel.materialization_retry":
 		level = slog.LevelWarn
 	case "channel.inbox_admission_failed":
 		for i := 0; i+1 < len(fields); i += 2 {

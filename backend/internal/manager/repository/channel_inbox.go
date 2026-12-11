@@ -166,16 +166,14 @@ func (s *Store) ProcessChannelInbox(ctx context.Context, m *service.Service) err
 // ProcessChannelInboxOne tells the worker when there is no work, and runs
 // deadline recovery only once per drain, not once for every empty probe.
 func (s *Store) ProcessChannelInboxOne(ctx context.Context, m *service.Service, deadlines bool) (handled bool, retErr error) {
+	if deadlines {
+		s.expireChannelHistory(ctx)
+	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }() //nolint:errcheck // Preserve operation error.
-	if deadlines {
-		if _, err = tx.ExecContext(ctx, `WITH expired AS (UPDATE manager_channel_history_jobs SET status='completed',snapshot='{"status":"unavailable","items":[],"error_code":"history_deadline"}' WHERE status<>'completed' AND deadline<now() RETURNING inbox_id) UPDATE manager_channel_inbox n SET status='pending',updated_at=now() FROM expired WHERE n.id=expired.inbox_id AND n.status='history'`); err != nil {
-			return false, err
-		}
-	}
 	var w inboxWork
 	defer func() {
 		if retErr != nil && w.ID != "" {
@@ -191,7 +189,37 @@ func (s *Store) ProcessChannelInboxOne(ctx context.Context, m *service.Service, 
 	if err != nil {
 		return false, err
 	}
-	return true, s.processClaimedInbox(ctx, tx, m, w, kind, tenant, chat, sender, thread, mentioned, directed)
+	// Select already skips a locked Inbox, but admission also has to lock
+	// mutable binding, agent and conversation rows. Bound those waits and
+	// defer only this Inbox if admission fails before commit.
+	if _, err = tx.ExecContext(ctx, `SET LOCAL lock_timeout='500ms'`); err != nil {
+		return false, err
+	}
+	if _, err = tx.ExecContext(ctx, `SAVEPOINT channel_admission`); err != nil {
+		return false, err
+	}
+	if err = s.processClaimedInbox(ctx, tx, m, w, kind, tenant, chat, sender, thread, mentioned, directed); err == nil {
+		return true, nil
+	}
+	if ctx.Err() != nil {
+		return true, err
+	}
+	if _, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT channel_admission`); rollbackErr != nil {
+		// Already committed/closed: the existing processing lease and
+		// admission idempotency handle any failed or ambiguous submission.
+		if errors.Is(rollbackErr, sql.ErrTxDone) {
+			return true, err
+		}
+		return false, errors.Join(err, rollbackErr)
+	}
+	if _, deferErr := tx.ExecContext(ctx, `UPDATE manager_channel_inbox SET lease_until=clock_timestamp()+interval '30 seconds' WHERE id=$1`, w.ID); deferErr != nil {
+		return false, errors.Join(err, deferErr)
+	}
+	if deferErr := tx.Commit(); deferErr != nil {
+		return false, errors.Join(err, deferErr)
+	}
+	s.channelInboxLog(ctx, w, "channel.inbox_processing_failed", "error_code", channelErrorCode(err), "deferred", true)
+	return true, nil
 }
 func (s *Store) processClaimedInbox(ctx context.Context, tx *sql.Tx, m *service.Service, w inboxWork, kind, tenant, chat, sender, thread string, mentioned, directed bool) error {
 	var err error

@@ -12,7 +12,7 @@ const built=await esbuild.build({stdin:{contents:"export {default as Setup} from
 const {Setup,AgentMarketView,activeWorkspaceId,createApp,h,NMessageProvider,NDialogProvider,nextTick,ref}=await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 const pause=async()=>{await new Promise(r=>setTimeout(r,40));await nextTick()};
 
-const fixture={id:'template-one',scope:'official',version:2,sequence:1,template_version_id:'fixed-version',latest_version_id:'fixed-version',published_version_id:'fixed-version',is_listed:true,status:'published',has_unpublished_changes:false,content:{schema_version:1,name:'周报员',role:'整理工单与代码',avatar:'',category:'engineering',instruction_template:'整理周报',parameters:[],resource_refs:[],examples:[],packages:[{package_key:'weekly',name:'整理工单',description:'业务进展',onboarding_requirement:'required',skills:[],plugins:[]},{package_key:'code',name:'补充代码变更',description:'代码提交摘要',onboarding_requirement:'deferred',skills:[],plugins:[]}]}};
+const fixture={id:'template-one',scope:'official',version:2,sequence:1,template_version_id:'fixed-version',latest_version_id:'fixed-version',published_version_id:'fixed-version',is_listed:true,status:'published',has_unpublished_changes:false,content:{schema_version:1,name:'周报员',role:'整理工单与代码',avatar:'',industry:'software',category:'software_delivery',tags:['代码研发','定时巡检','代码与仓库'],instruction_template:'整理周报',parameters:[],resource_refs:[],examples:[],packages:[{package_key:'weekly',name:'整理工单',description:'业务进展',onboarding_requirement:'required',skills:[],plugins:[]},{package_key:'code',name:'补充代码变更',description:'代码提交摘要',onboarding_requirement:'deferred',skills:[],plugins:[]}]}};
 const button=(text,root=document)=>[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===text);
 const drawerButton=text=>button(text,document.querySelector('.n-drawer')??document.createElement('div'));
 async function mount(role='owner',create,template=fixture,extraProps={},scenario={}){
@@ -300,40 +300,120 @@ test('market template details close when the backdrop is clicked', async () => {
  } finally { await m.cleanup(); }
 });
 
-test('market displays industry and tags and filters by tag pills and card tags', async () => {
+test('market displays industry-subcategory navigation, multi-dimensional tags, and filters cleanly', async () => {
  const taggedTemplate = {
   ...fixture,
   content: {
    ...fixture.content,
    industry: 'finance',
-   tags: ['A股', '行情简报']
+   category: 'finance_market',
+   tags: ['情报调研', '定时巡检', '开箱即用', '联网与行情']
   }
  };
  const m = await mount('member', undefined, taggedTemplate);
  try {
   const card = document.querySelector('.template-card');
-  assert.match(card.querySelector('.identity .industry').textContent, /金融/);
+  assert.match(card.querySelector('.identity .industry').textContent, /金融投研/);
+  assert.match(card.querySelector('.identity .category').textContent, /行情简报/);
+
+  // Primary industry navigation shows 6 core industries and reveals subcategories on click.
+  const industryNav = document.querySelector('.industry-nav');
+  assert.ok(industryNav);
+  assert.ok(button('电商', industryNav));
+  assert.ok(button('软件开发', industryNav));
+  assert.equal(document.querySelector('.subcategory-nav'), null);
+
+  button('电商', industryNav).click();
+  await pause();
+  const afterEcommerce = new URL(m.calls.filter(c => c.url.includes('/official-agent-templates?')).at(-1).url, 'https://test.invalid');
+  assert.equal(afterEcommerce.searchParams.get('industry'), 'ecommerce');
+  assert.equal(afterEcommerce.searchParams.get('category'), '');
+
+  const subNav = document.querySelector('.subcategory-nav');
+  assert.ok(subNav);
+  assert.ok(button('视觉设计', subNav));
+  assert.ok(button('运营', subNav));
+  button('视觉设计', subNav).click();
+  await pause();
+  const afterSubcat = new URL(m.calls.filter(c => c.url.includes('/official-agent-templates?')).at(-1).url, 'https://test.invalid');
+  assert.equal(afterSubcat.searchParams.get('industry'), 'ecommerce');
+  assert.equal(afterSubcat.searchParams.get('category'), 'ecommerce_visual_design');
+
+  // Switching to 软件开发 resets subcategory and reveals 全栈工程师.
+  button('软件开发', industryNav).click();
+  await pause();
+  const afterSoftware = new URL(m.calls.filter(c => c.url.includes('/official-agent-templates?')).at(-1).url, 'https://test.invalid');
+  assert.equal(afterSoftware.searchParams.get('industry'), 'software');
+  assert.equal(afterSoftware.searchParams.get('category'), '');
+  assert.ok(button('全栈工程师', document.querySelector('.subcategory-nav')));
+
+  // Extended industries stay behind the "更多行业" toggle until opened.
+  assert.equal(button('制造', industryNav), undefined);
+  button('更多行业', industryNav).click();
+  await pause();
+  assert.ok(button('制造', industryNav));
+  assert.ok(button('医疗健康', industryNav));
+  assert.ok(button('教育', industryNav));
+
+  // Tag filter bar groups tags by 3 dimensions and toggles via both pills and card tags.
   const tagBar = document.querySelector('.tag-filter-bar');
   assert.ok(tagBar);
-  const stockPill = button('A股', tagBar);
-  assert.ok(stockPill);
-  stockPill.click();
+  assert.equal(tagBar.querySelectorAll('.tag-dimension-row').length, 3);
+  const intelPill = button('情报调研', tagBar);
+  assert.ok(intelPill);
+  assert.equal(intelPill.getAttribute('data-dim'), 'capability');
+  intelPill.click();
   await pause();
-  const listCalls = m.calls.filter(c => c.url.includes('/official-agent-templates?'));
-  const afterFirstClick = new URL(listCalls.at(-1).url, 'https://test.invalid');
-  assert.deepEqual(afterFirstClick.searchParams.getAll('tag'), ['A股']);
+  const afterFirstTag = new URL(m.calls.filter(c => c.url.includes('/official-agent-templates?')).at(-1).url, 'https://test.invalid');
+  assert.deepEqual(afterFirstTag.searchParams.getAll('tag'), ['情报调研']);
 
-  const cardTag = button('#行情简报', card);
+  const cardTag = button('#定时巡检', card);
   assert.ok(cardTag);
+  assert.equal(cardTag.getAttribute('data-dim'), 'collaboration');
   cardTag.click();
   await pause();
-  const afterSecondClick = new URL(m.calls.filter(c => c.url.includes('/official-agent-templates?')).at(-1).url, 'https://test.invalid');
-  assert.deepEqual(afterSecondClick.searchParams.getAll('tag'), ['A股', '行情简报']);
+  const afterSecondTag = new URL(m.calls.filter(c => c.url.includes('/official-agent-templates?')).at(-1).url, 'https://test.invalid');
+  assert.deepEqual(afterSecondTag.searchParams.getAll('tag'), ['情报调研', '定时巡检']);
 
-  button('全部', tagBar).click();
+  button('清空标签', tagBar).click();
   await pause();
   const afterClear = new URL(m.calls.filter(c => c.url.includes('/official-agent-templates?')).at(-1).url, 'https://test.invalid');
   assert.deepEqual(afterClear.searchParams.getAll('tag'), []);
+ } finally { await m.cleanup(); }
+});
+
+test('template editor enforces controlled multi-dimensional tag picker with max 5 cap', async () => {
+ const m = await mount('owner');
+ try {
+  button('工作区模板', document.querySelector('.template-toolbar')).click();
+  await pause();
+  button('新建模板', document.querySelector('.template-toolbar')).click();
+  await pause();
+  const picker = document.querySelector('.edit-tag-picker');
+  assert.ok(picker);
+  assert.equal(picker.querySelectorAll('.tag-dimension-row').length, 3);
+  assert.match(picker.querySelector('.edit-tag-guide').textContent, /0 \/ 5/);
+
+  // Select 5 tags across 3 dimensions.
+  for (const label of ['开箱即用', '数据分析', '定时巡检', '人工审批', '表格与PPT']) {
+   const btn = button(label, picker);
+   assert.ok(btn, label);
+   btn.click();
+   await pause();
+  }
+  assert.match(picker.querySelector('.edit-tag-guide').textContent, /5 \/ 5/);
+  assert.match(picker.querySelector('.edit-tag-guide').textContent, /3 个维度/);
+  // Unselected 6th tag is disabled at max 5.
+  assert.equal(button('文案创作', picker).disabled, true);
+
+  drawerButton('保存草稿').click();
+  await pause();
+  const created = m.calls.find(c => c.url.endsWith('/agent-templates') && c.init.method === 'POST');
+  assert.ok(created);
+  // Tags are saved in canonical dimension order.
+  assert.deepEqual(created.body.content.tags, ['数据分析', '定时巡检', '人工审批', '开箱即用', '表格与PPT']);
+  assert.equal(created.body.content.industry, 'general');
+  assert.equal(created.body.content.category, 'general_meeting');
  } finally { await m.cleanup(); }
 });
 

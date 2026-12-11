@@ -51,7 +51,7 @@ var templateCardCopy = map[string]*TemplateCard{
 			"en": {
 				Name:              "Business Data Analyst",
 				Role:              "Consolidate Excel workbooks, validate formulas, reconcile collections, and prepare editable business briefings.",
-				Tags:              []string{"Data Analysis", "Excel", "Business Reporting", "Reconciliation"},
+				Tags:              []string{"Data Analysis", "Scheduled Patrol", "Ready to Use", "Excel & PPT"},
 				Audience:          "Operations leads, sales operations",
 				Deliverables:      "SKU breakdown, metric summary, morning standup takeaways",
 				ModelRequirements: "Requires an enabled, verified model. You can try it right away with the sample input.",
@@ -83,7 +83,7 @@ var templateCardCopy = map[string]*TemplateCard{
 			"en": {
 				Name:              "Meeting Follow-up Coordinator",
 				Role:              "Extract decisions, due dates, and owners from meeting notes and to-dos, with links to original sources.",
-				Tags:              []string{"Meeting Minutes", "Action Items", "Project Collaboration"},
+				Tags:              []string{"Workflow & Tracking", "Knowledge Base", "Ready to Use", "IM & Docs"},
 				Audience:          "Project managers, team leads",
 				Deliverables:      "Decisions, action item tracker, unassigned items",
 				ModelRequirements: "Requires an enabled, verified model. You can try it right away with the sample input.",
@@ -142,7 +142,7 @@ var templateCardCopy = map[string]*TemplateCard{
 			"en": {
 				Name:              "Customer Follow-up Assistant",
 				Role:              "Compile follow-up briefs, stalled opportunities, and customer visit routes from existing records.",
-				Tags:              []string{"Customer Follow-up", "CRM", "Opportunity Management"},
+				Tags:              []string{"Workflow & Tracking", "Human Approval", "Ready to Use", "CRM & Maps"},
 				Audience:          "Sales and customer success teams",
 				Deliverables:      "Customer follow-up card, message draft, open questions to verify",
 				ModelRequirements: "Requires an enabled, verified model. You can try it right away with the sample input.",
@@ -192,7 +192,7 @@ var templateCardCopy = map[string]*TemplateCard{
 			"en": {
 				Name:              "Content Operations Editor",
 				Role:              "Turn public sources into competitor comparisons and drafts for WeChat Official Accounts, WeCom, and email, and edit short videos from uploaded assets.",
-				Tags:              []string{"Content Operations", "Competitive Analysis", "Video Editing"},
+				Tags:              []string{"Copywriting", "Multi-Channel", "Web & Market Data", "Image & Video AI"},
 				Audience:          "Operations, product marketing",
 				Deliverables:      "Group announcement, article intro, demo talking points, edited video",
 				ModelRequirements: "Requires an enabled, verified model. You can try it right away with the sample input.",
@@ -242,7 +242,7 @@ var templateCardCopy = map[string]*TemplateCard{
 			"en": {
 				Name:              "User Feedback Analyst",
 				Role:              "Synthesize recurring issues from support logs and existing materials, and write FAQs for resolved cases.",
-				Tags:              []string{"User Feedback", "FAQ", "Product Research"},
+				Tags:              []string{"Research & Intel", "Knowledge Base", "Ready to Use", "IM & Docs"},
 				Audience:          "Product managers, user research teams",
 				Deliverables:      "Feedback evidence table, issue clusters, interview guide",
 				ModelRequirements: "Requires an enabled, verified model. You can try it right away with the sample input.",
@@ -283,7 +283,7 @@ var templateCardCopy = map[string]*TemplateCard{
 			"en": {
 				Name:              "Release Delivery Assistant",
 				Role:              "Produce PR reviews, risk checklists, and weekly release reports from changelogs and test results.",
-				Tags:              []string{"PR Review", "Release Notes", "Engineering Delivery"},
+				Tags:              []string{"Coding & Dev", "Workflow & Tracking", "Scheduled Patrol", "Git & Code"},
 				Audience:          "Engineering leads, QA, delivery managers",
 				Deliverables:      "Change summary, test coverage matrix, handoff checklist",
 				ModelRequirements: "Requires an enabled, verified model. You can try it right away with the sample input.",
@@ -324,7 +324,7 @@ var templateCardCopy = map[string]*TemplateCard{
 			"en": {
 				Name:              "Market Brief Reporter",
 				Role:              "Compile latest trading-day briefs for stock indices and watchlists using verified market quotes.",
-				Tags:              []string{"A-Shares", "Market Brief", "Equity Research"},
+				Tags:              []string{"Research & Intel", "Scheduled Patrol", "Ready to Use", "Web & Market Data"},
 				Audience:          "Market research, executive management",
 				Deliverables:      "Index and stock briefs with trading dates, timestamps, and sources",
 				ModelRequirements: "Requires available chat and background task models.",

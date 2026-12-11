@@ -1,16 +1,16 @@
 {
-  "revision": 20,
+  "revision": 22,
   "templates": [
     {
       "key": "business-analyst",
       "rank": 60,
-      "category": "analytics",
-      "industry": "retail",
+      "category": "ecommerce_growth",
+      "industry": "ecommerce",
       "avatar": "cn-v2-01",
       "zh": {
         "name": "经营数据分析师",
         "role": "excel 汇总、公式校验、回款对账和可编辑的经营汇报。",
-        "tags": ["数据分析", "Excel", "经营汇报", "对账"],
+        "tags": ["数据分析", "定时巡检", "开箱即用", "表格与PPT"],
         "audience": "经营负责人、销售运营",
         "deliverables": "商品明细、指标汇总、晨会结论",
         "model_requirements": "需启用一个已验证的模型。首次试用可直接使用示例材料。",
@@ -36,7 +36,7 @@
       "en": {
         "name": "Business Data Analyst",
         "role": "Consolidate Excel workbooks, validate formulas, reconcile collections, and prepare editable business briefings.",
-        "tags": ["Data Analysis", "Excel", "Business Reporting", "Reconciliation"],
+        "tags": ["Data Analysis", "Scheduled Patrol", "Ready to Use", "Excel & PPT"],
         "audience": "Operations leads, sales operations",
         "deliverables": "SKU breakdown, metric summary, morning standup takeaways",
         "model_requirements": "Requires an enabled, verified model. You can try it right away with the sample input.",
@@ -63,13 +63,13 @@
     {
       "key": "market-reporter",
       "rank": 55,
-      "category": "analytics",
+      "category": "finance_market",
       "industry": "finance",
       "avatar": "cn-v2-01",
       "zh": {
         "name": "行情简报员",
         "role": "用实际行情整理最近交易日的指数和自选股简报。",
-        "tags": ["A股", "行情简报", "投研"],
+        "tags": ["情报调研", "定时巡检", "开箱即用", "联网与行情"],
         "audience": "市场研究、经营管理",
         "deliverables": "带交易日期、时间和来源的指数与个股简报",
         "model_requirements": "需要可用的对话与任务模型。",
@@ -117,7 +117,7 @@
       "en": {
         "name": "Market Brief Reporter",
         "role": "Compile latest trading-day briefs for stock indices and watchlists using verified market quotes.",
-        "tags": ["A-Shares", "Market Brief", "Equity Research"],
+        "tags": ["Research & Intel", "Scheduled Patrol", "Ready to Use", "Web & Market Data"],
         "audience": "Market research, executive management",
         "deliverables": "Index and stock briefs with trading dates, timestamps, and sources",
         "model_requirements": "Requires available chat and background task models.",
@@ -166,13 +166,13 @@
     {
       "key": "meeting-coordinator",
       "rank": 50,
-      "category": "office",
+      "category": "general_meeting",
       "industry": "general",
       "avatar": "cn-v2-02",
       "zh": {
         "name": "会议跟进专员",
         "role": "从纪要和待办提取决定、截止日期、负责人并链接原始材料。",
-        "tags": ["会议纪要", "待办跟进", "项目协作"],
+        "tags": ["流程跟进", "知识沉淀", "开箱即用", "IM与文档"],
         "audience": "项目经理、团队负责人",
         "deliverables": "决议、行动表、待认领事项",
         "model_requirements": "需启用一个已验证的模型。首次试用可直接使用示例材料。",
@@ -240,7 +240,7 @@
       "en": {
         "name": "Meeting Follow-up Coordinator",
         "role": "Extract decisions, due dates, and owners from meeting notes and to-dos, with links to original sources.",
-        "tags": ["Meeting Minutes", "Action Items", "Project Collaboration"],
+        "tags": ["Workflow & Tracking", "Knowledge Base", "Ready to Use", "IM & Docs"],
         "audience": "Project managers, team leads",
         "deliverables": "Decisions, action item tracker, unassigned items",
         "model_requirements": "Requires an enabled, verified model. You can try it right away with the sample input.",
@@ -309,13 +309,13 @@
     {
       "key": "content-editor",
       "rank": 40,
-      "category": "marketing",
-      "industry": "internet",
+      "category": "marketing_content",
+      "industry": "content_marketing",
       "avatar": "cn-v2-04",
       "zh": {
         "name": "内容运营编辑",
         "role": "用公开资料形成竞品对照与公众号、企微、邮件成稿，按上传的素材剪辑短视频。",
-        "tags": ["内容运营", "竞品分析", "短视频剪辑"],
+        "tags": ["文案创作", "多渠道分发", "联网与行情", "多模态生成"],
         "audience": "运营、产品市场",
         "deliverables": "群公告、公众号开头、演示话术、剪辑成片",
         "model_requirements": "需启用一个已验证的模型。首次试用可直接使用示例材料。",
@@ -369,7 +369,7 @@
       "en": {
         "name": "Content Operations Editor",
         "role": "Turn public sources into competitor comparisons and drafts for WeChat Official Accounts, WeCom, and email, and edit short videos from uploaded assets.",
-        "tags": ["Content Operations", "Competitive Analysis", "Video Editing"],
+        "tags": ["Copywriting", "Multi-Channel", "Web & Market Data", "Image & Video AI"],
         "audience": "Operations, product marketing",
         "deliverables": "Group announcement, article intro, demo talking points, edited video",
         "model_requirements": "Requires an enabled, verified model. You can try it right away with the sample input.",
@@ -424,13 +424,13 @@
     {
       "key": "customer-followup",
       "rank": 30,
-      "category": "sales",
+      "category": "enterprise_sales",
       "industry": "enterprise_service",
       "avatar": "cn-v2-03",
       "zh": {
         "name": "客户跟进助理",
         "role": "从现有材料整理跟进简报、停滞商机和拜访路线。",
-        "tags": ["客户跟进", "CRM", "商机管理"],
+        "tags": ["流程跟进", "人工审批", "开箱即用", "CRM与地图"],
         "audience": "销售、客户成功团队",
         "deliverables": "客户跟进卡、消息草稿、待核实问题",
         "model_requirements": "需启用一个已验证的模型。首次试用可直接使用示例材料。",
@@ -484,7 +484,7 @@
       "en": {
         "name": "Customer Follow-up Assistant",
         "role": "Compile follow-up briefs, stalled opportunities, and customer visit routes from existing records.",
-        "tags": ["Customer Follow-up", "CRM", "Opportunity Management"],
+        "tags": ["Workflow & Tracking", "Human Approval", "Ready to Use", "CRM & Maps"],
         "audience": "Sales and customer success teams",
         "deliverables": "Customer follow-up card, message draft, open questions to verify",
         "model_requirements": "Requires an enabled, verified model. You can try it right away with the sample input.",
@@ -539,13 +539,13 @@
     {
       "key": "feedback-analyst",
       "rank": 20,
-      "category": "analytics",
-      "industry": "internet",
+      "category": "software_product",
+      "industry": "software",
       "avatar": "cn-v2-05",
       "zh": {
         "name": "用户反馈分析师",
         "role": "从客服记录和已有材料归纳高频问题，并为已解决问题整理 FAQ。",
-        "tags": ["用户反馈", "FAQ", "产品调研"],
+        "tags": ["情报调研", "知识沉淀", "开箱即用", "IM与文档"],
         "audience": "产品经理、用户研究团队",
         "deliverables": "反馈证据表、问题分组、访谈提纲",
         "model_requirements": "需启用一个已验证的模型。首次试用可直接使用示例材料。",
@@ -585,7 +585,7 @@
       "en": {
         "name": "User Feedback Analyst",
         "role": "Synthesize recurring issues from support logs and existing materials, and write FAQs for resolved cases.",
-        "tags": ["User Feedback", "FAQ", "Product Research"],
+        "tags": ["Research & Intel", "Knowledge Base", "Ready to Use", "IM & Docs"],
         "audience": "Product managers, user research teams",
         "deliverables": "Feedback evidence table, issue clusters, interview guide",
         "model_requirements": "Requires an enabled, verified model. You can try it right away with the sample input.",
@@ -626,13 +626,13 @@
     {
       "key": "release-assistant",
       "rank": 10,
-      "category": "engineering",
-      "industry": "internet",
+      "category": "software_delivery",
+      "industry": "software",
       "avatar": "cn-v2-06",
       "zh": {
         "name": "研发交付助理",
         "role": "从变更记录和测试结果交付 PR 评审、风险清单和发布周报。",
-        "tags": ["PR评审", "发布周报", "研发交付"],
+        "tags": ["代码研发", "流程跟进", "定时巡检", "代码与仓库"],
         "audience": "研发负责人、测试、交付经理",
         "deliverables": "变更摘要、测试覆盖表、交接清单",
         "model_requirements": "需启用一个已验证的模型。首次试用可直接使用示例材料。",
@@ -672,7 +672,7 @@
       "en": {
         "name": "Release Delivery Assistant",
         "role": "Produce PR reviews, risk checklists, and weekly release reports from changelogs and test results.",
-        "tags": ["PR Review", "Release Notes", "Engineering Delivery"],
+        "tags": ["Coding & Dev", "Workflow & Tracking", "Scheduled Patrol", "Git & Code"],
         "audience": "Engineering leads, QA, delivery managers",
         "deliverables": "Change summary, test coverage matrix, handoff checklist",
         "model_requirements": "Requires an enabled, verified model. You can try it right away with the sample input.",

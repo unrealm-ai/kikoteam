@@ -16,7 +16,7 @@ import (
 )
 
 func testTemplateContent() service.TemplateContent {
-	return service.TemplateContent{SchemaVersion: 1, Name: "周报员", Role: "整理周报", Category: "engineering", Instruction: "为 {{project}} 整理周报。", Parameters: []service.TemplateParameter{{Key: "project", Type: "short_text", Required: true}}, Packages: []service.TemplatePackage{}, Resources: []service.TemplateResource{}, Examples: []service.TemplateExample{{Key: "weekly", Text: "生成本周周报", Output: "本周进展与风险", PackageKeys: []string{}}}}
+	return service.TemplateContent{SchemaVersion: 1, Name: "周报员", Role: "整理周报", Industry: "software", Category: "software_delivery", Tags: []string{"代码研发", "定时巡检", "代码与仓库"}, Instruction: "为 {{project}} 整理周报。", Parameters: []service.TemplateParameter{{Key: "project", Type: "short_text", Required: true}}, Packages: []service.TemplatePackage{}, Resources: []service.TemplateResource{}, Examples: []service.TemplateExample{{Key: "weekly", Text: "生成本周周报", Output: "本周进展与风险", PackageKeys: []string{}}}}
 }
 func TestTemplatePublishCreateScopeAndRollback(t *testing.T) {
 	db, models, w, owner := modelFixture(t)
@@ -502,11 +502,12 @@ func TestTemplateFilterByIndustryAndTags(t *testing.T) {
 	ctx := context.Background()
 	s := &service.TemplateService{Store: &TemplateStore{DB: db}}
 
-	createPublished := func(name, industry string, tags []string) service.AgentTemplate {
+	createPublished := func(name, industry, category string, tags []string) service.AgentTemplate {
 		t.Helper()
 		c := testTemplateContent()
 		c.Name = name
 		c.Industry = industry
+		c.Category = category
 		c.Tags = tags
 		v, err := s.Create(ctx, w, owner, c)
 		if err != nil {
@@ -519,33 +520,71 @@ func TestTemplateFilterByIndustryAndTags(t *testing.T) {
 		return v
 	}
 
-	fin := createPublished("金融简报员", "finance", []string{"A股", "简报"})
-	eng := createPublished("研发助理", "internet", []string{"PR评审", "周报"})
-	legacy := createPublished("旧模板", "", nil)
+	fin := createPublished("金融简报员", "finance", "finance_market", []string{"情报调研", "定时巡检", "联网与行情"})
+	eng := createPublished("全栈开发工程师", "software", "software_fullstack", []string{"代码研发", "并行处理", "代码与仓库"})
+	ecDesign := createPublished("电商视觉设计师", "ecommerce", "ecommerce_visual_design", []string{"视觉视频", "人工审批", "多模态生成"})
+	ecOps := createPublished("电商运营专员", "ecommerce", "ecommerce_operations", []string{"数据分析", "定时巡检", "表格与PPT"})
+	// Simulate an unmigrated legacy stored row with industry=retail and category=marketing.
+	legacy := createPublished("旧版零售模板", "ecommerce", "ecommerce_support", []string{"流程跟进", "开箱即用"})
+	legacyRaw := mustMarketJSON(t, map[string]any{
+		"schema_version": 1, "name": "旧版零售模板", "role": "旧版", "industry": "retail", "category": "marketing",
+		"tags": []string{"旧标签"}, "instruction_template": "旧指令",
+		"parameters": []any{}, "packages": []any{}, "resource_refs": []any{}, "examples": []any{},
+	})
+	if _, err := db.Exec(`UPDATE platform_agent_template_versions SET content=$2 WHERE id=$1`, legacy.PublishedVersionID, legacyRaw); err != nil {
+		t.Fatal(err)
+	}
 
 	all, err := s.List(ctx, w, owner, service.TemplateQuery{Page: 1, PageSize: 20})
-	if err != nil || all.Total != 3 || len(all.AvailableTags) != 4 {
+	if err != nil || all.Total != 5 {
 		t.Fatalf("unexpected full list: %+v %v", all, err)
 	}
 
-	byIndustry, err := s.List(ctx, w, owner, service.TemplateQuery{Page: 1, PageSize: 20, Industry: "finance"})
-	if err != nil || byIndustry.Total != 1 || byIndustry.Items[0].ID != fin.ID || len(byIndustry.AvailableTags) != 4 {
-		t.Fatalf("unexpected industry filter result: %+v %v", byIndustry, err)
+	// Ecommerce industry matches canonical ecommerce AND legacy retail.
+	byEcommerce, err := s.List(ctx, w, owner, service.TemplateQuery{Page: 1, PageSize: 20, Industry: "ecommerce"})
+	if err != nil || byEcommerce.Total != 3 {
+		t.Fatalf("unexpected ecommerce industry filter result: total=%d err=%v", byEcommerce.Total, err)
 	}
 
-	bySingleTag, err := s.List(ctx, w, owner, service.TemplateQuery{Page: 1, PageSize: 20, Tags: []string{"pr评审"}})
+	// Subcategory narrows inside the industry.
+	bySubcat, err := s.List(ctx, w, owner, service.TemplateQuery{Page: 1, PageSize: 20, Industry: "ecommerce", Category: "ecommerce_visual_design"})
+	if err != nil || bySubcat.Total != 1 || bySubcat.Items[0].ID != ecDesign.ID {
+		t.Fatalf("unexpected subcategory filter result: %+v %v", bySubcat, err)
+	}
+
+	// Legacy retail query alias maps to ecommerce.
+	byLegacyRetail, err := s.List(ctx, w, owner, service.TemplateQuery{Page: 1, PageSize: 20, Industry: "retail"})
+	if err != nil || byLegacyRetail.Total != 3 {
+		t.Fatalf("unexpected legacy retail query result: total=%d err=%v", byLegacyRetail.Total, err)
+	}
+
+	// Single canonical tag.
+	bySingleTag, err := s.List(ctx, w, owner, service.TemplateQuery{Page: 1, PageSize: 20, Tags: []string{"代码研发"}})
 	if err != nil || bySingleTag.Total != 1 || bySingleTag.Items[0].ID != eng.ID {
 		t.Fatalf("unexpected single tag filter result: %+v %v", bySingleTag, err)
 	}
 
-	byMultiTag, err := s.List(ctx, w, owner, service.TemplateQuery{Page: 1, PageSize: 20, Tags: []string{"A股", "周报"}})
-	if err != nil || byMultiTag.Total != 2 {
-		t.Fatalf("unexpected multi tag OR filter result: %+v %v", byMultiTag, err)
+	// Same-dimension tags match with OR (capability: 情报调研 OR 代码研发).
+	bySameDimOR, err := s.List(ctx, w, owner, service.TemplateQuery{Page: 1, PageSize: 20, Tags: []string{"情报调研", "代码研发"}})
+	if err != nil || bySameDimOR.Total != 2 {
+		t.Fatalf("unexpected same-dimension OR filter result: total=%d err=%v", bySameDimOR.Total, err)
 	}
 
-	combined, err := s.List(ctx, w, owner, service.TemplateQuery{Page: 1, PageSize: 20, Industry: "finance", Tags: []string{"周报"}})
-	if err != nil || combined.Total != 0 {
-		t.Fatalf("expected empty combined industry+tag filter, got %+v %v", combined, err)
+	// Cross-dimension tags match with AND (capability: 情报调研 AND collaboration: 定时巡检).
+	byCrossDimAND, err := s.List(ctx, w, owner, service.TemplateQuery{Page: 1, PageSize: 20, Tags: []string{"情报调研", "定时巡检"}})
+	if err != nil || byCrossDimAND.Total != 1 || byCrossDimAND.Items[0].ID != fin.ID {
+		t.Fatalf("unexpected cross-dimension AND filter result: %+v %v", byCrossDimAND, err)
 	}
-	_ = legacy
+
+	// Cross-dimension mismatch returns 0 (capability: 代码研发 AND collaboration: 定时巡检).
+	byCrossDimEmpty, err := s.List(ctx, w, owner, service.TemplateQuery{Page: 1, PageSize: 20, Tags: []string{"代码研发", "定时巡检"}})
+	if err != nil || byCrossDimEmpty.Total != 0 {
+		t.Fatalf("expected empty cross-dimension AND result, got %+v %v", byCrossDimEmpty, err)
+	}
+
+	// Combined industry + tag narrows cleanly.
+	combined, err := s.List(ctx, w, owner, service.TemplateQuery{Page: 1, PageSize: 20, Industry: "ecommerce", Tags: []string{"定时巡检"}})
+	if err != nil || combined.Total != 1 || combined.Items[0].ID != ecOps.ID {
+		t.Fatalf("unexpected combined industry+tag filter: %+v %v", combined, err)
+	}
 }

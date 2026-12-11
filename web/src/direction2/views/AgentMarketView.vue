@@ -6,6 +6,20 @@ import {activeWorkspaceId,D2ApiError} from '../api/client';
 import {platformRequest} from '../api/platform';
 import {templatesApi,emptyContent,renderInstruction,type AgentTemplate,type Content,type TemplateVersion} from '../api/templates';
 import {localizedTemplateContent,localizedTemplateTag,resolveTemplateLocaleCopy} from '../api/template-display';
+import {
+  CORE_MARKET_INDUSTRIES,
+  EXTENDED_MARKET_INDUSTRIES,
+  MARKET_TAG_DIMENSIONS,
+  MAX_TEMPLATE_TAGS,
+  countTagDimensions,
+  getCategoryLabelKey,
+  getIndustryDef,
+  getTagDef,
+  getTagDimension,
+  normalizeIndustryKey,
+  sortCanonicalTags,
+  type MarketTagDimensionKey,
+} from '../constants/market-taxonomy';
 import {allPages,packagesApi,skillsApi,pluginsApi,type Skill,type Plugin,type CapabilityPackage} from '../api/capabilities';
 import {modelProfilesApi,choiceValue,modelOptions,modelSelection,canRunModel,harnessLabel,defaultEmployeeHarness,preferredPiModel,type EmployeeHarness,type ModelChoice} from '../api/models';
 import type {Agent} from '../api/agents';
@@ -75,25 +89,75 @@ const statusOptions=computed(()=>[
  {label:t('market.status.draft'),value:'draft'},
  {label:t('market.status.unlisted'),value:'unlisted'},
 ]);
-const categories=computed(()=>[
- {label:t('market.category.all'),value:''},
- {label:t('market.category.engineering'),value:'engineering'},
- {label:t('market.category.marketing'),value:'marketing'},
- {label:t('market.category.sales'),value:'sales'},
- {label:t('market.category.analytics'),value:'analytics'},
- {label:t('market.category.office'),value:'office'},
+const showExtendedIndustries=ref(false);
+const hadLegacyTags=ref(false);
+const coreIndustryTabs=computed(()=>CORE_MARKET_INDUSTRIES.map(ind=>({key:ind.key,label:t(ind.labelKey)})));
+const extendedIndustryTabs=computed(()=>EXTENDED_MARKET_INDUSTRIES.map(ind=>({key:ind.key,label:t(ind.labelKey)})));
+const isExtendedIndustrySelected=computed(()=>EXTENDED_MARKET_INDUSTRIES.some(ind=>ind.key===industry.value));
+const visibleExtendedIndustries=computed(()=>showExtendedIndustries.value||isExtendedIndustrySelected.value);
+const activeIndustryDef=computed(()=>getIndustryDef(industry.value));
+const activeSubcategoryTabs=computed(()=>activeIndustryDef.value?activeIndustryDef.value.subcategories.map(sub=>({key:sub.key,label:t(sub.labelKey)})):[]);
+const editIndustryOptions=computed(()=>[
+ {
+  type:'group' as const,
+  label:t('market.industry.coreGroup'),
+  key:'core',
+  children:CORE_MARKET_INDUSTRIES.map(ind=>({label:t(ind.labelKey),value:ind.key})),
+ },
+ {
+  type:'group' as const,
+  label:t('market.industry.extendedGroup'),
+  key:'extended',
+  children:EXTENDED_MARKET_INDUSTRIES.map(ind=>({label:t(ind.labelKey),value:ind.key})),
+ },
 ]);
-const industries=computed(()=>[
- {label:t('market.industry.all'),value:''},
- {label:t('market.industry.general'),value:'general'},
- {label:t('market.industry.internet'),value:'internet'},
- {label:t('market.industry.finance'),value:'finance'},
- {label:t('market.industry.retail'),value:'retail'},
- {label:t('market.industry.manufacturing'),value:'manufacturing'},
- {label:t('market.industry.healthcare'),value:'healthcare'},
- {label:t('market.industry.education'),value:'education'},
- {label:t('market.industry.enterpriseService'),value:'enterprise_service'},
-]);
+const editSubcategoryOptions=computed(()=>{
+ const def=getIndustryDef(content.value.industry);
+ return def?def.subcategories.map(sub=>({label:t(sub.labelKey),value:sub.key})):[];
+});
+const editTagDimensions=computed(()=>MARKET_TAG_DIMENSIONS.map(dim=>({
+ key:dim.key,
+ label:t(dim.labelKey),
+ tags:dim.tags.map(item=>({value:item.value,label:t(item.labelKey)})),
+})));
+const editSelectedTags=computed(()=>content.value.tags||[]);
+const editSelectedDimCount=computed(()=>countTagDimensions(editSelectedTags.value));
+function selectIndustry(nextIndustry:string){
+ if(industry.value===nextIndustry){
+  if(category.value){category.value='';page.value=1;}
+  return;
+ }
+ industry.value=nextIndustry;
+ category.value='';
+ page.value=1;
+}
+function selectSubcategory(nextCategory:string){
+ if(category.value===nextCategory)return;
+ category.value=nextCategory;
+ page.value=1;
+}
+function onEditIndustryChange(nextIndustry:string|null){
+ const normalized=nextIndustry||'';
+ content.value.industry=normalized;
+ const def=getIndustryDef(normalized);
+ if(!def){content.value.category='';return;}
+ if(!def.subcategories.some(sub=>sub.key===content.value.category)){
+  content.value.category=def.subcategories[0]?.key||'';
+ }
+}
+function isEditTagSelected(tagValue:string){
+ const key=tagValue.toLowerCase();
+ return editSelectedTags.value.some(entry=>entry.toLowerCase()===key);
+}
+function toggleEditTag(tagValue:string){
+ const key=tagValue.toLowerCase();
+ if(isEditTagSelected(tagValue)){
+  content.value.tags=editSelectedTags.value.filter(entry=>entry.toLowerCase()!==key);
+  return;
+ }
+ if(editSelectedTags.value.length>=MAX_TEMPLATE_TAGS)return;
+ content.value.tags=sortCanonicalTags([...editSelectedTags.value,tagValue]);
+}
 const sortOptions=computed(()=>[
  {label:t('market.sort.recommended'),value:'recommended'},
  {label:t('market.sort.publishedAt'),value:'published_at'},
@@ -108,8 +172,21 @@ const onboardingRequirementOptions=computed(()=>[
  {label:t('market.onboardingReq.required'),value:'required'},
  {label:t('market.onboardingReq.deferred'),value:'deferred'},
 ]);
-function categoryLabel(value: string) { return value ? categories.value.find(c => c.value === value)?.label : undefined; }
-function industryLabel(value?: string) { return value ? industries.value.find(i => i.value === value)?.label : undefined; }
+function categoryLabel(value?: string) {
+ const key=getCategoryLabelKey(value);
+ return key?t(key):undefined;
+}
+function industryLabel(value?: string, cat?: string) {
+ const def=getIndustryDef(value,cat);
+ return def?t(def.labelKey):undefined;
+}
+function tagDimension(tag:string):MarketTagDimensionKey|undefined{return getTagDimension(tag);}
+function tagTooltip(tag:string):string|undefined{
+ const dim=getTagDimension(tag);
+ if(!dim)return undefined;
+ const def=MARKET_TAG_DIMENSIONS.find(entry=>entry.key===dim);
+ return def?`${t(def.labelKey)}: ${formatTagLabel(tag)}`:undefined;
+}
 const displayItems=computed(()=>items.value.map(item=>({item,display:localizedTemplateContent(item,locale.value)})));
 const selectedDisplay=computed(()=>selected.value?localizedTemplateContent(selected.value,locale.value):undefined);
 const tagLookupTemplates=computed<AgentTemplate[]>(()=>{
@@ -117,13 +194,23 @@ const tagLookupTemplates=computed<AgentTemplate[]>(()=>{
  return [...items.value,...Object.values(seenTemplatesById.value).filter(cached=>!activeIds.has(cached.id))];
 });
 function formatTagLabel(tag:string){return localizedTemplateTag(tag,tagLookupTemplates.value,locale.value);}
-const tagFilterOptions=computed(()=>{
- const seen=new Set<string>(), out:string[]=[];
+interface TagFilterGroup{key:MarketTagDimensionKey|'legacy';label:string;tags:string[]}
+const tagFilterGroups=computed<TagFilterGroup[]>(()=>{
+ const present=new Set<string>();
  for(const tag of [...availableTags.value,...selectedTags.value]){
-  const key=tag.toLowerCase();
-  if(!seen.has(key)){seen.add(key);out.push(tag);}
+  const key=tag.trim().toLowerCase();
+  if(key)present.add(key);
  }
- return out;
+ const groups:TagFilterGroup[]=[];
+ for(const dim of MARKET_TAG_DIMENSIONS){
+  const tags=dim.tags.filter(item=>present.has(item.value.toLowerCase())).map(item=>item.value);
+  if(tags.length)groups.push({key:dim.key,label:t(dim.labelKey),tags});
+ }
+ const legacySelected=selectedTags.value.filter(tag=>!getTagDef(tag));
+ if(legacySelected.length){
+  groups.push({key:'legacy',label:t('market.tagDim.legacy'),tags:legacySelected});
+ }
+ return groups;
 });
 const hasActiveFilters=computed(()=>Boolean(search.value.trim()||category.value||industry.value||selectedTags.value.length));
 function isTagSelected(tag:string){const key=tag.toLowerCase();return selectedTags.value.some(entry=>entry.toLowerCase()===key);}
@@ -178,7 +265,19 @@ async function edit(tpl?:AgentTemplate){
  if(!canManage.value||tpl?.builtin_key)return;
  await action(async()=>{const current=epoch,w=activeWorkspaceId.value;
  const [v,p,s,m]=await Promise.all([tpl?templatesApi.get(w,official.value,tpl.id,true):Promise.resolve(undefined),allPages(n=>packagesApi.list(w,'',n)),allPages(n=>skillsApi.list(w,n)),allPages(n=>pluginsApi.list(w,n))]);
- if(current!==epoch)return;skills.value=s;plugins.value=m;packageChoice.value=null;selected.value=v;content.value=v?structuredClone(v.content):emptyContent();baseline.value=JSON.stringify(content.value);packages.value=p;history.value=v?(await templatesApi.versions(w,official.value,v.id)).items:[];if(current!==epoch)return;panel.value='edit';
+ if(current!==epoch)return;skills.value=s;plugins.value=m;packageChoice.value=null;selected.value=v;
+ const draftContent=v?structuredClone(v.content):emptyContent();
+ const rawTags=draftContent.tags||[];
+ const canonicalTags=sortCanonicalTags(rawTags);
+ hadLegacyTags.value=rawTags.length>0&&canonicalTags.length<rawTags.length;
+ draftContent.tags=canonicalTags;
+ const normalizedInd=normalizeIndustryKey(draftContent.industry,draftContent.category);
+ draftContent.industry=normalizedInd;
+ const indDef=getIndustryDef(normalizedInd);
+ if(indDef&&draftContent.category&&!indDef.subcategories.some(sub=>sub.key===draftContent.category)){
+  draftContent.category='';
+ }
+ content.value=draftContent;baseline.value=JSON.stringify(content.value);packages.value=p;history.value=v?(await templatesApi.versions(w,official.value,v.id)).items:[];if(current!==epoch)return;panel.value='edit';
  });
 }
 async function copyToWorkspace() {
@@ -198,7 +297,7 @@ async function copyToWorkspace() {
   message.success(t('market.toast.copiedToWorkspace'));
  });
 }
-async function save(){await action(async()=>{const current=epoch, isNew=!selected.value;const v=selected.value?await templatesApi.update(activeWorkspaceId.value,official.value,selected.value,{content:content.value}):await templatesApi.create(activeWorkspaceId.value,official.value,content.value);if(current!==epoch)return;selected.value=v;content.value=structuredClone(v.content);baseline.value=JSON.stringify(content.value);message.success(t('market.toast.draftSaved'));if(isNew)await showTemplateStatus('draft',{resetFilters:true});else await load()})}
+async function save(){await action(async()=>{const current=epoch, isNew=!selected.value;content.value.tags=sortCanonicalTags(content.value.tags||[]);const v=selected.value?await templatesApi.update(activeWorkspaceId.value,official.value,selected.value,{content:content.value}):await templatesApi.create(activeWorkspaceId.value,official.value,content.value);if(current!==epoch)return;selected.value=v;hadLegacyTags.value=false;content.value=structuredClone(v.content);baseline.value=JSON.stringify(content.value);message.success(t('market.toast.draftSaved'));if(isNew)await showTemplateStatus('draft',{resetFilters:true});else await load()})}
 type Preset = Content['packages'][number];
 type ResourceKind = 'skill'|'plugin';
 function addResource(kind:ResourceKind,id:string,version:string) {
@@ -322,7 +421,7 @@ async function create(requiredPackagesOnly=false){
 }
 watch([official,status,search,category,industry,selectedTags,sort],()=>{page.value=1},{flush:'sync'});
 watch([activeWorkspaceId,official,status,search,category,industry,selectedTags,sort,page],()=>void load(),{immediate:true});
-watch(activeWorkspaceId,()=>{++epoch;++collapseEpoch;collapseAbort?.abort();collapseBusy.value=false;collapseError.value='';panel.value='';formError.value='';status.value='published';q.value='';search.value='';category.value='';industry.value='';selectedTags.value=[];availableTags.value=[];seenTemplatesById.value={};role.value='';busy.value=false;page.value=1;},{flush:'sync'});
+watch(activeWorkspaceId,()=>{++epoch;++collapseEpoch;collapseAbort?.abort();collapseBusy.value=false;collapseError.value='';panel.value='';formError.value='';status.value='published';q.value='';search.value='';category.value='';industry.value='';showExtendedIndustries.value=false;hadLegacyTags.value=false;selectedTags.value=[];availableTags.value=[];seenTemplatesById.value={};role.value='';busy.value=false;page.value=1;},{flush:'sync'});
 watch(()=>[props.onboardingCollapsed,props.onboardingResetVersion] as const,([collapsed,resetVersion],prev)=>{
  const prevVersion=prev?.[1];
  const nextVersion=resetVersion??0;
@@ -397,25 +496,53 @@ onUnmounted(()=>{++epoch;++collapseEpoch;abort?.abort();collapseAbort?.abort();g
 <div class="filters">
   <NInput v-model:value="q" :disabled="busy" :placeholder="t('market.filter.searchPlaceholder')" @keyup.enter="applySearch" />
   <NButton :disabled="busy" @click="applySearch">{{ t('common.action.search') }}</NButton>
-  <NSelect v-model:value="category" :disabled="busy" :options="categories" :input-props="{ 'aria-label': t('market.filter.categoryAriaLabel') }"/>
-  <NSelect v-model:value="industry" :disabled="busy" :options="industries" :input-props="{ 'aria-label': t('market.filter.industryAriaLabel') }"/>
   <NSelect v-if="status==='published'" v-model:value="sort" :disabled="busy" :options="sortOptions"/>
   <NSelect v-if="canManage" v-model:value="status" :disabled="busy" :options="statusOptions" :input-props="{ 'aria-label': t('market.filter.statusAriaLabel') }"/>
 </div>
-<div v-if="tagFilterOptions.length" class="tag-filter-bar" role="group" :aria-label="t('market.filter.tagAriaLabel')">
-  <span class="tag-filter-label">{{ t('market.filter.tagLabel') }}</span>
-  <button type="button" class="tag-pill" :class="{ active: !selectedTags.length }" :aria-pressed="!selectedTags.length" :disabled="busy" @click="clearTags">{{ t('common.state.all') }}</button>
-  <button v-for="tag in tagFilterOptions" :key="tag" type="button" class="tag-pill" :class="{ active: isTagSelected(tag) }" :aria-pressed="isTagSelected(tag)" :disabled="busy" @click="toggleTag(tag)">{{ formatTagLabel(tag) }}</button>
+<div class="taxonomy-nav">
+  <div class="taxonomy-row industry-nav" role="group" :aria-label="t('market.filter.industryAriaLabel')">
+    <span class="taxonomy-label">{{ t('market.filter.industryLabel') }}</span>
+    <div class="taxonomy-pills">
+      <button type="button" class="taxonomy-pill" :class="{ active: !industry }" :aria-pressed="!industry" :disabled="busy" @click="selectIndustry('')">{{ t('market.industry.all') }}</button>
+      <button v-for="ind in coreIndustryTabs" :key="ind.key" type="button" class="taxonomy-pill" :class="{ active: industry===ind.key }" :aria-pressed="industry===ind.key" :disabled="busy" @click="selectIndustry(ind.key)">{{ ind.label }}</button>
+      <template v-if="visibleExtendedIndustries">
+        <button v-for="ind in extendedIndustryTabs" :key="ind.key" type="button" class="taxonomy-pill is-extended" :class="{ active: industry===ind.key }" :aria-pressed="industry===ind.key" :disabled="busy" @click="selectIndustry(ind.key)">{{ ind.label }}</button>
+      </template>
+      <button v-if="!isExtendedIndustrySelected" type="button" class="taxonomy-pill is-more" :aria-expanded="visibleExtendedIndustries" :disabled="busy" @click="showExtendedIndustries=!showExtendedIndustries">{{ visibleExtendedIndustries ? t('market.industry.lessToggle') : t('market.industry.moreToggle') }}</button>
+    </div>
+  </div>
+  <div v-if="activeIndustryDef && activeSubcategoryTabs.length" class="taxonomy-row subcategory-nav" role="group" :aria-label="t('market.filter.subcategoryAriaLabel')">
+    <span class="taxonomy-label">{{ t('market.filter.subcategoryLabel') }}</span>
+    <div class="taxonomy-pills">
+      <button type="button" class="subcategory-pill" :class="{ active: !category }" :aria-pressed="!category" :disabled="busy" @click="selectSubcategory('')">{{ t('market.subcategory.allInIndustry', { industry: t(activeIndustryDef.labelKey) }) }}</button>
+      <button v-for="sub in activeSubcategoryTabs" :key="sub.key" type="button" class="subcategory-pill" :class="{ active: category===sub.key }" :aria-pressed="category===sub.key" :disabled="busy" @click="selectSubcategory(sub.key)">{{ sub.label }}</button>
+    </div>
+  </div>
+  <div v-if="tagFilterGroups.length" class="tag-filter-bar" role="group" :aria-label="t('market.filter.tagAriaLabel')">
+    <div class="tag-filter-head">
+      <span class="taxonomy-label">{{ t('market.filter.tagLabel') }}</span>
+      <span class="tag-filter-hint">{{ t('market.filter.tagHint') }}</span>
+      <button v-if="selectedTags.length" type="button" class="tag-clear-btn" :disabled="busy" @click="clearTags">{{ t('market.filter.clearTags') }}</button>
+    </div>
+    <div class="tag-dimension-list">
+      <div v-for="group in tagFilterGroups" :key="group.key" class="tag-dimension-row" :data-dim="group.key">
+        <span class="tag-dimension-label"><i class="dim-dot" aria-hidden="true"></i>{{ group.label }}</span>
+        <div class="tag-dimension-pills">
+          <button v-for="tag in group.tags" :key="tag" type="button" class="tag-pill" :data-dim="group.key" :class="{ active: isTagSelected(tag) }" :aria-pressed="isTagSelected(tag)" :disabled="busy" @click="toggleTag(tag)">{{ formatTagLabel(tag) }}</button>
+        </div>
+      </div>
+    </div>
+  </div>
 </div>
 <NAlert v-if="formError && !panel" type="error">{{formError}}</NAlert>
 <NAlert v-if="error" type="error">{{error}}<NButton @click="load">{{ t('common.action.retry') }}</NButton></NAlert><p v-else-if="loading">{{ t('market.list.loading') }}</p><div v-else-if="!items.length" class="empty"><h2>{{ hasActiveFilters ? t('market.list.emptyFiltered') : t('market.list.empty') }}</h2></div>
 <div v-else class="grid">
   <article v-for="{ item, display } in displayItems" :key="item.id" class="template-card">
-    <TemplateIdentity :template="item" :category="categoryLabel(display.category)" :industry="industryLabel(display.industry)" />
+    <TemplateIdentity :template="item" :category="categoryLabel(display.category)" :industry="industryLabel(display.industry, display.category)" />
     <div class="card-body">
       <p v-if="display.role" class="role">{{ display.role }}</p>
       <div v-if="item.content.tags?.length" class="template-tags">
-        <button v-for="(tag, idx) in item.content.tags" :key="tag" type="button" class="template-tag" :class="{ active: isTagSelected(tag) }" :disabled="busy" @click="toggleTag(tag)">#{{ display.tags?.[idx] || formatTagLabel(tag) }}</button>
+        <button v-for="tag in item.content.tags" :key="tag" type="button" class="template-tag" :data-dim="tagDimension(tag)" :title="tagTooltip(tag)" :class="{ active: isTagSelected(tag) }" :disabled="busy" @click="toggleTag(tag)">#{{ formatTagLabel(tag) }}</button>
       </div>
       <div v-if="display.deliverables" class="deliverables">
         <h3>{{ t('market.field.deliverables') }}</h3>
@@ -436,13 +563,13 @@ onUnmounted(()=>{++epoch;++collapseEpoch;abort?.abort();collapseAbort?.abort();g
 <NDrawer :show="!!panel" :width="'min(900px,96vw)'" :mask-closable="!busy" :close-on-esc="!busy" @update:show="open=>{if(!open)close()}"><NDrawerContent :title="panel==='edit'?t('market.drawer.editTitle'):panel==='create'?t('market.drawer.createTitle'):(selectedDisplay?.name||t('market.drawer.detailTitle'))"><template #header><strong>{{panel==='edit'?t('market.drawer.editHeader'):panel==='create'?t('market.drawer.createHeader'):t('market.drawer.detailTitle')}}</strong><NButton quaternary :disabled="busy" @click="close">{{ t('common.action.close') }}</NButton></template>
 <NAlert v-if="formError" type="error">{{formError}}</NAlert>
 <template v-if="panel==='detail'&&selected&&selectedDisplay">
-  <TemplateIdentity class="detail-identity" :template="selected" :category="categoryLabel(selectedDisplay.category)" :industry="industryLabel(selectedDisplay.industry)" />
-  <div v-if="selectedDisplay.tags?.length" class="detail-tags">
-    <span v-for="tag in selectedDisplay.tags" :key="tag" class="template-tag is-static">#{{ tag }}</span>
+  <TemplateIdentity class="detail-identity" :template="selected" :category="categoryLabel(selectedDisplay.category)" :industry="industryLabel(selectedDisplay.industry, selectedDisplay.category)" />
+  <div v-if="selected.content.tags?.length" class="detail-tags">
+    <span v-for="tag in selected.content.tags" :key="tag" class="template-tag is-static" :data-dim="tagDimension(tag)" :title="tagTooltip(tag)">#{{ formatTagLabel(tag) }}</span>
   </div>
   <p class="detail-role">{{ selectedDisplay.role }}</p><p v-if="selected.builtin_key"><NButton v-if="canManageWorkspaceTemplates" size="small" :disabled="busy" @click="copyToWorkspace">{{ t('market.detail.copyToWorkspace') }}</NButton></p><div v-if="selectedDisplay.deliverables" class="deliverables"><h3>{{ t('market.field.deliverables') }}</h3><p>{{ selectedDisplay.deliverables }}</p></div>
   <h3 v-if="selectedDisplay.packages.length">{{ t('market.detail.presetCapabilities') }}</h3><article v-for="p in selectedDisplay.packages" :key="p.package_key"><h4>{{p.name}}</h4><p>{{p.description}}</p><small>{{p.onboarding_requirement==='deferred'?t('market.detail.onboardingDeferred'):t('market.detail.onboardingRequired')}}</small></article><h3>{{ t('market.detail.prerequisites') }}</h3><p>{{selectedDisplay.model_requirements||t('market.detail.defaultModelRequirements')}}</p><h3 v-if="selectedDisplay.examples.length">{{ t('market.detail.examplesHeading') }}</h3><article v-for="ex in selectedDisplay.examples" :key="ex.key"><h4>{{ex.title}}</h4><pre>{{ex.text}}</pre><h4 v-if="ex.output">{{ t('market.detail.exampleOutput') }}</h4><pre v-if="ex.output" class="example-output">{{ex.output}}</pre></article><details><summary>{{ t('market.field.viewInstruction') }}</summary><pre>{{selectedDisplay.instruction_template}}</pre></details><NAlert type="info">{{ t('market.detail.updateNote') }}</NAlert><NButton v-if="selected.builtin_key==='market-reporter' && canCreate && selected.is_listed" :disabled="busy" @click="tryMarket">{{ t('market.detail.tryMarketReporter') }}</NButton><NButton type="primary" :disabled="!canCreate||!selected.is_listed||busy" @click="start()">{{canCreate?t('market.action.useTemplate'):t('market.detail.memberRequired')}}</NButton></template>
-<template v-if="panel==='edit'"><p v-if="selected">{{ selected.published_version_id ? t('market.edit.versionStatusPublished', { version: selected.sequence }) : t('market.edit.versionStatusUnpublished', { version: selected.sequence }) }}</p><NForm :disabled="busy" label-placement="top"><NFormItem :label="t('market.edit.fieldName')"><NInput v-model:value="content.name" maxlength="100"/></NFormItem><NFormItem :label="t('market.edit.fieldRole')"><NInput v-model:value="content.role" type="textarea"/></NFormItem><NFormItem :label="t('market.edit.fieldCategory')"><NSelect v-model:value="content.category" :options="categories.slice(1)"/></NFormItem><NFormItem :label="t('market.edit.fieldIndustry')"><NSelect :value="content.industry || null" @update:value="v => content.industry = v || ''" :options="industries.slice(1)" clearable :placeholder="t('market.edit.industryPlaceholder')"/></NFormItem><NFormItem :label="t('market.filter.tagLabel')"><NSelect :value="content.tags || []" @update:value="v => content.tags = v" multiple filterable tag :placeholder="t('market.edit.tagsPlaceholder')"/></NFormItem><NFormItem :label="t('market.edit.fieldAudience')"><NInput v-model:value="content.audience"/></NFormItem><NFormItem :label="t('market.field.deliverables')"><NInput v-model:value="content.deliverables"/></NFormItem><NFormItem :label="t('market.edit.fieldInstruction')"><NInput v-model:value="content.instruction_template" type="textarea" :autosize="{minRows:6}"/></NFormItem>
+<template v-if="panel==='edit'"><p v-if="selected">{{ selected.published_version_id ? t('market.edit.versionStatusPublished', { version: selected.sequence }) : t('market.edit.versionStatusUnpublished', { version: selected.sequence }) }}</p><NForm :disabled="busy" label-placement="top"><NFormItem :label="t('market.edit.fieldName')"><NInput v-model:value="content.name" maxlength="100"/></NFormItem><NFormItem :label="t('market.edit.fieldRole')"><NInput v-model:value="content.role" type="textarea"/></NFormItem><NFormItem :label="t('market.edit.fieldIndustry')"><NSelect :value="content.industry || null" @update:value="onEditIndustryChange" :options="editIndustryOptions" clearable :placeholder="t('market.edit.industryPlaceholder')"/></NFormItem><NFormItem :label="t('market.edit.fieldCategory')"><NSelect :value="content.category || null" @update:value="v => content.category = v || ''" :options="editSubcategoryOptions" :disabled="busy || !editSubcategoryOptions.length" :placeholder="editSubcategoryOptions.length ? t('market.edit.categoryPlaceholder') : t('market.edit.categorySelectIndustryFirst')"/></NFormItem><NFormItem :label="t('market.filter.tagLabel')"><div class="edit-tag-picker"><p class="edit-tag-guide">{{ t('market.edit.tagsGuide', { count: editSelectedTags.length, max: MAX_TEMPLATE_TAGS, dims: editSelectedDimCount }) }}</p><NAlert v-if="hadLegacyTags" type="warning" class="edit-tag-legacy-alert">{{ t('market.edit.tagsLegacyNotice') }}</NAlert><div v-for="dim in editTagDimensions" :key="dim.key" class="tag-dimension-row" :data-dim="dim.key"><span class="tag-dimension-label"><i class="dim-dot" aria-hidden="true"></i>{{ dim.label }}</span><div class="tag-dimension-pills"><button v-for="item in dim.tags" :key="item.value" type="button" class="tag-pill" :data-dim="dim.key" :class="{ active: isEditTagSelected(item.value) }" :aria-pressed="isEditTagSelected(item.value)" :disabled="busy || (!isEditTagSelected(item.value) && editSelectedTags.length >= MAX_TEMPLATE_TAGS)" @click="toggleEditTag(item.value)">{{ item.label }}</button></div></div></div></NFormItem><NFormItem :label="t('market.edit.fieldAudience')"><NInput v-model:value="content.audience"/></NFormItem><NFormItem :label="t('market.field.deliverables')"><NInput v-model:value="content.deliverables"/></NFormItem><NFormItem :label="t('market.edit.fieldInstruction')"><NInput v-model:value="content.instruction_template" type="textarea" :autosize="{minRows:6}"/></NFormItem>
 <h3>{{ t('market.edit.paramsHeading') }}</h3><p>{{ t('market.edit.paramsHint') }}</p><article v-for="(p,i) in content.parameters" :key="i"><NInput v-model:value="p.key" :placeholder="t('market.edit.paramKeyPlaceholder')"/><NInput v-model:value="p.label" :placeholder="t('market.edit.paramLabelPlaceholder')"/><NInput v-model:value="p.description" :placeholder="t('market.edit.paramDescPlaceholder')"/><NSelect v-model:value="p.type" :options="paramTypeOptions"/><NSelect v-if="p.type.includes('select')" :value="p.options||[]" @update:value="v=>p.options=v" multiple filterable tag :placeholder="t('market.edit.paramOptionsPlaceholder')"/><NInput v-if="!p.type.includes('select')" :value="typeof p.default==='string'?p.default:''" @update:value="v=>{if(v)p.default=v;else delete p.default}" :placeholder="t('market.edit.paramDefaultPlaceholder')"/><NCheckbox v-model:checked="p.required">{{ t('common.state.required') }}</NCheckbox><NButton size="small" @click="content.parameters.splice(i,1)">{{ t('market.edit.removeParam') }}</NButton></article><NButton @click="content.parameters.push({key:'',label:'',description:'',type:'short_text',required:true})">{{ t('market.edit.addParam') }}</NButton>
 <h3>{{ t('market.edit.packagesHeading') }}</h3>
 <p>{{ t('market.edit.packagesHint') }}</p>
@@ -529,27 +656,154 @@ onUnmounted(()=>{++epoch;++collapseEpoch;abort?.abort();collapseAbort?.abort();g
   .onboarding-chevron { transition: none; }
 }
 p { color: #526071; line-height: 1.65; }
-.filters, footer { display: flex; gap: 12px; margin: 20px 0; }
+.filters, footer { display: flex; gap: 12px; margin: 16px 0; }
 .filters { flex-wrap: wrap; align-items: center; }
-.filters > .n-input { flex: 1 1 220px; min-width: 180px; }
+.filters > .n-input { flex: 1 1 260px; min-width: 180px; }
 .filters .n-select { min-width: 140px; max-width: 210px; }
-.tag-filter-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: -6px 0 18px; }
-.tag-filter-label { font-size: 12px; font-weight: 600; color: #596575; margin-right: 2px; }
+.taxonomy-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 0 20px;
+  padding: 14px 16px;
+  border: 1px solid #e6ebf2;
+  border-radius: 12px;
+  background: #fafbfd;
+}
+.taxonomy-row { display: flex; align-items: flex-start; gap: 10px; }
+.taxonomy-label {
+  flex: 0 0 auto;
+  min-width: 44px;
+  padding-top: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #596575;
+}
+.taxonomy-pills { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 1; min-width: 0; }
+.taxonomy-pill, .subcategory-pill {
+  appearance: none;
+  border: 1px solid #d7e0ea;
+  background: #ffffff;
+  color: #334155;
+  border-radius: 999px;
+  padding: 5px 13px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.taxonomy-pill:hover:not(:disabled), .subcategory-pill:hover:not(:disabled) {
+  border-color: #93b4f5;
+  color: #1d4ed8;
+  background: #f4f8ff;
+}
+.taxonomy-pill.active {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+  color: #ffffff;
+}
+.taxonomy-pill.is-more {
+  border-style: dashed;
+  color: #64748b;
+  background: transparent;
+}
+.subcategory-nav {
+  padding-top: 10px;
+  border-top: 1px dashed #e2e8f0;
+}
+.subcategory-pill {
+  padding: 4px 11px;
+  font-size: 12px;
+}
+.subcategory-pill.active {
+  background: #eff6ff;
+  border-color: #3b82f6;
+  color: #1d4ed8;
+  font-weight: 600;
+}
+.taxonomy-pill:disabled, .subcategory-pill:disabled { opacity: 0.6; cursor: not-allowed; }
+.tag-filter-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid #edf0f4;
+}
+.tag-filter-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tag-filter-head .taxonomy-label { padding-top: 0; }
+.tag-filter-hint { font-size: 12px; color: #7b8794; }
+.tag-clear-btn {
+  margin-inline-start: auto;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+.tag-clear-btn:hover:not(:disabled) { background: #eff6ff; }
+.tag-clear-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.tag-dimension-list { display: flex; flex-direction: column; gap: 8px; }
+.tag-dimension-row { display: flex; align-items: flex-start; gap: 10px; }
+.tag-dimension-label {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 78px;
+  padding-top: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #526071;
+}
+.dim-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #94a3b8;
+  flex-shrink: 0;
+}
+.tag-dimension-row[data-dim="capability"] .dim-dot { background: #2563eb; }
+.tag-dimension-row[data-dim="collaboration"] .dim-dot { background: #059669; }
+.tag-dimension-row[data-dim="ecosystem"] .dim-dot { background: #7c3aed; }
+.tag-dimension-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex: 1; min-width: 0; }
 .tag-pill {
   appearance: none;
   border: 1px solid #d7e0ea;
   background: #ffffff;
   color: #3a4a5e;
   border-radius: 999px;
-  padding: 4px 12px;
+  padding: 3px 11px;
   font-size: 12px;
   line-height: 1.4;
   cursor: pointer;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 .tag-pill:hover:not(:disabled) { border-color: #93b4f5; color: #1d4ed8; background: #f4f8ff; }
+.tag-pill[data-dim="capability"]:hover:not(:disabled) { border-color: #93c5fd; color: #1d4ed8; background: #eff6ff; }
+.tag-pill[data-dim="collaboration"]:hover:not(:disabled) { border-color: #6ee7b7; color: #047857; background: #ecfdf5; }
+.tag-pill[data-dim="ecosystem"]:hover:not(:disabled) { border-color: #c4b5fd; color: #6d28d9; background: #f5f3ff; }
 .tag-pill.active { background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; }
-.tag-pill:disabled { opacity: 0.6; cursor: not-allowed; }
+.tag-pill[data-dim="capability"].active { background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; }
+.tag-pill[data-dim="collaboration"].active { background: #047857; border-color: #047857; color: #ffffff; }
+.tag-pill[data-dim="ecosystem"].active { background: #6d28d9; border-color: #6d28d9; color: #ffffff; }
+.tag-pill:disabled { opacity: 0.45; cursor: not-allowed; }
+.edit-tag-picker {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #fafbfd;
+}
+.edit-tag-guide { margin: 0; font-size: 12px; color: #526071; line-height: 1.45; }
+.edit-tag-legacy-alert { margin: 0; }
 .template-tags, .detail-tags { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
 .template-tag {
   appearance: none;
@@ -563,8 +817,13 @@ p { color: #526071; line-height: 1.65; }
   cursor: pointer;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
-.template-tag:hover:not(:disabled):not(.is-static) { border-color: #93b4f5; color: #1d4ed8; background: #eff6ff; }
-.template-tag.active { background: #eff6ff; border-color: #3b82f6; color: #1d4ed8; font-weight: 500; }
+.template-tag[data-dim="capability"] { background: #eff6ff; border-color: #cfe0fc; color: #1d4ed8; }
+.template-tag[data-dim="collaboration"] { background: #ecfdf5; border-color: #bdebd8; color: #047857; }
+.template-tag[data-dim="ecosystem"] { background: #f5f3ff; border-color: #ddd6fe; color: #6d28d9; }
+.template-tag:hover:not(:disabled):not(.is-static) { filter: brightness(0.96); }
+.template-tag.active { background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; font-weight: 500; }
+.template-tag[data-dim="collaboration"].active { background: #047857; border-color: #047857; color: #ffffff; }
+.template-tag[data-dim="ecosystem"].active { background: #6d28d9; border-color: #6d28d9; color: #ffffff; }
 .template-tag.is-static { cursor: default; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 18px; }
 article { border: 1px solid #dfe5ec; border-radius: 14px; background: white; padding: 20px; margin: 12px 0; }
@@ -592,6 +851,9 @@ footer { flex-wrap: wrap; position: sticky; bottom: 0; background: white; paddin
   .market > .filters { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
   .market > .filters .n-select { min-width: 0; max-width: none; }
   .market > .filters .n-select:last-child { min-width: 104px; }
+  .taxonomy-nav { padding: 12px; }
+  .taxonomy-row, .tag-dimension-row { flex-direction: column; gap: 6px; }
+  .taxonomy-label, .tag-dimension-label { min-width: 0; padding-top: 0; }
   .grid { gap: 14px; }
 }
 </style>

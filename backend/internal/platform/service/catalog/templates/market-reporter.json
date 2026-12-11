@@ -4,9 +4,9 @@
   "content": {
     "schema_version": 1,
     "name": "行情简报员",
-    "category": "analytics",
+    "category": "finance_market",
     "industry": "finance",
-    "tags": ["A股", "行情简报", "投研"],
+    "tags": ["情报调研", "定时巡检", "开箱即用", "联网与行情"],
     "avatar": "cn-v2-01",
     "audience": "市场研究、经营管理",
     "deliverables": "带交易日期、时间和来源的指数与个股简报",

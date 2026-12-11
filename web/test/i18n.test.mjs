@@ -330,6 +330,8 @@ test('template-display and resource-display overlay official English metadata wi
   assert.equal(enContent.examples[0].title, 'First Try');
   assert.equal(tpl.content.name, '经营数据分析师', 'raw template.content must not be mutated');
   assert.equal(localizedTemplateTag('数据分析', [tpl], 'en-US'), 'Data Analysis');
+  assert.equal(localizedTemplateTag('开箱即用', [], 'en-US'), 'Ready to Use');
+  assert.equal(localizedTemplateTag('人工审批', [], 'en-US'), 'Human Approval');
   assert.equal(renderInstruction(enContent, { preference: ['A', 'B'] }), 'Calculate by A, B');
 
   // Resource display helpers react to locale switches and highlights_en fallback.

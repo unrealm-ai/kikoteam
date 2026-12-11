@@ -201,7 +201,7 @@ func (s *Store) updateTrigger(ctx context.Context, tx *sql.Tx, w, agent, id stri
 		}
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE manager_triggers SET enabled=$2,config=$3,allowed_actions=$4,notification_targets=$5,name=$6,version=version+1,
- min_execution_version=CASE WHEN $7 THEN version+1 ELSE min_execution_version END,next_due=NULL,updated_at=clock_timestamp() WHERE id=$1`, id, q.Enabled, q.Config, actions, q.NotificationTargets, q.Name, q.SigningToken != nil)
+ min_execution_version=CASE WHEN $7 THEN version+1 ELSE min_execution_version END,next_due=NULL,schedule_init_retry_at=NULL,updated_at=clock_timestamp() WHERE id=$1`, id, q.Enabled, q.Config, actions, q.NotificationTargets, q.Name, q.SigningToken != nil)
 	if err != nil {
 		return err
 	}

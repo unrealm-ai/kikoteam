@@ -67,6 +67,9 @@ func TestPlatformTimezoneAdminReschedulesBusinessTriggers(t *testing.T) {
 	if err != nil || stale.Status != "stale" {
 		t.Fatal(stale, err)
 	}
+	if err = store.InitializeTriggerSchedules(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
 	poll, err := store.PollTriggerSchedules(ctx, 100)
 	if err != nil || poll.ServerTime.IsZero() {
 		t.Fatal(poll, err)

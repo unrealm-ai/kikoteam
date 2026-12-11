@@ -7,11 +7,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 	"time"
+
+	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
 )
 
-const maxScheduleInitializationsPerPoll = 16
+const maxScheduleInitializationsPerPass = 16
 
 func (s *Store) PollTriggerSchedules(ctx context.Context, limit int) (service.TriggerSchedulePoll, error) {
 	out := service.TriggerSchedulePoll{Items: []service.TriggerScheduleItem{}}
@@ -19,11 +20,6 @@ func (s *Store) PollTriggerSchedules(ctx context.Context, limit int) (service.Tr
 		return out, service.Fail("invalid_argument", 400, "批量无效")
 	}
 	if err := s.DB.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&out.ServerTime); err != nil {
-		return out, err
-	}
-	// Initialize only unscheduled plans, with an independent budget. A
-	// locked or not-yet-due plan must not consume a ready slot.
-	if err := s.initializeTriggerSchedules(ctx, min(limit, maxScheduleInitializationsPerPoll)); err != nil {
 		return out, err
 	}
 	rows, err := s.DB.QueryContext(ctx, `
@@ -44,68 +40,89 @@ SELECT id,version,next_due FROM manager_triggers
 	return out, rows.Err()
 }
 
-func (s *Store) initializeTriggerSchedules(ctx context.Context, limit int) error {
-	// This indexed read is deliberately unlocked. Steady state needs no
-	// initialization transaction, and an edit can change a queued candidate.
-	rows, err := s.DB.QueryContext(ctx, `
-SELECT id FROM manager_triggers
- WHERE enabled AND kind='schedule' AND next_due IS NULL
- ORDER BY id LIMIT $1`, limit)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }() //nolint:errcheck // Explicit close checked below.
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			return errors.Join(err, rows.Close())
-		}
-		ids = append(ids, id)
-	}
-	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
-		return err
-	}
-	for _, id := range ids {
-		if err = s.initializeTriggerSchedule(ctx, id); err != nil {
+// TriggerScheduleInitRetry is diagnostic metadata, never the stored config.
+type TriggerScheduleInitRetry struct {
+	ScheduleID string
+	Version    int64
+	Code       string
+	RetryAt    time.Time
+}
+
+// InitializeTriggerSchedules runs independently of the due-list endpoint.
+// Each row has its own write transaction; a different replica may run the
+// same maintenance concurrently. Rows in cooldown or locked are skipped.
+// Never-initialized definitions run before earlier failures eligible to retry.
+func (s *Store) InitializeTriggerSchedules(ctx context.Context, onRetry func(TriggerScheduleInitRetry)) error {
+	for range maxScheduleInitializationsPerPass {
+		worked, err := s.initializeTriggerSchedule(ctx, onRetry)
+		if err != nil || !worked {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Store) initializeTriggerSchedule(ctx context.Context, id string) error {
+func (s *Store) initializeTriggerSchedule(ctx context.Context, onRetry func(TriggerScheduleInitRetry)) (bool, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = tx.Rollback() }() //nolint:errcheck // Commit owns success.
+	var retry TriggerScheduleInitRetry
 	var raw json.RawMessage
 	var updated time.Time
 	// Initialization only writes the schedule's next due time. It does
 	// not admit a task and need not acquire the employee's admission lock.
 	err = tx.QueryRowContext(ctx, `
-SELECT config,updated_at FROM manager_triggers
- WHERE id=$1 AND enabled AND kind='schedule' AND next_due IS NULL
- FOR UPDATE SKIP LOCKED`, id).Scan(&raw, &updated)
+SELECT id,version,config,updated_at FROM manager_triggers
+ WHERE enabled AND kind='schedule' AND next_due IS NULL
+   AND (schedule_init_retry_at IS NULL OR schedule_init_retry_at <= statement_timestamp())
+ ORDER BY schedule_init_retry_at NULLS FIRST,id LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&retry.ScheduleID, &retry.Version, &raw, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
+	at, err := nextUninitializedTriggerDue(raw, updated)
+	if err != nil {
+		return deferTriggerScheduleInitialization(ctx, tx, retry, err, onRetry)
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE manager_triggers SET next_due=$2,schedule_init_retry_at=NULL WHERE id=$1`, retry.ScheduleID, at); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+func nextUninitializedTriggerDue(raw json.RawMessage, updated time.Time) (time.Time, error) {
 	cfg, err := service.ParseTriggerSchedule(raw)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
-	at, err := service.NextTriggerSchedule(cfg.Cron, cfg.Timezone, updated)
-	if err != nil {
-		return err
+	return service.NextTriggerSchedule(cfg.Cron, cfg.Timezone, updated)
+}
+
+func deferTriggerScheduleInitialization(ctx context.Context, tx *sql.Tx, retry TriggerScheduleInitRetry, cause error, onRetry func(TriggerScheduleInitRetry)) (bool, error) {
+	var problem *service.Error
+	if !errors.As(cause, &problem) || problem.Status != 400 {
+		return false, cause
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE manager_triggers SET next_due=$2 WHERE id=$1`, id, at); err != nil {
-		return err
+	// Invalid persisted definitions remain enabled and retain their version.
+	// The edit path clears the delay so a repaired definition is picked up
+	// immediately; otherwise retry on a fixed, bounded cadence.
+	if err := tx.QueryRowContext(ctx, `
+UPDATE manager_triggers SET schedule_init_retry_at=clock_timestamp()+interval '1 minute'
+ WHERE id=$1 RETURNING schedule_init_retry_at`, retry.ScheduleID).Scan(&retry.RetryAt); err != nil {
+		return false, err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	retry.Code = problem.Code
+	if onRetry != nil {
+		onRetry(retry)
+	}
+	return true, nil
 }
 
 func scheduleEventID(id string, version int64, at time.Time) string {

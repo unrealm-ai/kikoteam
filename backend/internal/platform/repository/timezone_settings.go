@@ -52,7 +52,7 @@ func (s *TimezoneSettingsStore) SaveAdmin(ctx context.Context, actor string, ver
 	// A tick locks the trigger row and matches the exact due instant. Clearing
 	// it makes old ticks stale without invalidating already-created task grants.
 	if _, err = tx.ExecContext(ctx, `UPDATE manager_triggers SET config=jsonb_set(config,'{timezone}',to_jsonb($1::text)),
- next_due=NULL,updated_at=statement_timestamp() WHERE kind='schedule'`, zone); err != nil {
+ next_due=NULL,schedule_init_retry_at=NULL,updated_at=statement_timestamp() WHERE kind='schedule'`, zone); err != nil {
 		return out, err
 	}
 	return out, tx.Commit()

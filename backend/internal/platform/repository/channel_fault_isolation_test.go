@@ -170,6 +170,11 @@ func TestChannelMaterializationKeepsIndependentStagesAndSessionsMoving(t *testin
 			reviewFinishTurn(t, db, session, input, turn)
 		} else {
 			writePiIntermediate(t, db, workspace, session, turn, input, user+" text")
+			if user == "alice" {
+				for range 51 {
+					writePiIntermediate(t, db, workspace, session, turn, input, "later from alice")
+				}
+			}
 		}
 	}
 	// Inject a record-local persistence failure, not a provider or HTTP mock.
@@ -194,9 +199,9 @@ func TestChannelMaterializationKeepsIndependentStagesAndSessionsMoving(t *testin
 	reviewExec(t, db, `DROP TRIGGER fixture_fail_intermediate ON manager_channel_deliveries`)
 	channelTestRequire(t, store.MaterializeChannelReplies(ctx))
 	channelTestRequire(t, store.MaterializeChannelReplies(ctx))
-	for _, inbox := range tasks {
-		checkCount(inbox, 1)
-	}
+	checkCount(tasks["alice"], 52)
+	checkCount(tasks["bob"], 1)
+	checkCount(tasks["carol"], 1)
 }
 
 func TestChannelArtifactProjectionDefersOnlyTheAffectedSelectionLane(t *testing.T) {

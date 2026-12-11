@@ -302,7 +302,7 @@ const channelArtifactReplyCandidate = ` FROM manager_artifact_selections sel JOI
 
 func (s *Store) materializeArtifactReplies(ctx context.Context) error {
 	rows, err := s.DB.QueryContext(ctx, `SELECT sel.chat_turn_id,sel.inbox_id,sel.artifact_id`+channelArtifactReplyCandidate+`
- ORDER BY sel.position LIMIT 50`)
+ ORDER BY row_number() OVER (PARTITION BY sel.chat_turn_id,sel.inbox_id ORDER BY sel.position),sel.position LIMIT 50`)
 	if err != nil {
 		return err
 	}

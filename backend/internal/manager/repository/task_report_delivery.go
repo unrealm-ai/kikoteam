@@ -31,7 +31,7 @@ func (s *Store) materializeTaskReplies(ctx context.Context) (retErr error) {
  ) card ON true
  WHERE (card.status IS NULL OR card.status IN ('failed','cancelled')) AND root.source_kind='task_report' AND t.status IN ('completed','failed','canceled','interrupted')
  AND NOT EXISTS(SELECT 1 FROM manager_channel_deliveries d WHERE d.inbox_id=n.id AND d.kind='task_reply:'||t.id::text)
- ORDER BY t.finished_at,t.id LIMIT 50`)
+ ORDER BY row_number() OVER (PARTITION BY root.session_id ORDER BY t.finished_at,t.id),t.finished_at,t.id LIMIT 50`)
 	if err != nil {
 		return err
 	}

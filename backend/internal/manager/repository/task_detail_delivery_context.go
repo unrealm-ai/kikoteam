@@ -23,7 +23,7 @@ func (s *Store) materializeTaskDetailContexts(ctx context.Context) error {
  JOIN manager_channel_deliveries d ON d.id=x.delivery_id
  JOIN manager_inputs i ON i.id=x.source_input_id
  WHERE d.status='sent' AND x.presentation IS NOT NULL AND x.context_settled_at IS NULL
- ORDER BY d.confirmed_at,d.id LIMIT 25`)
+ ORDER BY row_number() OVER (PARTITION BY i.session_id ORDER BY d.confirmed_at,d.id),d.confirmed_at,d.id LIMIT 25`)
 	if err != nil {
 		return err
 	}

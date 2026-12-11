@@ -79,7 +79,7 @@ func (s *Store) materializeFinalChannelReplies(ctx context.Context) error {
  AND COALESCE(h.state,'') NOT IN ('preparing','safe')
  AND NOT EXISTS(SELECT FROM manager_chat_intermediate_replies p WHERE p.turn_id=t.id)
  AND NOT EXISTS(SELECT FROM manager_channel_deliveries d WHERE d.inbox_id=n.id AND d.kind='reply')
- ORDER BY n.created_at,n.id LIMIT 50`)
+ ORDER BY row_number() OVER (PARTITION BY s.id ORDER BY n.created_at,n.id),n.created_at,n.id LIMIT 50`)
 	if e != nil {
 		return e
 	}

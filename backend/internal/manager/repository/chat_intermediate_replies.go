@@ -32,7 +32,8 @@ func (s *Store) materializeChatIntermediateReplies(ctx context.Context, webGroup
 // global head. A locked or failed item leaves only that native session pending.
 func (s *Store) materializeChannelIntermediates(ctx context.Context) error {
 	rows, err := s.DB.QueryContext(ctx, `SELECT message_id,session_id FROM manager_chat_intermediate_replies
- WHERE NOT web_group ORDER BY created_at,message_id LIMIT 50`)
+ WHERE NOT web_group
+ ORDER BY row_number() OVER (PARTITION BY session_id ORDER BY created_at,message_id),created_at,message_id LIMIT 50`)
 	if err != nil {
 		return err
 	}

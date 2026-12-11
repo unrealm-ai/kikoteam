@@ -320,7 +320,11 @@ func (s *Store) processClaimedInbox(ctx context.Context, tx *sql.Tx, m *service.
 		return err
 	}
 	s.channelInboxLog(ctx, w, "channel.inbox_claimed", "queue_wait_ms", max(0, time.Since(w.CreatedAt).Milliseconds()))
-	return s.submitChannelInput(ctx, m, w)
+	// The durable processing lease and replay key still own the outcome if
+	// submission takes too long; don't pin this drainer to one conversation.
+	submit, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return s.submitChannelInput(submit, m, w)
 }
 
 func (s *Store) finishChannelAccessDenied(ctx context.Context, tx *sql.Tx, w inboxWork, kind, provider string, mentioned, directed bool) error {

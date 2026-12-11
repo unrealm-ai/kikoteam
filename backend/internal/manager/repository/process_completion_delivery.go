@@ -21,7 +21,7 @@ const channelProcessReplyCandidate = ` FROM manager_turns t JOIN manager_inputs 
 
 func (s *Store) materializeProcessCompletionReplies(ctx context.Context) error {
 	rows, err := s.DB.QueryContext(ctx, `SELECT t.id,i.session_id`+channelProcessReplyCandidate+`
- ORDER BY t.finished_at,t.id LIMIT 50`)
+ ORDER BY row_number() OVER (PARTITION BY i.session_id ORDER BY t.finished_at,t.id),t.finished_at,t.id LIMIT 50`)
 	if err != nil {
 		return err
 	}

@@ -88,23 +88,29 @@ func TestHubChannelClaimFailuresKeepIngressUntilRealLeaderLoss(t *testing.T) {
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	w := observedChannelTerm{s, make(chan int, 1)}
 	files := fstest.MapFS{"000001_init.sql": {Data: []byte("-- +goose Up\nCREATE TABLE migrated (id integer);")}}
+	// This integration test is about worker isolation, not subsecond
+	// heartbeat deadlines. Leave room for a loaded local Docker database.
+	cfg := config(dsn)
+	cfg.Election.HeartbeatInterval = 500 * time.Millisecond
+	cfg.Election.HeartbeatTimeout = 5 * time.Second
+	cfg.ShutdownTimeout = 8 * time.Second
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, config(dsn), files, WorkGroup{w}, logger) }()
+	go func() { done <- Run(ctx, cfg, files, WorkGroup{w}, logger) }()
 
-	pid := receiveHubTestValue(t, ctx, w.runPID)
+	pid := receiveHubTestValue(t, ctx, w.runPID, done)
 	for range retry {
-		receiveHubTestValue(t, ctx, failed)
+		receiveHubTestValue(t, ctx, failed, done)
 	}
 	incoming <- struct{}{}
-	if err := receiveHubTestValue(t, ctx, forwarded); err != nil {
+	if err := receiveHubTestValue(t, ctx, forwarded, done); err != nil {
 		t.Fatalf("ingress did not survive sibling claim errors: %v", err)
 	}
 	for range retry {
-		receiveHubTestValue(t, ctx, recovered)
+		receiveHubTestValue(t, ctx, recovered, done)
 	}
 	if connected.Load() != 1 || inboxes.Load() != 1 {
 		t.Fatalf("expected the original connection to forward exactly once, connects=%d inboxes=%d", connected.Load(), inboxes.Load())
@@ -116,7 +122,7 @@ func TestHubChannelClaimFailuresKeepIngressUntilRealLeaderLoss(t *testing.T) {
 	if _, err := db.ExecContext(ctx, "SELECT pg_terminate_backend($1)", pid); err != nil {
 		t.Fatal(err)
 	}
-	if err := receiveHubTestValue(t, ctx, done); !errors.Is(err, election.ErrLost) {
+	if err := receiveHubTestValue(t, ctx, done, nil); !errors.Is(err, election.ErrLost) {
 		t.Fatalf("real leader loss must stop the term, got %v", err)
 	}
 	select {
@@ -126,14 +132,15 @@ func TestHubChannelClaimFailuresKeepIngressUntilRealLeaderLoss(t *testing.T) {
 	}
 }
 
-func receiveHubTestValue[T any](t *testing.T, ctx context.Context, in <-chan T) T {
+func receiveHubTestValue[T any](t *testing.T, ctx context.Context, in <-chan T, stopped <-chan error) (zero T) {
 	t.Helper()
 	select {
 	case v := <-in:
 		return v
+	case err := <-stopped:
+		t.Fatalf("Hub stopped before the test event: %v", err)
 	case <-ctx.Done():
 		t.Fatalf("waiting for Hub test event: %v", ctx.Err())
-		var zero T
-		return zero
 	}
+	return zero
 }

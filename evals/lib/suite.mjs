@@ -5,7 +5,7 @@ import { historicalFixture } from '../fixtures/historical.mjs';
 import { followupFixture } from '../fixtures/followup.mjs';
 import { workflowFixture } from '../fixtures/workflows.mjs';
 import { names, bashTools, cardTools, toolName } from './fixtures.mjs';
-import { readPrompt as prompt } from '../../contracts/prompts/read.mjs';
+import { renderPrompt as prompt } from './prompts.mjs';
 
 const manager = new URL('../../backend/', import.meta.url);
 const delegationNames = JSON.parse(fs.readFileSync(new URL('contracts/taskdelegation/names.json', manager)));
@@ -23,14 +23,10 @@ const workCatalog = Object.fromEntries([...cardTools].map(name => {
 const builtinCatalog = JSON.parse(fs.readFileSync(new URL('../../agent-engine/internal/builtin/catalog.json', import.meta.url))).tools;
 const catalog = [...delegationCatalog.filter(t=>!['task_card_inspect_sub_session','task_card_send_to_sub_session','task_card_stop_sub_session'].includes(t.name)),
   ...[...cardTools].map(name=>workCatalog[name]), ...builtinCatalog.filter(t=>bashTools.has(t.name))];
-const platformChat = ['chat-base', 'chat-routing', 'chat-task-flow'].map(name => prompt('session/' + name)).join('\n\n');
-const reportFormat = prompt('input/report-body', {result_json: '{{result_json}}'});
 const legacyCardTools = new Set([names.create,names.get,names.list,names.send,names.stop,names.work,'work_item_amend_requirements']);
-const employee = [
-  prompt('session/chat-identity-heading'),
-  prompt('session/employee-name', { employee_name: JSON.stringify('SRE（合成评测）') }),
-  prompt('session/employee-role', { employee_role: JSON.stringify('协助查询和总结内部运维任务') }),
-].join('\n');
+const {system: platformChat, reportFormat, employee, reportCopy: defaultReportCopy} = JSON.parse(prompt('eval-checkout', {
+  employee_name: 'SRE（合成评测）', employee_role: '协助查询和总结内部运维任务',
+}));
 export const digest = x => createHash('sha256').update(JSON.stringify(x, (_, v) => v instanceof RegExp ? String(v) : v)).digest('hex');
 export const modelOptions = Object.freeze({ temperature: 0, max_tokens: 16384 });
 export const turnDeadlineMs = 600_000;
@@ -66,7 +62,7 @@ export function loadProfile(spec = {}) {
   if (Object.entries(overrides).some(([n,v]) => !known.has(n)||!copy(v))) throw Error('Invalid tool description override');
   const createReceipt = spec.createReceipt ?? 'accepted';
   if (!['legacy', 'accepted'].includes(createReceipt)) throw Error('Invalid create receipt');
-  const system = spec.systemPrompt ?? platformChat, reportCopy = spec.reportPrompt ?? prompt('session/chat-task-flow');
+  const system = spec.systemPrompt ?? platformChat, reportCopy = spec.reportPrompt ?? defaultReportCopy;
   const tools = catalog.map(t => ({...t, description: Object.hasOwn(overrides,t.name) ? overrides[t.name] : t.description}));
   const checkout = spec.systemPrompt === undefined;
   const checkoutReport = spec.reportPrompt === undefined;

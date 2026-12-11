@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-//go:embed session/*.md turn/*.md input/*.md
+//go:embed session/*.md turn/*.md input/*.md session/*.gotmpl turn/*.gotmpl input/*.gotmpl
 var source embed.FS
 
 var placeholder = regexp.MustCompile(`\{\{([a-z][a-z0-9_]*)\}\}`)
@@ -22,7 +22,19 @@ func Text(name string) string {
 // Fill expands named fields once, preserving the authored whitespace and all
 // bytes in each value. Names and field keys are owned by the calling code.
 func Fill(name string, values map[string]string) string {
-	data, err := source.ReadFile(name + ".md")
+	text := templateBody(name + ".md")
+	return placeholder.ReplaceAllStringFunc(text, func(token string) string {
+		key := token[2 : len(token)-2]
+		value, ok := values[key]
+		if !ok {
+			panic(fmt.Sprintf("missing prompt value %q for %q", key, name))
+		}
+		return value
+	})
+}
+
+func templateBody(name string) string {
+	data, err := source.ReadFile(name)
 	if err != nil {
 		panic(err)
 	}
@@ -34,12 +46,5 @@ func Fill(name string, values map[string]string) string {
 		}
 		text = body
 	}
-	return placeholder.ReplaceAllStringFunc(text, func(token string) string {
-		key := token[2 : len(token)-2]
-		value, ok := values[key]
-		if !ok {
-			panic(fmt.Sprintf("missing prompt value %q for %q", key, name))
-		}
-		return value
-	})
+	return text
 }

@@ -26,7 +26,11 @@
 
 结果按合成业务题、合成契约题分列。离线脚本只证实工具轨迹和夹具可用；事实和自然度评分只来自真实模型回放后的盲评。见 [共同评分规则](rubrics/main-chat.md)。
 
-## 本地执行（Node 24，无 npm 依赖）
+## 本地执行（Node 24、Go 1.26+，无 npm 依赖）
+
+评测复用平台的 Go 提示词渲染器；Node 只装配夹具和收集评测结果。
+
+Offline evals require Node 24 and Go 1.26 or newer. They reuse the platform Go prompt renderer.
 
 ```sh
 node evals/run.mjs --dry-run

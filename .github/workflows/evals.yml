@@ -36,8 +36,14 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24.18.1'
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: contracts/prompts/go.mod
+          cache: false
       - name: Validate scripts and synthetic fixtures without model credentials
-        run: node --test contracts/prompts/read.test.mjs evals/tests/*.test.mjs
+        run: |
+          (cd contracts/prompts && go test ./...)
+          node --test evals/tests/*.test.mjs
       - name: Dry-run designs
         run: |
           node evals/run.mjs --dry-run > "$RUNNER_TEMP/kiko-main-chat-design.json"

@@ -1,7 +1,6 @@
 package service
 
 import (
-	"strconv"
 	"strings"
 
 	"github.com/unrealm-ai/kikoteam/contracts/prompts"
@@ -15,18 +14,8 @@ type ChatScenePrompt struct {
 }
 
 func (s ChatScenePrompt) instruction() string {
-	var template string
-	switch s.Kind {
-	case "private":
-		template = "session/chat-scene-private"
-	case "group":
-		template = "session/chat-scene-group"
-	default:
+	if s.Kind != "group" && s.Kind != "private" {
 		return ""
 	}
-	name := strings.TrimSpace(s.Name)
-	if name == "" {
-		return prompts.Text(template + "-unnamed")
-	}
-	return prompts.Fill(template, map[string]string{"chat_name": strconv.Quote(name)})
+	return prompts.Render("session/chat-scene", prompts.ChatScene{Group: s.Kind == "group", Name: strings.TrimSpace(s.Name)})
 }

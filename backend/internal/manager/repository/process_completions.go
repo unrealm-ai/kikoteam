@@ -283,14 +283,11 @@ func queueProcessCompletion(ctx context.Context, tx *sql.Tx, src processCompleti
 }
 
 func processCompletionPrompt(c service.ProcessCompletion) string {
-	v := map[string]string{"process_id": c.ProcessID}
-	outcome := map[string]string{"succeeded": "成功", "failed": "失败", "timed_out": "超时", "cancelled": "已取消"}[c.Outcome]
-	if outcome == "" {
-		return prompts.Fill("input/bash-completion-unknown", v)
-	}
-	v["outcome"], v["exit_code"] = outcome, ""
+	result := prompts.BashCompletion{ProcessID: c.ProcessID, Outcome: map[string]string{
+		"succeeded": "成功", "failed": "失败", "timed_out": "超时", "cancelled": "已取消",
+	}[c.Outcome]}
 	if c.ExitCode != nil {
-		v["exit_code"] = fmt.Sprintf("（退出码 %d）", *c.ExitCode)
+		result.ExitCode = fmt.Sprintf("（退出码 %d）", *c.ExitCode)
 	}
-	return prompts.Fill("input/bash-completion", v)
+	return prompts.Render("input/bash-completion", result)
 }

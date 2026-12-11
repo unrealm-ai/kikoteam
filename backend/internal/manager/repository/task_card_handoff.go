@@ -386,10 +386,7 @@ func (s *Store) dispatchCardHandoff(ctx context.Context, tx *sql.Tx, h cardHando
 	if err != nil {
 		return err
 	}
-	brief := prompts.Fill("input/task-card-handoff", map[string]string{"payload_json": string(body)})
-	if len(attachments) != 0 {
-		brief += "\n" + prompts.Text("input/task-card-handoff-attachments")
-	}
+	brief := prompts.Render("input/task-card-handoff", prompts.TaskCardHandoff{Payload: string(body), HasAttachments: len(attachments) != 0})
 	if _, err = tx.ExecContext(ctx, `INSERT INTO manager_inputs(id,workspace_id,session_id,seq,text,source_kind,delivery_mode,admission_epoch,
  card_handoff_id,focus_task_id,report_enabled) VALUES($1,$2,$3,1,$4,'system','queue',$5,$6,$7,$8)`,
 		newInput, h.workspace, newSession, brief, receiverEpoch, h.id, h.task, originalActor != nil); err != nil {

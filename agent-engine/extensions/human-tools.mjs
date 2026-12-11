@@ -315,7 +315,7 @@ async function refreshChatMCP(pi, managed, credentials, signal, transport) {
         }
         await waitForMCP(() => toolsReady() && missing.every((server) => visibleMCP(pi, server).size === 0), signal, chatUnavailable);
       }
-      credentials.chat_turn_instruction = [credentials.chat_turn_instruction, credentials.relay_unavailable_notice].filter(Boolean).join("\n");
+      credentials.relayUnavailable = true;
     }
   }
   remember();
@@ -530,7 +530,7 @@ export default function humanTools(pi) {
           if (ctx.signal?.aborted) throw err;
           removeAssistantMCP(pi);
           await waitForMCP(() => assistantFamilies.every(({ name }) => visibleMCP(pi, name).size === 0), ctx.signal, assistantUnavailable);
-          next.chat_turn_instruction = [next.chat_turn_instruction, next.assistant_unavailable_notice].filter(Boolean).join("\n");
+          next.assistantUnavailable = true;
         }
         if (!next.fixed_chat_catalog && pi.setActiveTools) {
           const names = new Set(pi.getActiveTools());
@@ -559,14 +559,12 @@ export default function humanTools(pi) {
       else if (!ctx.signal?.aborted) timing.request();
     });
     pi.on("context_with_system", ({ messages }) => {
-      const instruction = current?.chat_turn_instruction;
-      const clock = current?.chat_clock;
       const [system, ...rest] = messages;
-      if ((!instruction && !clock) || system?.role !== "system") return;
-      const sections = { ...system.sections };
-      const content = [clock, instruction].filter(Boolean).map((value) => value.trim()).filter(Boolean).join("\n\n");
-      if (!content || !current?.chat_reminder_template) return;
-      sections.kiko_chat_reminder = current.chat_reminder_template.replace("{{content}}", () => content);
+      if (!current || system?.role !== "system") return;
+      const index = (current.relayUnavailable ? 1 : 0) | (current.assistantUnavailable ? 2 : 0);
+      const reminder = current.chat_reminder_variants?.[index];
+      if (!reminder) return;
+      const sections = { ...system.sections, kiko_chat_reminder: reminder };
       const projected = { ...system, sections };
       return { messages: [projected, ...rest] };
     });

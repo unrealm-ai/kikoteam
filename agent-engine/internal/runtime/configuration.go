@@ -157,7 +157,7 @@ func (w *Worker) prepareRestrictedConfirmation(out preparedSession, input string
 	out.HumanToolsExtension = w.humanToolsExtension()
 	out.HumanTools = pi.HumanToolsConfig{Input: input, Mode: "chat", FixedChatCatalog: true, StableMCP: true, ConfirmationOnly: true}
 	out.ChatPromptManaged = true
-	out.Instruction = prompts.Text("turn/chat-confirmation-only")
+	out.Instruction = prompts.ChatConfirmationOnly()
 	out.ChatMCP = map[string]harness.ChatMCPServer{}
 	w.configureChatHumanMCP(&out, input, cfg)
 	if _, ok := out.ChatMCP[humanMCPServer]; !ok || cfg.HumanMCPToken == "" {
@@ -240,7 +240,6 @@ func (w *Worker) configureChatTurnMCP(out *preparedSession, input string, cfg in
 		out.HumanTools.CataloguePath = filepath.Join(out.Directory, "mcp-schemas.json")
 	}
 	out.ChatMCP = map[string]harness.ChatMCPServer{}
-	out.TurnContext = harness.ChatContext("")
 	out.ChatPromptManaged = cfg.ChatTurnInstruction != nil
 	if cfg.ChatTurnInstruction != nil {
 		out.TurnContext.ChatTurnInstruction = *cfg.ChatTurnInstruction

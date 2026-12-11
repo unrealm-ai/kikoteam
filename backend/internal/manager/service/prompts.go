@@ -1,24 +1,9 @@
 package service
 
-import (
-	"strconv"
-	"strings"
-
-	"github.com/unrealm-ai/kikoteam/contracts/prompts"
-)
+import "github.com/unrealm-ai/kikoteam/contracts/prompts"
 
 // PlatformChatInstruction is the stable shared policy stored with chat Sessions.
-var PlatformChatInstruction = strings.Join([]string{
-	platformChatBaseInstruction,
-	prompts.Text("session/chat-routing"),
-	prompts.Text("session/chat-task-flow"),
-}, "\n\n")
-
-var platformChatBaseInstruction = prompts.Text("session/chat-base")
-
-var platformTaskInstruction = prompts.Text("session/task-base")
-
-var todoStartedInstruction = prompts.Text("turn/task-todo-started")
+var PlatformChatInstruction = prompts.ChatPolicy(false)
 
 type EmployeePrompt struct {
 	Name        string
@@ -33,9 +18,9 @@ func ApplyHarnessPrompt(cfg *HarnessConfig) {
 	case "chat":
 		instruction := PlatformChatInstruction
 		if cfg.ConfirmationOnly {
-			instruction = platformChatBaseInstruction + "\n\n" + prompts.Text("turn/chat-confirmation-only")
+			instruction = prompts.ChatPolicy(true)
 		}
-		cfg.Configuration.Instruction = employeeSection("session/chat-identity-heading", cfg.Employee) + "\n\n" + instruction
+		cfg.Configuration.Instruction = employeeSection(false, cfg.Employee) + "\n\n" + instruction
 		if scene := cfg.ChatScene.instruction(); !cfg.ConfirmationOnly && scene != "" {
 			cfg.Configuration.Instruction += "\n\n" + scene
 		}
@@ -48,34 +33,16 @@ func ApplyHarnessPrompt(cfg *HarnessConfig) {
 	case "task":
 		employee := cfg.Employee
 		employee.Instruction = cfg.Configuration.Instruction
-		sections := []string{employeeSection("session/employee", employee), platformTaskInstruction}
-		if cfg.CardToken != "" {
-			sections = append(sections, prompts.Text("turn/task-card-delivery"))
+		policy := prompts.TaskPolicy{Card: cfg.CardToken != "", Todo: cfg.TodoStarted}
+		for _, p := range cfg.Resources.PackageSummaries {
+			policy.Packages = append(policy.Packages, prompts.CapabilityPackage{Name: p.Name, Description: p.Description})
 		}
-		if cfg.TodoStarted {
-			sections = append(sections, todoStartedInstruction)
-		}
-		if len(cfg.Resources.PackageSummaries) > 0 {
-			lines := []string{prompts.Text("turn/task-capability-pack-heading")}
-			for _, p := range cfg.Resources.PackageSummaries {
-				lines = append(lines, prompts.Fill("turn/task-capability-pack", map[string]string{"name": strconv.Quote(p.Name), "description": strconv.Quote(p.Description)}))
-			}
-			sections = append(sections, strings.Join(lines, "\n"))
-		}
-		cfg.Configuration.Instruction = strings.Join(sections, "\n\n")
+		cfg.Configuration.Instruction = employeeSection(true, employee) + "\n\n" + prompts.Render("session/task-policy", policy)
 	}
 }
 
-func employeeSection(heading string, employee EmployeePrompt) string {
-	lines := []string{prompts.Text(heading)}
-	if employee.Name != "" {
-		lines = append(lines, prompts.Fill("session/employee-name", map[string]string{"employee_name": strconv.Quote(employee.Name)}))
-	}
-	if employee.Role != "" {
-		lines = append(lines, prompts.Fill("session/employee-role", map[string]string{"employee_role": strconv.Quote(employee.Role)}))
-	}
-	if employee.Instruction != "" {
-		lines = append(lines, prompts.Fill("session/employee-instruction", map[string]string{"employee_instruction": strconv.Quote(employee.Instruction)}))
-	}
-	return strings.Join(lines, "\n")
+func employeeSection(task bool, employee EmployeePrompt) string {
+	return prompts.EmployeeIdentity(prompts.Identity{
+		Name: employee.Name, Role: employee.Role, Instruction: employee.Instruction, Task: task,
+	})
 }

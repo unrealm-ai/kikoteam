@@ -65,10 +65,10 @@ test('repository .github/CODEOWNERS covers contracts/prompts/ and every gate fil
   const samplePaths = [
     'contracts/prompts/README.md',
     'contracts/prompts/prompts.go',
-    'contracts/prompts/read.mjs',
+    'contracts/prompts/render.go',
     'contracts/prompts/input/batch.md',
-    'contracts/prompts/session/chat-base.md',
-    'contracts/prompts/turn/chat-clock.md',
+    'contracts/prompts/session/chat-policy.gotmpl',
+    'contracts/prompts/turn/chat-system-reminder.gotmpl',
     ...[...PROTECTED_EXACT_PATHS].filter((p) => p !== 'contracts/prompts'),
   ];
 
@@ -88,7 +88,7 @@ test('repository .github/CODEOWNERS covers contracts/prompts/ and every gate fil
 test('isProtectedPath and collectProtectedFiles handle directories, exact files, prefixes, and renames', () => {
   assert.equal(isProtectedPath('contracts/prompts/input/batch.md'), true);
   assert.equal(isProtectedPath('./contracts/prompts/prompts.go'), true);
-  assert.equal(isProtectedPath('/contracts/prompts/session/chat-base.md'), true);
+  assert.equal(isProtectedPath('/contracts/prompts/session/chat-policy.gotmpl'), true);
   assert.equal(isProtectedPath('contracts/prompts-extra/batch.md'), false);
   assert.equal(isProtectedPath('backend/contracts/prompts/foo.md'), false);
   assert.equal(isProtectedPath('.github/CODEOWNERS'), true);
@@ -100,7 +100,7 @@ test('isProtectedPath and collectProtectedFiles handle directories, exact files,
     { filename: 'backend/main.go', status: 'modified' },
     {
       filename: 'docs/moved.md',
-      previous_filename: 'contracts/prompts/turn/chat-clock.md',
+      previous_filename: 'contracts/prompts/turn/chat-system-reminder.gotmpl',
       status: 'renamed',
     },
     {
@@ -112,7 +112,7 @@ test('isProtectedPath and collectProtectedFiles handle directories, exact files,
   assert.deepEqual(collected, [
     'contracts/prompts/session/new.md',
     'contracts/prompts/session/old.md',
-    'contracts/prompts/turn/chat-clock.md',
+    'contracts/prompts/turn/chat-system-reminder.gotmpl',
   ]);
 });
 
@@ -171,7 +171,7 @@ test('passes immediately when no protected files changed', () => {
 test('skips closed pull requests cleanly', () => {
   const result = evaluatePromptsReview({
     pullRequest: makePR({ state: 'closed' }),
-    files: [{ filename: 'contracts/prompts/session/chat-base.md', status: 'modified' }],
+    files: [{ filename: 'contracts/prompts/session/chat-policy.gotmpl', status: 'modified' }],
     reviews: [],
     codeownersContent: SAMPLE_CODEOWNERS,
   });
@@ -180,7 +180,7 @@ test('skips closed pull requests cleanly', () => {
 });
 
 test('blocks prompt changes without CODEOWNERS approval and passes once a human owner approves HEAD', () => {
-  const files = [{ filename: 'contracts/prompts/session/chat-base.md', status: 'modified' }];
+  const files = [{ filename: 'contracts/prompts/session/chat-policy.gotmpl', status: 'modified' }];
 
   const blocked = evaluatePromptsReview({
     pullRequest: makePR(),
@@ -231,7 +231,7 @@ test('requires another CODEOWNER when a CODEOWNER opens the PR', () => {
 });
 
 test('rejects stale approvals, dismissed approvals, bot approvals, and unresolved CHANGES_REQUESTED', () => {
-  const files = [{ filename: 'contracts/prompts/turn/chat-clock.md', status: 'modified' }];
+  const files = [{ filename: 'contracts/prompts/turn/chat-system-reminder.gotmpl', status: 'modified' }];
 
   const stale = evaluatePromptsReview({
     pullRequest: makePR(),
@@ -318,7 +318,7 @@ test('enforces last-matching rule per file and fails closed on empty reset or te
 `;
   const splitFiles = [
     { filename: 'contracts/prompts/input/batch.md', status: 'modified' },
-    { filename: 'contracts/prompts/session/chat-base.md', status: 'modified' },
+    { filename: 'contracts/prompts/session/chat-policy.gotmpl', status: 'modified' },
   ];
   const partial = evaluatePromptsReview({
     pullRequest: makePR({ changed_files: 2 }),
@@ -504,7 +504,7 @@ test('CLI exits 1 without approval, exits 0 after peer CODEOWNER approval, and w
     if (req.url === '/repos/unrealm-ai/kikoteam/pulls/99/files?per_page=100') {
       res.end(
         JSON.stringify([
-          { filename: 'contracts/prompts/session/chat-base.md', status: 'modified' },
+          { filename: 'contracts/prompts/session/chat-policy.gotmpl', status: 'modified' },
         ]),
       );
       return;

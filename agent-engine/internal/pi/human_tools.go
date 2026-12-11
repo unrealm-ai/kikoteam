@@ -15,7 +15,7 @@ type ChatMCPServer = harness.ChatMCPServer
 type MCPDefinition = harness.MCPDefinition
 
 type HumanToolsConfig struct {
-	harness.TurnContext
+	harness.TurnContext        `json:"-"`
 	PreserveAssistantCatalogue bool   `json:"preserve_assistant_catalogue,omitempty"`
 	ReportOnly                 bool   `json:"report_only,omitempty"`
 	ConfirmationOnly           bool   `json:"confirmation_only,omitempty"`
@@ -71,14 +71,20 @@ func (c Config) PrepareHumanTools() error {
 	if c.HumanTools.Mode == "chat" {
 		notice = "turn/chat-terminal-batch"
 	}
+	var reminderVariants *[4]string
+	if c.HumanTools.Mode == "chat" {
+		variants := c.HumanTools.TurnContext.PiReminderVariants()
+		reminderVariants = &variants
+	}
 	data, err := json.Marshal(struct {
-		TerminalBatchNotice string `json:"terminal_batch_notice"`
+		TerminalBatchNotice string     `json:"terminal_batch_notice"`
+		ReminderVariants    *[4]string `json:"chat_reminder_variants,omitempty"`
 		HumanToolsConfig
 		TurnCapabilityPlugins any                          `json:"turn_capability_plugins,omitempty"`
 		RelayServers          map[string]RelayServer       `json:"relay_servers,omitempty"`
 		RelayHeaders          map[string]map[string]string `json:"relay_headers,omitempty"`
 		ChatMCP               map[string]ChatMCPServer     `json:"chat_mcp,omitempty"`
-	}{prompts.Text(notice), c.HumanTools, c.TurnCapabilityPlugins, c.RelayServers, c.RelayHeaders, c.ChatMCP})
+	}{prompts.Text(notice), reminderVariants, c.HumanTools, c.TurnCapabilityPlugins, c.RelayServers, c.RelayHeaders, c.ChatMCP})
 	if err != nil {
 		return err
 	}

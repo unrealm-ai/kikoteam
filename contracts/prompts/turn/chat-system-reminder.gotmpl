@@ -1,0 +1,9 @@
+<!-- 主对话轮次提醒；时钟、已知异常、Pi 工具发现异常按原顺序出现。没有内容时不注入。 -->
+{{define "clock"}}本轮平台时间：{{.Current}}（会话定时默认时区 {{.Zone}}）。{{end -}}
+{{if or .Clock .Instruction .RelayUnavailable .AssistantUnavailable}}<system-reminder>
+{{if .Clock}}{{.Clock}}{{if or .Instruction .RelayUnavailable .AssistantUnavailable}}
+
+{{end}}{{end}}{{if .Instruction}}{{.Instruction}}{{if or .RelayUnavailable .AssistantUnavailable}}
+{{end}}{{end}}{{if .RelayUnavailable}}部分员工业务工具本轮连接不可用。{{if .AssistantUnavailable}}
+{{end}}{{end}}{{if .AssistantUnavailable}}本轮助手业务工具连接不可用。{{end}}
+</system-reminder>{{end}}

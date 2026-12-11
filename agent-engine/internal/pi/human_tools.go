@@ -73,7 +73,7 @@ func (c Config) PrepareHumanTools() error {
 	}
 	var reminderVariants *[4]string
 	if c.HumanTools.Mode == "chat" {
-		variants := c.HumanTools.TurnContext.PiReminderVariants()
+		variants := c.HumanTools.PiReminderVariants()
 		reminderVariants = &variants
 	}
 	data, err := json.Marshal(struct {

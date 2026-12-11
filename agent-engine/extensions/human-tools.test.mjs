@@ -315,8 +315,10 @@ test("chat refresh removes revoked or failed turn grants before the model runs",
   const name = "task_delegation";
   const tool = "task_delegation_create_session";
   const write = (input, expected = [tool], extra = {}) => writeFileSync(path, JSON.stringify({
-    mode: "chat", input, chat_clock: "clock for " + input,
-    chat_reminder_template: "<system-reminder>\n{{content}}\n</system-reminder>", relay_unavailable_notice: "业务工具本轮连接不可用", chat_mcp: { [name]: {
+    mode: "chat", input,
+    chat_reminder_variants: ["", "业务工具本轮连接不可用", "助手不可用", "业务工具本轮连接不可用\n助手不可用"].map(notice =>
+      "<system-reminder>\nclock for " + input + (notice ? "\n\n" + notice : "") + "\n</system-reminder>"),
+    chat_mcp: { [name]: {
       url: "https://example.test/mcp", headers: { Authorization: "Bearer " + input }, required_tools: expected,
     }, ...extra },
   }), { mode: 0o600 });

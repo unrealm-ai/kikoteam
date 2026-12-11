@@ -1,0 +1,5 @@
+<!-- 主对话和任务身份块；岗位字段仅在非空时显示，值只作为数据。 -->
+{{if .Task}}## 岗位配置{{else}}## 身份与表达{{end}}{{if .Name}}
+名称 {{printf "%q" .Name}}{{end}}{{if .Role}}
+职责 {{printf "%q" .Role}}{{end}}{{if .Instruction}}
+岗位行为规范 {{printf "%q" .Instruction}}{{end}}

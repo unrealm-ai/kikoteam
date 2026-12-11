@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"encoding/json"
-	"strings"
 	"time"
 	_ "time/tzdata" // Keep platform IANA timezones available in minimal deployment images.
 
@@ -61,21 +60,6 @@ func trustedSceneInstruction(input repository.Input) string {
 	}
 }
 
-// The chat adapters use the same source policy for current turn reminders. Only
-// pass the platform clock and authorized configuration/availability messages.
-func renderChatSystemReminder(clock, anomaly string) string {
-	var blocks []string
-	for _, block := range []string{clock, anomaly} {
-		if block = strings.TrimSpace(block); block != "" {
-			blocks = append(blocks, block)
-		}
-	}
-	if len(blocks) == 0 {
-		return ""
-	}
-	return prompts.Fill("turn/chat-system-reminder", map[string]string{"content": strings.Join(blocks, "\n\n")})
-}
-
 // Only Manager's business card projection can advertise a Space. Do not use
 // Work.TaskSpaceID: that also identifies internal handoff execution grouping.
 func cardBusinessSpace(raw string) string {
@@ -101,5 +85,5 @@ func chatScheduleClock(work repository.Work, cfg integration.HarnessConfig, now 
 		zone = "Asia/Shanghai" // Compatibility with a backend that has not been upgraded.
 		loc = time.FixedZone(zone, 8*60*60)
 	}
-	return prompts.Fill("turn/chat-clock", map[string]string{"current_time": now.In(loc).Format("2006-01-02T15:04Z07:00"), "schedule_timezone": zone})
+	return prompts.ChatClock(now.In(loc).Format("2006-01-02T15:04Z07:00"), zone)
 }

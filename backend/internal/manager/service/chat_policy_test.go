@@ -8,6 +8,8 @@ import (
 
 	"github.com/unrealm-ai/kikoteam/backend/contracts/humanconfirmation"
 	platform "github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
+
+	"github.com/unrealm-ai/kikoteam/contracts/prompts"
 )
 
 func TestHarnessPromptUsesModeSpecificConfiguration(t *testing.T) {
@@ -31,9 +33,9 @@ func TestHarnessPromptUsesModeSpecificConfiguration(t *testing.T) {
 			var excluded []string
 			if mode == "chat" {
 				want = append(want, PlatformChatInstruction, "live instruction")
-				excluded = []string{"frozen instruction", "Snapshot name", "Snapshot description", todoStartedInstruction}
+				excluded = []string{"frozen instruction", "Snapshot name", "Snapshot description", prompts.TaskTodoStarted()}
 			} else {
-				want = append(want, platformTaskInstruction, "frozen instruction", "Snapshot name", `Snapshot description\nSecond line`, todoStartedInstruction)
+				want = append(want, prompts.TaskBase(), "frozen instruction", "Snapshot name", `Snapshot description\nSecond line`, prompts.TaskTodoStarted())
 				excluded = []string{"live instruction", PlatformChatInstruction}
 			}
 			for _, value := range want {
@@ -73,7 +75,7 @@ func TestChatInteractionPolicyScenarios(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(platformTaskInstruction, "任务执行说明明确要求等待确认") || !strings.Contains(platformTaskInstruction, "只问完成任务不可缺、现有资料不能确认的内容") {
+	if !strings.Contains(prompts.TaskBase(), "任务执行说明明确要求等待确认") || !strings.Contains(prompts.TaskBase(), "只问完成任务不可缺、现有资料不能确认的内容") {
 		t.Fatal("execution must honor the original wait requirement")
 	}
 }
@@ -123,7 +125,7 @@ func TestChatKeepsOneStablePolicyAndNoSceneBoilerplate(t *testing.T) {
 				!strings.Contains(cfg.Configuration.Instruction, "本轮仅处理此用户被指派的人工确认") {
 				t.Fatal("isolated confirmation retains only its policy")
 			}
-		} else if cfg.Configuration.Instruction != employeeSection("session/chat-identity-heading", cfg.Employee)+"\n\n"+PlatformChatInstruction ||
+		} else if cfg.Configuration.Instruction != employeeSection(false, cfg.Employee)+"\n\n"+PlatformChatInstruction ||
 			strings.Count(cfg.Configuration.Instruction, "## 任务记录与回执") != 1 ||
 			!strings.Contains(cfg.Configuration.Instruction, "不当成用户的新请求") {
 			t.Fatal("ordinary chat and reports must share exactly one stable policy")

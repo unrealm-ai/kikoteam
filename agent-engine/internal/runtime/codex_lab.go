@@ -368,7 +368,7 @@ func codexTurnInstructions(prepared harness.SessionConfig, turn harness.TurnCont
 		runnerGuidance = "\n" + prompts.Text("session/runner-tool-boundary")
 	}
 	instruction += "\n\n" + prompts.Fill("session/kiko-tool-boundary", map[string]string{"runner_guidance": runnerGuidance})
-	if reminder := renderChatSystemReminder(turn.ChatClock, turn.ChatTurnInstruction); reminder != "" {
+	if reminder := turn.Reminder(false, false); reminder != "" {
 		instruction += "\n\n" + reminder
 	}
 	return instruction

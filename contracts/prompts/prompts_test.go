@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
+	"text/template"
 )
 
 func TestAnnotatedPromptTemplates(t *testing.T) {
@@ -19,6 +20,12 @@ func TestAnnotatedPromptTemplates(t *testing.T) {
 			first, text, ok := strings.Cut(string(raw), "\n")
 			if !ok || !strings.HasPrefix(first, "<!-- ") || !strings.HasSuffix(first, " -->") || !strings.HasSuffix(text, "\n") {
 				t.Fatal("need a one-line author comment and a formatting newline")
+			}
+			if strings.HasSuffix(path, ".gotmpl") {
+				if _, err := template.New(path).Parse(templateBody(path)); err != nil {
+					t.Fatal(err)
+				}
+				return
 			}
 			values := map[string]string{}
 			for _, token := range placeholder.FindAllStringSubmatch(text, -1) {
@@ -46,5 +53,5 @@ func TestMissingPromptVariableFails(t *testing.T) {
 			t.Fatal("missing variable must not silently render")
 		}
 	}()
-	Text("session/employee-role")
+	Text("input/report-body")
 }

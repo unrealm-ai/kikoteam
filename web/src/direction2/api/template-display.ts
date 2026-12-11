@@ -1,4 +1,5 @@
-import { currentLocale, type LocaleCode } from '../i18n';
+import { currentLocale, getMessagesForLocale, normalizeLocale, type LocaleCode } from '../i18n';
+import { getTagDef } from '../constants/market-taxonomy';
 import type {
   AgentTemplate,
   Content,
@@ -114,7 +115,15 @@ export function localizedTemplateTag(
   locale: LocaleCode = currentLocale.value,
 ): string {
   const lower = locale.trim().toLowerCase();
-  if (!lower || lower === 'zh-cn' || lower === 'zh') return tag;
+  const canonical = getTagDef(tag);
+  if (!lower || lower === 'zh-cn' || lower === 'zh') {
+    return canonical ? canonical.value : tag;
+  }
+  if (canonical) {
+    const resolvedLocale = normalizeLocale(locale) ?? 'en-US';
+    const localized = getMessagesForLocale(resolvedLocale)[canonical.labelKey];
+    if (localized) return localized;
+  }
 
   const targetLower = tag.toLowerCase();
   for (const tpl of templates) {

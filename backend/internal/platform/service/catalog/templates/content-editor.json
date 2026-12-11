@@ -4,9 +4,9 @@
   "content": {
     "schema_version": 1,
     "name": "内容运营编辑",
-    "category": "marketing",
-    "industry": "internet",
-    "tags": ["内容运营", "竞品分析", "短视频剪辑"],
+    "category": "marketing_content",
+    "industry": "content_marketing",
+    "tags": ["文案创作", "多渠道分发", "联网与行情", "多模态生成"],
     "avatar": "cn-v2-04",
     "role": "用公开资料形成竞品对照与公众号、企微、邮件成稿，按上传的素材剪辑短视频。",
     "audience": "运营、产品市场",

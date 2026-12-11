@@ -54,9 +54,16 @@ func TestBuiltinTemplateCardsCompleteAndAligned(t *testing.T) {
 			len(en.Tags) == 0 {
 			t.Fatalf("template %q has incomplete en copy: %+v", entry.Key, en)
 		}
-		for _, tag := range en.Tags {
+		if len(en.Tags) != len(entry.Content.Tags) {
+			t.Fatalf("template %q en tags count = %d, want %d", entry.Key, len(en.Tags), len(entry.Content.Tags))
+		}
+		for idx, tag := range en.Tags {
 			if strings.TrimSpace(tag) == "" {
 				t.Fatalf("template %q has empty en tag", entry.Key)
+			}
+			def, ok := CanonicalTemplateTag(entry.Content.Tags[idx])
+			if !ok || tag != def.EN {
+				t.Fatalf("template %q en tag[%d] = %q, want %q for canonical tag %q", entry.Key, idx, tag, def.EN, entry.Content.Tags[idx])
 			}
 		}
 
@@ -134,11 +141,11 @@ func TestMatchingTemplateKeys(t *testing.T) {
 		{"release", []string{"release-assistant"}},
 		{"Excel", []string{"business-analyst"}},
 		{"excel", []string{"business-analyst"}},
-		{"Action Items", []string{"meeting-coordinator"}},
+		{"Knowledge Base", []string{"feedback-analyst", "meeting-coordinator"}},
 		{"SKU breakdown", []string{"business-analyst"}},
 		{"customer success", []string{"customer-followup"}},
-		{"equity research", []string{"market-reporter"}},
-		{"video editing", []string{"content-editor"}},
+		{"Web & Market Data", []string{"content-editor", "market-reporter"}},
+		{"Image & Video AI", []string{"content-editor"}},
 	}
 	for _, tc := range cases {
 		got := MatchingTemplateKeys(tc.query)

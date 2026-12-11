@@ -69,7 +69,7 @@
 
 所有修改先检查当前 version；过期返回 409，客户端重新读取核对，不特设旧发布请求的结果重放。版本前提匹配且目标已相同则返回当前模板，不重复增版。发布时如果有人保存新版本，拒绝旧请求；失败保持原线上版本和状态。变更说明可空，不引入审批、手填版本号或升级类型。
 
-市场 q 按名称、职责短句、交付物作大小写不敏感子串匹配，最多 100 字并转义 LIKE 通配符。category 为 engineering/marketing/sales/analytics/office。sort_by 为 recommended/published_at，默认 recommended DESC、published_at DESC、id DESC；sort_order 控制主排序，唯一 ID 作为最终顺序。市场只查询发布内容，草稿修改不影响搜索结果或最近发布时间。管理视图支持 status 筛选，按 updated_at DESC/id DESC 排序。
+市场 q 按名称、职责短句、交付物作大小写不敏感子串匹配，最多 100 字并转义 LIKE 通配符。分类采用「行业大类（industry）→ 细分方向（category）」二级体系：核心行业为 ecommerce/software/content_marketing/enterprise_service/finance/general，并保留 manufacturing/healthcare/education 三个扩展行业，每个行业下挂对应细分方向（如 ecommerce_visual_design、ecommerce_operations、software_fullstack）；查询层同时兼容历史值 retail/internet 及旧版五分类 engineering/marketing/sales/analytics/office。标签采用受控多维度词表（核心能力 capability / 协作方式 collaboration / 工具生态 ecosystem），草稿允许 0–5 个标准标签，发布校验 2–5 个且至少覆盖 2 个不同维度；列表 tag 筛选遵循同维度 OR、跨维度 AND。sort_by 为 recommended/published_at，默认 recommended DESC、published_at DESC、id DESC；sort_order 控制主排序，唯一 ID 作为最终顺序。市场只查询发布内容，草稿修改不影响搜索结果或最近发布时间。管理视图支持 status 筛选，按 updated_at DESC/id DESC 排序。
 
 `POST W/agents/{agent_id}/agent-templates`（createAgentTemplateFromAgent）保留“另存为模板”：提交 agent_version、config_version、name，201 返回工作区模板和 v1；锁定来源工作区后读取员工及包的一致快照，剔除账号、名单、渠道和历史。版本冲突返回 409，普通创建不自动重试。
 

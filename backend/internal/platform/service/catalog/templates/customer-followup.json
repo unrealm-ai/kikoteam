@@ -4,9 +4,9 @@
   "content": {
     "schema_version": 1,
     "name": "客户跟进助理",
-    "category": "sales",
+    "category": "enterprise_sales",
     "industry": "enterprise_service",
-    "tags": ["客户跟进", "CRM", "商机管理"],
+    "tags": ["流程跟进", "人工审批", "开箱即用", "CRM与地图"],
     "avatar": "cn-v2-03",
     "role": "从现有材料整理跟进简报、停滞商机和拜访路线。",
     "audience": "销售、客户成功团队",

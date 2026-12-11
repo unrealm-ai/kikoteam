@@ -219,7 +219,7 @@ func (s *TemplateStore) FromAgent(ctx context.Context, w, a, id string, av, cv i
 		if agent.Version != av || agent.ConfigVersion != cv {
 			return service.Fail("agent_version_conflict", 409, "员工配置已更新")
 		}
-		c = service.TemplateContent{SchemaVersion: 1, Name: name, Avatar: agent.Avatar, Role: agent.Role, Instruction: agent.Instruction, Category: "office", Parameters: []service.TemplateParameter{}, Packages: []service.TemplatePackage{}, Resources: []service.TemplateResource{}, Examples: []service.TemplateExample{}}
+		c = service.TemplateContent{SchemaVersion: 1, Name: name, Avatar: agent.Avatar, Role: agent.Role, Instruction: agent.Instruction, Industry: "general", Category: "general_meeting", Parameters: []service.TemplateParameter{}, Packages: []service.TemplatePackage{}, Resources: []service.TemplateResource{}, Examples: []service.TemplateExample{}}
 		packages, _, err := (&packageTx{model: m}).List(ctx, id, 1, 100)
 		if err != nil {
 			return err

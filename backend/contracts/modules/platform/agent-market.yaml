@@ -7,11 +7,16 @@ schemas:
         type: string
       avatar: *id001
       role: *id001
-      category: *id001
-      industry: *id001
+      category:
+        type: string
+        description: Industry-scoped role subcategory key (e.g. ecommerce_visual_design, ecommerce_operations, software_fullstack).
+      industry:
+        type: string
+        description: Primary industry category key (e.g. ecommerce, software, content_marketing, enterprise_service, finance, general, manufacturing, healthcare, education).
       tags:
         type: array
-        maxItems: 10
+        maxItems: 5
+        description: Controlled multi-dimensional tags (2-5 tags spanning at least 2 dimensions required on publish; 0-5 allowed in draft).
         items: *id001
       audience: *id001
       deliverables: *id001
@@ -543,9 +548,10 @@ workspaceCollection:
       schema: *id001
     - name: tag
       in: query
+      description: Filter by controlled multi-dimensional tags (OR within the same dimension, AND across different dimensions).
       schema:
         type: array
-        maxItems: 10
+        maxItems: 18
         items: *id001
     - name: sort_by
       in: query
@@ -911,9 +917,10 @@ officialCollection:
       schema: *id001
     - name: tag
       in: query
+      description: Filter by controlled multi-dimensional tags (OR within the same dimension, AND across different dimensions).
       schema:
         type: array
-        maxItems: 10
+        maxItems: 18
         items: *id001
     - name: sort_by
       in: query

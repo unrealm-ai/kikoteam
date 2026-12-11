@@ -1211,7 +1211,8 @@ function renderTemplateIndexMarkdownMirror(config, locale, catalog) {
     const url = `${config.origin}${l.templatesPath}${tpl.key}/`;
     const mdUrl = `${config.origin}${l.templatesPath}${tpl.key}.md`;
     const cat = catLabel.get(tpl.category) || tpl.category;
-    lines.push(`- **${copy.name}** (${cat}) · [${url}](${url}) ([.md](${mdUrl})): ${copy.role}`);
+    const ind = l.templateIndustries?.[tpl.industry] || tpl.industry;
+    lines.push(`- **${copy.name}** (${ind} - ${cat}) · [${url}](${url}) ([.md](${mdUrl})): ${copy.role}`);
   }
   lines.push('', '---', '', `> ${l.disambiguation}`, '');
   return lines.join('\n');
@@ -2184,15 +2185,16 @@ export async function buildContent({
         const loginHref = localeAuthHref(locale, 'login');
         const tplCatList = l.templateCategories || [];
         const tplCatLabel = new Map(tplCatList.map((c) => [c.id, c.label]));
-        const activeTplCats = tplCatList.filter((c) => templateCatalog.templates.some((t) => t.category === c.id));
+        const industryOrder = Object.entries(l.templateIndustries || {});
+        const activeTplIndustries = industryOrder.filter(([id]) => templateCatalog.templates.some((t) => t.industry === id));
         const tplTabsHtml =
-          activeTplCats.length > 1
-            ? `<div class="k-tabs" role="tablist" aria-label="Category filter">
+          activeTplIndustries.length > 1
+            ? `<div class="k-tabs" role="tablist" aria-label="Industry filter">
           <button type="button" role="tab" class="k-tab is-active" data-k-filter-tab="all" aria-selected="true">${escapeHtml(ui.allCategories)}</button>
-          ${activeTplCats
+          ${activeTplIndustries
             .map(
-              (c) =>
-                `<button type="button" role="tab" class="k-tab" data-k-filter-tab="${escapeHtml(c.id)}" aria-selected="false">${escapeHtml(c.label)}</button>`
+              ([id, label]) =>
+                `<button type="button" role="tab" class="k-tab" data-k-filter-tab="${escapeHtml(id)}" aria-selected="false">${escapeHtml(label)}</button>`
             )
             .join('\n          ')}
         </div>`
@@ -2207,12 +2209,12 @@ export async function buildContent({
             const pkgCount = (copy.packages || []).length;
             const hay = `${copy.name} ${copy.role} ${copy.deliverables} ${copy.audience} ${(copy.tags || []).join(' ')} ${cat} ${ind}`;
             const avatarSrc = tpl.avatar ? `/employee-avatars/${encodeURIComponent(tpl.avatar)}.webp` : config.logoMark;
-            return `<a class="k-tpl-card" href="${escapeHtml(href)}" data-k-item data-k-category="${escapeHtml(tpl.category)}" data-k-haystack="${escapeHtml(hay)}">
+            return `<a class="k-tpl-card" href="${escapeHtml(href)}" data-k-item data-k-category="${escapeHtml(tpl.industry)}" data-k-haystack="${escapeHtml(hay)}">
         <div>
           <div class="k-tpl-card-head">
             <img class="k-tpl-avatar" src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(copy.name)}" width="48" height="48" loading="lazy" />
             <div>
-              <div class="k-tpl-card-cat">${escapeHtml(cat)} · ${escapeHtml(ind)}</div>
+              <div class="k-tpl-card-cat">${escapeHtml(ind)} - ${escapeHtml(cat)}</div>
               <h2 class="k-tpl-card-title">${escapeHtml(copy.name)}</h2>
             </div>
           </div>
@@ -2377,7 +2379,7 @@ export async function buildContent({
             .slice(0, 3)
             .map(
               (o) => `<a class="k-related-item" href="${escapeHtml(`${l.templatesPath}${o.key}/`)}">
-          <span class="k-related-kind">${escapeHtml(tplCatLabel.get(o.category) || o.category)}</span>
+          <span class="k-related-kind">${escapeHtml(l.templateIndustries?.[o.industry] || o.industry)} - ${escapeHtml(tplCatLabel.get(o.category) || o.category)}</span>
           <span class="k-related-title">${escapeHtml(o[locale].name)}</span>
           <p class="k-related-desc">${escapeHtml(o[locale].role)}</p>
         </a>`
@@ -2391,13 +2393,13 @@ export async function buildContent({
       <span aria-hidden="true">/</span>
       <a href="${escapeHtml(l.templatesPath)}">${escapeHtml(ui.navTemplates)}</a>
       <span aria-hidden="true">/</span>
-      <span>${escapeHtml(cat)}</span>
+      <span>${escapeHtml(ind)} - ${escapeHtml(cat)}</span>
     </nav>
     <header class="k-tpl-hero" style="margin-top:16px;">
       <div class="k-tpl-hero-main">
         <img class="k-tpl-avatar is-lg" src="${escapeHtml(avatarSrc)}" alt="${escapeHtml(copy.name)}" width="68" height="68" />
         <div>
-          <div class="k-tpl-card-cat" style="margin-bottom:6px;">${escapeHtml(cat)} · ${escapeHtml(ind)}</div>
+          <div class="k-tpl-card-cat" style="margin-bottom:6px;">${escapeHtml(ind)} - ${escapeHtml(cat)}</div>
           <h1>${escapeHtml(copy.name)}</h1>
           <p class="k-tpl-card-role" style="font-size:var(--text-body);">${escapeHtml(copy.role)}</p>
           ${copy.tags?.length ? `<div class="k-tpl-tags" style="margin-top:12px;">${copy.tags.map((tag) => `<span class="k-tpl-tag">${escapeHtml(tag)}</span>`).join('')}</div>` : ''}

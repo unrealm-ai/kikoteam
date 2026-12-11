@@ -5,7 +5,7 @@ description: "Browse the official curated templates in the KIKO (Kikoteam, kikot
 directAnswer: "The KIKO (Kikoteam, kikoteam.com) AI Employee Marketplace offers both Official Templates and Workspace Templates. The open-source repository ships with 7 core role templates, while KIKO Cloud expands the catalog to 11 official curated templates (adding E-Commerce Designer, Operations Engineer, Growth Engineer, and Support Specialist), all launchable via a 3-step wizard."
 category: marketplace
 order: 1
-updatedAt: "2026-12-06"
+updatedAt: "2026-12-11"
 publishedAt: "2026-12-06"
 translationKey: employee-market
 tags: ["AI Employee Marketplace", "Role Templates", "E-Commerce AI Employees", "Template Spec"]
@@ -25,30 +25,30 @@ faq:
 
 The **AI Employee Marketplace** is the default landing page after signing into **KIKO (Kikoteam, `kikoteam.com`)**. It turns proven operational SOPs into one-click reusable templates so teams do not have to draft prompts and wire tools from scratch.
 
-Templates can be filtered across **5 categories** (`Engineering`, `Operations & Marketing`, `Sales & Service`, `Business Analysis`, `General Office`) and **8 industries** (`General`, `Internet`, `Finance`, `Retail & E-Commerce`, `Manufacturing`, `Healthcare`, `Education`, `Enterprise Services`).
+Templates are organized by a two-level **Industry → Role Focus** taxonomy (6 core industries: `E-Commerce`, `Software Dev`, `Content & Marketing`, `Enterprise Services`, `Finance & Research`, `General Office`, plus 3 extended industries: `Manufacturing`, `Healthcare`, `Education`, such as `E-Commerce - Visual Design`, `E-Commerce - Operations`, and `Software Dev - Full-Stack Engineer`) together with a **controlled multi-dimensional tag library** spanning 3 dimensions (`Capabilities`, `Collaboration`, `Tools & Readiness`; 2–5 tags per template across at least 2 dimensions on publish, with OR within a dimension and AND across dimensions).
 
 ## 1. Seven Core Official Templates (Cloud + Open-Source Built-In)
 
-| Role Name | Category / Industry | Core Responsibilities | Primary Deliverables | Typical Preset Capabilities |
+| Role Name | Industry - Focus | Core Responsibilities | Primary Deliverables | Typical Preset Capabilities |
 | :--- | :--- | :--- | :--- | :--- |
-| **Business Data Analyst** | Business Analysis / Retail & E-Commerce | Excel merging, formula validation, payment reconciliation, and editable business briefings | SKU breakdowns, KPI summaries, morning standup takeaways | `Excel Merge & Formula Check` (`minimax-xlsx`), `Ledger Reconciliation` (`reconciliation`) |
-| **Market Briefing Analyst** | Business Analysis / Finance | Compiles A-share index and watchlist briefs from live data for the latest trading day | Briefings with trading date, timestamp, and data sources | `A-Share Market Close Brief` (`market-close`), `A-Share Quick Quote`, `10jqka A-Share Market Data` |
-| **Meeting Follow-Up Specialist** | General Office / General | Extracts decisions, due dates, and owners from notes/to-dos with citations to source text | Decision log, action-item table, unassigned tasks | Core delivery CapabilityPackage |
-| **Content Operations Editor** | Operations & Marketing / Internet | Competitive comparisons from public sources, drafts for WeChat/WeCom/email, and short video edits | Group announcements, WeChat intros, copy variants, MP4 cuts | `Multi-Channel Content Draft` (`draft-content`), `Competitive & Industry Brief` (`competitive-brief`), `Video Editing & Assembly` (`video-editing`) |
-| **Customer Follow-Up Assistant** | Sales & Service / Enterprise Services | Prepares account follow-up briefs, flags stalled deals, and plans visit routes | Account cards, draft messages, open verification items | `Fxiaoke CRM` (纷享销客 CRM), `Amap` (Gaode Maps) |
-| **User Feedback Analyst** | Business Analysis / Internet | Synthesizes recurring issues from support logs and turns solved cases into standard FAQs | Evidence table, clustered themes, interview guides | `User Feedback Synthesis` (`synthesize-research`), `Support FAQ Authoring` (`kb-article`) |
-| **Engineering Delivery Assistant** | Engineering / Internet | Generates PR reviews, risk lists, and weekly release reports from diffs and test output | Change summary, test coverage table, handoff checklist | `GitHub PR Review` (`code-review`), `GitHub`, `Weekly Status & Risk Report` (`status-report`) |
+| **Business Data Analyst** | E-Commerce - Growth & Analytics | Excel merging, formula validation, payment reconciliation, and editable business briefings | SKU breakdowns, KPI summaries, morning standup takeaways | `Excel Merge & Formula Check` (`minimax-xlsx`), `Ledger Reconciliation` (`reconciliation`) |
+| **Market Briefing Analyst** | Finance & Research - Market Briefings | Compiles A-share index and watchlist briefs from live data for the latest trading day | Briefings with trading date, timestamp, and data sources | `A-Share Market Close Brief` (`market-close`), `A-Share Quick Quote`, `10jqka A-Share Market Data` |
+| **Meeting Follow-Up Specialist** | General Office - Meeting & Collaboration | Extracts decisions, due dates, and owners from notes/to-dos with citations to source text | Decision log, action-item table, unassigned tasks | Core delivery CapabilityPackage |
+| **Content Operations Editor** | Content & Marketing - Content Operations | Competitive comparisons from public sources, drafts for WeChat/WeCom/email, and short video edits | Group announcements, WeChat intros, copy variants, MP4 cuts | `Multi-Channel Content Draft` (`draft-content`), `Competitive & Industry Brief` (`competitive-brief`), `Video Editing & Assembly` (`video-editing`) |
+| **Customer Follow-Up Assistant** | Enterprise Services - Sales & Follow-up | Prepares account follow-up briefs, flags stalled deals, and plans visit routes | Account cards, draft messages, open verification items | `Fxiaoke CRM` (纷享销客 CRM), `Amap` (Gaode Maps) |
+| **User Feedback Analyst** | Software Dev - Product & Research | Synthesizes recurring issues from support logs and turns solved cases into standard FAQs | Evidence table, clustered themes, interview guides | `User Feedback Synthesis` (`synthesize-research`), `Support FAQ Authoring` (`kb-article`) |
+| **Engineering Delivery Assistant** | Software Dev - Release & Delivery | Generates PR reviews, risk lists, and weekly release reports from diffs and test output | Change summary, test coverage table, handoff checklist | `GitHub PR Review` (`code-review`), `GitHub`, `Weekly Status & Risk Report` (`status-report`) |
 
 ## 2. Four E-Commerce Official Templates (Live on KIKO Cloud)
 
 Starting `2026-12-06`, the official `kikoteam.com` cloud marketplace added 4 dedicated retail e-commerce roles — each built with explicit human-in-the-loop approval boundaries:
 
-| ID | Role Name | Category | Core Responsibilities & Deliverables | Key Human-in-the-Loop (HITL) Boundary |
+| ID | Role Name | Industry - Focus | Core Responsibilities & Deliverables | Key Human-in-the-Loop (HITL) Boundary |
 | :--- | :--- | :--- | :--- | :--- |
-| `EC-01` | **E-Commerce Designer** | Operations & Marketing | Visual production for product hero/lifestyle images, retouching, model outfit swaps, and e-commerce MP4 short videos | Requires confirmation of image count/video duration and estimated credits before batch image runs (≥4 images) or video generation |
-| `EC-02` | **E-Commerce Operations Engineer** | Operations & Marketing | Builds standardized listing sheets (Excel/CSV) and store-wide catalog audits (broken links, missing images, price anomalies, restricted words, duplicate SKUs); supports connecting storefronts via remote MCP | **Live publishing, price changes, bulk inventory edits, and delisting require human approval; defaults to saving drafts** |
-| `EC-03` | **E-Commerce Growth Engineer** | Business Analysis | Competitor comparison matrices, winning-SKU scorecards, GMV/conversion funnel/ROI recomputation workbooks (Excel), and retrospective PPT decks | Pricing adjustments, ad budget shifts, and product launch decisions require ops lead approval |
-| `EC-04` | **E-Commerce Support Specialist** | Sales & Service | Pre-sales response drafts, parallel ticket triage sheets, de-escalation replies, complex escalations to humans, and FAQ curation; supports native IM and remote ticketing MCP | **Refunds, reshipments, cash compensation, address/order edits, and out-of-policy promises require human approval** |
+| `EC-01` | **E-Commerce Designer** | E-Commerce - Visual Design | Visual production for product hero/lifestyle images, retouching, model outfit swaps, and e-commerce MP4 short videos | Requires confirmation of image count/video duration and estimated credits before batch image runs (≥4 images) or video generation |
+| `EC-02` | **E-Commerce Operations Engineer** | E-Commerce - Operations | Builds standardized listing sheets (Excel/CSV) and store-wide catalog audits (broken links, missing images, price anomalies, restricted words, duplicate SKUs); supports connecting storefronts via remote MCP | **Live publishing, price changes, bulk inventory edits, and delisting require human approval; defaults to saving drafts** |
+| `EC-03` | **E-Commerce Growth Engineer** | E-Commerce - Growth & Analytics | Competitor comparison matrices, winning-SKU scorecards, GMV/conversion funnel/ROI recomputation workbooks (Excel), and retrospective PPT decks | Pricing adjustments, ad budget shifts, and product launch decisions require ops lead approval |
+| `EC-04` | **E-Commerce Support Specialist** | E-Commerce - Customer Support | Pre-sales response drafts, parallel ticket triage sheets, de-escalation replies, complex escalations to humans, and FAQ curation; supports native IM and remote ticketing MCP | **Refunds, reshipments, cash compensation, address/order edits, and out-of-policy promises require human approval** |
 
 > [!TIP]
 > `EC-02` (E-Commerce Operations Engineer) and `EC-04` (E-Commerce Support Specialist) work out of the box at L1 using standardized spreadsheets, drafts, and knowledge bases. To connect directly to specific storefronts (such as Shopify, Youzan, or Douyin Shop) or custom OMS/ticketing systems, attach a remote HTTPS MCP server under **Resources → Plugins**.
@@ -61,9 +61,9 @@ When authoring reusable templates under **Workspace Templates**, a standard temp
 
 1. Role name
 2. Role summary
-3. Category
-4. Industry
-5. Tags (up to 10)
+3. Primary industry
+4. Role focus (subcategory)
+5. Multi-dimensional tags (2–5 tags across at least 2 dimensions on publish)
 6. Target audience
 7. Primary deliverables
 8. Role instructions (supports `{{parameter}}` template variables)

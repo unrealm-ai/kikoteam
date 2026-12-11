@@ -169,7 +169,6 @@ type TemplateService struct {
 
 var templateKey = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 var templatePlaceholder = regexp.MustCompile(`\{\{\s*([a-z][a-z0-9_]*)\s*\}\}`)
-var validTemplateIndustries = []string{"general", "internet", "finance", "retail", "manufacturing", "healthcare", "education", "enterprise_service"}
 
 func validateTemplate(c TemplateContent, publish bool) error {
 	b, err := json.Marshal(c)
@@ -179,11 +178,11 @@ func validateTemplate(c TemplateContent, publish bool) error {
 	if c.SchemaVersion != 1 || len(b) > 256<<10 || len(c.Packages) > 20 || len(c.Resources) > 50 || len(c.Parameters) > 20 || len(c.Examples) > 10 || len([]rune(c.Name)) > 100 || strings.ContainsRune(string(b), 0) {
 		return Fail("invalid_template_content", 400, "模板格式或大小无效")
 	}
-	if err := validateTemplateTagsAndIndustry(c.Industry, c.Tags); err != nil {
-		return err
-	}
-	if publish && (strings.TrimSpace(c.Name) == "" || strings.TrimSpace(c.Instruction) == "" || !slices.Contains([]string{"engineering", "marketing", "sales", "analytics", "office"}, c.Category)) {
+	if publish && (strings.TrimSpace(c.Name) == "" || strings.TrimSpace(c.Instruction) == "") {
 		return Fail("invalid_template_content", 400, "请补齐岗位、分类和指令")
+	}
+	if err := validateTemplateTaxonomy(c.Industry, c.Category, c.Tags, publish); err != nil {
+		return err
 	}
 	params := map[string]bool{}
 	for _, p := range c.Parameters {
@@ -331,12 +330,16 @@ func (s *TemplateService) List(ctx context.Context, w, a string, q TemplateQuery
 		return
 	}
 	q.Industry = strings.TrimSpace(q.Industry)
-	if len([]rune(q.Q)) > 100 || (q.Industry != "" && !slices.Contains(validTemplateIndustries, q.Industry)) || !slices.Contains([]string{"", "recommended", "published_at"}, q.SortBy) || !slices.Contains([]string{"", "asc", "desc"}, q.SortOrder) || !slices.Contains([]string{"", "manage"}, q.View) || !slices.Contains([]string{"", "draft", "published", "unlisted"}, q.Status) {
+	q.Category = strings.TrimSpace(q.Category)
+	if len([]rune(q.Q)) > 100 || !IsValidQueryIndustry(q.Industry) || !IsValidQueryCategory(q.Category) || !slices.Contains([]string{"", "recommended", "published_at"}, q.SortBy) || !slices.Contains([]string{"", "asc", "desc"}, q.SortOrder) || !slices.Contains([]string{"", "manage"}, q.View) || !slices.Contains([]string{"", "draft", "published", "unlisted"}, q.Status) {
 		e = Fail("invalid_query", 400, "筛选无效")
 		return
 	}
-	q.Tags = normalizeTemplateTags(q.Tags)
-	if len(q.Tags) > 10 {
+	if q.Industry == "retail" {
+		q.Industry = "ecommerce"
+	}
+	q.Tags = normalizeTemplateTags(q.Tags, false)
+	if len(q.Tags) > MaxTemplateQueryTags {
 		e = Fail("invalid_query", 400, "筛选无效")
 		return
 	}
@@ -581,45 +584,10 @@ func validateTemplateResources(resources []TemplateResource) (map[string]Templat
 	return refs, nil
 }
 
-func normalizeTemplateTags(rawTags []string) []string {
-	if len(rawTags) == 0 {
-		return nil
-	}
-	seen := map[string]bool{}
-	tags := make([]string, 0, len(rawTags))
-	for _, raw := range rawTags {
-		tag := strings.TrimSpace(raw)
-		if tag == "" {
-			continue
-		}
-		key := strings.ToLower(tag)
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		tags = append(tags, tag)
-	}
-	return tags
-}
-
-func validateTemplateTagsAndIndustry(industry string, tags []string) error {
-	if industry != "" && !slices.Contains(validTemplateIndustries, industry) {
-		return Fail("invalid_template_content", 400, "行业无效")
-	}
-	if len(tags) > 10 {
-		return Fail("invalid_template_content", 400, "标签最多 10 个")
-	}
-	for _, tag := range tags {
-		if strings.TrimSpace(tag) == "" || len([]rune(tag)) > 24 {
-			return Fail("invalid_template_content", 400, "标签格式无效")
-		}
-	}
-	return nil
-}
-
 func normalizeTemplate(c TemplateContent) TemplateContent {
-	c.Industry = strings.TrimSpace(c.Industry)
-	c.Tags = normalizeTemplateTags(c.Tags)
+	c.Category = strings.TrimSpace(c.Category)
+	c.Industry = NormalizeTemplateIndustry(c.Industry, c.Category)
+	c.Tags = normalizeTemplateTags(c.Tags, true)
 	if c.Parameters == nil {
 		c.Parameters = []TemplateParameter{}
 	}

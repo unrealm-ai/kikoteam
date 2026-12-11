@@ -84,4 +84,4 @@
 - [Release Delivery Assistant](https://www.kikoteam.com/en/templates/release-assistant/) ([.md](https://www.kikoteam.com/en/templates/release-assistant.md)): Produce PR reviews, risk checklists, and weekly release reports from changelogs and test results.
 
 ## 最后更新
-- **日期**：2026-12-06
+- **日期**：2026-12-11

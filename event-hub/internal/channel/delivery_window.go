@@ -3,6 +3,7 @@ package channel
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"time"
 )
@@ -46,7 +47,7 @@ func runReplyDeliveries(ctx context.Context, b *Backend, lookup func(string) (Bi
 		func(ctx context.Context, limit int) (replyBatch, error) {
 			var batch replyBatch
 			err := b.request(ctx, "POST", b.deliveryPath()+"/claim", map[string]int{"limit": limit}, &batch)
-			return batch, workerFailure(b.deliveryKind(), "claim", err)
+			return batch, err
 		},
 		func(ctx context.Context, d Delivery) error {
 			if err := deliver(ctx, b, lookup, send, d); err != nil && ctx.Err() == nil && b.Logger != nil {
@@ -56,14 +57,14 @@ func runReplyDeliveries(ctx context.Context, b *Backend, lookup func(string) (Bi
 			}
 			return ctx.Err()
 		},
-		wake,
+		wake, b.Logger,
 	)
 	cancel()
 	<-queryDone
 	return err
 }
 
-func pumpReplyDeliveries(ctx context.Context, claim func(context.Context, int) (replyBatch, error), deliverOne func(context.Context, Delivery) error, wake <-chan struct{}) error {
+func pumpReplyDeliveries(ctx context.Context, claim func(context.Context, int) (replyBatch, error), deliverOne func(context.Context, Delivery) error, wake <-chan struct{}, logger *slog.Logger) error {
 	ctx, cancel := context.WithCancel(ctx)
 	var workers sync.WaitGroup
 	defer func() {
@@ -73,17 +74,31 @@ func pumpReplyDeliveries(ctx context.Context, claim func(context.Context, int) (
 	completed := make(chan replyCompletion, replyDeliveryWindow)
 	ticker := time.NewTicker(time.Second) // Recover lost wakes, retryable leases and mixed versions.
 	defer ticker.Stop()
+	retryTimer := time.NewTimer(channelPollInterval)
+	retryTimer.Stop()
+	defer retryTimer.Stop()
+	var retryWait <-chan time.Time
+	var retry workerRetry
 	ongoing, serial, ordered := 0, false, false
 	for ctx.Err() == nil {
-		if !serial && ongoing < replyDeliveryWindow {
+		if !serial && ongoing < replyDeliveryWindow && retryWait == nil {
 			limit := replyDeliveryWindow - ongoing
 			if !ordered {
 				limit = 1
 			}
 			batch, err := claim(ctx, limit)
 			if err != nil {
-				return err
+				delay, failure := retry.next(ctx, logger, workerFailure("reply", "claim", err))
+				if failure != nil {
+					return failure
+				}
+				// Keep already-leased sends and receipt reconciliation running.
+				// Wakes do not bypass backoff, nor re-use a failed claim result.
+				retryTimer.Reset(delay)
+				retryWait = retryTimer.C
+				continue
 			}
+			retry = workerRetry{}
 			if len(batch.Items) > limit {
 				return errors.New("channel delivery claim exceeded requested capacity")
 			}
@@ -141,6 +156,8 @@ func pumpReplyDeliveries(ctx context.Context, claim func(context.Context, int) (
 				wake = nil
 			}
 		case <-ticker.C:
+		case <-retryWait:
+			retryWait = nil
 		}
 	}
 	return ctx.Err()

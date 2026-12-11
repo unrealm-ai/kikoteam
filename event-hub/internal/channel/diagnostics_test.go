@@ -14,7 +14,7 @@ func TestReplyClaimFailureCarriesSafeStopDetails(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/internal/v1/channel-deliveries/claim":
-			http.Error(w, "redact-response-body", http.StatusServiceUnavailable)
+			http.Error(w, "redact-response-body", http.StatusUnauthorized)
 		default:
 			_, _ = w.Write([]byte(`{"items":[]}`))
 		}
@@ -31,7 +31,7 @@ func TestReplyClaimFailureCarriesSafeStopDetails(t *testing.T) {
 	if !errors.As(err, &failure) || failure.Worker != "reply" || failure.Operation != "claim" {
 		t.Fatalf("missing claim failure details: %v", err)
 	}
-	if code, status := BackendFailureAttrs(err); code != "backend_http_error" || status != 503 {
+	if code, status := BackendFailureAttrs(err); code != "backend_http_error" || status != 401 {
 		t.Fatalf("missing HTTP failure details: %s %d", code, status)
 	}
 	if strings.Contains(err.Error(), "redact-") {

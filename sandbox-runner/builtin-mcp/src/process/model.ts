@@ -63,6 +63,7 @@ export interface ProcessRecord extends ProcessSummary {
   origin: ProcessContext;
   pid: number | null;
   process_identity: string | null;
+  process_domain?: string;
   tty: boolean;
   stdin_closed: boolean;
   output_closed: boolean;

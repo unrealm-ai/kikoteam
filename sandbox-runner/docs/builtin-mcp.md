@@ -148,7 +148,9 @@ SQLite 只保存 builtin 的本地执行事实，不替代 PostgreSQL 的 Sessio
 | `unknown` | 不能确认是否仍在运行或产生副作用的执行，包括取消后的文件操作不确定尾部 |
 | `pending_writes` | 沿用原字段名，包含 stdin、输出持久化及所有在途 FileWorker 调用，包含读操作 |
 
-Bash 的退出结果与当前活动独立判断：未收到可信退出码时保留 `lost`，回告仍为 `unknown`。仅当持有原监督句柄的 Runner 已证明原进程组无活动且输出已关闭时，该记录不再计入活动 `unknown`；缺少任意证据或存在待写入仍按原规则核对。迟到的控制连接断开不能撤销已核实的原进程组收尾，Runner 重启不从历史 PID 推断收尾。
+Bash 的退出结果与当前活动独立判断：未收到可信退出码时保留 `lost`，回告仍为 `unknown`。仅当原进程组和输出写入均已可靠收尾时，该记录不再计入活动 `unknown`。迟到的控制连接断开不能撤销已持久化的原进程组收尾。Runner 重启后，只有账本已完成该核对，或者可确认同一系统启动、同一 PID 命名空间内原进程组不存在，才释放原有对话入口拦截。重新获得独占账本只证明旧输出写入方已退出，不证明输出完整。旧记录缺少同域证据、容器换了 PID 命名空间或检测失败时继续拦截，不重放命令。
+
+After a Runner restart, a lost Bash result remains unknown. The original conversation gate clears only after persisted group evidence or a verified absent group in the same OS boot and PID namespace, with the old output writer excluded by the exclusive ledger lock. An incomplete output stream remains incomplete; missing proof retains the existing gate without replay.
 
 管理检查不能用有分页上限的 bash_list 代替。Runner 收到响应后再次核对本地身份、修订和子进程存活，避免旧采样覆盖新控制。通过这种完整快照给 Engine 提供 builtin 的停止/回收证据，不要求 Engine 转发每次工具调用。
 

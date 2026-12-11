@@ -12,6 +12,7 @@ import {
   resultObject,
 } from './result.js';
 import { ProcessStore, StoreFailure } from './store.js';
+import { processDomain, recoveredGroupGone } from './recovery.js';
 import {
   ActivityControl,
   ActivityConflict,
@@ -66,6 +67,8 @@ export class ProcessManager {
   private readonly codec: CursorCodec;
   private readonly output: ProcessOutput;
   private readonly boot = randomUUID();
+  private readonly domain = processDomain();
+  private readonly unsettledRecovered = new Map<string, ProcessRecord>();
   private readonly live = new Map<string, LiveProcess>();
   private readonly inflight = new Map<string, Promise<CallToolResult>>();
   private readonly writes = new Map<string, Promise<unknown>>();
@@ -143,6 +146,7 @@ export class ProcessManager {
       await Promise.all([...this.live.values()].map((live) => this.check(live)));
       if (!control.matches(request)) throw new ActivityConflict();
       if (this.closing || this.failed) throw new StoreFailure();
+      this.refreshRecovered();
       const counts = this.store.activity();
       return {
         ...identity,
@@ -181,8 +185,13 @@ export class ProcessManager {
       for (const record of this.store.unresolved()) {
         if (retainsEnvironment(record)) {
           record.state = 'lost';
-          record.group_quiescent = null;
-          record.output_closed = false;
+          if (recoveredGroupGone(record, this.domain)) {
+            this.releaseRecovered(record);
+          } else {
+            record.group_quiescent = null;
+            if (this.domain && record.process_domain === this.domain)
+              this.unsettledRecovered.set(record.process_id, record);
+          }
           this.store.putProcess(record);
           recovered.push(record);
         }
@@ -198,6 +207,25 @@ export class ProcessManager {
       return recovered;
     });
     for (const record of unresolved) this.logLost(record, 'runner_recovery');
+  }
+
+  private refreshRecovered(): void {
+    for (const [id, record] of this.unsettledRecovered) {
+      if (!recoveredGroupGone(record, this.domain)) continue;
+      this.store.transaction(() => {
+        this.releaseRecovered(record);
+        this.store.putProcess(record);
+      });
+      this.unsettledRecovered.delete(id);
+    }
+  }
+
+  private releaseRecovered(record: ProcessRecord): void {
+    // The ProcessStore took the exclusive ledger lock from the old writer.
+    // Once its original group is proven gone, no previous writer can append.
+    // This is not an EOF receipt: a lost Bash still has incomplete output.
+    record.group_quiescent = true;
+    record.output_closed = true;
   }
 
   async call(
@@ -385,6 +413,7 @@ export class ProcessManager {
       origin: operation.origin,
       pid: null,
       process_identity: null,
+      ...(this.domain ? { process_domain: this.domain } : {}),
       tty: input.tty,
       stdin_closed: !input.stdin_open,
       output_closed: false,

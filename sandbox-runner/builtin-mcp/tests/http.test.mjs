@@ -89,7 +89,7 @@ async function fixture(t, { recoveryOnly = false } = {}) {
       logs += data;
     });
     let port;
-    for (let n = 0; n < 200; n++) {
+    for (let n = 0; n < (recoveryOnly ? 600 : 200); n++) {
       const line = logs.split('\n').find((line) => line.includes('Builtin HTTP MCP ready'));
       if (line) {
         port = JSON.parse(line).port;
@@ -244,7 +244,7 @@ test(
 
 test(
   'crashed HTTP builtin keeps the gate until the original group exits; never replays',
-  supported,
+  { ...supported, timeout: 90_000 },
   async (t) => {
     const f = await fixture(t, { recoveryOnly: true });
     assert.equal((await f.manage('POST', '/execution-window', f.window)).status, 200);

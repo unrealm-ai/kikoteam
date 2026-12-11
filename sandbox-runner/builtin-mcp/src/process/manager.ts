@@ -175,7 +175,8 @@ export class ProcessManager {
   }
 
   private recover(): void {
-    this.store.transaction(() => {
+    const unresolved = this.store.transaction(() => {
+      const recovered: ProcessRecord[] = [];
       this.store.recoverFileCalls();
       for (const record of this.store.unresolved()) {
         if (retainsEnvironment(record)) {
@@ -183,6 +184,7 @@ export class ProcessManager {
           record.group_quiescent = null;
           record.output_closed = false;
           this.store.putProcess(record);
+          recovered.push(record);
         }
       }
       for (const operation of this.store.operations()) {
@@ -193,7 +195,9 @@ export class ProcessManager {
             result: this.failure(operation, 'execution_indeterminate'),
           });
       }
+      return recovered;
     });
+    for (const record of unresolved) this.logLost(record, 'runner_recovery');
   }
 
   async call(
@@ -445,6 +449,7 @@ export class ProcessManager {
       }
       record.state = 'lost';
       this.save(live);
+      this.logLost(record, 'launch_indeterminate');
       throw new ProcessFailure('execution_indeterminate');
     }
     record.pid = live.handle.pid;
@@ -476,9 +481,13 @@ export class ProcessManager {
       },
       lost: () =>
         background(() => {
-          live.record.state = 'lost';
-          live.record.group_quiescent = null;
+          const record = live.record;
+          record.state = 'lost';
+          // The listener may report a missing exit frame after a live
+          // inspection already proved the original process group empty.
+          if (record.group_quiescent !== true) record.group_quiescent = null;
           this.save(live);
+          this.logLost(record, 'supervisor_closed_without_exit');
         }),
       spawned: (pid, identity) => {
         live.record.pid = pid;
@@ -762,6 +771,18 @@ export class ProcessManager {
       live.listeners.add(changed);
       signal.addEventListener('abort', abort, { once: true });
     });
+  }
+
+  private logLost(
+    record: ProcessRecord,
+    reason: 'supervisor_closed_without_exit' | 'launch_indeterminate' | 'runner_recovery',
+  ): void {
+    this.log(
+      'process.lost',
+      'Managed process exit result unavailable',
+      { ...record.origin, process_id: record.process_id, reason },
+      'WARN',
+    );
   }
 
   private notify(live: LiveProcess): void {

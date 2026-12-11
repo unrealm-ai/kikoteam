@@ -73,6 +73,44 @@ test('management activity summarizes every record, including lost groups and tai
   assert.deepEqual(store.activity(), observed, 'management reads must not count as activity');
 });
 
+test('lost result stops contributing unknown activity only with both settled facts', async (t) => {
+  const { store } = await fixture(t);
+  const facts = () => {
+    const { unknown, pending_writes } = store.activity();
+    return [unknown, pending_writes];
+  };
+  for (const [group_quiescent, output_closed, expected] of [
+    [null, true, [1, 0]],
+    [false, true, [1, 0]],
+    [true, false, [1, 1]],
+    [true, null, [1, 1]],
+    [1, true, [1, 0]],
+    [true, 1, [1, 0]],
+    [true, true, [0, 0]],
+  ]) {
+    store.transaction(() =>
+      store.putProcess(record('lost', { state: 'lost', group_quiescent, output_closed })),
+    );
+    assert.deepEqual(facts(), expected);
+  }
+  const effect = {
+    operation_id: 'write-lost',
+    process_id: 'lost',
+    tool: 'bash_write',
+    phase: 'effect_pending',
+  };
+  store.transaction(() => {
+    store.putOperation(effect);
+    store.beginFileCall();
+  });
+  assert.deepEqual(facts(), [0, 2], 'settled process does not erase pending effects');
+  store.transaction(() => {
+    store.putOperation({ ...effect, phase: 'complete' });
+    store.finishFileCall(true);
+  });
+  assert.deepEqual(facts(), [1, 0], 'file-write uncertainty is independent of a settled process');
+});
+
 test('activity revision records a complete idle-busy-idle interval between observations', async (t) => {
   const { store } = await fixture(t);
   const initial = store.activity();

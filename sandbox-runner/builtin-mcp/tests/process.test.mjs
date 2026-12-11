@@ -99,6 +99,11 @@ async function fixture(t, managed = false) {
     root,
     cwd,
     config,
+    interceptProcessEvents(intercept) {
+      const events = manager.events.bind(manager);
+      manager.events = (live, runtime) => intercept(events(live, runtime));
+    },
+    completions: () => manager.pendingCompletions(),
     call,
     start,
     until,
@@ -368,6 +373,67 @@ test('PTY parent exit does not discard a nohup descendant output tail', async (t
   assert.equal(parent.output_complete, false);
   const done = await f.until(id);
   assert.match(done.chunks.map((c) => c.text).join(''), /late-pty/);
+});
+
+test('late lost exit frame preserves real group proof and never replays the command', async (t) => {
+  const f = await fixture(t, true);
+  f.config.environment.NODE_OPTIONS = `--import=${new URL('./lost-exit-loader.mjs', import.meta.url).href}`;
+  let reportLost, reportClosed;
+  f.interceptProcessEvents((events) => ({
+    ...events,
+    lost: () => {
+      reportLost = events.lost;
+    },
+    closed: () => {
+      reportClosed = events.closed;
+    },
+  }));
+  await f.activity();
+  const origin = context();
+  const command = 'printf once >> execution-count; sleep .4';
+  const started = await f.start(command, {}, origin);
+  assert.equal(started.structuredContent.state, 'running');
+  const id = started.structuredContent.process_id;
+  // Model a delayed control-close callback arriving after the original group
+  // was inspected but before stream closure is recorded in the ledger.
+  await f.until(
+    id,
+    (r) => r.group_quiescent === true && reportLost !== undefined && reportClosed !== undefined,
+  );
+  assert.deepEqual(f.completions(), [], 'no exit frame was recorded');
+  reportLost();
+  const afterLoss = (await f.call('bash_list', {})).structuredContent.items[0];
+  assert.equal(afterLoss.state, 'lost');
+  assert.equal(afterLoss.group_quiescent, true, 'late loss preserves already-durable proof');
+  const unsettled = await f.activity();
+  assert.equal(unsettled.active, 0);
+  assert.equal(unsettled.unknown, 1, 'output has not yet settled');
+  assert.ok(unsettled.pending_writes > 0);
+  reportClosed();
+
+  const settled = await f.activity();
+  assert.equal(settled.verified, true);
+  assert.equal(settled.active + settled.unknown + settled.pending_writes, 0);
+  const final = (await f.call('bash_poll', { process_id: id })).structuredContent;
+  assert.equal(final.state, 'lost');
+  assert.equal(final.group_quiescent, true);
+  assert.equal(final.exit_code, null);
+  assert.equal(final.error.code, 'execution_indeterminate');
+  const completion = {
+    process_id: id,
+    origin_turn_id: origin.origin_turn_id,
+    outcome: 'unknown',
+    exit_code: null,
+  };
+  assert.deepEqual(f.completions(), [completion]);
+
+  f.restart();
+  const recovered = await f.activity();
+  assert.equal(recovered.verified, true);
+  assert.equal(recovered.active + recovered.unknown + recovered.pending_writes, 0);
+  assert.deepEqual(f.completions(), [completion]);
+  assert.deepEqual(await f.start(command, {}, origin), started);
+  assert.equal(await readFile(join(f.cwd, 'execution-count'), 'utf8'), 'once');
 });
 
 test('recovery never adopts or respawns an old live process; lost records consume quota', async (t) => {

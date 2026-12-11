@@ -312,13 +312,18 @@ export class ProcessStore {
     return this.checked(() => {
       // Full ledger aggregates: never use the tool's paginated discovery or
       // its capacity limit as evidence that all old groups have been checked.
+      // A lost result is not unknown activity if the original group and its
+      // output are both proven settled. Keep the completion outcome separate.
       const row = this.get(`WITH facts AS (
-        SELECT json_extract(body, '$.state') AS state,
+        SELECT body, json_extract(body, '$.state') AS state,
           json_extract(body, '$.group_quiescent') AS quiet,
           json_extract(body, '$.output_closed') AS closed FROM processes
       ) SELECT
         COALESCE(SUM(state IN ('starting','running','terminating') OR (quiet = 0 AND state = 'exited')), 0) AS active,
-        COALESCE(SUM(state IS NULL OR state NOT IN ('starting','running','terminating','exited')
+        COALESCE(SUM(state IS NULL
+          OR (state NOT IN ('starting','running','terminating','exited')
+            AND NOT (state = 'lost' AND json_type(body, '$.group_quiescent') IS 'true'
+              AND json_type(body, '$.output_closed') IS 'true'))
           OR quiet IS NULL OR quiet NOT IN (0,1) OR closed IS NULL OR closed NOT IN (0,1)), 0) AS unknown,
         COALESCE(SUM(closed IS NOT 1), 0) AS pending FROM facts`);
       const operations = this.get(`SELECT COUNT(*) AS pending FROM operations

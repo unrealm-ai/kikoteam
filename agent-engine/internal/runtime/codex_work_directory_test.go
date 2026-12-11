@@ -36,6 +36,8 @@ func TestCodexWorkDirectoriesSharePiDataLayout(t *testing.T) {
 }
 
 func TestCodexHostMountContainsOnlyWorkspaces(t *testing.T) {
+	t.Setenv("KIKO_LOCAL_CODEX_CWD_HOST_ROOT", "")
+	t.Setenv("KIKO_LOCAL_CODEX_CWD_MOUNT", "")
 	root := t.TempDir()
 	hostRoot := filepath.Join(t.TempDir(), "host-data")
 	mount := filepath.Join(t.TempDir(), "workspaces-mount")
@@ -67,6 +69,80 @@ func TestCodexHostMountContainsOnlyWorkspaces(t *testing.T) {
 	}
 }
 
+func TestLocalCodexReusesOnlyCWDWhenCheckoutChanges(t *testing.T) {
+	engineRoot := t.TempDir()
+	cwdMount := filepath.Join(t.TempDir(), "cwd-mount")
+	if err := os.Mkdir(cwdMount, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cwdRoot := filepath.Join(t.TempDir(), "host-only-cwd")
+	t.Setenv("KIKO_ENGINE_DATA_HOST_ROOT", engineRoot)
+	t.Setenv("KIKO_LOCAL_CODEX_CWD_HOST_ROOT", cwdRoot)
+	t.Setenv("KIKO_LOCAL_CODEX_CWD_MOUNT", cwdMount)
+	workspace, session := NewID(), NewID()
+	want := filepath.Join(cwdRoot, workspace, session, "work")
+	for range 2 {
+		checkoutRoot := filepath.Join(t.TempDir(), "checkout-state")
+		recordMount := filepath.Join(t.TempDir(), "records-mount")
+		if err := os.Mkdir(recordMount, 0700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("KIKO_LOCAL_CODEX_DATA_ROOT", checkoutRoot)
+		t.Setenv("KIKO_LOCAL_CODEX_WORKSPACES_MOUNT", recordMount)
+		got, err := prepareCodexSessionDirectories(engineRoot, workspace, session, true, true)
+		if err != nil || got.work != want || got.record != filepath.Join(recordMount, workspace, "sessions", session, "cx") {
+			t.Fatalf("changed checkout changed cwd or mixed session records: %+v, %v", got, err)
+		}
+		if _, err := os.Lstat(filepath.Join(got.record, "work")); !os.IsNotExist(err) {
+			t.Fatalf("managed cwd also appeared under checkout record: %v", err)
+		}
+	}
+	if err := requirePrivateDir(filepath.Join(cwdMount, workspace, session, "work")); err != nil {
+		t.Fatal(err)
+	}
+	other, err := prepareCodexSessionDirectories(engineRoot, workspace, NewID(), true, true)
+	if err != nil || other.work == want {
+		t.Fatalf("different sessions share cwd: %+v, %v", other, err)
+	}
+	other, err = prepareCodexSessionDirectories(engineRoot, NewID(), session, true, true)
+	if err != nil || other.work == want {
+		t.Fatalf("different workspaces share cwd: %+v, %v", other, err)
+	}
+	if _, err := os.Lstat(cwdRoot); !os.IsNotExist(err) {
+		t.Fatalf("container accessed host-only cwd path instead of its mount: %v", err)
+	}
+	temp := t.TempDir()
+	t.Setenv("KIKO_RUNTIME_TEMP_ROOT", temp)
+	builtin, err := prepareCodexSessionDirectories(engineRoot, workspace, session, false, false)
+	if err != nil || builtin.work != filepath.Join(temp, session, "work") {
+		t.Fatalf("built-in CX picked up the host-only cwd: %+v, %v", builtin, err)
+	}
+	t.Setenv("KIKO_LOCAL_CODEX_CWD_MOUNT", "")
+	if _, err := prepareCodexSessionDirectories(engineRoot, workspace, session, true, true); err == nil {
+		t.Fatal("host cwd without its mount was accepted")
+	}
+}
+
+func TestLocalCodexStableCWDRejectsSymlink(t *testing.T) {
+	engineRoot := t.TempDir()
+	hostRoot, cwdRoot := filepath.Join(t.TempDir(), "host-data"), filepath.Join(t.TempDir(), "cwd")
+	for _, path := range []string{hostRoot, cwdRoot} {
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("KIKO_LOCAL_CODEX_DATA_ROOT", hostRoot)
+	t.Setenv("KIKO_LOCAL_CODEX_CWD_HOST_ROOT", cwdRoot)
+	t.Setenv("KIKO_LOCAL_CODEX_CWD_MOUNT", "")
+	workspace, session := NewID(), NewID()
+	if err := os.Symlink(t.TempDir(), filepath.Join(cwdRoot, workspace)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepareCodexSessionDirectories(engineRoot, workspace, session, true, false); err == nil {
+		t.Fatal("symlinked cwd workspace was accepted")
+	}
+}
+
 // Exercise the actual turn start, not just the Backend model probe. It must
 // prepare the mount before reaching the host bridge, with no network I/O.
 func TestCodexHostAliasesUseMountedWorkspacesAndHostBridge(t *testing.T) {
@@ -81,6 +157,8 @@ func TestCodexHostAliasesUseMountedWorkspacesAndHostBridge(t *testing.T) {
 			t.Setenv("KIKO_LOCAL_CODEX_DATA_ROOT", hostRoot)
 			t.Setenv("KIKO_ENGINE_DATA_HOST_ROOT", engineRoot)
 			t.Setenv("KIKO_LOCAL_CODEX_WORKSPACES_MOUNT", mount)
+			t.Setenv("KIKO_LOCAL_CODEX_CWD_HOST_ROOT", "")
+			t.Setenv("KIKO_LOCAL_CODEX_CWD_MOUNT", "")
 			t.Setenv(localcodex.DirectoryEnv, "")
 			t.Setenv(localcodex.ActivationEnv, "")
 			t.Setenv(localcodex.AddressEnv, "ws://"+alias+":4186/")
@@ -114,6 +192,8 @@ func TestCodexHostAliasesUseMountedWorkspacesAndHostBridge(t *testing.T) {
 }
 
 func TestCodexRejectsUnsafeSessionPaths(t *testing.T) {
+	t.Setenv("KIKO_LOCAL_CODEX_CWD_HOST_ROOT", "")
+	t.Setenv("KIKO_LOCAL_CODEX_CWD_MOUNT", "")
 	engineRoot := t.TempDir()
 	hostRoot := filepath.Join(t.TempDir(), "host-data")
 	mount := filepath.Join(t.TempDir(), "workspaces-mount")

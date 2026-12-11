@@ -224,7 +224,8 @@ exit 0
                      "deploy/local/compose.codex-linux.yaml",
                      "deploy/local/compose.codex.yaml",
                      "deploy/local/compose.codex-managed.yaml",
-                     "deploy/local/compose.codex-activation.yaml"):
+                     "deploy/local/compose.codex-activation.yaml",
+                     "deploy/local/compose.codex-cwd.yaml"):
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, self.root / name)
         self.stub("uname", 'if [ "${1:-}" = -s ]; then echo Darwin; else echo arm64; fi')
@@ -244,9 +245,11 @@ exit 0
         connection = roots[0] / "connection"
         self.assertEqual(connection.stat().st_mode & 0o777, 0o700)
         self.assertEqual(list(connection.iterdir()), [])
+        self.assertEqual((home / ".kiko-codex/cwd").stat().st_mode & 0o777, 0o700)
         engine_config = next(c for c in self.commands() if "build backend event-hub agent-engine" in c)
         self.assertLess(engine_config.index("compose.codex.yaml"), engine_config.index("compose.codex-managed.yaml"))
         self.assertLess(engine_config.index("compose.codex-managed.yaml"), engine_config.index("compose.codex-activation.yaml"))
+        self.assertIn("compose.codex-cwd.yaml", engine_config)
         self.assertNotIn("codex-invoked", self.commands())
         self.launch(HOME=str(home))
         self.assertEqual(token.read_text(), saved)

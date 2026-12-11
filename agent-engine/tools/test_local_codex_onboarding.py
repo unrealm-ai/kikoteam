@@ -170,9 +170,23 @@ class Onboarding(unittest.TestCase):
         self.assertEqual(self.paths().stdout.strip(), out)
         self.assertEqual(self.paths("resolve").stdout.strip(), out)
         self.assertEqual(cap.read_bytes(), original)
+        cwd = self.home / ".kiko-codex/cwd"
+        self.assertEqual(stat.S_IMODE(cwd.stat().st_mode), 0o700)
+        sentinel = cwd / "fixture"
+        sentinel.write_text("same host work root")
         another = self.checkout.parent / "second checkout"
         another.mkdir()
         self.assertNotEqual(self.paths(checkout=another).stdout.strip(), out)
+        self.assertEqual(sentinel.read_text(), "same host work root")
+
+    def test_reject_unsafe_stable_cwd(self):
+        self.paths()
+        cwd = self.home / ".kiko-codex/cwd"
+        self.assertNotEqual(self.paths(storage=cwd, check=False).returncode, 0)
+        cwd.rmdir()
+        cwd.symlink_to(self.storage)
+        self.assertNotEqual(self.paths(check=False).returncode, 0)
+        self.assertEqual(list(self.storage.iterdir()), [])
 
     def test_reject_overlap_and_symlink(self):
         self.assertNotEqual(self.paths(storage=self.home, check=False).returncode, 0)

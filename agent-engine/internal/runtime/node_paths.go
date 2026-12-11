@@ -107,6 +107,7 @@ func prepareCodexSessionDirectories(root, workspaceID, sessionID string, local, 
 		return dirs, errors.New("invalid Codex workspace or Session path")
 	}
 	dataRoot, workspaces := root, filepath.Join(root, "workspaces")
+	engineRoot := root
 	var hostRoot string
 	if local {
 		hostRoot = os.Getenv("KIKO_LOCAL_CODEX_DATA_ROOT")
@@ -117,7 +118,6 @@ func prepareCodexSessionDirectories(root, workspaceID, sessionID string, local, 
 			}
 			hostRoot = filepath.Join(home, ".kiko-codex")
 		}
-		engineRoot := root
 		if onHost {
 			engineRoot = os.Getenv("KIKO_ENGINE_DATA_HOST_ROOT")
 		}
@@ -152,6 +152,13 @@ func prepareCodexSessionDirectories(root, workspaceID, sessionID string, local, 
 		return dirs, err
 	}
 	if local {
+		if cwdRoot, mount := os.Getenv("KIKO_LOCAL_CODEX_CWD_HOST_ROOT"), os.Getenv("KIKO_LOCAL_CODEX_CWD_MOUNT"); cwdRoot != "" || mount != "" {
+			var err error
+			dirs.work, err = prepareLocalCodexCWD(engineRoot, cwdRoot, mount, workspaceID, sessionID, onHost)
+			return dirs, err
+		}
+		// Manually configured App Servers that do not opt in to a separate cwd
+		// root keep their existing layout.
 		dirs.work = filepath.Join(dirs.record, "work")
 		if err := ensurePrivateDir(dirs.work); err != nil {
 			return dirs, err
@@ -171,6 +178,28 @@ func prepareCodexSessionDirectories(root, workspaceID, sessionID string, local, 
 	}
 	dirs.work = filepath.Join(session, "work")
 	return dirs, ensurePrivateDir(dirs.work)
+}
+
+// Only the work directory is reused across managed checkouts. The App Server
+// home, connection files and CX session record still use their original roots.
+func prepareLocalCodexCWD(engineRoot, hostRoot, mount, workspaceID, sessionID string, onHost bool) (string, error) {
+	if err := validateSeparateCodexRoots(engineRoot, hostRoot); err != nil {
+		return "", err
+	}
+	dir := hostRoot
+	if onHost {
+		dir = mount
+	}
+	if !filepath.IsAbs(dir) || requirePrivateDir(dir) != nil {
+		return "", errors.New("host Codex requires its private working directory root")
+	}
+	for _, part := range []string{workspaceID, sessionID, "work"} {
+		dir = filepath.Join(dir, part)
+		if err := ensurePrivateDir(dir); err != nil {
+			return "", err
+		}
+	}
+	return filepath.Join(hostRoot, workspaceID, sessionID, "work"), nil
 }
 
 func validateSeparateCodexRoots(engineRoot, hostRoot string) error {

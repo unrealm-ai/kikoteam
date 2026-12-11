@@ -406,8 +406,10 @@ compose_exec() {
     if [ "$managed_codex" = yes ]; then
         KIKO_LOCAL_CODEX_DATA_ROOT=$cx_data_root
         KIKO_LOCAL_CODEX_CONNECTION_HOST_DIR=$cx_data_root/connection
+        KIKO_LOCAL_CODEX_CWD_HOST_ROOT=${cx_data_root%/checkouts/*}/cwd
         KIKO_CODEX_MCP_HOST_PORT=$codex_bridge_port
         export KIKO_LOCAL_CODEX_DATA_ROOT KIKO_LOCAL_CODEX_CONNECTION_HOST_DIR KIKO_CODEX_MCP_HOST_PORT
+        export KIKO_LOCAL_CODEX_CWD_HOST_ROOT
         if [ -n "$cx_linux_network" ]; then
             KIKO_LOCAL_CODEX_LINUX_NETWORK=$cx_linux_network
             KIKO_LOCAL_CODEX_LINUX_IP=$cx_linux_address
@@ -415,7 +417,7 @@ compose_exec() {
             set -- -f "$root/deploy/local/compose.codex-linux.yaml" "$@"
         fi
         set -- -f "$root/deploy/local/compose.codex.yaml" -f "$root/deploy/local/compose.codex-managed.yaml" \
-            -f "$root/deploy/local/compose.codex-activation.yaml" "$@"
+            -f "$root/deploy/local/compose.codex-activation.yaml" -f "$root/deploy/local/compose.codex-cwd.yaml" "$@"
     fi
     if [ -n "$xhs_activation_dir" ]; then
         KIKO_XHS_ACTIVATION_HOST_DIR=$xhs_activation_dir
@@ -444,7 +446,7 @@ compose_exec() {
             KIKO_LOCAL_STORAGE_HOST_ROOT|KIKO_LOCAL_UID|KIKO_LOCAL_GID|KIKO_HUB_TOKEN|KIKO_ENGINE_TOKEN|KIKO_LOCAL_FIRST_RUN) ;;
             KIKO_XHS_ACTIVATION_HOST_DIR)
                 if [ -z "$xhs_activation_dir" ]; then set -- -u "$key" "$@"; fi ;;
-            KIKO_LOCAL_CODEX_DATA_ROOT|KIKO_LOCAL_CODEX_CONNECTION_HOST_DIR|KIKO_CODEX_MCP_HOST_PORT)
+            KIKO_LOCAL_CODEX_DATA_ROOT|KIKO_LOCAL_CODEX_CONNECTION_HOST_DIR|KIKO_LOCAL_CODEX_CWD_HOST_ROOT|KIKO_CODEX_MCP_HOST_PORT)
                 if [ "$managed_codex" != yes ]; then set -- -u "$key" "$@"; fi ;;
             KIKO_LOCAL_CODEX_LINUX_NETWORK|KIKO_LOCAL_CODEX_LINUX_IP)
                 if [ -z "$cx_linux_network" ]; then set -- -u "$key" "$@"; fi ;;

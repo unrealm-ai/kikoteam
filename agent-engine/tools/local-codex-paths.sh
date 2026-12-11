@@ -72,6 +72,7 @@ case "$key" in ''|*[!0123456789abcdef]*) fail 'Invalid checkout key.' ;; esac
 
 base=$home/.kiko-codex
 data=$base/checkouts/$key
+cwd_root=$base/cwd
 outside "$data" "$checkout" || fail 'The Codex data root must be outside the KIKO checkout.'
 if [ "$#" = 3 ]; then
     case "$3" in /*) ;; *) fail 'The KIKO storage path must be absolute.' ;; esac
@@ -87,6 +88,14 @@ for dir in "$base" "$base/checkouts" "$data" "$data/workspaces" "$data/connectio
     private_dir "$dir" ||
         fail 'Managed local Codex directories must be owner-only (0700); run the standard KIKO launcher to prepare them.'
 done
+if [ "$action" = prepare ]; then
+    outside "$cwd_root" "$checkout" && outside "$cwd_root" "$storage" ||
+        fail 'The local Codex working directory must be separate from the checkout and Runner storage.'
+    if [ ! -e "$cwd_root" ] && [ ! -L "$cwd_root" ]; then
+        mkdir -m 700 "$cwd_root" 2>/dev/null || :
+    fi
+    private_dir "$cwd_root" || fail 'The local Codex working directory must be owner-only (0700).'
+fi
 capability=$data/app-server.capability
 if [ "$action" = prepare ] && [ ! -e "$capability" ] && [ ! -L "$capability" ]; then
     initialize_capability || fail 'Could not prepare the private local Codex capability.'

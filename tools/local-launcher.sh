@@ -597,6 +597,14 @@ local_first_run() {
     printf '%s\n' '无法自动打开浏览器。请打开工作台，用 kiko@localhost 和本地初始密码登录。' >&2
 }
 
+warm_podman_sandbox_keepid() (
+    compose_exec run --rm -T --no-deps --entrypoint sh agent-engine -ec '
+        mkdir -p -- "${XDG_RUNTIME_DIR:-/tmp/kiko-podman}"
+        cid=$(podman create --rm --pull=never --userns=keep-id:uid=1000,gid=1000 --user=1000:1000 "$1" --help)
+        podman rm --force --ignore -- "$cid" >/dev/null
+    ' sh "$1"
+)
+
 load_local_podman_sandbox() (
     ref=localhost/kikoteam/sandbox:local
     desired=$("$DOCKER" image inspect --format '{{.Id}}' "$ref" 2>/dev/null || :)
@@ -604,13 +612,13 @@ load_local_podman_sandbox() (
         mkdir -p -- "${XDG_RUNTIME_DIR:-/tmp/kiko-podman}"
         podman image inspect --format "sha256:{{.Id}}" -- "$1" 2>/dev/null || true
     ' sh "$ref" 2>/dev/null | tr -d '\r\n' || :)
-    if [ -n "$desired" ] && [ "$desired" = "$loaded" ]; then
-        return 0
+    if [ -z "$desired" ] || [ "$desired" != "$loaded" ]; then
+        "$DOCKER" save "$ref" | compose_exec run --rm -T --no-deps --entrypoint sh agent-engine -ec '
+            mkdir -p -- "${XDG_RUNTIME_DIR:-/tmp/kiko-podman}"
+            podman load -q
+        '
     fi
-    "$DOCKER" save "$ref" | compose_exec run --rm -T --no-deps --entrypoint sh agent-engine -ec '
-        mkdir -p -- "${XDG_RUNTIME_DIR:-/tmp/kiko-podman}"
-        podman load -q
-    '
+    warm_podman_sandbox_keepid "$ref"
 )
 
 prepare_podman_sandbox_image() {
@@ -618,13 +626,15 @@ prepare_podman_sandbox_image() {
         run_step '构建 Podman 沙箱镜像' 600 "$DOCKER" build --target sandbox \
             -f "$root/agent-engine/Dockerfile" -t localhost/kikoteam/sandbox:local "$root" ||
             die 'Podman 沙箱镜像构建失败。'
-        run_step '装载 Podman 沙箱镜像' 300 load_local_podman_sandbox ||
+        run_step '装载并预热 Podman 沙箱镜像' 300 load_local_podman_sandbox ||
             die 'Podman 沙箱镜像装载失败。'
         return 0
     fi
-    run_step '准备 Podman 沙箱镜像' 300 compose_exec run --rm -T --no-deps --entrypoint sh agent-engine -ec '
+    run_step '准备并预热 Podman 沙箱镜像' 300 compose_exec run --rm -T --no-deps --entrypoint sh agent-engine -ec '
         mkdir -p -- "${XDG_RUNTIME_DIR:-/tmp/kiko-podman}"
         podman image exists "$1" || podman pull --quiet "$1"
+        cid=$(podman create --rm --pull=never --userns=keep-id:uid=1000,gid=1000 --user=1000:1000 "$1" --help)
+        podman rm --force --ignore -- "$cid" >/dev/null
     ' sh "$sandbox_image" || die 'Podman 沙箱镜像准备失败。'
 }
 

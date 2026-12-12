@@ -64,11 +64,30 @@ func checkRootlessPodman(ctx context.Context) error {
 	return nil
 }
 
+func warmKeepIDLayer(ctx context.Context, imageID string) error {
+	// Materialize Podman's one-time UID-shifted overlay layer before the Engine
+	// accepts work so the first user turn never hits the cold-start timeout.
+	cid, err := podmanTimeout(ctx, 90*time.Second, "create", "--rm", "--pull=never",
+		"--userns=keep-id:uid=1000,gid=1000", "--user=1000:1000", imageID, "--help")
+	if err != nil {
+		return err
+	}
+	if cid != "" {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		if _, err := podman(cleanup, "rm", "--force", "--ignore", "--", cid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (p *Podman) Check(ctx context.Context) error {
 	if err := checkRootlessPodman(ctx); err != nil {
 		return err
 	}
-	ref := p.resolvedImageID()
+	resolved := p.resolvedImageID()
+	ref := resolved
 	if ref == "" {
 		ref = p.Image
 	}
@@ -80,11 +99,16 @@ func (p *Podman) Check(ctx context.Context) error {
 	if !containerID.MatchString(id) {
 		return errors.New("invalid sandbox image identity")
 	}
-	p.mu.Lock()
-	if p.imageID == "" {
-		p.imageID = id
+	if resolved == "" {
+		if err := warmKeepIDLayer(ctx, id); err != nil {
+			return err
+		}
+		p.mu.Lock()
+		if p.imageID == "" {
+			p.imageID = id
+		}
+		p.mu.Unlock()
 	}
-	p.mu.Unlock()
 	return nil
 }
 

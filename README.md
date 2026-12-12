@@ -1,200 +1,252 @@
-<div align="center">
-  <h1><img src="web/public/brand/mark.svg" alt="KIKO" height="36" align="absmiddle" />&nbsp; KIKO · KikoTeam</h1>
-  <p>开源企业级 AI 员工平台，把岗位职责、Skill 工作方法与业务 MCP 工具配置成团队专属「AI 员工」，在 Web 与飞书、钉钉、企业微信中随时协作。</p>
-  <p>用你已有的 Codex 订阅，召唤一个能接单、会跟进、做完主动回报的 AI 员工。</p>
-  <p><b>简体中文</b> · <a href="README_EN.md">English</a></p>
-  <p>
-    <a href="https://www.kikoteam.com/">官方站点</a> ·
-    <a href="https://www.kikoteam.com/docs/">在线文档</a> ·
-    <a href="https://www.kikoteam.com/blog/">官方博客</a> ·
-    <a href="#截图预览">截图预览</a> ·
-    <a href="#真实案例">真实案例</a> ·
-    <a href="#快速开始">快速开始</a> ·
-    <a href="docs/deployment.md">部署文档</a> ·
-    <a href="docs/README.md">文档中心</a> ·
-    <a href="https://github.com/unrealm-ai/kikoteam/issues">反馈讨论</a>
-  </p>
-  <p>
-    <a href="https://github.com/unrealm-ai/kikoteam/actions/workflows/images.yml"><img alt="Images" src="https://img.shields.io/github/actions/workflow/status/unrealm-ai/kikoteam/images.yml?label=images&labelColor=black&logo=githubactions&logoColor=white&style=flat-square" /></a>
-    <a href="https://github.com/unrealm-ai/kikoteam/graphs/contributors"><img alt="Contributors" src="https://img.shields.io/github/contributors/unrealm-ai/kikoteam?color=c4f042&labelColor=black&style=flat-square" /></a>
-    <a href="https://github.com/unrealm-ai/kikoteam/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/unrealm-ai/kikoteam?logo=github&style=flat-square" /></a>
-    <a href="https://github.com/unrealm-ai/kikoteam/network/members"><img alt="Forks" src="https://img.shields.io/github/forks/unrealm-ai/kikoteam?style=flat-square" /></a>
-    <a href="https://github.com/unrealm-ai/kikoteam/issues"><img alt="Issues" src="https://img.shields.io/github/issues/unrealm-ai/kikoteam?style=flat-square" /></a>
-    <br />
-    <a href="backend/go.mod"><img alt="Go" src="https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white&style=flat-square" /></a>
-    <a href="web/package.json"><img alt="Vue" src="https://img.shields.io/badge/Vue-3.5-4FC08D?logo=vuedotjs&logoColor=white&style=flat-square" /></a>
-    <a href="sandbox-runner/builtin-mcp/package.json"><img alt="Node.js" src="https://img.shields.io/badge/Node.js-24+-339933?logo=nodedotjs&logoColor=white&style=flat-square" /></a>
-    <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache_2.0_with_Conditions-blue?style=flat-square" /></a>
-  </p>
-</div>
-
-## 版本说明
-
-- **在线体验**：[kikoteam.com](https://kikoteam.com) — 打开浏览器即可使用，工作区数据独立隔离。
-- **开源自托管**：本仓库提供完整源码，支持 `./start.sh` 一键本地运行或企业内网容器化部署，模型凭据与业务数据留在自有环境。
-
-## 截图预览
-
-以下界面均截取自线上真实环境 [kikoteam.com](https://kikoteam.com)，自动轮播展示 **前台对话与后台任务并行 · AI 员工广场 · 企业级 IM 接入 · 企业管理后台**：
+<h1 align="center">
+  <a href="https://www.kikoteam.com/"><img src="web/public/brand/mark.svg" alt="KIKO" height="44" valign="middle" /></a>&nbsp; KIKO · KikoTeam
+</h1>
 
 <p align="center">
-  <img src="docs/assets/readme/preview-carousel.gif" alt="KIKO 界面轮播预览：前台沟通与后台任务并行、AI 员工广场、企业级 IM 接入、企业管理后台" width="100%" />
+  <a href="https://github.com/unrealm-ai/kikoteam/stargazers"><img src="https://img.shields.io/github/stars/unrealm-ai/kikoteam?style=flat&amp;label=%E2%98%85&amp;color=159F73" alt="GitHub Stars" /></a>
+  <a href="https://github.com/unrealm-ai/kikoteam/actions/workflows/images.yml"><img src="https://img.shields.io/github/actions/workflow/status/unrealm-ai/kikoteam/images.yml?style=flat&amp;label=images&amp;logo=githubactions&amp;logoColor=white" alt="Container Images CI" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0_with_Conditions-159F73?style=flat" alt="License: Apache 2.0 with Conditions" /></a>
+  <a href="backend/go.mod"><img src="https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat&amp;logo=go&amp;logoColor=white" alt="Go 1.26+" /></a>
+  <a href="web/package.json"><img src="https://img.shields.io/badge/Vue-3.5-4FC08D?style=flat&amp;logo=vuedotjs&amp;logoColor=white" alt="Vue 3.5" /></a>
+  <img src="https://img.shields.io/badge/macOS%20%7C%20Linux%20%7C%20Docker-24292F?style=flat" alt="Supported platforms: macOS, Linux, Docker" />
 </p>
 
-<details>
-<summary>🔍 展开查看各场景高清静图与端到端交互动图</summary>
+<p align="center">
+  <sub><b>简体中文</b> · <a href="README_EN.md">English</a></sub>
+</p>
+
+<h2 align="center">把岗位职责，配成团队的 AI 员工。</h2>
+
+<p align="center">
+  开源、可自托管。用你已有的 Codex 订阅或任意大模型 API，把岗位规范、Skill 与业务 MCP 装进专属 AI 员工。在 Web、飞书、钉钉或企业微信里直接派活——后台并行推进，做完主动回报，关键操作先问你拍板。
+</p>
+
+<h3 align="center">
+  <a href="https://www.kikoteam.com/"><ins>在线体验 kikoteam.com</ins></a> &nbsp;·&nbsp;
+  <a href="#快速开始"><ins>本地一键启动</ins></a> &nbsp;·&nbsp;
+  <a href="https://www.kikoteam.com/templates/"><ins>浏览员工模板 →</ins></a>
+</h3>
+
+<p align="center">
+  <img src="docs/assets/readme/preview-carousel.gif" alt="KIKO 界面预览：前台对话与后台任务并行、AI 员工广场、企业级 IM 接入、企业管理后台" width="960" />
+</p>
+
+## 核心特性
 
 <table>
-  <tr>
-    <td align="center">
-      <img src="docs/assets/readme/chat-tasks.png" alt="前台沟通与后台任务并行" />
-      <br /><sub><b>前台对话 + 后台任务区同屏</b>（持续沟通不阻塞，多任务并行推进）</sub>
-    </td>
-    <td align="center">
-      <img src="docs/assets/readme/market.png" alt="AI 员工广场与样例场景体验" />
-      <br /><sub><b>AI 员工广场</b>（样例场景体验 + 分类 / 行业 / 标签筛选）</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center">
-      <img src="docs/assets/readme/im-channels.png" alt="企业级 IM 主动长连接接入" />
-      <br /><sub><b>企业级 IM 接入</b>（飞书 / 企业微信 / 钉钉长连接、群历史与通讯录同步）</sub>
-    </td>
-    <td align="center">
-      <img src="docs/assets/readme/admin-console.png" alt="企业管理后台与官方模型计费" />
-      <br /><sub><b>企业管理后台</b>（平台账户、官方模型、积分计费与全局策略）</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center">
-      <img src="docs/assets/readme/skills.png" alt="官方 Skill 技能库" />
-      <br /><sub><b>官方 Skill 技能库</b>（12 个开箱即用的企业 SOP 工作方法包）</sub>
-    </td>
-    <td align="center">
-      <img src="docs/assets/readme/plugins.png" alt="官方 MCP 插件生态" />
-      <br /><sub><b>官方 MCP 业务插件</b>（飞书云文档、GitHub、CRM、行情与联网搜索）</sub>
-    </td>
-  </tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 边聊边做，多任务并行
+
+前台主对话随时澄清需求，文件分析、资料检索与多步执行自动转入后台并行推进。任务运行期间照常聊天，可随时追加要求（`steer` 即时引导或排队）、中止或回放完整 Trace。
+
+[核心概念](https://www.kikoteam.com/docs/core-concepts/) · [快速上手 →](https://www.kikoteam.com/docs/quickstart/)
+
+</td>
+<td width="50%">
+  <a href="https://www.kikoteam.com/docs/core-concepts/"><img src="docs/assets/readme/chat-tasks.png" alt="前台主对话与右侧 11 条后台任务同屏并行推进" width="100%" /></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 先审批再动作，守住授权边界
+
+关键节点主动暂停，向指定成员发起人工确认。同一对话同时跟进 `ORD-1042` 与 `ORD-1087` 两起紧急客诉，自动并行输出核查报告与安抚话术；在你拍板授权前，**只查数据、不动单据、不代发消息**，批准后沿原上下文续跑。
+
+[待人工确认](https://www.kikoteam.com/docs/human-in-the-loop/) · [渠道与协同指南 →](docs/guides/channels-and-collaboration.md)
+
+</td>
+<td width="50%">
+  <a href="https://www.kikoteam.com/docs/human-in-the-loop/"><img src="docs/assets/readme/case-parallel-orders.png" alt="急件客诉 ORD-1087 并行核查结果、可发话术与产物报告，等待人工授权决定" width="100%" /></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 驻扎飞书、钉钉、企业微信
+
+通过飞书 WebSocket、钉钉 Stream 与企业微信智能机器人主动长连接接入，**无需暴露公网入站端口**。支持私聊、工作群 `@` 触发、通讯录同步与可控跨群历史共享，执行结果直达目标项目群。
+
+[IM 渠道文档](https://www.kikoteam.com/docs/im-channels/) · [自动化触发 →](https://www.kikoteam.com/docs/automation-triggers/)
+
+</td>
+<td width="50%">
+  <a href="https://www.kikoteam.com/docs/im-channels/"><img src="docs/assets/readme/im-channels.png" alt="飞书、企业微信、钉钉主动长连接配置、通讯录同步与群策略界面" width="100%" /></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### AI 员工市场，一键上岗
+
+内置 7 个开源精选岗位模板与 3 个交互样例场景，按行业、分类与多维标签快速筛选。点击即复制为独立员工副本，也可通过「KIKO 助手」对话式建岗，或把团队配置发布为工作区模板复用。
+
+[模板市场](https://www.kikoteam.com/templates/) · [文档 →](https://www.kikoteam.com/docs/employee-market/)
+
+</td>
+<td width="50%">
+  <a href="https://www.kikoteam.com/templates/"><img src="docs/assets/readme/market.png" alt="AI 员工市场：样例场景体验与按行业、分类、标签筛选官方精选岗位模板" width="100%" /></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 共享项目目录与真实产物交付
+
+每个业务会话配备持久项目目录，直接上传文档、表格或素材，交给 AI 员工写脚本、做图表、出海报或剪辑短视频。交付文件自动沉淀归档，在右侧直接在线预览或下载原文件。
+
+[平台概览](https://www.kikoteam.com/docs/overview/) · [5 分钟快速上手 →](docs/getting-started.md)
+
+</td>
+<td width="50%">
+  <a href="https://www.kikoteam.com/docs/overview/"><img src="docs/assets/readme/task-artifacts.png" alt="内容运营编辑交付的品牌宣传海报与设计规范在线预览和下载界面" width="100%" /></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 版本化 Skill 技能库
+
+把团队 SOP 打包成不可变版本的 Skill，让 AI 员工按固定方法论稳定交付。内置 12 个官方 Skill（周报汇总、Excel 合并与校验、账表对账、PPT 制作、PR 评审、视频剪辑等），支持 ZIP / GitHub / Markdown 导入自定义 Skill。
+
+[Skill 与 MCP 指南](https://www.kikoteam.com/docs/skills-and-mcp/) · [详细文档 →](docs/guides/employees-and-capabilities.md)
+
+</td>
+<td width="50%">
+  <a href="https://www.kikoteam.com/docs/skills-and-mcp/"><img src="docs/assets/readme/skills.png" alt="官方 Skill 技能库：12 个开箱即用的企业 SOP 工作方法包" width="100%" /></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### MCP 业务插件生态
+
+直连真实业务系统而非复制粘贴。内置官方 MCP 插件目录（飞书云文档、GitHub、腾讯会议纪要、钉钉待办、纷享销客 CRM、联网搜索、高德地图、A 股行情与官方文生图/文生视频），并支持接入任意远程 HTTP MCP（免认证 / API Key / Bearer / OAuth）。
+
+[插件配置文档](https://www.kikoteam.com/docs/skills-and-mcp/) · [详细文档 →](docs/guides/employees-and-capabilities.md)
+
+</td>
+<td width="50%">
+  <a href="https://www.kikoteam.com/docs/skills-and-mcp/"><img src="docs/assets/readme/plugins.png" alt="官方 MCP 插件生态：飞书云文档、GitHub、CRM、行情与联网搜索" width="100%" /></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 能力包分场景精细授权
+
+把 Skill 与 MCP 组装为版本化能力包，按**私聊 / 群聊 / 触发器**三类场景分别限定可用范围，并在每轮执行前实时复核权限与账号状态；手动升级能力包版本不会中断正在运行的任务轮次。
+
+[安全与治理](https://www.kikoteam.com/docs/security-governance/) · [安全说明 →](SECURITY.md)
+
+</td>
+<td width="50%">
+  <a href="https://www.kikoteam.com/docs/security-governance/"><img src="docs/assets/readme/case-capability-packages.png" alt="AI 员工能力包按私聊、群聊、触发器分场景授权配置界面" width="100%" /></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 企业管理后台与多模型治理
+
+在一个后台统一管理平台账号、多协议模型池、官方模型代理、积分计费与成员/部门权限边界。所有模型 Key 与插件凭据均加密落库、接口永不回显。
+
+[部署与配置](docs/deployment.md) · [在线文档 →](https://www.kikoteam.com/docs/self-hosted-deployment/)
+
+</td>
+<td width="50%">
+  <a href="https://www.kikoteam.com/docs/self-hosted-deployment/"><img src="docs/assets/readme/admin-console.png" alt="企业管理后台：平台账户、官方模型、积分计费与全局策略" width="100%" /></a>
+</td>
+</tr>
 </table>
 
+**同样开箱即用：**
+
+- **[复用已有 Codex 订阅](#快速开始)**：首次本地启动自动探测宿主机已登录的 Codex，确认后即可绑定工作区模型与 KIKO 助手；也支持自由接入 OpenAI、Anthropic、DeepSeek 等 API。
+- **[定时任务与 Webhook 触发](https://www.kikoteam.com/docs/automation-triggers/)**：内置 Cron 定时巡检、固定提醒与 GitHub / 通用签名 Webhook 事件触发，严格幂等去重，7×24h 自动跟进业务变化。
+- **[跨员工事项交接与看板](https://www.kikoteam.com/docs/human-in-the-loop/)**：复杂工作可在多位 AI 员工之间交接与复核验收，在三列事项看板与任务空间（TaskSpace）统一追踪全流程状态。
+- **[沙箱文件与受管 Bash 工具](sandbox-runner/builtin-mcp/README.md)**：内置 11 个文件与受管 Bash 工具（`read` / `write` / `edit` / `grep` / `find` / `ls` 与 `bash_*`，支持 PTY），支持默认本机 `process` 模式与 rootless `podman` 容器隔离模式（[执行模式](sandbox-runner/docs/execution-modes.md)）。
+- **[完整 Trace 回放与审计](docs/guides/channels-and-collaboration.md)**：记录每轮工具调用、任务状态、授权快照与主会话回报，支持随时定位排障与过程追溯。
+- **[云端与自托管同源](https://www.kikoteam.com/docs/overview/)**：可在 [kikoteam.com](https://www.kikoteam.com/) 打开浏览器即刻体验，也可用本仓库完整源码在企业内网容器化自托管，凭据与业务数据留在自有环境。
+- **[路线图与功能状态](docs/README.md#功能状态)**：本地 stdio 插件进程托管、群聊图片与语音理解正在持续推进中。
+
+<details>
+<summary>🎬 展开查看端到端交互动图与边聊边做工作台</summary>
+
 <p align="center">
-  <img src="docs/assets/demo-overview.gif" alt="KIKO 使用流程预览：从市场选模板、委派任务、边聊边做并行执行到下载交付报告" width="100%" />
-  <br /><sub><b>端到端交互动图</b>（选模板 → 委派任务 → 边聊边做 → 下载报告）</sub>
+  <img src="docs/assets/demo-overview.gif" alt="KIKO 端到端使用流程预览：从市场选模板、委派任务、边聊边做并行执行到下载交付报告" width="960" />
+  <br /><sub><b>端到端交互动图</b>（选模板 → 委派任务 → 边聊边做 → 下载交付报告）</sub>
+</p>
+
+<p align="center">
+  <img src="docs/assets/readme/chat-workbench.png" alt="边聊边做工作台：对话中调用视频生成并与右侧共享项目目录树协同" width="960" />
+  <br /><sub><b>边聊边做工作台</b>（前台沟通调版式、后台生成短视频并自动沉淀到共享项目目录）</sub>
 </p>
 
 </details>
 
-## 真实案例
+---
 
-<details>
-<summary><strong>🎨 案例一：内容运营编辑 — 一句话交付品牌宣传海报与短视频</strong></summary>
+## 支持的模型、渠道与生态
 
-- **委派方式**：在「内容运营编辑」对话中直接输入「为 `kikoteam.com` 制作 1080×1080 朋友圈/企微品牌亮相海报」与「制作宣传短视频」。
-- **后台交付**：后台任务自动核验官网文案与品牌色，263.9 秒内交付 3 份可下载产物（海报原图 `kiko_debut_poster_1080x1080.png`、缩略图与设计规范 `kiko_debut_poster_spec.md`）；同一会话中调用 `generate_video` 生成 10 秒竖版宣传短片写入 `project/outputs/videos/`。
-- **体验亮点**：前台随时沟通改版式、改比例，耗时制作与成果文件沉淀全部在后台与共享目录完成，随时在线预览或下载原文件。
+兼容主流大模型协议、复用本机 Codex 订阅，并内置企业办公渠道与 MCP 工具生态——**任何兼容 OpenAI / Anthropic 协议的模型网关或远程 HTTP MCP 都能直接接入**。
 
-<table>
-  <tr>
-    <td align="center"><img src="docs/assets/readme/chat-workbench.png" alt="边聊边做工作台与共享项目文件" /><br /><sub><b>对话中调用视频生成 + 共享项目目录</b></sub></td>
-    <td align="center"><img src="docs/assets/readme/task-artifacts.png" alt="后台任务与海报产物在线预览" /><br /><sub><b>后台任务产物在线预览与下载</b></sub></td>
-  </tr>
-</table>
+**模型与执行引擎**
 
-</details>
-
-<details>
-<summary><strong>⚡ 案例二：并行处理两单紧急客诉 — 自动核查、生成话术并严守授权边界</strong></summary>
-
-- **委派方式**：同一对话中同时跟进 `ORD-1042`（驿站代收丢件）与 `ORD-1087`（发错型号且客户明早活动急用）两起客诉。
-- **后台交付**：拆分为两条独立后台任务并行执行（分别用时 `19.8s` 与 `46.8s`），核实发货记录后自动产出核查报告 `ORD-1087_case_report.md` 以及可直接发给客户的安抚话术。
-- **体验亮点**：AI 严格守住授权边界——**未获批准前只查数据、不动单据、不代发消息**，列出「换货（路径 A）/ 退回+补发（路径 B）」交由人工拍板后，在底部输入框即可直接接续执行。
-
-<p align="center">
-  <img src="docs/assets/readme/case-parallel-orders.png" alt="急件客诉 ORD-1087 并行核查结果、可发话术与产物报告" width="96%" />
+<p>
+  <kbd>Codex（本机订阅 &amp; API）</kbd> &nbsp;
+  <kbd>OpenAI Responses</kbd> &nbsp;
+  <kbd>OpenAI Chat Completions</kbd> &nbsp;
+  <kbd>Anthropic Messages (Claude)</kbd> &nbsp;
+  <kbd>DeepSeek</kbd> &nbsp;
+  <kbd>Pi Runtime</kbd> &nbsp;
+  <kbd>+ 任意兼容模型网关</kbd>
 </p>
 
-</details>
+**办公渠道与自动触发**
 
-<details>
-<summary><strong>🛡️ 案例三：能力包分场景授权 — 精细隔离私聊、群聊与自动触发边界</strong></summary>
-
-- **配置方式**：为「内容运营编辑」挂载基础交付、智谱联网搜索、Exa 公开资料检索等 4 个版本化能力包（`v1`）。
-- **权限控制**：每个能力包独立限定**私聊 / 群聊 / 触发器**三类场景的可用范围，并在每轮执行前实时复核权限与账号状态；手动升级能力包版本不会中断正在运行的任务轮次。
-
-<p align="center">
-  <img src="docs/assets/readme/case-capability-packages.png" alt="AI 员工能力包与分场景授权配置界面" width="96%" />
+<p>
+  <kbd>Web 工作台</kbd> &nbsp;
+  <kbd>飞书 (WebSocket)</kbd> &nbsp;
+  <kbd>钉钉 (Stream)</kbd> &nbsp;
+  <kbd>企业微信智能机器人</kbd> &nbsp;
+  <kbd>Cron 定时巡检</kbd> &nbsp;
+  <kbd>GitHub Webhook</kbd> &nbsp;
+  <kbd>通用签名 Webhook</kbd>
 </p>
 
-</details>
+**内置官方 MCP 插件与 Skill**
 
-## 功能列表
+<p>
+  <kbd>GitHub</kbd> &nbsp;
+  <kbd>飞书云文档</kbd> &nbsp;
+  <kbd>钉钉待办</kbd> &nbsp;
+  <kbd>腾讯会议纪要</kbd> &nbsp;
+  <kbd>纷享销客 CRM</kbd> &nbsp;
+  <kbd>微信公众号草稿箱</kbd> &nbsp;
+  <kbd>Tavily</kbd> &nbsp;
+  <kbd>Exa</kbd> &nbsp;
+  <kbd>智谱联网搜索</kbd> &nbsp;
+  <kbd>高德地图</kbd> &nbsp;
+  <kbd>A 股行情 / 同花顺</kbd> &nbsp;
+  <kbd>官方文生图 / 文生视频</kbd> &nbsp;
+  <kbd>12 个官方 SOP Skill</kbd> &nbsp;
+  <kbd>+ 任意远程 HTTP MCP</kbd>
+</p>
 
-<details>
-<summary><strong>🤖 AI 员工与模板市场</strong> — 从官方模板一键建岗，沉淀并复用团队配置</summary>
-<ul>
-  <li>内置 7 个官方岗位模板（经营数据分析师、会议跟进专员、客户跟进助理、内容运营编辑、用户反馈分析师、研发交付助理、行情简报员）与 3 个样例体验场景，支持按分类、行业与标签筛选</li>
-  <li>支持通过「KIKO 助手」对话式建岗，或自定义岗位职责、绑定模型与能力包并发布为工作区模板复用</li>
-  <li>模板创建采用独立副本，后续修改互不干扰</li>
-</ul>
-</details>
-
-<details>
-<summary><strong>💬 边聊边做与后台任务</strong> — 前台持续沟通，耗时工作转入后台并行执行</summary>
-<ul>
-  <li>前台主对话负责澄清需求与同步进度，文件处理、多步分析与工具调用自动转入后台任务</li>
-  <li>任务运行期间可照常聊天，也支持运行中追加补充要求（即时引导或排队）、随时停止、归档与 Trace 回放</li>
-  <li>每个业务会话配备持久项目目录，支持上传附件、读写检索、运行脚本以及产物在线预览与下载</li>
-</ul>
-</details>
-
-<details>
-<summary><strong>📱 办公渠道与自动触发</strong> — 深度接入飞书、钉钉、企业微信，7×24h 主动推进</summary>
-<ul>
-  <li>飞书（WebSocket）、钉钉（Stream）、企业微信智能机器人走主动长连接，<strong>无需暴露公网入站端口</strong></li>
-  <li>支持私聊与工作群协作、跨群历史共享，执行结果直达目标项目群</li>
-  <li>内置 Cron 定时巡检、固定提醒与 GitHub / 通用签名 Webhook 事件触发，自动跟进业务变化</li>
-</ul>
-</details>
-
-<details>
-<summary><strong>🤝 人机协同与多员工接力</strong> — 关键决策人工把关，复杂流程跨岗位闭环</summary>
-<ul>
-  <li>AI 员工遇到关键节点可向指定成员发起人工确认，答复后沿原上下文自动续跑</li>
-  <li>支持跨 AI 员工事项交接与复核验收，在三列事项看板统一追踪全流程状态</li>
-</ul>
-</details>
-
-<details>
-<summary><strong>🧩 Skill 技能与 MCP 插件生态</strong> — 按团队 SOP 干活，直连真实业务系统</summary>
-<ul>
-  <li>内置 12 个官方 Skill（周报汇总、Excel 合并与校验、账表对账、汇报 PPT 制作、GitHub PR 评审、视频剪辑等），支持通过 ZIP / GitHub / Markdown 导入自定义 Skill</li>
-  <li>内置官方插件目录（GitHub、Tavily、Exa、智谱搜索、飞书云文档、腾讯会议纪要、钉钉待办、纷享销客 CRM、高德地图、A 股行情，以及官方文生图 / 文生视频），并支持接入任意远程 HTTP MCP（免认证 / API Key / Bearer / OAuth）</li>
-  <li>沙箱内置 11 个文件与受管 Bash 工具（<code>read</code> / <code>write</code> / <code>edit</code> / <code>grep</code> / <code>find</code> / <code>ls</code> 与 <code>bash_*</code>）</li>
-</ul>
-</details>
-
-<details>
-<summary><strong>🔐 多模型接入与权限边界</strong> — 主流大模型自由切换，按成员与场景精细授权</summary>
-<ul>
-  <li>兼容 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 协议（支持 DeepSeek、OpenAI、Claude 等）</li>
-  <li>支持成员 / 部门黑白名单与跨群共享控制，并可按私聊、群聊、触发器三个场景分别限定可用工具</li>
-  <li>模型 Key 与插件凭据加密落库、接口永不回显，支持官方模型代理与积分结算</li>
-</ul>
-</details>
-
-> 🚧 **规划中**：容器化强隔离沙箱、本地 stdio 插件进程托管、群聊图片与语音理解（详细进度见 [功能状态](docs/README.md#功能状态)）。
-
-## 技术栈
-
-- **前端**：Vue 3.5 + TypeScript + Vite + Naive UI
-- **后端与调度**：Go 1.26+（Backend / Event Hub / Agent Engine / Sandbox Runner）
-- **执行运行时**：Pi（`pi --mode rpc`）+ Node.js 24+（TypeScript Builtin MCP）
-- **数据与存储**：PostgreSQL 16+（Goose 自动迁移 & Advisory Lock 选主）+ 本地存储 / S3 兼容对象存储
-- **办公集成**：飞书 WebSocket / 钉钉 Stream / 企业微信智能机器人长连接
+---
 
 ## 快速开始
 
-在 **macOS** 或 **Linux** 上准备 **Docker Engine + Docker Compose v2** 与空闲的 `18080` 端口（无需在宿主机安装 Go、Node.js、Python 或 PostgreSQL；未装 Docker 时 `./start.sh` 会提供官方源安装引导）：
+### 在线体验 — 零部署
+
+- **[打开 kikoteam.com](https://www.kikoteam.com/)** — 直接在浏览器中使用，内置 3 个样例体验场景与官方精选岗位模板，工作区数据独立隔离。
+
+### 开源自托管 — macOS、Linux
+
+准备 **Docker Engine + Docker Compose v2** 与空闲的 `18080` 端口（无需在宿主机安装 Go、Node.js、Python 或 PostgreSQL；未装 Docker 时 `./start.sh` 会提供官方源安装引导）：
 
 ```bash
 git clone https://github.com/unrealm-ai/kikoteam.git
@@ -214,16 +266,12 @@ cd kikoteam
 | `./start.sh` / `./start.sh up` | 使用当前本地代码构建并启动 |
 | `./start.sh --update` | 快进拉取当前分支上游更新后再构建启动 |
 | `./start.sh status` | 查看各容器运行与健康检查状态 |
-| `./start.sh logs` | 查看本项目各容器的退出码、OOM、重启次数和当前错误分类、近期停止事件和服务日志 |
+| `./start.sh logs` | 查看本项目各容器的退出码、OOM、重启次数、当前错误分类、近期停止事件和服务日志 |
 | `./start.sh down` | 停止容器（保留数据库卷与 `~/.kiko` 工作目录） |
 
 </details>
 
-> 完整上手教程与故障排查见 **[5 分钟快速上手](docs/getting-started.md)**。
-
-## 自部署指南
-
-生产环境支持多副本 `backend`、主备热切 `event-hub` 与多实例 `agent-engine`，完整拓扑、Nginx 反向代理内部路由屏蔽规则与全量环境变量见 **[部署与环境变量配置指南](docs/deployment.md)**。
+> 完整上手教程与故障排查见 **[5 分钟快速上手](docs/getting-started.md)**；生产环境多副本 `backend`、主备热切 `event-hub`、Nginx 内部路由屏蔽规则与全量环境变量见 **[部署与环境变量配置指南](docs/deployment.md)**。
 
 ### 容器镜像
 
@@ -233,7 +281,7 @@ cd kikoteam
 | --- | --- |
 | `ghcr.io/unrealm-ai/kikoteam/backend` | Backend 服务与 Web 前端静态资源 |
 | `ghcr.io/unrealm-ai/kikoteam/event-hub` | Event Hub 服务与内嵌 PostgreSQL 迁移 |
-| `ghcr.io/unrealm-ai/kikoteam/agent-engine` | Agent Engine、Pi 运行时、Sandbox Runner 与 builtin-mcp |
+| `ghcr.io/unrealm-ai/kikoteam/agent-engine` | Agent Engine、Pi / Codex 运行时、Sandbox Runner 与 builtin-mcp |
 | `ghcr.io/unrealm-ai/kikoteam/sandbox` | Podman 模式专用的独立 Sandbox Runner 与 builtin-mcp 工具镜像 |
 
 ```bash
@@ -250,9 +298,13 @@ docker pull ghcr.io/unrealm-ai/kikoteam/backend:latest
 </details>
 
 > [!IMPORTANT]
-> 默认的 `process` 模式使用 Engine 账号运行工具。设置 `KIKO_SANDBOX_MODE=podman` 并重启 Engine 后，新旧会话都在各自 Environment 的 rootless 容器中执行工具。部署配置和隔离范围见[执行模式](sandbox-runner/docs/execution-modes.md)和[安全说明](SECURITY.md)。
+> **沙箱与安全提示**：默认的 `process` 模式使用 Engine 账号运行工具；设置 `KIKO_SANDBOX_MODE=podman` 并重启 Engine 后，新旧会话都在各自 Environment 的 rootless 容器中执行工具。部署配置与隔离范围见 **[执行模式](sandbox-runner/docs/execution-modes.md)** 和 **[安全说明（SECURITY.md）](SECURITY.md)**。
 
-## 架构与本地开发
+---
+
+## 架构与开发
+
+- **技术栈**：Vue 3.5 + TypeScript + Naive UI · Go 1.26+ · Pi（`pi --mode rpc`）& Codex 运行时 + Node.js 24+ · PostgreSQL 16+（Goose 自动迁移 & Advisory Lock 选主）· 本地存储 / S3 兼容对象存储。
 
 ### 组件地图
 
@@ -261,7 +313,7 @@ docker pull ghcr.io/unrealm-ai/kikoteam/backend:latest
 | [web](web/README.md) | Vue 3 + TypeScript，随 `backend` 发布 | AI 员工工作台、任务与事项看板、资源库与控制台 |
 | [backend](backend/README.md) | Go，公网唯一入口（可多副本） | 账号与权限、资源与能力包、Engine 调度、Session 分配与内部 MCP |
 | [event-hub](event-hub/README.md) | Go，PostgreSQL Advisory Lock 全局单活 | 自动执行数据库迁移、维护 IM 长连接、定时触发与结果投递 |
-| [agent-engine](agent-engine/README.md) | Go，可多实例 | 托管每个活跃会话的 `pi --mode rpc` 进程、装配 Skill/MCP 与历史 |
+| [agent-engine](agent-engine/README.md) | Go，可多实例 | 托管每个活跃会话的 Pi / Codex 运行时进程、装配 Skill/MCP 与历史 |
 | [sandbox-runner](sandbox-runner/README.md) | Go + TypeScript [builtin-mcp](sandbox-runner/builtin-mcp/README.md) | 管理会话工作目录与工具进程，暴露文件与受管 Bash 工具 |
 
 <details>
@@ -273,32 +325,31 @@ docker pull ghcr.io/unrealm-ai/kikoteam/backend:latest
 
 </details>
 
-本地源码开发、原生进程联调（`tools/runtime.py`）与 `make lint` / `make check` 验收流程见 **[参与贡献指南](CONTRIBUTING.md)** 与 **[最小会话底座运行说明](docs/operations/minimal-agent-runtime.md)**。使用 AI 编码助手协作开发时，可直接将其入口指向 [AGENTS.md](AGENTS.md) 与 [AI_RULES.md](AI_RULES.md)。
+想要参与贡献或在本地原生联调？请参阅 **[CONTRIBUTING.md](CONTRIBUTING.md)** 与 **[最小会话底座运行说明](docs/operations/minimal-agent-runtime.md)**（支持 `tools/runtime.py` 原生多进程联调与 `make lint` / `make check` 验收）。使用 AI 编码助手协作开发时，可直接将其入口指向 [AGENTS.md](AGENTS.md) 与 [AI_RULES.md](AI_RULES.md)。
 
-## 文档导航
+---
 
-- **快速上手**：[文档中心](docs/README.md) · [5 分钟快速上手](docs/getting-started.md)
-- **使用指南**：[AI 员工、Skill 与 MCP 插件](docs/guides/employees-and-capabilities.md) · [渠道接入、自动触发与人机协同](docs/guides/channels-and-collaboration.md)
-- **部署安全**：[部署与环境变量配置](docs/deployment.md) · [安全模型与安全清单](SECURITY.md)
-- **二次开发**：[参与贡献指南](CONTRIBUTING.md) · [设计与开发文档索引](docs/design-index.md)
+## 社区与支持
 
-## 贡献者
-
-欢迎提交 Issue 和 Pull Request！提交前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [行为准则](CODE_OF_CONDUCT.md)。
+- **官方站点与模板**：访问 **[kikoteam.com](https://www.kikoteam.com/)** 在线体验，或浏览 **[AI 员工模板市场](https://www.kikoteam.com/templates/)**。
+- **文档与博客**：查阅 **[在线文档](https://www.kikoteam.com/docs/)**、**[官方博客](https://www.kikoteam.com/blog/)** 或仓库 **[文档中心](docs/README.md)**（[设计与开发索引](docs/design-index.md)）。
+- **反馈与建议**：遇到问题或需要新能力？欢迎在 **[GitHub Issues](https://github.com/unrealm-ai/kikoteam/issues)** 提交反馈与讨论。
+- **行为准则与安全**：提交贡献前请阅读 **[行为准则](CODE_OF_CONDUCT.md)**，安全边界与披露流程见 **[SECURITY.md](SECURITY.md)**。
+- **支持我们**：如果 KIKO 对你的团队有帮助，欢迎给仓库点个 **[Star](https://github.com/unrealm-ai/kikoteam)** 持续关注更新。
 
 <a href="https://github.com/unrealm-ai/kikoteam/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=unrealm-ai/kikoteam" alt="Contributors" />
+  <img src="https://contrib.rocks/image?repo=unrealm-ai/kikoteam" alt="KIKO Contributors" />
 </a>
 
-## Star History
-
-<a href="https://star-history.com/#unrealm-ai/kikoteam&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=unrealm-ai/kikoteam&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=unrealm-ai/kikoteam&type=Date" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=unrealm-ai/kikoteam&type=Date" />
-  </picture>
-</a>
+<p align="center">
+  <a href="https://star-history.com/#unrealm-ai/kikoteam&Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=unrealm-ai/kikoteam&type=Date&theme=dark" />
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=unrealm-ai/kikoteam&type=Date" />
+      <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=unrealm-ai/kikoteam&type=Date" width="880" />
+    </picture>
+  </a>
+</p>
 
 ## 开源协议
 

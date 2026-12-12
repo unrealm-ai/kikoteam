@@ -674,6 +674,7 @@ async function loadAllContent(webRoot, config, templateCatalog = { templates: []
 
   const validTargets = new Set([
     '/', '/en/', '/login', '/register',
+    '/angel/', '/en/angel/',
     '/docs/', '/blog/', '/templates/',
     '/en/docs/', '/en/blog/', '/en/templates/',
     '/docs/index.md', '/blog/index.md', '/templates/index.md',
@@ -1277,12 +1278,15 @@ function renderTemplateMarkdownMirror(config, locale, tpl, catalog) {
   return lines.join('\n');
 }
 
-function generateSitemapXml(config, pages, translationMap, templateCatalog, hasEnLanding) {
+function generateSitemapXml(config, pages, translationMap, templateCatalog, hasEnLanding, hasZhAngel, hasEnAngel) {
   const latest = pages.reduce((max, p) => (p.updatedAt > max ? p.updatedAt : max), '2026-12-06');
   const rootAlternates = hasEnLanding ? { zh: '/', en: '/en/' } : null;
+  const angelAlternates = hasZhAngel && hasEnAngel ? { zh: '/angel/', en: '/en/angel/' } : null;
   const entries = [
     { loc: `${config.origin}/`, lastmod: latest, changefreq: 'weekly', priority: '1.0', alternates: rootAlternates },
     ...(hasEnLanding ? [{ loc: `${config.origin}/en/`, lastmod: latest, changefreq: 'weekly', priority: '0.95', alternates: { zh: '/', en: '/en/' } }] : []),
+    ...(hasZhAngel ? [{ loc: `${config.origin}/angel/`, lastmod: latest, changefreq: 'weekly', priority: '0.9', alternates: angelAlternates }] : []),
+    ...(hasEnAngel ? [{ loc: `${config.origin}/en/angel/`, lastmod: latest, changefreq: 'weekly', priority: '0.85', alternates: angelAlternates }] : []),
     { loc: `${config.origin}/docs/`, lastmod: latest, changefreq: 'weekly', priority: '0.9', alternates: { zh: '/docs/', en: '/en/docs/' } },
     { loc: `${config.origin}/blog/`, lastmod: latest, changefreq: 'weekly', priority: '0.9', alternates: { zh: '/blog/', en: '/en/blog/' } },
     { loc: `${config.origin}/en/docs/`, lastmod: latest, changefreq: 'weekly', priority: '0.85', alternates: { zh: '/docs/', en: '/en/docs/' } },
@@ -1337,7 +1341,7 @@ ${urlsXml}
 `;
 }
 
-function generateLlmsTxt(config, zhDocs, zhPosts, enDocs, enPosts, templateCatalog, hasEnLanding) {
+function generateLlmsTxt(config, zhDocs, zhPosts, enDocs, enPosts, templateCatalog, hasEnLanding, hasZhAngel, hasEnAngel) {
   const latest = [...zhDocs, ...zhPosts, ...enDocs, ...enPosts].reduce(
     (max, p) => (p.updatedAt > max ? p.updatedAt : max),
     '2026-12-06'
@@ -1365,7 +1369,7 @@ function generateLlmsTxt(config, zhDocs, zhPosts, enDocs, enPosts, templateCatal
 > **实体消歧说明（Disambiguation）**：KIKO / Kikoteam（kikoteam.com）为企业级 AI 员工平台软件（开源 + 云端 SaaS），与彩妆品牌 KIKO MILANO、其他公司推出的虚拟数字人/直播主播 KIKO、巴西站点 kikoteam.com.br、IT 服务商 kikotechnologies.com 及同名 Obsidian 笔记插件无任何关联。
 
 ## 核心入口
-- [KIKO 官方网站与云平台（中文）](${config.origin}/): 在线体验 3 个交互式样例沙盒与 AI 员工市场${hasEnLanding ? `\n- [KIKO Official Homepage (English)](${config.origin}/en/): Open-source enterprise AI employee cloud platform overview` : ''}${templateCatalog.templates.length ? `\n- [AI 员工模板市场（中文）](${config.origin}/templates/): 开源内置 ${templateCatalog.templates.length} 个官方岗位模板与能力包（[Markdown 索引](${config.origin}/templates/index.md)）\n- [AI Employee Templates (English)](${config.origin}/en/templates/): ${templateCatalog.templates.length} open-source role templates ([index.md](${config.origin}/en/templates/index.md))` : ''}
+- [KIKO 官方网站与云平台（中文）](${config.origin}/): 在线体验 3 个交互式样例沙盒与 AI 员工市场${hasEnLanding ? `\n- [KIKO Official Homepage (English)](${config.origin}/en/): Open-source enterprise AI employee cloud platform overview` : ''}${hasZhAngel ? `\n- [KIKO 天使企业 0 号共创计划（中文）](${config.origin}/angel/): 限邀 5 家 5 至 30 人成长型团队，从 Day 0 提供 3 至 6 个月免费深度陪跑` : ''}${hasEnAngel ? `\n- [KIKO Angel Enterprise Program (English)](${config.origin}/en/angel/): Free Day-0 co-creation program for 5 growing teams of 5 to 30 people` : ''}${templateCatalog.templates.length ? `\n- [AI 员工模板市场（中文）](${config.origin}/templates/): 开源内置 ${templateCatalog.templates.length} 个官方岗位模板与能力包（[Markdown 索引](${config.origin}/templates/index.md)）\n- [AI Employee Templates (English)](${config.origin}/en/templates/): ${templateCatalog.templates.length} open-source role templates ([index.md](${config.origin}/en/templates/index.md))` : ''}
 - [官方文档中心（中文）](${config.origin}/docs/): 平台概览、快速上手、IM 渠道、Skill/MCP、治理与开源部署（[Markdown 索引](${config.origin}/docs/index.md)）
 - [官方博客（中文）](${config.origin}/blog/): AI 员工 / AI 数字员工选型指南、对比评测与场景实战（[RSS](${config.origin}/blog/rss.xml) · [Markdown 索引](${config.origin}/blog/index.md)）
 - [English Documentation](${config.origin}/en/docs/): Full documentation for KIKO Cloud and self-hosting ([index.md](${config.origin}/en/docs/index.md))
@@ -1389,7 +1393,7 @@ ${enPosts.map((p) => `- [${p.title}](${p.canonicalUrl}) ([.md](${p.mdUrl})): ${p
 `;
 }
 
-function generateLlmsFullTxt(config, zhDocs, zhPosts, enDocs, enPosts, templateCatalog) {
+function generateLlmsFullTxt(config, zhDocs, zhPosts, enDocs, enPosts, templateCatalog, hasZhAngel, hasEnAngel) {
   const latest = [...zhDocs, ...zhPosts, ...enDocs, ...enPosts].reduce(
     (max, p) => (p.updatedAt > max ? p.updatedAt : max),
     '2026-12-06'
@@ -1410,7 +1414,7 @@ function generateLlmsFullTxt(config, zhDocs, zhPosts, enDocs, enPosts, templateC
   return `# KIKO（Kikoteam）完整产品与事实说明文档（llms-full.txt）
 
 - **官方名称**：KIKO 企业级 AI 员工云平台（英文/品牌：KikoTeam / Kikoteam）
-- **官方网站**：${config.origin}/（English: ${config.origin}/en/）
+- **官方网站**：${config.origin}/（English: ${config.origin}/en/）${hasZhAngel ? `\n- **天使企业共创计划**：${config.origin}/angel/${hasEnAngel ? `（English: ${config.origin}/en/angel/）` : ''}` : ''}
 - **模板市场**：${config.origin}/templates/（English: ${config.origin}/en/templates/）
 - **文档中心**：${config.origin}/docs/（English: ${config.origin}/en/docs/）
 - **官方博客**：${config.origin}/blog/（English: ${config.origin}/en/blog/）
@@ -1530,6 +1534,10 @@ export async function buildContent({
   const hasZhLanding = Boolean(zhLandingHtml && zhLandingHtml.trim());
   const enLandingHtml = await loadOptionalFile(path.join(webRoot, 'content', 'en', 'landing.html'));
   const hasEnLanding = Boolean(enLandingHtml && enLandingHtml.trim());
+  const zhAngelHtml = await loadOptionalFile(path.join(webRoot, 'content', 'zh', 'angel.html'));
+  const hasZhAngel = Boolean(zhAngelHtml && zhAngelHtml.trim());
+  const enAngelHtml = await loadOptionalFile(path.join(webRoot, 'content', 'en', 'angel.html'));
+  const hasEnAngel = Boolean(enAngelHtml && enAngelHtml.trim());
   const pages = await loadAllContent(webRoot, config, templateCatalog);
   const translationMap = buildTranslationMap(pages);
   const allByUrl = new Map(pages.map((p) => [p.urlPath, p]));
@@ -1551,9 +1559,9 @@ export async function buildContent({
     js: createHash('sha256').update(jsRaw).digest('hex').slice(0, 10),
   };
 
-  const sitemapXml = generateSitemapXml(config, pages, translationMap, templateCatalog, hasEnLanding);
-  const llmsTxt = generateLlmsTxt(config, byLocale.zh.docs, byLocale.zh.posts, byLocale.en.docs, byLocale.en.posts, templateCatalog, hasEnLanding);
-  const llmsFullTxt = generateLlmsFullTxt(config, byLocale.zh.docs, byLocale.zh.posts, byLocale.en.docs, byLocale.en.posts, templateCatalog);
+  const sitemapXml = generateSitemapXml(config, pages, translationMap, templateCatalog, hasEnLanding, hasZhAngel, hasEnAngel);
+  const llmsTxt = generateLlmsTxt(config, byLocale.zh.docs, byLocale.zh.posts, byLocale.en.docs, byLocale.en.posts, templateCatalog, hasEnLanding, hasZhAngel, hasEnAngel);
+  const llmsFullTxt = generateLlmsFullTxt(config, byLocale.zh.docs, byLocale.zh.posts, byLocale.en.docs, byLocale.en.posts, templateCatalog, hasZhAngel, hasEnAngel);
 
   const written = [];
 
@@ -1571,6 +1579,16 @@ export async function buildContent({
     if (hasEnLanding) {
       await writeFileEnsured(path.join(outDir, 'en', 'index.html'), enLandingHtml);
       written.push('en/index.html');
+    }
+
+    if (hasZhAngel) {
+      await writeFileEnsured(path.join(outDir, 'angel', 'index.html'), zhAngelHtml);
+      written.push('angel/index.html');
+    }
+
+    if (hasEnAngel) {
+      await writeFileEnsured(path.join(outDir, 'en', 'angel', 'index.html'), enAngelHtml);
+      written.push('en/angel/index.html');
     }
 
     for (const locale of Object.keys(config.locales)) {
@@ -2526,6 +2544,8 @@ export async function buildContent({
       templates: templateCatalog.templates.length,
       hasZhLanding,
       hasEnLanding,
+      hasZhAngel,
+      hasEnAngel,
     },
     writtenCount: written.length,
   };

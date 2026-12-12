@@ -107,6 +107,7 @@ func (s *LandingPageSettingsService) decorate(v LandingPageSettings) LandingPage
 var landingPageSegmentPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 var reservedLandingPageSegments = map[string]struct{}{
+	"angel":            {},
 	"api":              {},
 	"assets":           {},
 	"blog":             {},

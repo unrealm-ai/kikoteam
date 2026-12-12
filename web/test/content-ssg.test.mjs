@@ -53,6 +53,8 @@ test('buildContent emits complete HTML, .md mirrors, valid JSON-LD, hreflang, RS
     assert.equal(res.counts.templates, 7, `expected 7 official templates, got ${res.counts.templates}`);
     assert.equal(res.counts.hasZhLanding, true, 'expected web/content/zh/landing.html to be emitted');
     assert.equal(res.counts.hasEnLanding, true, 'expected web/content/en/landing.html to be emitted');
+    assert.equal(res.counts.hasZhAngel, true, 'expected web/content/zh/angel.html to be emitted');
+    assert.equal(res.counts.hasEnAngel, true, 'expected web/content/en/angel.html to be emitted');
 
     // Verify essential files exist.
     const requiredFiles = [
@@ -63,6 +65,7 @@ test('buildContent emits complete HTML, .md mirrors, valid JSON-LD, hreflang, RS
       'content-assets/media/cover-team-shift.webp',
       'content-assets/media/cover-openclaw-cloud.webp',
       '_landing/index.html',
+      'angel/index.html',
       'docs/index.html',
       'docs/index.md',
       'docs/overview/index.html',
@@ -75,6 +78,7 @@ test('buildContent emits complete HTML, .md mirrors, valid JSON-LD, hreflang, RS
       'blog/ai-digital-employee-guide-2026/index.html',
       'blog/ai-digital-employee-guide-2026.md',
       'en/index.html',
+      'en/angel/index.html',
       'en/docs/index.html',
       'en/docs/index.md',
       'en/docs/overview/index.html',
@@ -114,12 +118,14 @@ test('buildContent emits complete HTML, .md mirrors, valid JSON-LD, hreflang, RS
       }
     }
     await walk(tmpOut);
-    // 4 docs/blog indexes + 2 template indexes + 2*templates detail pages + _landing/index.html + en/index.html + all articles
-    const expectedHtmlCount = res.pagesCount + 4 + 2 + res.counts.templates * 2 + 2;
+    // 4 docs/blog indexes + 2 template indexes + 2*templates detail pages + _landing/index.html + en/index.html + angel/index.html + en/angel/index.html + all articles
+    const expectedHtmlCount = res.pagesCount + 4 + 2 + res.counts.templates * 2 + 4;
     assert.equal(htmlFiles.length, expectedHtmlCount);
 
     const zhLandingPath = path.join(tmpOut, '_landing', 'index.html');
     const enLandingPath = path.join(tmpOut, 'en', 'index.html');
+    const zhAngelPath = path.join(tmpOut, 'angel', 'index.html');
+    const enAngelPath = path.join(tmpOut, 'en', 'angel', 'index.html');
     for (const file of htmlFiles) {
       const html = await fs.readFile(file, 'utf8');
       assert.match(html, /<link rel="canonical" href="https:\/\/www\.kikoteam\.com\/(?:[^"]*\/)?"\s*\/?>/, file);
@@ -144,6 +150,21 @@ test('buildContent emits complete HTML, .md mirrors, valid JSON-LD, hreflang, RS
         assert.match(html, /hreflang="zh-CN" href="https:\/\/www\.kikoteam\.com\/"/, file);
         assert.match(html, /hreflang="en" href="https:\/\/www\.kikoteam\.com\/en\/"/, file);
         assert.match(html, /href="\/login\?lang=en"/, file);
+        assert.match(html, /href="\/en\/angel\/"/, file);
+      } else if (file === zhAngelPath) {
+        assert.match(html, /<html lang="zh-CN">/, file);
+        assert.match(html, /<link rel="canonical" href="https:\/\/www\.kikoteam\.com\/angel\/"\s*\/?>/, file);
+        assert.match(html, /hreflang="zh-CN" href="https:\/\/www\.kikoteam\.com\/angel\/"/, file);
+        assert.match(html, /hreflang="en" href="https:\/\/www\.kikoteam\.com\/en\/angel\/"/, file);
+        assert.match(html, /href="\/login"/, file);
+        assert.match(html, /href="\/en\/angel\/"/, file);
+      } else if (file === enAngelPath) {
+        assert.match(html, /<html lang="en">/, file);
+        assert.match(html, /<link rel="canonical" href="https:\/\/www\.kikoteam\.com\/en\/angel\/"\s*\/?>/, file);
+        assert.match(html, /hreflang="zh-CN" href="https:\/\/www\.kikoteam\.com\/angel\/"/, file);
+        assert.match(html, /hreflang="en" href="https:\/\/www\.kikoteam\.com\/en\/angel\/"/, file);
+        assert.match(html, /href="\/login\?lang=en"/, file);
+        assert.match(html, /href="\/angel\/"/, file);
       } else {
         assert.match(html, /<link rel="alternate" type="text\/markdown"/, file);
         assert.match(html, /class="k-lang-switch"[^>]*>(?:EN|中文)<\/a>/, `missing language switcher label in ${file}`);
@@ -198,9 +219,11 @@ test('buildContent emits complete HTML, .md mirrors, valid JSON-LD, hreflang, RS
     // Verify sitemap.xml contains expected count & xhtml:link alternates.
     const sitemap = await fs.readFile(path.join(tmpOut, 'sitemap.xml'), 'utf8');
     const locCount = (sitemap.match(/<loc>/g) || []).length;
-    assert.equal(locCount, res.pagesCount + 6 + 2 + res.counts.templates * 2); // /, /en/, 4 docs/blog indexes, 2 template indexes, 14 template details, all articles
+    assert.equal(locCount, res.pagesCount + 8 + 2 + res.counts.templates * 2); // /, /en/, /angel/, /en/angel/, 4 docs/blog indexes, 2 template indexes, 14 template details, all articles
     assert.match(sitemap, /xmlns:xhtml="http:\/\/www\.w3\.org\/1999\/xhtml"/);
     assert.match(sitemap, /https:\/\/www\.kikoteam\.com\/en\//);
+    assert.match(sitemap, /https:\/\/www\.kikoteam\.com\/angel\//);
+    assert.match(sitemap, /https:\/\/www\.kikoteam\.com\/en\/angel\//);
     assert.match(sitemap, /https:\/\/www\.kikoteam\.com\/templates\/business-analyst\//);
     assert.match(sitemap, /https:\/\/www\.kikoteam\.com\/en\/templates\/business-analyst\//);
     assert.match(sitemap, /https:\/\/www\.kikoteam\.com\/en\/blog\/enterprise-ai-employee-platform-guide\//);
@@ -214,6 +237,8 @@ test('buildContent emits complete HTML, .md mirrors, valid JSON-LD, hreflang, RS
     // Verify llms.txt references docs, blog, en pages, and .md mirrors.
     const llms = await fs.readFile(path.join(tmpOut, 'llms.txt'), 'utf8');
     assert.match(llms, /https:\/\/www\.kikoteam\.com\/en\//);
+    assert.match(llms, /https:\/\/www\.kikoteam\.com\/angel\//);
+    assert.match(llms, /https:\/\/www\.kikoteam\.com\/en\/angel\//);
     assert.match(llms, /https:\/\/www\.kikoteam\.com\/templates\//);
     assert.match(llms, /https:\/\/www\.kikoteam\.com\/en\/templates\//);
     assert.match(llms, /https:\/\/www\.kikoteam\.com\/docs\//);

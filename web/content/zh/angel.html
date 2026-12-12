@@ -1,0 +1,718 @@
+<!--
+  《KIKO 天使企业 0 号共创计划》官方活动落地页（简体中文，canonical: https://www.kikoteam.com/angel/）
+  由 web/scripts/build-content.mjs 输出至 dist/angel/index.html，英文对应页位于 web/content/en/angel.html（/en/angel/）。
+
+  上线前按需更新底部 <script> 中的 ANGEL_CONFIG：
+    - formUrl：飞书收集表 / 在线申请表链接
+    - wechatId / wechatQrUrl：官方企微或创始人微信号与二维码图片路径
+    - contactEmail：兜底商务邮箱
+    - seats：实时更新 5 个席位状态（open / review / locked）
+-->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#F4F6F3">
+<title>KIKO 天使企业 0 号共创计划 · 限邀 5 家企业从 Day 0 免费共创｜kikoteam.com</title>
+<meta name="description" content="KIKO（Kikoteam，官网 kikoteam.com）是未知领域AI推出的开源企业级 AI 员工云平台。现启动天使企业 0 号共创计划，限邀 5 家 5 至 30 人成长型团队，提供 3 至 6 个月全功能免费使用、首发模型积分包、创始团队与工程师一对一陪跑接入飞书、钉钉或企业微信。">
+<meta name="keywords" content="KIKO,Kikoteam,kikoteam.com,天使企业共创计划,企业级AI员工,AI数字员工,飞书AI员工,钉钉AI员工,企业微信AI员工,MCP">
+<meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
+<link rel="canonical" href="https://www.kikoteam.com/angel/">
+<link rel="alternate" hreflang="zh-CN" href="https://www.kikoteam.com/angel/">
+<link rel="alternate" hreflang="en" href="https://www.kikoteam.com/en/angel/">
+<link rel="alternate" hreflang="x-default" href="https://www.kikoteam.com/angel/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KIKO 企业级AI员工云平台 (Kikoteam)">
+<meta property="og:title" content="KIKO 天使企业 0 号共创计划 · 限邀 5 家 5 至 30 人企业">
+<meta property="og:description" content="从 Day 0 开始免费深度陪跑 3 至 6 个月，一周把 AI 员工真正招进飞书、钉钉或企业微信。">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:url" content="https://www.kikoteam.com/angel/">
+<meta property="og:image" content="https://www.kikoteam.com/brand/og-cover.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="KIKO 天使企业 0 号共创计划 · 限邀 5 家成长型企业">
+<meta name="twitter:description" content="面向 5 至 30 人团队，免费深度陪跑 3 至 6 个月，一周跑通真实 AI 员工业务交付。">
+<meta name="twitter:image" content="https://www.kikoteam.com/brand/og-cover.png">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization",
+      "@id": "https://www.weizhilingyu.com/#organization",
+      "name": "未知领域AI",
+      "alternateName": ["Unrealm AI", "UNREALM AI"],
+      "url": "https://www.weizhilingyu.com/",
+      "sameAs": ["https://github.com/unrealm-ai"]
+    },
+    {
+      "@type": "WebPage",
+      "@id": "https://www.kikoteam.com/angel/#webpage",
+      "url": "https://www.kikoteam.com/angel/",
+      "name": "KIKO 天使企业 0 号共创计划",
+      "inLanguage": "zh-CN",
+      "description": "KIKO（Kikoteam，官网 kikoteam.com）面向 5 家 5 至 30 人成长型团队推出的 Day 0 免费深度陪跑计划。",
+      "isPartOf": {
+        "@type": "WebSite",
+        "@id": "https://www.kikoteam.com/#website",
+        "name": "KIKO 企业级AI员工云平台",
+        "url": "https://www.kikoteam.com/"
+      },
+      "publisher": {
+        "@id": "https://www.weizhilingyu.com/#organization"
+      }
+    },
+    {
+      "@type": "FAQPage",
+      "@id": "https://www.kikoteam.com/angel/#faq",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "不懂代码，也没配过 Agent 或 MCP，能参加吗？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "完全可以。KIKO 内置开箱即用的官方岗位模板，从业务诊断、IM 长连接配置到专属 Skill 封装都由工程师一对一协助完成，团队成员在群里直接发消息派活即可。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "把 AI 员工拉进工作群，企业数据安全吗？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "飞书、钉钉与企业微信均走主动出站长连接，无需开放公网入站端口；高风险操作前强制触发「待人工确认」人在回路审批机制，未经负责人批准不动单据、不代发消息。企业业务数据绝不用于公有模型训练。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "免费期满后不想续费，会被锁死数据吗？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "不会。KIKO 本身是开源企业级 AI 员工平台，期满后可按终身 5 折续约云端版，也可在官方免费指导下迁回自有服务器自托管，所有配置与业务产物完整归贵司所有。"
+          }
+        }
+      ]
+    }
+  ]
+}
+</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='76 118 260 214'%3E%3Ccircle cx='259' cy='160' r='38' fill='%230B1210'/%3E%3Ccircle cx='157' cy='157' r='38' fill='%232BCF99'/%3E%3Cpath d='M219 219c70 46 116 108 116 110H267C266 288 251 252 219 219z' fill='%230B1210'/%3E%3Cpath d='M77 275c0-40 26-67 59-71 29-3 53 8 77 25 31 22 49 58 50 100-16-10-35-16-55-16s-35 8-51 13c-12 4-24 4-40 4h-15c-14 0-25-11-25-25z' fill='%232BCF99'/%3E%3C/svg%3E">
+<style>
+:root{
+  --paper:#F4F6F3;
+  --surface:#FFFFFF;
+  --ink:#0B1210;
+  --ink-2:#1D2724;
+  --muted:#51635B;
+  --line:#DCE2DD;
+  --line-soft:#E7ECE8;
+  --mint:#2BCF99;
+  --mint-deep:#0D6B4E;
+  --amber:#9A5514;
+  --dark:#08110F;
+  --dark-line:#243430;
+  --dark-muted:#97ABA4;
+
+  --font-serif:"Songti SC","Noto Serif SC","Source Han Serif SC",Georgia,serif;
+  --font-sans:-apple-system,BlinkMacSystemFont,"PingFang SC","HarmonyOS Sans SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+
+  --fs-h2:clamp(1.75rem,3.2vw,2.6rem);
+  --fs-body:1.0625rem;
+  --fs-sm:0.875rem;
+
+  --ease:cubic-bezier(.22,1,.36,1);
+  --wrap:1040px;
+  --pad:clamp(20px,5vw,48px);
+}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{
+  margin:0;background:var(--paper);color:var(--ink);
+  font-family:var(--font-sans);font-size:var(--fs-body);line-height:1.72;
+  -webkit-font-smoothing:antialiased;overflow-x:hidden;
+  font-variant-numeric:tabular-nums;
+}
+img,svg{display:block;max-width:100%}
+a{color:inherit;text-decoration:none}
+ul,ol,li{margin:0;padding:0;list-style:none}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+h1,h2{margin:0;font-weight:700;font-family:var(--font-serif);letter-spacing:-.02em;line-height:1.15}
+h3{margin:0;font-weight:700;font-family:var(--font-sans);font-size:var(--fs-body);line-height:1.45}
+p{margin:0}
+.wrap{width:100%;max-width:var(--wrap);margin:0 auto;padding:0 var(--pad)}
+::selection{background:var(--mint);color:var(--ink)}
+a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--mint-deep);outline-offset:3px}
+section[id]{scroll-margin-top:84px}
+
+/* ---------- header ---------- */
+.site-head{
+  position:fixed;inset:0 0 auto 0;z-index:40;height:72px;
+  display:flex;align-items:center;
+  transition:background-color .22s var(--ease),box-shadow .22s var(--ease);
+}
+.site-head.scrolled{
+  background:rgba(244,246,243,.96);
+  -webkit-backdrop-filter:blur(14px) saturate(140%);
+  backdrop-filter:blur(14px) saturate(140%);
+  box-shadow:0 1px 0 var(--line);
+}
+.site-head .wrap{display:flex;align-items:center;justify-content:space-between;gap:20px}
+.brand{display:flex;align-items:center;gap:10px}
+.brand svg{height:28px;width:auto}
+.brand-name{font-size:1.3125rem;font-weight:700;letter-spacing:.12em;line-height:1}
+.brand-sub{font-size:var(--fs-sm);color:var(--muted);margin-left:4px}
+.head-actions{display:flex;align-items:center;gap:16px}
+.head-link{font-size:var(--fs-sm);color:var(--muted);white-space:nowrap;transition:color .18s var(--ease)}
+.head-link:hover{color:var(--ink)}
+.lang-link{
+  font-size:var(--fs-sm);font-weight:500;color:var(--ink-2);padding:3px 9px;
+  border:1px solid var(--line);border-radius:5px;line-height:1.4;white-space:nowrap;
+  transition:border-color .18s var(--ease),color .18s var(--ease),background-color .18s var(--ease);
+}
+.lang-link:hover{color:var(--ink);border-color:var(--ink);background:rgba(255,255,255,.7)}
+
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:10px;
+  height:48px;padding:0 26px;border-radius:6px;background:var(--ink);color:#fff;
+  font-size:var(--fs-body);font-weight:600;white-space:nowrap;
+  transition:background-color .2s var(--ease),transform .2s var(--ease);
+}
+.btn:hover{background:var(--mint-deep);transform:translateY(-1px)}
+.btn .arw{display:inline-block;transition:transform .2s var(--ease)}
+.btn:hover .arw{transform:translateX(3px)}
+.site-head .btn{height:38px;padding:0 16px;font-size:var(--fs-sm)}
+.btn-mint{background:var(--mint);color:var(--ink)}
+.btn-mint:hover{background:#fff;color:var(--ink)}
+
+/* ---------- hero ---------- */
+.hero{
+  padding:clamp(124px,15vw,168px) 0 clamp(64px,8vw,96px);
+  position:relative;text-align:center;
+}
+.hero::before{
+  content:"";position:absolute;inset:0 0 auto 0;height:620px;pointer-events:none;
+  background:
+    radial-gradient(760px 360px at 50% 0%,rgba(43,207,153,.19),transparent 70%),
+    linear-gradient(180deg,rgba(255,255,255,.55),transparent 65%);
+}
+.hero-inner{position:relative;display:flex;flex-direction:column;align-items:center}
+.hero h1{
+  font-size:clamp(2rem,6vw,4.75rem);
+  line-height:1.06;letter-spacing:-.025em;
+}
+.hero h1 .ln{display:block;overflow:hidden;padding-bottom:.07em}
+.hero h1 .ln>span{display:block;animation:rise .85s var(--ease) both}
+.hero h1 .ln:nth-child(2)>span{animation-delay:.08s}
+@keyframes rise{from{transform:translateY(105%)}to{transform:translateY(0)}}
+.hero-lead{
+  margin:24px auto 0;max-width:34em;color:var(--ink-2);
+  text-wrap:balance;animation:fadeUp .7s var(--ease) .24s both;
+}
+.hero-cta{
+  margin-top:32px;animation:fadeUp .7s var(--ease) .34s both;
+}
+@keyframes fadeUp{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+
+/* ---------- sections ---------- */
+.sec{padding:clamp(56px,7vw,88px) 0}
+.sec-head{margin-bottom:clamp(28px,3.6vw,40px)}
+.sec h2{font-size:var(--fs-h2);max-width:18em;text-wrap:balance}
+.sec-lead{margin-top:12px;color:var(--muted);max-width:40em}
+
+/* ---------- two-column offer & fit ---------- */
+.lanes{display:grid;grid-template-columns:1fr 1fr;gap:24px;align-items:stretch;animation:fadeUp .75s var(--ease) .42s both}
+.lane{
+  padding:clamp(26px,3.2vw,38px);border-radius:12px;
+  border:1px solid var(--line);background:var(--surface);
+  display:flex;flex-direction:column;
+}
+.lane.dark{background:var(--dark);border-color:var(--dark);color:#EDF3F0}
+.lane-head{padding-bottom:18px;border-bottom:1px solid var(--line-soft)}
+.lane.dark .lane-head{border-bottom-color:var(--dark-line)}
+.lane-head h3{color:var(--ink);font-family:var(--font-serif);font-size:clamp(1.3rem,2vw,1.6rem);line-height:1.25}
+.lane.dark .lane-head h3{color:#fff}
+.lane-head p{margin-top:6px;font-size:var(--fs-sm);color:var(--muted)}
+.lane.dark .lane-head p{color:var(--dark-muted)}
+
+.lane ul{margin-top:6px;display:flex;flex-direction:column}
+.lane li{
+  padding:16px 0;border-bottom:1px solid var(--line-soft);
+  display:flex;flex-direction:column;gap:4px;
+}
+.lane li:last-child{border-bottom:0;padding-bottom:0}
+.lane.dark li{border-bottom-color:var(--dark-line)}
+.lane li b{font-weight:600;color:var(--ink)}
+.lane.dark li b{color:var(--mint)}
+.lane li span{font-size:var(--fs-sm);color:var(--muted);line-height:1.65}
+.lane.dark li span{color:#CBD8D3}
+
+/* ---------- 3 steps + compact 5 seats ---------- */
+.steps{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px;
+  border-top:1px solid var(--line);padding-top:28px;
+}
+.step-num{font-size:var(--fs-sm);font-weight:600;color:var(--mint-deep)}
+.step h3{margin-top:8px;color:var(--ink)}
+.step p{margin-top:8px;font-size:var(--fs-sm);color:var(--muted);line-height:1.7}
+
+.seats-block{
+  margin-top:44px;padding-top:28px;border-top:1px solid var(--line);
+}
+.seats-top{
+  display:flex;align-items:baseline;justify-content:space-between;gap:16px;flex-wrap:wrap;
+  margin-bottom:16px;
+}
+.seats-top h3{color:var(--ink)}
+.seats-top span{font-size:var(--fs-sm);color:var(--muted)}
+.seats-strip{
+  display:grid;grid-template-columns:repeat(5,minmax(0,1fr));
+  border:1px solid var(--line);border-radius:10px;background:var(--surface);overflow:hidden;
+}
+.seat-cell{
+  padding:16px 16px 18px;border-right:1px solid var(--line-soft);
+  display:flex;flex-direction:column;gap:6px;
+}
+.seat-cell:last-child{border-right:0}
+.seat-code{font-size:var(--fs-sm);color:var(--muted)}
+.seat-sector{font-weight:600;color:var(--ink);font-size:var(--fs-body);line-height:1.35}
+.seat-state{
+  margin-top:auto;padding-top:8px;display:inline-flex;align-items:center;gap:7px;
+  font-size:var(--fs-sm);font-weight:600;
+}
+.seat-dot{width:7px;height:7px;border-radius:50%;background:var(--mint)}
+.seat-state.open{color:var(--mint-deep)}
+.seat-state.review{color:var(--amber)}
+.seat-state.review .seat-dot{background:var(--amber)}
+.seat-state.locked{color:var(--muted)}
+.seat-state.locked .seat-dot{background:#9AA9A2}
+
+/* ---------- closing apply band ---------- */
+.apply-band{
+  background:var(--dark);color:#EDF3F0;border-radius:14px;
+  padding:clamp(32px,4.5vw,52px);
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  gap:clamp(28px,4vw,48px);align-items:center;
+}
+.apply-left h2{color:#fff;font-size:var(--fs-h2)}
+.apply-left p{margin-top:14px;color:var(--dark-muted);max-width:32em}
+.apply-action{margin-top:26px}
+.apply-notice{
+  margin-top:12px;font-size:var(--fs-sm);color:var(--mint);display:none;line-height:1.6;
+}
+.apply-notice.show{display:block}
+.apply-sub{
+  margin-top:20px;font-size:var(--fs-sm);color:var(--dark-muted);
+  display:flex;gap:10px 20px;flex-wrap:wrap;
+}
+.apply-sub a{color:#DCE6E2;border-bottom:1px solid var(--dark-line)}
+.apply-sub a:hover{color:var(--mint);border-color:var(--mint)}
+
+.qr-panel{
+  border-left:1px solid var(--dark-line);padding-left:clamp(24px,3.2vw,40px);
+  display:flex;align-items:center;gap:20px;
+}
+.qr-frame{
+  flex:0 0 128px;width:128px;height:128px;border-radius:8px;background:#fff;padding:10px;
+  display:grid;place-items:center;overflow:hidden;
+}
+.qr-frame img{width:100%;height:100%;object-fit:contain}
+.qr-placeholder{
+  width:100%;height:100%;border:1px dashed #B9C7C0;border-radius:5px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+  text-align:center;font-size:var(--fs-sm);color:var(--muted);line-height:1.35;padding:6px;
+}
+.qr-copy b{display:block;color:#fff;font-size:var(--fs-body);font-weight:600}
+.qr-copy p{margin-top:6px;font-size:var(--fs-sm);color:var(--dark-muted);line-height:1.6}
+.wx-row{margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:var(--fs-sm);color:#DCE6E2}
+.wx-btn{
+  color:var(--mint);border-bottom:1px solid rgba(43,207,153,.45);padding-bottom:1px;
+  font-size:var(--fs-sm);transition:color .18s var(--ease),border-color .18s var(--ease);
+}
+.wx-btn:hover{color:#fff;border-color:#fff}
+
+/* ---------- compact faq ---------- */
+.faq{border-top:1px solid var(--line)}
+.faq details{border-bottom:1px solid var(--line)}
+.faq summary{
+  display:flex;align-items:center;justify-content:space-between;gap:20px;
+  padding:20px 0;cursor:pointer;list-style:none;
+  font-size:var(--fs-body);font-weight:600;color:var(--ink);
+  transition:color .18s var(--ease);
+}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{
+  content:"";flex:0 0 auto;width:12px;height:12px;
+  background:
+    linear-gradient(var(--ink),var(--ink)) center/12px 1px no-repeat,
+    linear-gradient(var(--ink),var(--ink)) center/1px 12px no-repeat;
+  transition:transform .22s var(--ease),opacity .22s var(--ease);
+}
+.faq details[open] summary::after{transform:rotate(45deg);opacity:.35}
+.faq summary:hover{color:var(--mint-deep)}
+.faq p{padding:0 0 22px;color:var(--muted);font-size:var(--fs-body);max-width:44em;margin-top:-4px}
+
+/* ---------- minimal footer ---------- */
+.site-foot{border-top:1px solid var(--line);padding:32px 0;background:#EFF2EE}
+.foot-row{
+  display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;
+  font-size:var(--fs-sm);color:var(--muted);
+}
+.foot-links{display:flex;align-items:center;gap:22px;flex-wrap:wrap}
+.foot-links a{transition:color .18s var(--ease)}
+.foot-links a:hover{color:var(--ink)}
+
+/* ---------- reveal ---------- */
+.rv{opacity:0;transform:translateY(14px);transition:opacity .6s var(--ease),transform .6s var(--ease)}
+.rv.in{opacity:1;transform:none}
+
+/* ---------- responsive ---------- */
+@media (max-width:920px){
+  .lanes{grid-template-columns:1fr}
+  .steps{grid-template-columns:1fr;gap:22px}
+  .seats-strip{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .seat-cell{border-bottom:1px solid var(--line-soft)}
+  .seat-cell:nth-child(2n){border-right:0}
+  .seat-cell:last-child{border-bottom:0;grid-column:1 / -1;border-right:0}
+  .apply-band{grid-template-columns:1fr}
+  .qr-panel{border-left:0;border-top:1px solid var(--dark-line);padding-left:0;padding-top:26px}
+}
+@media (max-width:640px){
+  .brand-sub,.head-link{display:none}
+  .hero{padding-top:106px}
+  .hero h1{font-size:clamp(1.85rem,7.8vw,2.35rem);line-height:1.18}
+  .qr-panel{flex-direction:column;align-items:flex-start}
+}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{animation-duration:.001ms!important;animation-delay:0ms!important;transition-duration:.001ms!important}
+  .hero h1 .ln>span{transform:none}
+  .hero-lead,.hero-cta,.lanes,.rv{opacity:1;transform:none}
+}
+</style>
+</head>
+<body>
+
+<header class="site-head" id="head">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="返回 KIKO 官网">
+      <svg viewBox="76 118 260 214" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="gk-head" x1="118" y1="119" x2="194" y2="195" gradientUnits="userSpaceOnUse"><stop stop-color="#3BD8A5"/><stop offset="1" stop-color="#25C795"/></linearGradient>
+          <linearGradient id="gk-body" x1="88" y1="208" x2="255" y2="330" gradientUnits="userSpaceOnUse"><stop stop-color="#39D6A2"/><stop offset=".56" stop-color="#2BCF99"/><stop offset="1" stop-color="#20BD89"/></linearGradient>
+          <linearGradient id="gk-over" x1="190" y1="228" x2="252" y2="326" gradientUnits="userSpaceOnUse"><stop stop-color="#20B987"/><stop offset=".58" stop-color="#159F73"/><stop offset="1" stop-color="#15966D"/></linearGradient>
+          <linearGradient id="gk-char" x1="229" y1="202" x2="322" y2="330" gradientUnits="userSpaceOnUse"><stop stop-color="#242827"/><stop offset="1" stop-color="#101312"/></linearGradient>
+          <linearGradient id="gk-charh" x1="226" y1="125" x2="292" y2="194" gradientUnits="userSpaceOnUse"><stop stop-color="#252928"/><stop offset="1" stop-color="#111413"/></linearGradient>
+          <clipPath id="gk-clip"><path d="M77 275.5C77 235.8 103.1 208.6 136.4 204.5C164.8 201 189.1 212.3 212.7 229.1C244.2 251.5 261.8 287.2 263 329.3C246.7 319.2 227.6 313.1 208.2 313.1C188.9 313.1 173.3 320.7 157.1 326.3C145.4 330.3 132.8 330 117.1 330H101.8C87.9 330 77 319.2 77 305.2V275.5Z"/></clipPath>
+          <mask id="gk-mask" maskUnits="userSpaceOnUse" x="70" y="195" width="275" height="145">
+            <rect x="70" y="195" width="275" height="145" fill="#fff"/>
+            <path d="M216.2 220.1C246.1 244.7 263.4 282.5 265.1 329.2" fill="none" stroke="#000" stroke-width="4.2" stroke-linecap="round"/>
+          </mask>
+        </defs>
+        <circle cx="259.6" cy="160.2" r="37.8" fill="url(#gk-charh)"/>
+        <circle cx="156.6" cy="157.1" r="38.2" fill="url(#gk-head)"/>
+        <g mask="url(#gk-mask)">
+          <path d="M219.2 219.2C237.2 208.2 254.4 203.8 273.4 204.6C309.3 206.1 334.7 235.3 334.7 274.7V305.1C334.7 319.1 324.1 329.5 310.2 329.5H267.1C266.1 288.2 251.1 251.8 219.2 219.2Z" fill="url(#gk-char)"/>
+          <path d="M77 275.5C77 235.8 103.1 208.6 136.4 204.5C164.8 201 189.1 212.3 212.7 229.1C244.2 251.5 261.8 287.2 263 329.3C246.7 319.2 227.6 313.1 208.2 313.1C188.9 313.1 173.3 320.7 157.1 326.3C145.4 330.3 132.8 330 117.1 330H101.8C87.9 330 77 319.2 77 305.2V275.5Z" fill="url(#gk-body)"/>
+          <g clip-path="url(#gk-clip)"><path d="M212.2 224.1C240.2 246.2 258.6 280.1 262.5 316.7L263 330C246.7 319.2 227.6 313.1 208.2 313.1C190.6 313.1 175.5 319.8 162.7 325.9C165.7 292.5 179.3 258.5 199.1 237.6C203.2 233.2 207.6 228.7 212.2 224.1Z" fill="url(#gk-over)" opacity=".94"/></g>
+        </g>
+      </svg>
+      <span class="brand-name">KIKO</span>
+      <span class="brand-sub">天使企业 0 号共创计划</span>
+    </a>
+    <div class="head-actions">
+      <a class="head-link" href="/">返回官网</a>
+      <a class="lang-link" href="/en/angel/" hreflang="en" lang="en" aria-label="Switch to English">EN</a>
+      <a class="btn" href="#apply">立即申请</a>
+    </div>
+  </div>
+</header>
+
+<main>
+
+  <section class="hero">
+    <div class="wrap hero-inner">
+      <h1>
+        <span class="ln"><span>诚邀 5 家天使企业，</span></span>
+        <span class="ln"><span>从 Day 0 免费共创</span></span>
+      </h1>
+      <p class="hero-lead">面向 5 至 30 人成长型团队。免费陪跑 3 至 6 个月，创始团队与工程师一对一协助，一周把 AI 员工真正招进飞书、钉钉或企业微信。</p>
+      <div class="hero-cta">
+        <a class="btn" href="#apply">申请天使企业席位 <span class="arw">→</span></a>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" style="padding-top:0">
+    <div class="wrap">
+      <div class="lanes">
+        <div class="lane">
+          <div class="lane-head">
+            <h3>我们从 Day 0 免费提供</h3>
+            <p>免掉平台费与实施成本，直接陪你把第一个岗位跑通</p>
+          </div>
+          <ul>
+            <li>
+              <b>3 至 6 个月全功能免费</b>
+              <span>支持全员最多 30 席，开放官方精选 AI 员工模板、Skill 与业务 MCP 插件；首月真实跑通后自动顺延至 6 个月。</span>
+            </li>
+            <li>
+              <b>赠送首发模型积分包</b>
+              <span>入选即赠价值 ¥3,000 至 ¥5,000 官方模型与文生图/文生视频积分，也支持挂载企业自有 API Key。</span>
+            </li>
+            <li>
+              <b>创始团队与工程师 1 对 1 陪跑</b>
+              <span>建专属企业群，协助完成飞书、钉钉或企业微信长连接接入，并按贵司规矩免费定制 1 至 2 个专属 Skill 或标准 MCP。</span>
+            </li>
+            <li>
+              <b>期满享终身锁价，绝不绑架数据</b>
+              <span>续约云端版享终身 5 折创始特惠；若切回开源自托管，官方免费指导迁移，全部配置与产物 100% 归贵司所有。</span>
+            </li>
+          </ul>
+        </div>
+
+        <div class="lane dark">
+          <div class="lane-head">
+            <h3>我们在寻找这样的 5 家企业</h3>
+            <p>不收一分钱，只换取双方认真把 AI 跑进业务流的真实投入</p>
+          </div>
+          <ul>
+            <li>
+              <b>5 至 30 人真实运转的成长型团队</b>
+              <span>优先电商零售、研发 SaaS、内容营销、企服财税销售等高频协同业务，决策链路短、见效快。</span>
+            </li>
+            <li>
+              <b>日常已用飞书、钉钉或企业微信之一</b>
+              <span>愿意把 AI 员工拉进真实工作群派活，并在高风险节点配合设置「待人工确认」审批边界。</span>
+            </li>
+            <li>
+              <b>一号位入群推动，配 1 名对接人</b>
+              <span>前 30 天每周真实运行 3 天以上；若签约满 14 天始终未启动接入，名额将友好顺延给候补团队。</span>
+            </li>
+            <li>
+              <b>跑出真实提效后，联合沉淀 1 篇案例</b>
+              <span>所有商业敏感信息严格脱敏，经贵司逐字书面确认后才发布，同时为贵司带来正向品牌曝光。</span>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" style="padding-top:0">
+    <div class="wrap">
+      <div class="sec-head rv">
+        <h2>从报名到第一位 AI 员工上岗，只需一周</h2>
+        <p class="sec-lead">KIKO（Kikoteam，官网 kikoteam.com）是未知领域AI推出的开源企业级 AI 员工云平台，拒绝空泛概念，第一周就用真实数据出产物。</p>
+      </div>
+
+      <ol class="steps rv">
+        <li class="step">
+          <div class="step-num">Day 0 · 报名与对齐</div>
+          <h3>15 分钟聊清核心场景</h3>
+          <p>填写 2 分钟申请表或直接加微信，我们会在 24 小时内联系负责人，一起挑出 1 至 2 个最耗时的高回报岗位。</p>
+        </li>
+        <li class="step">
+          <div class="step-num">Day 1 至 3 · 闪电接入</div>
+          <h3>建专属群，接通办公软件</h3>
+          <p>签署 1 页纸《共创备忘录》，开通免费工作区与积分包，工程师远程协助接好飞书、钉钉或企业微信长连接。</p>
+        </li>
+        <li class="step">
+          <div class="step-num">Day 4 至 7 · 首周交付</div>
+          <h3>跑出首批可用业务产物</h3>
+          <p>用真实表格、客诉、纪要或内容跑通首周交付并对比省时效果，随后按团队真实流程定制专属 Skill 与接口。</p>
+        </li>
+      </ol>
+
+      <div class="seats-block rv">
+        <div class="seats-top">
+          <h3>首批 5 席实时招募进度</h3>
+          <span>优先覆盖不同行业，宁缺毋滥 · 另设 3 席候补</span>
+        </div>
+        <div class="seats-strip" id="seatsStrip"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="apply" style="padding-top:0">
+    <div class="wrap">
+      <div class="apply-band rv">
+        <div class="apply-left">
+          <h2>申请成为 KIKO 天使企业</h2>
+          <p id="deadlineLine">首批仅限 5 席，报满即止。提交申请表或扫码加微信后，24 小时内由创始团队 1 对 1 联系沟通。</p>
+          <div class="apply-action">
+            <a class="btn btn-mint" id="formCta" href="#apply">填写 2 分钟在线申请表 <span class="arw">→</span></a>
+          </div>
+          <p class="apply-notice" id="formNotice" role="status"></p>
+          <div class="apply-sub">
+            <span>商务邮箱：<a id="mailLink" href="mailto:bd@kikoteam.com">bd@kikoteam.com</a></span>
+            <a href="/login">先去体验在线沙盒 →</a>
+          </div>
+        </div>
+
+        <div class="qr-panel">
+          <div class="qr-frame" id="qrFrame">
+            <div class="qr-placeholder">
+              <strong>企微 / 微信</strong>
+              <span>替换为二维码</span>
+            </div>
+          </div>
+          <div class="qr-copy">
+            <b>直接加创始团队微信聊</b>
+            <p>扫码添加或复制微信号，备注「天使企业 + 公司名」可优先安排沟通。</p>
+            <div class="wx-row">
+              <span>微信号：<strong id="wxText">kikoteam_bd</strong></span>
+              <button type="button" class="wx-btn" id="copyWx">复制</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" style="padding-top:0">
+    <div class="wrap">
+      <div class="sec-head rv" style="margin-bottom:16px">
+        <h2>报名前常问的三个问题</h2>
+      </div>
+      <div class="faq rv">
+        <details>
+          <summary>不懂代码，也没配过 Agent 或 MCP，能参加吗？</summary>
+          <p>完全可以。KIKO 内置开箱即用的官方岗位模板，从业务诊断、IM 长连接配置到专属 Skill 封装都由工程师一对一协助完成，团队成员在群里直接发消息派活即可。</p>
+        </details>
+        <details>
+          <summary>把 AI 员工拉进工作群，企业数据安全吗？</summary>
+          <p>飞书、钉钉与企业微信均走主动出站长连接，无需开放公网入站端口；高风险操作前强制触发「待人工确认」人在回路审批，未经负责人批准不动单据、不代发消息。企业业务数据绝不用于公有模型训练。</p>
+        </details>
+        <details>
+          <summary>免费期满后不想续费，会被锁死数据吗？</summary>
+          <p>不会。KIKO 本身是开源企业级 AI 员工平台，期满后可按终身 5 折续约云端版，也可在官方免费指导下迁回自有服务器自托管，所有配置与业务产物完整归贵司所有。</p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="site-foot">
+  <div class="wrap foot-row">
+    <span>© 2026 KIKO（Kikoteam，kikoteam.com）· 未知领域AI 旗下开源企业级 AI 员工云平台</span>
+    <div class="foot-links">
+      <a href="/">官网首页</a>
+      <a href="/templates/">模板市场</a>
+      <a href="/docs/">文档</a>
+      <a href="/en/angel/" hreflang="en" lang="en">English</a>
+      <a href="https://github.com/unrealm-ai/kikoteam" target="_blank" rel="noopener">GitHub</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+(function(){
+  "use strict";
+
+  var ANGEL_CONFIG = {
+    formUrl: "",
+    wechatId: "kikoteam_bd",
+    wechatQrUrl: "",
+    contactEmail: "bd@kikoteam.com",
+    deadlineText: "首批仅限 5 席，报满即止。提交申请表或扫码加微信后，24 小时内由创始团队 1 对 1 联系沟通。",
+    seats: [
+      { code: "席位 01", sector: "电商零售", state: "open", label: "开放申请" },
+      { code: "席位 02", sector: "电商增长", state: "open", label: "开放申请" },
+      { code: "席位 03", sector: "研发 SaaS", state: "open", label: "开放申请" },
+      { code: "席位 04", sector: "内容自媒体", state: "open", label: "开放申请" },
+      { code: "席位 05", sector: "企服销售", state: "open", label: "开放申请" }
+    ]
+  };
+
+  function esc(s){
+    return String(s).replace(/[&<>"]/g, function(c){
+      return { "&":"&amp;", "<":"&lt;", ">":"&gt;", "\"":"&quot;" }[c];
+    });
+  }
+
+  var head = document.getElementById("head");
+  function onScroll(){ head.classList.toggle("scrolled", window.scrollY > 12); }
+  onScroll();
+  window.addEventListener("scroll", onScroll, { passive: true });
+
+  var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var rv = [].slice.call(document.querySelectorAll(".rv"));
+  if (reduce || !("IntersectionObserver" in window)) {
+    rv.forEach(function(el){ el.classList.add("in"); });
+  } else {
+    var io = new IntersectionObserver(function(entries){
+      entries.forEach(function(e){
+        if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
+      });
+    }, { threshold: 0.12 });
+    rv.forEach(function(el){ io.observe(el); });
+  }
+
+  document.getElementById("seatsStrip").innerHTML = ANGEL_CONFIG.seats.map(function(s){
+    return '<div class="seat-cell">' +
+      '<span class="seat-code">' + esc(s.code) + "</span>" +
+      '<span class="seat-sector">' + esc(s.sector) + "</span>" +
+      '<span class="seat-state ' + esc(s.state) + '"><i class="seat-dot" aria-hidden="true"></i>' + esc(s.label) + "</span>" +
+    "</div>";
+  }).join("");
+
+  document.getElementById("deadlineLine").textContent = ANGEL_CONFIG.deadlineText;
+  document.getElementById("wxText").textContent = ANGEL_CONFIG.wechatId;
+  var mailLink = document.getElementById("mailLink");
+  mailLink.textContent = ANGEL_CONFIG.contactEmail;
+  mailLink.href = "mailto:" + ANGEL_CONFIG.contactEmail;
+
+  if (ANGEL_CONFIG.wechatQrUrl) {
+    document.getElementById("qrFrame").innerHTML =
+      '<img src="' + esc(ANGEL_CONFIG.wechatQrUrl) + '" alt="KIKO 创始团队微信二维码">';
+  }
+
+  var formCta = document.getElementById("formCta");
+  var formNotice = document.getElementById("formNotice");
+  if (ANGEL_CONFIG.formUrl) {
+    var url = ANGEL_CONFIG.formUrl;
+    if (window.location.search) {
+      url += (url.indexOf("?") === -1 ? "?" : "&") + window.location.search.slice(1);
+    }
+    formCta.href = url;
+    formCta.target = "_blank";
+    formCta.rel = "noopener";
+  } else {
+    formCta.addEventListener("click", function(e){
+      e.preventDefault();
+      formNotice.textContent = "在线申请表链接待配置：上线前在脚本顶部填入飞书表单链接即可直达；现在可直接添加右侧微信号联系。";
+      formNotice.classList.add("show");
+    });
+  }
+
+  document.getElementById("copyWx").addEventListener("click", function(){
+    var btn = this;
+    function done(){
+      btn.textContent = "已复制";
+      setTimeout(function(){ btn.textContent = "复制"; }, 2000);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(ANGEL_CONFIG.wechatId).then(done, fallback);
+    } else {
+      fallback();
+    }
+    function fallback(){
+      var ta = document.createElement("textarea");
+      ta.value = ANGEL_CONFIG.wechatId;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); } catch(e) {}
+      document.body.removeChild(ta);
+      done();
+    }
+  });
+})();
+</script>
+</body>
+</html>

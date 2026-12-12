@@ -281,7 +281,7 @@ cd kikoteam
 | --- | --- |
 | `ghcr.io/unrealm-ai/kikoteam/backend` | Backend 服务与 Web 前端静态资源 |
 | `ghcr.io/unrealm-ai/kikoteam/event-hub` | Event Hub 服务与内嵌 PostgreSQL 迁移 |
-| `ghcr.io/unrealm-ai/kikoteam/agent-engine` | Agent Engine、Pi / Codex 运行时、Sandbox Runner 与 builtin-mcp |
+| `ghcr.io/unrealm-ai/kikoteam/agent-engine` | Agent Engine、Pi / Codex 运行时、内置 rootless Podman、Sandbox Runner 与 builtin-mcp |
 | `ghcr.io/unrealm-ai/kikoteam/sandbox` | Podman 模式专用的独立 Sandbox Runner 与 builtin-mcp 工具镜像 |
 
 ```bash

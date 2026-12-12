@@ -168,6 +168,7 @@ jobs:
       - name: Verify the packaged Podman sandbox image entrypoint and runtime dependencies
         env:
           SANDBOX_IMAGE_ID: ${{ steps.images.outputs.sandbox }}
+          ENGINE_IMAGE_ID: ${{ steps.images.outputs.agent_engine }}
         run: |
           docker run --rm --entrypoint /bin/bash "$SANDBOX_IMAGE_ID" -euo pipefail -c '
             test "$(id -u)" = 1000
@@ -175,6 +176,13 @@ jobs:
             test -f /opt/kikoteam/sandbox-runner/builtin-mcp/dist/http-main.js
             command -v node rg fd ffmpeg ffprobe python3 libreoffice >/dev/null
             ! /opt/kikoteam/sandbox-runner/bin/sandbox-runner --config /nonexistent 2>/dev/null
+          '
+          docker run --rm --entrypoint /bin/bash "$ENGINE_IMAGE_ID" -euo pipefail -c '
+            test "$(id -u)" = 1000
+            command -v podman crun slirp4netns fuse-overlayfs newuidmap >/dev/null
+            test -f /etc/containers/containers.conf.d/90-kiko.conf
+            grep -q "^node:100000:65536$" /etc/subuid
+            grep -q "^node:100000:65536$" /etc/subgid
           '
       - name: Verify single-host release deployment and recovery
         run: python3 deploy/auto/test_deploy.py -v

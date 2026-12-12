@@ -43,11 +43,13 @@ Engine 从受信任的归属 ID 推导路径，拒绝挂载源中的符号链接
 | Engine 配置 | 用途 |
 | --- | --- |
 | `KIKO_SANDBOX_MODE=process` | 默认值。保持原有本机子进程启动方式，适用于本地 Docker Compose（`./start.sh`）与原生启动。 |
-| `KIKO_SANDBOX_MODE=podman` | 在宿主机原生运行的 Agent Engine 上，直接通过本机 rootless Podman 创建环境容器。配置值拼错时 Engine 启动报错。 |
+| `KIKO_SANDBOX_MODE=podman` | 由接单的 Agent Engine 通过 rootless Podman 为每个 Environment 创建隔离容器（支持 Docker 容器内嵌套 Podman 与宿主机原生启动）。配置值拼错时 Engine 启动报错。 |
 | `KIKO_SANDBOX_IMAGE` | 可选。指定已装入该 Engine 的 Podman 存储、含匹配 Runner 和 builtin 的镜像，默认 `localhost/kikoteam/sandbox:local`。 |
 | `KIKO_SANDBOX_BACKEND_URL` | 可选。容器内 Runner 领取配置使用的地址，默认沿用 `KIKO_BACKEND_URL`。macOS 配合 Podman Machine 且 Backend 在宿主回环监听时，可设为 `http://host.containers.internal:<端口>`。 |
 
-**原生 Engine + Rootless Podman（推荐）**　在仓库根目录构建 `sandbox` 镜像（或直接拉取发布的 `ghcr.io/unrealm-ai/kikoteam/sandbox:latest` 并配置 `KIKO_SANDBOX_IMAGE`），再直接在本机以非 root 账号启动 Engine（不使用 Docker Compose 嵌套 Podman-in-Docker + VFS，从而直接获得 overlayfs Copy-on-Write 与完整 cgroups 隔离）：
+**容器内嵌套 Podman（Docker Compose / 生产容器部署）**　官方 `ghcr.io/unrealm-ai/kikoteam/agent-engine` 镜像已内置 rootless Podman（`crun`、`slirp4netns`、`fuse-overlayfs`）及容器内配置，挂载独立命名卷到 `/var/lib/kiko-podman` 即可使用 `overlay` 存储驱动（无需慢速 VFS）。本地部署只需在 `.env` 设置 `KIKO_SANDBOX_MODE=podman` 后运行 `./start.sh`（自动附加 `deploy/local/compose.podman.yaml` 并构建装载本地 `sandbox` 镜像）；生产部署则将 `KIKO_SANDBOX_IMAGE` 指向对应版本的 `ghcr.io/unrealm-ai/kikoteam/sandbox@sha256:...` 并在 `podman-storage` 卷内提前拉取。
+
+**宿主机原生 Engine + Rootless Podman**　也可以直接在本机以非 root 账号启动 Engine，构建或拉取 `sandbox` 镜像后设置 `KIKO_SANDBOX_MODE=podman`：
 
 ```sh
 podman build --target sandbox -f agent-engine/Dockerfile -t localhost/kikoteam/sandbox:local .

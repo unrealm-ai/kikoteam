@@ -94,6 +94,10 @@ if [ -n "${KIKO_RESPONSES_CODEX_WS_URL:-}" ]; then
   export KIKO_CODEX_MCP_BRIDGE_INNER_ORIGIN=${KIKO_CODEX_MCP_BRIDGE_INNER_ORIGIN:-http://127.0.0.1:4188}
 fi
 
+if [ "${KIKO_SANDBOX_MODE:-process}" = podman ]; then
+  mkdir -p -- "${XDG_RUNTIME_DIR:-/tmp/kiko-podman}"
+fi
+
 /opt/kikoteam/agent-engine/bin/agent-engine "$@" &
 engine_pid=$!
 wait "$engine_pid"

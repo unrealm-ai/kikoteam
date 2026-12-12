@@ -120,7 +120,7 @@ load_config() {
     codex_ws_url=${KIKO_LOCAL_CODEX_WS_URL:-}
     codex_ws_token=${KIKO_LOCAL_CODEX_WS_TOKEN:-}
     codex_bridge_port=${KIKO_CODEX_MCP_HOST_PORT:-4188}
-    port=18080 sandbox_mode=${KIKO_SANDBOX_MODE:-process}
+    port=18080 sandbox_mode=${KIKO_SANDBOX_MODE:-process} sandbox_image=${KIKO_SANDBOX_IMAGE:-}
     while IFS= read -r item; do
         value=${item#*=}
         case ${item%%=*} in
@@ -136,13 +136,10 @@ load_config() {
             KIKO_LOCAL_CODEX_WS_TOKEN) codex_ws_token=$value ;;
             KIKO_CODEX_MCP_HOST_PORT) codex_bridge_port=${value:-4188} ;;
             KIKO_SANDBOX_MODE) sandbox_mode=${value:-process} ;;
+            KIKO_SANDBOX_IMAGE) sandbox_image=$value ;;
         esac
     done < "$scratch/config"
-    case $sandbox_mode in
-        process) ;;
-        podman) die 'KIKO_SANDBOX_MODE=podman is for native host Agent Engine with rootless Podman (not Docker Compose); see sandbox-runner/docs/execution-modes.md' ;;
-        *) die 'KIKO_SANDBOX_MODE must be process or podman' ;;
-    esac
+    case $sandbox_mode in process|podman) ;; *) die 'KIKO_SANDBOX_MODE must be process or podman' ;; esac
     if [ -n "$xhs_token" ]; then
         case $xhs_token in *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-]*)
             die 'KIKO_XHS_RUNTIME_TOKEN must be 32+ URL-safe characters' ;;
@@ -409,6 +406,9 @@ stop_codex_watcher() {
 # keys supplied by dotenv; setting/unsetting these in the shell could overwrite
 # its own PATH, readonly variables, or supervisor state.
 compose_exec() {
+    if [ "$sandbox_mode" = podman ]; then
+        set -- -f "$root/deploy/local/compose.podman.yaml" "$@"
+    fi
     if [ "$managed_codex" = yes ]; then
         KIKO_LOCAL_CODEX_DATA_ROOT=$cx_data_root
         KIKO_LOCAL_CODEX_CONNECTION_HOST_DIR=$cx_data_root/connection
@@ -597,6 +597,37 @@ local_first_run() {
     printf '%s\n' '无法自动打开浏览器。请打开工作台，用 kiko@localhost 和本地初始密码登录。' >&2
 }
 
+load_local_podman_sandbox() (
+    ref=localhost/kikoteam/sandbox:local
+    desired=$("$DOCKER" image inspect --format '{{.Id}}' "$ref" 2>/dev/null || :)
+    loaded=$(compose_exec run --rm -T --no-deps --entrypoint sh agent-engine -ec '
+        mkdir -p -- "${XDG_RUNTIME_DIR:-/tmp/kiko-podman}"
+        podman image inspect --format "sha256:{{.Id}}" -- "$1" 2>/dev/null || true
+    ' sh "$ref" 2>/dev/null | tr -d '\r\n' || :)
+    if [ -n "$desired" ] && [ "$desired" = "$loaded" ]; then
+        return 0
+    fi
+    "$DOCKER" save "$ref" | compose_exec run --rm -T --no-deps --entrypoint sh agent-engine -ec '
+        mkdir -p -- "${XDG_RUNTIME_DIR:-/tmp/kiko-podman}"
+        podman load -q
+    '
+)
+
+prepare_podman_sandbox_image() {
+    if [ -z "$sandbox_image" ] || [ "$sandbox_image" = localhost/kikoteam/sandbox:local ]; then
+        run_step '构建 Podman 沙箱镜像' 600 "$DOCKER" build --target sandbox \
+            -f "$root/agent-engine/Dockerfile" -t localhost/kikoteam/sandbox:local "$root" ||
+            die 'Podman 沙箱镜像构建失败。'
+        run_step '装载 Podman 沙箱镜像' 300 load_local_podman_sandbox ||
+            die 'Podman 沙箱镜像装载失败。'
+        return 0
+    fi
+    run_step '准备 Podman 沙箱镜像' 300 compose_exec run --rm -T --no-deps --entrypoint sh agent-engine -ec '
+        mkdir -p -- "${XDG_RUNTIME_DIR:-/tmp/kiko-podman}"
+        podman image exists "$1" || podman pull --quiet "$1"
+    ' sh "$sandbox_image" || die 'Podman 沙箱镜像准备失败。'
+}
+
 start_services() {
     revision='源码归档'
     if exists "$root/.git"; then
@@ -608,6 +639,9 @@ start_services() {
         if [ -s "$scratch/git-status" ]; then revision="${revision}（含本地改动）"; fi
     fi
     compose_step '构建 Web、Backend、Event Hub 和 Engine' 1800 build backend event-hub agent-engine
+    if [ "$sandbox_mode" = podman ]; then
+        prepare_podman_sandbox_image
+    fi
     compose_step '等待旧 Engine 停稳' 110 stop --timeout 90 agent-engine
     compose_step '等待旧 Event Hub 退出' 45 stop --timeout 25 event-hub
     compose_step '启动 Backend、Event Hub 并等待迁移' 360 up -d --no-build --wait --wait-timeout 180 backend event-hub

@@ -31,6 +31,7 @@ class Launcher(unittest.TestCase):
         self.trace = self.root / "trace"
         for name in ("start.sh", ".env.example", "compose.yaml",
                      "tools/local-launcher.sh", "tools/docker-support.sh",
+                     "deploy/local/compose.podman.yaml",
                      "deploy/local/compose.xiaohongshu-backend.yaml",
                      "deploy/local/compose.xiaohongshu.yaml"):
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
@@ -313,10 +314,11 @@ exit 0
         result = self.launch("up", LC_ALL=UTF8_LOCALE, DIRTY_GIT="yes")
         self.assertIn("Git abcdef0（含本地改动）", result.stdout)
 
-    def test_podman_mode_rejected_in_docker_compose_launcher(self):
+    def test_podman_mode_adds_nested_compose_overlay_and_rejects_invalid(self):
         self.launch("init")
         self.cfg.write_text(self.cfg.read_text().replace("KIKO_SANDBOX_MODE=process", "KIKO_SANDBOX_MODE=podman"))
-        self.assertIn("native host Agent Engine", self.launch("status", success=False).stderr)
+        self.launch("status")
+        self.assertIn("deploy/local/compose.podman.yaml", self.trace.read_text())
         self.cfg.write_text(self.cfg.read_text().replace("KIKO_SANDBOX_MODE=podman", "KIKO_SANDBOX_MODE=invalid"))
         self.assertIn("KIKO_SANDBOX_MODE", self.launch("status", success=False).stderr)
 

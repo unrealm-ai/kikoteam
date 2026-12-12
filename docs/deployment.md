@@ -210,12 +210,12 @@ server {
 | `KIKO_ENGINE_ADDRESS` | 否 | `127.0.0.1:8083` | Engine 探针（`/readyz`）监听地址 |
 | `KIKO_ENGINE_CAPACITY` | 否 | `100` | 单实例同时绑定的 Session 上限。已绑定的空闲或受阻 Session 在释放前仍占一个名额 |
 | `KIKO_ENGINE_IDLE_TIMEOUT` | 否 | `1m` | 无后台进程活动时释放空闲 Pi RPC 进程的等待时间 |
-| `KIKO_SANDBOX_MODE` | 否 | `process` | `process` 使用本机进程，`podman` 让宿主机原生运行的 Engine 为每个 Environment 创建 rootless 容器。重启 Engine 后，新旧会话下次启动时都使用接单 Engine 的模式 |
+| `KIKO_SANDBOX_MODE` | 否 | `process` | `process` 使用本机进程，`podman` 让 Engine 为每个 Environment 创建 rootless Podman 容器（支持 Engine 容器内嵌套 Podman 或宿主机原生运行）。重启 Engine 后，新旧会话下次启动时都使用接单 Engine 的模式 |
 | `KIKO_SANDBOX_IMAGE` | 否 | `localhost/kikoteam/sandbox:local` | 指定已装入本地 Podman 存储的 Runner 工具镜像 |
 | `KIKO_SANDBOX_BACKEND_URL` | 否 | `KIKO_BACKEND_URL` | 容器内 Runner 领取当前环境配置的 Backend 地址 |
 | `KIKO_STORAGE_LOCAL_ROOT` | 否 | `~/.kiko`（容器内 `/mnt/kikoteam`） | 持久沙箱与原生会话根目录 |
 
-本地 Docker Compose（`./start.sh`）默认使用 `process` 模式。需要容器隔离时，请以非 root 账号在宿主机原生启动 Agent Engine 并配置 `KIKO_SANDBOX_MODE=podman`，为该节点保留独立的 Podman 存储。[部署配置、隔离范围和存量切换](../sandbox-runner/docs/execution-modes.md)
+本地 Docker Compose（`./start.sh`）默认使用 `process` 模式；在 `.env` 中设置 `KIKO_SANDBOX_MODE=podman` 即可通过 `deploy/local/compose.podman.yaml` 启动容器内嵌套 rootless Podman（使用持久卷 `overlay` 存储，无须 VFS）。生产多实例容器化部署同样可直接使用 `ghcr.io/unrealm-ai/kikoteam/agent-engine`（已内置 Podman）配合 `ghcr.io/unrealm-ai/kikoteam/sandbox` 镜像，或在宿主机原生运行 Engine。[部署配置、隔离范围和存量切换](../sandbox-runner/docs/execution-modes.md)
 
 ## 4. 数据库迁移与平滑升级流程
 

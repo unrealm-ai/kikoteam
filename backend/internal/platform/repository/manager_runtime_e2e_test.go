@@ -466,8 +466,23 @@ func testManagerRuntime(t *testing.T, mode string) {
 	auth := &service.AuthService{Store: &AuthStore{DB: db}}
 	mux := http.NewServeMux()
 	backend := httptest.NewUnstartedServer(mux)
+	podmanMode := os.Getenv("KIKO_SANDBOX_MODE") == "podman"
+	if podmanMode || mode == "switch" {
+		if err := backend.Listener.Close(); err != nil {
+			t.Fatal(err)
+		}
+		l, err := net.Listen("tcp4", "0.0.0.0:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		backend.Listener = l
+	}
 	defer backend.Close()
-	origin := "http://" + backend.Listener.Addr().String()
+	_, backendPort, err := net.SplitHostPort(backend.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin := "http://" + net.JoinHostPort("127.0.0.1", backendPort)
 	if mode == "workspace-mcp" {
 		mountWorkspaceMCPFixture(t, mux, db, auth, agents, models, capabilities, svc, origin, root)
 	}
@@ -521,13 +536,9 @@ func testManagerRuntime(t *testing.T, mode string) {
 	hubToken := strings.Repeat("h", 40)
 	(&managercontroller.ChannelServer{Store: store, Manager: svc, Token: hubToken}).Routes(mux)
 	backend.Start()
-	podmanMode := os.Getenv("KIKO_SANDBOX_MODE") == "podman"
+	backend.URL = origin
 	if podmanMode || mode == "switch" {
-		_, port, e := net.SplitHostPort(backend.Listener.Addr().String())
-		if e != nil {
-			t.Fatal(e)
-		}
-		t.Setenv("KIKO_SANDBOX_BACKEND_URL", "http://"+net.JoinHostPort("host.containers.internal", port))
+		t.Setenv("KIKO_SANDBOX_BACKEND_URL", "http://"+net.JoinHostPort("host.containers.internal", backendPort))
 	}
 	dispatchCtx, stopDispatch := context.WithCancel(ctx)
 	dispatchDone := make(chan struct{})
@@ -862,7 +873,13 @@ func testManagerRuntime(t *testing.T, mode string) {
 				args = []string{"pause", oldContainer}
 			}
 			if out, err := exec.CommandContext(ctx, "podman", args...).CombinedOutput(); err != nil {
-				t.Fatalf("inject container fault: %v %s", err, out)
+				if mode == "container-unresponsive" && strings.Contains(string(out), "cannot pause without using Cgroups") {
+					if stopOut, stopErr := exec.CommandContext(ctx, "podman", "kill", "--signal", "SIGSTOP", oldContainer).CombinedOutput(); stopErr != nil {
+						t.Fatalf("inject container fault: %v %s", stopErr, stopOut)
+					}
+				} else {
+					t.Fatalf("inject container fault: %v %s", err, out)
+				}
 			}
 		} else {
 			stopSignal = os.Kill

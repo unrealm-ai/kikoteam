@@ -85,5 +85,29 @@ RUN node --input-type=module -e "await import('file:///opt/kikoteam/agent-engine
 USER node
 ENTRYPOINT ["/bin/bash", "/opt/kikoteam/agent-engine/scripts/with-codex.sh"]
 
-# Keep the existing default image and its build path for process deployments.
+# Default published Engine image supports both KIKO_SANDBOX_MODE=process
+# (default) and KIKO_SANDBOX_MODE=podman (nested rootless Podman inside the
+# Engine container with overlay storage on a persistent volume).
 FROM process-engine AS agent-engine
+USER root
+ARG ENGINE_UID=1000
+ARG ENGINE_GID=1000
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    podman uidmap libcap2-bin slirp4netns passt fuse-overlayfs crun iptables \
+    && rm -rf /var/lib/apt/lists/* \
+    && chmod u-s /usr/bin/newuidmap /usr/bin/newgidmap \
+    && setcap cap_setuid=ep /usr/bin/newuidmap \
+    && setcap cap_setgid=ep /usr/bin/newgidmap
+RUN if [ "$ENGINE_GID" != 1000 ]; then groupmod -o -g "$ENGINE_GID" node; fi \
+    && if [ "$ENGINE_UID" != 1000 ] || [ "$ENGINE_GID" != 1000 ]; then usermod -o -u "$ENGINE_UID" -g "$ENGINE_GID" node; fi \
+    && echo 'node:100000:65536' > /etc/subuid \
+    && echo 'node:100000:65536' > /etc/subgid \
+    && install -d -o node -g node -m 0755 /home/node \
+    && install -d -o node -g node -m 0700 /mnt/kikoteam \
+    && install -d -o node -g node -m 0711 /var/lib/kiko-podman /var/lib/kiko-podman/containers /var/lib/kiko-podman/containers/storage
+COPY deploy/local/podman-containers.conf /etc/containers/containers.conf.d/90-kiko.conf
+ENV HOME=/home/node \
+    XDG_RUNTIME_DIR=/tmp/kiko-podman \
+    XDG_DATA_HOME=/var/lib/kiko-podman
+USER node
+ENTRYPOINT ["/bin/bash", "/opt/kikoteam/agent-engine/scripts/with-codex.sh"]

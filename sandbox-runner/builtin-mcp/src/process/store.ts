@@ -23,6 +23,8 @@ import type {
 } from './model.js';
 import { resultObject } from './result.js';
 
+const currentProcesses = "json_extract(body, '$.instance_released') IS NOT 1";
+
 const SCHEMA = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE processes (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, body TEXT NOT NULL);
@@ -302,6 +304,22 @@ export class ProcessStore {
     this.touchActivity();
   }
 
+  // Called under the ledger's exclusive lock. A retired container's commands
+  // keep their recorded outcomes, but no longer count as current activity.
+  enterContainerGeneration(): boolean {
+    const next = this.config.container_generation ?? '';
+    const old = this.get("SELECT value FROM meta WHERE key='container_generation'")?.value;
+    if ((old ?? '') === next) return false;
+    this.run(
+      "INSERT INTO meta VALUES ('container_generation', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      next,
+    );
+    if (!old) return false;
+    this.run("DELETE FROM meta WHERE key IN ('activity_uncertain', 'pending_files')");
+    this.touchActivity();
+    return true;
+  }
+
   recoverFileCalls(): void {
     if (this.counter('pending_files') === 0) return;
     this.markActivityUnknown();
@@ -317,7 +335,7 @@ export class ProcessStore {
       const row = this.get(`WITH facts AS (
         SELECT body, json_extract(body, '$.state') AS state,
           json_extract(body, '$.group_quiescent') AS quiet,
-          json_extract(body, '$.output_closed') AS closed FROM processes
+          json_extract(body, '$.output_closed') AS closed FROM processes WHERE ${currentProcesses}
       ) SELECT
         COALESCE(SUM(state IN ('starting','running','terminating') OR (quiet = 0 AND state = 'exited')), 0) AS active,
         COALESCE(SUM(state IS NULL
@@ -374,7 +392,7 @@ export class ProcessStore {
 
   unresolved(): ProcessRecord[] {
     return this.all(
-      "SELECT body FROM processes WHERE json_extract(body, '$.group_quiescent') IS NOT 1 OR json_extract(body, '$.output_closed') IS NOT 1",
+      `SELECT body FROM processes WHERE ${currentProcesses} AND (json_extract(body, '$.group_quiescent') IS NOT 1 OR json_extract(body, '$.output_closed') IS NOT 1)`,
     ).map((row) => decode<ProcessRecord>(row)!);
   }
 

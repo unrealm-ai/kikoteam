@@ -9,6 +9,7 @@ const FLAGS = new Set([
   '--session-id',
   '--sandbox-instance-id',
   '--runner-boot-id',
+  '--container-generation',
   '--state-dir',
   '--runtime-dir',
   '--connection-id',
@@ -64,7 +65,11 @@ export function configuration(args: string[], env: NodeJS.ProcessEnv) {
     if (!value) throw new Error('Incomplete process launch configuration.');
     return value;
   };
+  const generation = flags.get('--container-generation');
+  if (generation !== undefined && !/^[1-9][0-9]*$/.test(generation))
+    throw new Error('Invalid container generation.');
   const process: ProcessConfig = {
+    container_generation: generation,
     workspace_id: required('--workspace-id'),
     session_id: required('--session-id'),
     environment_instance_id: required('--sandbox-instance-id'),

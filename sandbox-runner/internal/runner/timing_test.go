@@ -38,7 +38,7 @@ func TestWarmBindingDiagnosticsSeparatePrepareAndWindow(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("{}"))}, nil
 	})}
-	s := &server{scope: env, config: Config{SandboxID: env.ID, EngineID: env.EngineID, BackendURL: upstream.URL,
+	s := &server{scope: env, config: Config{EnvironmentID: env.ID, EngineID: env.EngineID, BackendURL: upstream.URL,
 		ConfigToken: "fixture-backend-token", ManagementToken: "fixture-management-token"},
 		log: slog.New(slog.NewJSONHandler(&logs, nil)), backend: upstream.Client(), bindings: map[string]*binding{
 			session: {client: internal, done: make(chan struct{}), url: "http://localhost:1234/fixture-mcp", token: "fixture-mcp-token"},

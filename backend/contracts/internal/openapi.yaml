@@ -315,32 +315,33 @@ paths:
       - $ref: '#/components/parameters/engine'
     get:
       operationId: listManagedSandboxes
-      description: Engine deployment credential required. Lists its managed environments independently of Session assignments. Includes a scoped Runner configuration token; never log it. Repeated reads have no effects.
+      description: Lists this Engine's environments with their scoped Runner configuration tokens.
       responses:
         '200':
           description: Managed environments and reclaim authorization.
           content:
             application/json:
-              schema: {type: object, required: [items], properties: {items: {type: array, items: {$ref: '#/components/schemas/Sandbox'}}}}
+              schema: {type: object, required: [items], properties: {items: {type: array, items: {$ref: '#/components/schemas/Environment'}}}}
         default: {$ref: '#/components/responses/Error'}
-  /api/internal/v1/sandbox-instances/{sandbox_id}/config:
+  /api/internal/v1/sandbox-instances/{environment_id}/config:
     parameters:
-      - $ref: '#/components/parameters/sandbox'
+      - $ref: '#/components/parameters/environment'
     get:
       operationId: getRunnerConfig
       security: [{runnerBearer: []}]
-      description: Only the limited configuration token bound to this Sandbox and manager Engine is accepted. Rechecks current ownership. No model or platform credentials. Archived environments allow cleanup, never opening execution windows.
+      description: Only the limited configuration token bound to this Environment and manager Engine is accepted. Rechecks current ownership. No model or platform credentials. Archived environments allow cleanup, never opening execution windows.
       parameters:
         - {name: engine_id, in: query, required: true, schema: {type: string, format: uuid}}
+        - {name: instance_generation, in: query, description: Required for a Podman Runner., schema: {type: string, pattern: '^[1-9][0-9]*$'}}
       responses:
-        '200': {description: Current trusted scope., content: {application/json: {schema: {$ref: '#/components/schemas/Sandbox'}}}}
+        '200': {description: Current trusted scope., content: {application/json: {schema: {$ref: '#/components/schemas/Environment'}}}}
         default: {$ref: '#/components/responses/Error'}
-  /api/internal/v1/sandbox-instances/{sandbox_id}/state:
+  /api/internal/v1/sandbox-instances/{environment_id}/state:
     parameters:
-      - $ref: '#/components/parameters/sandbox'
+      - $ref: '#/components/parameters/environment'
     post:
       operationId: reportSandboxState
-      description: Current manager reports observed state after process actions. Repeated identical reports are safe. Stopped is rejected while any owned Session assignment, active or unknown work, or unapplied stop remains. No PID-based recovery.
+      description: The manager binds the container ID before start and reports observed state. A Podman manager reports lost to release its generation and return pending work to the scheduler. A late exit may settle only its matching historical instance.
       requestBody:
         required: true
         content:
@@ -351,7 +352,9 @@ paths:
               required: [engine_id, state]
               properties:
                 engine_id: {type: string, format: uuid}
-                state: {enum: [ready, stopped, unknown]}
+                instance_generation: {type: string, pattern: '^[1-9][0-9]*$'}
+                provider_instance_id: {type: string, maxLength: 256, description: Podman supplies its full lowercase container ID.}
+                state: {enum: [preparing, ready, stopped, unknown, lost]}
       responses:
         '200': {description: State recorded., content: {application/json: {schema: {type: object, required: [accepted], properties: {accepted: {type: boolean}}}}}}
         default: {$ref: '#/components/responses/Error'}
@@ -370,6 +373,7 @@ paths:
               properties:
                 engine_id: {type: string, format: uuid}
                 host_id: {type: string, minLength: 1, maxLength: 256}
+                sandbox_mode: {enum: [process, podman], default: process}
                 endpoint: {type: string, format: uri}
                 capacity: {type: integer, minimum: 1, maximum: 1000}
                 heartbeat_seq: {type: string, pattern: '^[0-9]+$'}
@@ -539,9 +543,9 @@ paths:
         default: {$ref: '#/components/responses/Error'}
 components:
   schemas:
-    Sandbox:
+    Environment:
       type: object
-      required: [sandbox_id, workspace_id, agent_id, engine_id, lifecycle, state, reclaim_allowed, sessions]
+      required: [environment_id, sandbox_mode, instance_generation, workspace_id, agent_id, engine_id, lifecycle, state, reclaim_allowed, sessions]
       oneOf:
         - required: [conversation_id]
           not: {anyOf: [{required: [task_space_id]}, {required: [task_id]}, {required: [sandbox_session_id]}]}
@@ -551,7 +555,12 @@ components:
           properties: {lifecycle: {const: archived}, legacy_task_directory: {const: true}}
           not: {anyOf: [{required: [conversation_id]}, {required: [sandbox_session_id]}]}
       properties:
-        sandbox_id: {type: string, format: uuid}
+        environment_id: {type: string, format: uuid, description: Stable across runtime replacements.}
+        sandbox_id: {type: string, format: uuid, deprecated: true, description: Compatibility alias of environment_id.}
+        sandbox_mode: {enum: [process, podman], description: Execution mode of this instance generation.}
+        instance_generation: {type: string, pattern: '^[1-9][0-9]*$'}
+        provider_instance_id: {type: string, description: Physical resource bound to this generation.}
+        restore_workspace: {type: boolean, default: false, description: A previously bound container requires the original durable directories.}
         workspace_id: {type: string, format: uuid}
         agent_id: {type: string, format: uuid}
         conversation_id: {type: string, format: uuid}
@@ -597,7 +606,7 @@ components:
   parameters:
     engine: {name: engine_id, in: path, required: true, schema: {type: string, format: uuid}}
     session: {name: session_id, in: path, required: true, schema: {type: string, format: uuid}}
-    sandbox: {name: sandbox_id, in: path, required: true, schema: {type: string, format: uuid}}
+    environment: {name: environment_id, in: path, required: true, schema: {type: string, format: uuid}}
   responses:
     Error:
       description: 400 invalid_argument; 401 unauthenticated; 404 resource_not_found; 409 engine_identity_conflict/assignment_unresolved; 422 configuration_unusable; 503 dependency_unavailable.

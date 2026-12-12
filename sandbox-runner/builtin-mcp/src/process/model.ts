@@ -18,6 +18,7 @@ export interface ProcessContext {
 // Supplied by the trusted launcher, never by a tool argument. Runtime is not a
 // process ownership key: a later authorized Runtime can manage the same Session.
 export interface ProcessConfig {
+  container_generation?: string;
   activity_source?: ActivitySource;
   workspace_id: string;
   session_id: string;
@@ -58,6 +59,7 @@ export interface ProcessCompletion {
 }
 
 export interface ProcessRecord extends ProcessSummary {
+  instance_released?: boolean;
   owner_boot: string;
   executor_boot_id: string;
   origin: ProcessContext;
@@ -154,5 +156,5 @@ export function summary(record: ProcessRecord): ProcessSummary {
 }
 
 export function retainsEnvironment(record: ProcessRecord): boolean {
-  return record.group_quiescent !== true || !record.output_closed;
+  return !record.instance_released && (record.group_quiescent !== true || !record.output_closed);
 }

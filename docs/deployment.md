@@ -210,7 +210,12 @@ server {
 | `KIKO_ENGINE_ADDRESS` | 否 | `127.0.0.1:8083` | Engine 探针（`/readyz`）监听地址 |
 | `KIKO_ENGINE_CAPACITY` | 否 | `100` | 单实例同时绑定的 Session 上限。已绑定的空闲或受阻 Session 在释放前仍占一个名额 |
 | `KIKO_ENGINE_IDLE_TIMEOUT` | 否 | `1m` | 无后台进程活动时释放空闲 Pi RPC 进程的等待时间 |
+| `KIKO_SANDBOX_MODE` | 否 | `process` | `process` 使用本机进程，`podman` 让接单的 Engine 为每个 Environment 创建 rootless 容器。重启 Engine 后，新旧会话下次启动时都使用接单 Engine 的模式 |
+| `KIKO_SANDBOX_IMAGE` | 否 | Compose 随构建导入，原生 Engine 使用 `localhost/kikoteam/sandbox:local` | 指定已装入本地 Podman 存储的 Runner 工具镜像 |
+| `KIKO_SANDBOX_BACKEND_URL` | 否 | `KIKO_BACKEND_URL` | 容器内 Runner 领取当前环境配置的 Backend 地址 |
 | `KIKO_STORAGE_LOCAL_ROOT` | 否 | `~/.kiko`（容器内 `/mnt/kikoteam`） | 持久沙箱与原生会话根目录 |
+
+本地部署在 `.env` 选择模式后运行 `./start.sh`。使用 Podman 的节点以非 root 账号启动 Engine，并为该节点保留独立的 Podman 存储。[部署配置、隔离范围和存量切换](../sandbox-runner/docs/execution-modes.md)
 
 ## 4. 数据库迁移与平滑升级流程
 

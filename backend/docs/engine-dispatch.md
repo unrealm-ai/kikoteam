@@ -20,7 +20,7 @@ backend 负责 Engine 注册、心跳、容量预留、Session 分配及失联�
 
 execution_scope 是部署侧的执行池边界，不是用户可填写的 Sandbox 参数。capabilities 表达兼容的运行时、环境后端和协议能力。capacity 计量可驻留的会话运行实例；预留、准备、活跃、空闲驻留和释放中的分配均占槽位。reported_count 只用于对账，不覆盖事务维护的 allocated_count。
 
-部署负责将同一份支持跨宿主 POSIX 文件锁的持久存储挂载到 Backend 和所有 Engine。host_id 用于诊断。调度依据引擎健康状态、容量和沙箱管理权选择实例，直接复用原项目与 Session 目录。
+Backend 和各 Engine 使用同一份支持 POSIX 文件锁的持久存储。调度按原有健康状态、容量和环境管理权放置 Session。已有 Environment 在旧实例交接后，下一代使用接单 Engine 当前的运行模式。`host_id` 记录本次放置的节点。实例身份和故障恢复见[Environment 执行模式](../../sandbox-runner/docs/execution-modes.md)。
 
 Engine 注册状态为 reconciling → ready；ready 可进入 draining 或 lost。失联后恢复通信先回到 reconciling，不能凭一条心跳直接恢复旧归属。accepting=false 阻止新分配，不自动中止已有轮次。缩小 capacity 到当前占用以下时停止新增预留，不驱逐已有会话。
 
@@ -42,13 +42,15 @@ assignment 状态为 reserved → active → releasing → released；异常可�
 
 ### 业务会话的环境放置
 
-首版环境为[Mac/Linux 裸 Sandbox](../../sandbox-runner/docs/local-sandbox.md)，host_id 表示 Engine 所在本机。创建动作只是建立/核对稳定 project/state 目录并启动同账号 Runner 子进程，不接容器或独立环境服务，不提供安全隔离。Backend 保存的身份、授权及放置只裁决业务关系，不构成操作系统隔离。容器扩展留后续。
+同一套分配流程支持[本机进程](../../sandbox-runner/docs/local-sandbox.md)和[Podman 容器](../../sandbox-runner/docs/execution-modes.md)。Engine 启动时登记执行模式，Backend 按每一代的实际放置记录模式。归属和状态由 Backend 核验，运行实例由接单的 Engine 创建和回收。
 
 首个 chat 或 task 待执行时，Backend 为 Conversation 登记唯一沙箱和管理 Engine。同会话的 chat 和 task 共用当前管理者，健康管理者容量已满时继续排队。
 
 周期调度检查待处理任务的沙箱管理者。管理者停接或失联时，Backend 在事务内锁定原沙箱记录，核实交接条件，选择有容量的新引擎，更新管理者并递增 Session 分配代次。旧实例的迟到写入仍受当前归属校验。
 
-Engine 在注册前锁住 `<root>/temp/runtime/<engine_instance_id>.lock`。Pi、Runner 和 builtin 继承文件描述符，Backend 接管时尝试获取同一文件的锁。存储布局升级前的实例锁保存在 `<root>/state/engines/instances/`。Backend 按实例 ID 检查这两个目录，至少找到一个原锁文件且所有找到的锁均可独占时，才能按实例已退出处理。Runner 发现父 Engine 退出会收尾，Pi 收到 RPC 输入关闭后退出。旧实例没有锁文件时，仅接受已停接、沙箱为 `stopped` 或 `preparing`、全部任务分配及工具活动已收尾的交接。状态不明时任务详情显示恢复原因。数据库加停止确认的接管协议归入[后续 OSS 改造](../../docs/architecture/storage-paths.md#7-验收与旧设计协调)。
+进程模式的 Engine 在注册前锁住 `<root>/temp/runtime/<engine_instance_id>.lock`。Pi、Runner 和 builtin 继承文件描述符，Backend 接管时尝试获取同一文件的锁。存储布局升级前的实例锁保存在 `<root>/state/engines/instances/`。Backend 按实例 ID 检查这两个目录，至少找到一个原锁文件且所有找到的锁均可独占时，才能按实例已退出处理。Runner 发现父 Engine 退出会收尾，Pi 收到 RPC 输入关闭后退出。旧实例没有锁文件时，仅接受已停接、沙箱为 `stopped` 或 `preparing`、全部任务分配及工具活动已收尾的交接。状态不明时任务详情显示恢复原因。数据库加停止确认的接管协议归入[后续 OSS 改造](../../docs/architecture/storage-paths.md#7-验收与旧设计协调)。
+
+Podman 模式下，Engine 心跳超过 15 秒或管理 Engine 上报单个容器失联时，Backend 在一次事务中释放对应代次和它的 Session 分配。已有 Turn 或队列进入原调度流程。有容量的 Engine 可在共享存储上的任一节点创建新实例。空闲会话在下一条输入到达时恢复。
 
 跨存储布局保留旧对话时，在启用新调度器前完成该会话的数据恢复。核对平台保存的原生身份与 Pi 历史首行，保留原 JSONL，只更新 `session.json` 指向的文件路径。恢复 Runner 账本时核对工作区、Session、Sandbox 以及进程收尾记录；SQLite 的 `meta.scope` 和 `initialized` 标记均包含账本绝对路径，两者必须与恢复位置一致。接管复用持久化队列里原来的 Input；历史远程工具调用缺失的回执继续保留待核对状态。
 
@@ -118,7 +120,7 @@ Session 创建必须明确 mode。chat 的有效 Harness 固定为 Pi、模型�
 
 Engine 向 backend 领取配置；backend 根据 Session 快照固定 Agent、ModelProfile、能力包来源及包内 Skill / Plugin 版本，结合实际 Input 提交主体重验当前使用权限。空闲恢复先核验 Session 访问身份，开始下一条 Input 时必须核验该输入主体，不能始终借创建者权限执行。
 
-仅 Backend 登记的管理 Engine 可以按固定 sandbox_instance_id 创建/找到本机目录并启动 Runner 子进程。Backend 核验父级准入、管理身份后提供限范围配置领取凭据，通过本机启动参数或受控配置注入；不增加远程环境供应方。重复准备复用原实例，父归档交错时关闭准入并核对已创建资源，不让迟到 ready 重新开放执行。启动载荷和环境管理接口仍需转为机器契约，容器供应方留后续扩展。
+Backend 登记的管理 Engine 按 `environment_id` 和实例代次准备本机进程或 Podman 容器。Backend 校验归属和准入后签发限定凭据。重复准备复用本代实例，父级归档后仅允许收尾。换代时采用新管理 Engine 的模式。
 
 Runner 启动即从环境级 config 路由领取材料，不等待 Engine 另发首次准备通知。配置包含 employee_id、conversation_id、sandbox_instance_id/环境代次、管理 Engine/身份修订及获准 task_id/session_id 清单；每个 Session 分别装配固定版本和授权，不合并权限，不含模型凭据。启动和新增参与者均核验父级准入；归档后的状态核对/收尾仍允许，不再提供新执行授权。Engine 管理、Runner 配置领取和 Harness MCP 凭据分别限定用途。
 

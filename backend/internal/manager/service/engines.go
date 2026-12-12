@@ -2,10 +2,13 @@ package service
 
 import (
 	"context"
+
 	platform "github.com/unrealm-ai/kikoteam/backend/internal/platform/service"
+	"github.com/unrealm-ai/kikoteam/contracts/environment"
 )
 
 type Engine struct {
+	SandboxMode  string `json:"sandbox_mode,omitempty"`
 	ID           string `json:"engine_id"`
 	HostID       string `json:"host_id"`
 	Endpoint     string `json:"endpoint"`
@@ -116,38 +119,8 @@ type EngineStore interface {
 	Assignments(context.Context, string) ([]Assignment, error)
 	HarnessConfig(context.Context, string, string, string, int64, string) (HarnessConfig, string, error)
 	Release(context.Context, string, string, string, int64) error
-	Sandboxes(context.Context, string) ([]Sandbox, error)
-	SandboxState(context.Context, string, string, string) error
-}
-
-// Sandbox is a limited Runner configuration; it never contains model keys.
-type Sandbox struct {
-	ID                  string           `json:"sandbox_id"`
-	WorkspaceID         string           `json:"workspace_id"`
-	AgentID             string           `json:"agent_id"`
-	ConversationID      string           `json:"conversation_id,omitempty"`
-	TaskSpaceID         string           `json:"task_space_id,omitempty"`
-	TaskID              string           `json:"task_id,omitempty"`
-	SessionID           string           `json:"sandbox_session_id,omitempty"`
-	LegacyTaskDirectory bool             `json:"legacy_task_directory,omitempty"`
-	EngineID            string           `json:"engine_id"`
-	Lifecycle           string           `json:"lifecycle"`
-	State               string           `json:"state"`
-	ReclaimAllowed      bool             `json:"reclaim_allowed"`
-	ConfigToken         string           `json:"config_token,omitempty"`
-	Sessions            []SandboxSession `json:"sessions"`
-}
-type SandboxSession struct {
-	Chat           bool    `json:"chat,omitempty"`
-	ChatTurnID     *string `json:"chat_turn_id,omitempty"`
-	ConversationID string  `json:"conversation_id,omitempty"`
-	TaskSpaceID    string  `json:"task_space_id,omitempty"`
-	TaskID         string  `json:"task_id,omitempty"`
-	SessionID      string  `json:"session_id"`
-	AssignmentID   *string `json:"assignment_id"`
-	Generation     int64   `json:"generation,string"`
-	Lifecycle      string  `json:"lifecycle"`
-	EngineID       *string `json:"engine_id"`
+	Sandboxes(context.Context, string, string) ([]environment.Descriptor, error)
+	ReportEnvironment(context.Context, string, environment.Report) error
 }
 
 // GenerationScope binds a platform tool to its authorized turn and plugin version.

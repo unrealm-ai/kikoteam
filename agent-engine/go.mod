@@ -9,6 +9,7 @@ require (
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.3 // indirect
+	github.com/unrealm-ai/kikoteam/contracts/environment v0.0.0
 	github.com/unrealm-ai/kikoteam/contracts/mcp v0.0.0
 	github.com/unrealm-ai/kikoteam/contracts/prompts v0.0.0
 	github.com/unrealm-ai/kikoteam/shared/localcodex v0.0.0
@@ -18,6 +19,7 @@ require (
 )
 
 replace (
+	github.com/unrealm-ai/kikoteam/contracts/environment => ../contracts/environment
 	github.com/unrealm-ai/kikoteam/contracts/mcp => ../contracts/mcp
 	github.com/unrealm-ai/kikoteam/contracts/prompts => ../contracts/prompts
 	github.com/unrealm-ai/kikoteam/shared/localcodex => ../shared/localcodex

@@ -5,37 +5,24 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
 	"io"
 	"net/http"
 	"strconv"
+
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
+	"github.com/unrealm-ai/kikoteam/contracts/environment"
 )
 
-type Sandbox struct {
-	ID                  string `json:"sandbox_id"`
-	WorkspaceID         string `json:"workspace_id"`
-	AgentID             string `json:"agent_id"`
-	TaskSpaceID         string `json:"task_space_id,omitempty"`
-	TaskID              string `json:"task_id,omitempty"`
-	SessionID           string `json:"sandbox_session_id,omitempty"`
-	LegacyTaskDirectory bool   `json:"legacy_task_directory,omitempty"`
-	ConversationID      string `json:"conversation_id"`
-	EngineID            string `json:"engine_id"`
-	Lifecycle           string `json:"lifecycle"`
-	State               string `json:"state"`
-	ConfigToken         string `json:"config_token"`
-	ReclaimAllowed      bool   `json:"reclaim_allowed"`
-}
-
-func (b *Backend) Sandboxes(ctx context.Context) ([]Sandbox, error) {
+func (b *Backend) Sandboxes(ctx context.Context) ([]environment.Descriptor, error) {
 	var v struct {
-		Items []Sandbox `json:"items"`
+		Items []environment.Descriptor `json:"items"`
 	}
 	err := b.Call(ctx, "GET", "/engines/"+b.EngineID+"/sandboxes", nil, &v)
 	return v.Items, err
 }
-func (b *Backend) SandboxState(ctx context.Context, id, state string) error {
-	return b.Call(ctx, "POST", "/sandbox-instances/"+id+"/state", map[string]string{"engine_id": b.EngineID, "state": state}, nil)
+func (b *Backend) SandboxState(ctx context.Context, v environment.Descriptor, state string) error {
+	report := environment.Report{EngineID: b.EngineID, State: state, Generation: v.Generation, ProviderID: v.ProviderID}
+	return b.Call(ctx, "POST", "/sandbox-instances/"+v.ID+"/state", report, nil)
 }
 
 type Runner struct {
@@ -97,6 +84,9 @@ func (r *Runner) Call(ctx context.Context, method, path string, in, out any) err
 func (r *Runner) Prepare(ctx context.Context, id string) (Endpoint, error) {
 	var v Endpoint
 	err := r.Call(ctx, "POST", "/sessions/"+id+"/prepare", nil, &v)
+	if err == nil && v.URL == "/sessions/"+id+"/mcp" {
+		v.URL = r.URL + v.URL
+	}
 	return v, err
 }
 func (r *Runner) Open(ctx context.Context, w repository.Work, turn, harness string) error {

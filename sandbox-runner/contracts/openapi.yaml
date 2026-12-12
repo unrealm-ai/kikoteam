@@ -1,10 +1,50 @@
 openapi: 3.1.0
 info:
-  title: Bare Sandbox Runner management
+  title: Environment Runner
   version: 1.0.0
-  description: Loopback only, separate random Engine management credential. Configuration is fetched from Backend with a scoped Runner token. No browser or MCP token is accepted. Requests are bounded; a timeout does not prove cleanup.
+  description: The Engine uses its loopback interface in both modes. A container publishes one Runner port on that interface. Management and builtin MCP each authenticate their own bearer credentials.
 security: [{managementBearer: []}]
 paths:
+  /identity:
+    get:
+      operationId: readContainerRunnerIdentity
+      description: The Engine verifies the Runner identity at startup and reuses this endpoint to check container liveness.
+      responses:
+        '200':
+          description: Identity of this Runner boot.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [environment_id, engine_id, instance_generation, boot_id]
+                properties:
+                  environment_id: {type: string, format: uuid}
+                  engine_id: {type: string, format: uuid}
+                  instance_generation: {type: string, pattern: '^[1-9][0-9]*$'}
+                  boot_id: {type: string, format: uuid}
+        default: {$ref: '#/components/responses/Failure'}
+  /sessions/{session_id}/mcp:
+    parameters: [{$ref: '#/components/parameters/session'}]
+    get:
+      operationId: readContainerBuiltinStream
+      security: [{sessionBearer: []}]
+      responses:
+        '200': {description: Event stream when supported by the builtin transport.}
+        default: {description: Rejected by Runner or builtin.}
+    post:
+      operationId: callContainerBuiltin
+      security: [{sessionBearer: []}]
+      description: Forwards Streamable HTTP to the prepared Session builtin. The builtin verifies token and execution window. The proxy accepts the published loopback Host and rejects browser origins.
+      responses:
+        '200': {description: MCP response or event stream.}
+        '202': {description: MCP notification accepted.}
+        default: {description: Rejected by Runner or builtin.}
+    delete:
+      operationId: closeContainerBuiltinTransport
+      security: [{sessionBearer: []}]
+      responses:
+        '200': {description: MCP transport session closed when supported by the builtin.}
+        default: {description: Rejected by Runner or builtin.}
   /sessions/{session_id}/prepare:
     parameters: [{$ref: '#/components/parameters/session'}]
     post:
@@ -15,7 +55,7 @@ paths:
           description: Sensitive endpoint for Engine configuration only.
           content:
             application/json:
-              schema: {type: object, required: [url, token], properties: {url: {type: string, format: uri}, token: {type: string}}}
+              schema: {type: object, required: [url, token], properties: {url: {type: string, format: uri-reference, description: Container endpoints are relative to the authenticated Runner origin.}, token: {type: string}}}
         default: {$ref: '#/components/responses/Failure'}
   /sessions/{session_id}/execution-window:
     parameters: [{$ref: '#/components/parameters/session'}]
@@ -107,6 +147,7 @@ paths:
         default: {$ref: '#/components/responses/Failure'}
 components:
   securitySchemes:
+    sessionBearer: {type: http, scheme: bearer}
     managementBearer: {type: http, scheme: bearer}
   parameters:
     session: {name: session_id, in: path, required: true, schema: {type: string, format: uuid}}

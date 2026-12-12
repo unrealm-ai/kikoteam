@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -22,10 +23,12 @@ import (
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/runtime"
+	"github.com/unrealm-ai/kikoteam/contracts/environment"
 )
 
 type Config struct {
 	DSN, BackendURL, Token, Address, HostID, Root, RepoRoot string
+	SandboxMode, SandboxImage, SandboxBackendURL            string
 	Capacity                                                int
 	Idle                                                    time.Duration
 }
@@ -78,6 +81,25 @@ func Load() (Config, error) {
 		if err != nil || c.Idle < time.Second {
 			return c, errors.New("invalid Engine idle timeout")
 		}
+	}
+	c.SandboxMode = os.Getenv("KIKO_SANDBOX_MODE")
+	switch c.SandboxMode {
+	case "", environment.Process:
+		c.SandboxMode = environment.Process
+	case environment.Podman:
+		c.SandboxImage = os.Getenv("KIKO_SANDBOX_IMAGE")
+		if c.SandboxImage == "" {
+			c.SandboxImage = "localhost/kikoteam/sandbox:local"
+		}
+		c.SandboxBackendURL = strings.TrimRight(os.Getenv("KIKO_SANDBOX_BACKEND_URL"), "/")
+		if c.SandboxBackendURL != "" {
+			u, e := url.Parse(c.SandboxBackendURL)
+			if e != nil || u.Host == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || (u.Scheme != "http" && u.Scheme != "https") {
+				return c, errors.New("invalid KIKO_SANDBOX_BACKEND_URL")
+			}
+		}
+	default:
+		return c, errors.New("KIKO_SANDBOX_MODE must be process or podman")
 	}
 	return c, nil
 }
@@ -155,21 +177,30 @@ func Run(ctx context.Context, c Config, log *slog.Logger) error {
 		}
 	}()
 	id := runtime.NewID()
-	lifetime, err := lockLifetime(c.Root, id)
-	if err != nil {
-		return &runtimeFailure{"lock_engine_lifetime", err}
+	if err := os.MkdirAll(c.Root, 0700); err != nil {
+		return &runtimeFailure{"prepare_storage_root", err}
 	}
-	defer func() { _ = lifetime.Close() }() //nolint:errcheck // The kernel releases this descriptor on exit.
 	if err := runtime.ValidateNodeRoots(c.Root); err != nil {
 		return &runtimeFailure{"validate_storage_roots", err}
 	}
 	backend := &integration.Backend{URL: c.BackendURL, Token: c.Token, EngineID: id, HTTP: &http.Client{Timeout: 15 * time.Second}}
-	sandboxes := &runtime.Sandboxes{Backend: backend, Lifetime: lifetime, Root: c.Root, Binary: filepath.Join(c.RepoRoot, "sandbox-runner/bin/sandbox-runner"), Builtin: filepath.Join(c.RepoRoot, "sandbox-runner/builtin-mcp/dist/http-main.js"), Log: log}
+	sandboxes := &runtime.Sandboxes{Backend: backend, Root: c.Root, Binary: filepath.Join(c.RepoRoot, "sandbox-runner/bin/sandbox-runner"), Builtin: filepath.Join(c.RepoRoot, "sandbox-runner/builtin-mcp/dist/http-main.js"), Log: log}
+	if c.SandboxMode == environment.Podman {
+		sandboxes.Podman = &runtime.Podman{Image: c.SandboxImage, BackendURL: c.SandboxBackendURL}
+	} else {
+		sandboxes.Lifetime, err = lockLifetime(c.Root, id)
+		if err != nil {
+			return &runtimeFailure{"lock_engine_lifetime", err}
+		}
+		defer func() { _ = sandboxes.Lifetime.Close() }() //nolint:errcheck // Process mode transfers this descriptor to its children.
+	}
 	codexMCP, stopCodexMCP := optionalCodexBridge(ctx, c.BackendURL, log)
 	defer stopCodexMCP()
 	worker := &runtime.Worker{Store: &repository.Store{DB: db, EngineID: id}, Backend: backend, Sandboxes: sandboxes, Root: c.Root, Pi: filepath.Join(c.RepoRoot, "agent-engine/node_modules/.bin/pi"), Launcher: filepath.Join(c.RepoRoot, "agent-engine/scripts/pi.sh"), Idle: c.Idle, Log: log, CodexMCP: codexMCP}
 	endpoint := "http://" + listener.Addr().String()
 	registered := false
+	var nextProbe time.Time
+	var dependencyErr error
 	seq := int64(0)
 	runtimeWake := make(chan sessionWake, 128)
 	var wg sync.WaitGroup
@@ -197,8 +228,15 @@ func Run(ctx context.Context, c Config, log *slog.Logger) error {
 			}
 			return nil
 		}
-		if !registered {
-			err = backend.Call(ctx, "POST", "/engines", map[string]any{"engine_id": id, "host_id": c.HostID, "endpoint": endpoint, "capacity": c.Capacity, "accepting": true, "heartbeat_seq": "0"}, nil)
+		if sandboxes.Podman != nil && !time.Now().Before(nextProbe) {
+			dependencyErr = sandboxes.Podman.Check(ctx)
+			nextProbe = time.Now().Add(10 * time.Second)
+			if dependencyErr != nil {
+				log.Warn("Podman unavailable", "event", "environment.unavailable", "error", dependencyErr)
+			}
+		}
+		if !registered && dependencyErr == nil {
+			err = backend.Call(ctx, "POST", "/engines", map[string]any{"engine_id": id, "host_id": c.HostID, "endpoint": endpoint, "capacity": c.Capacity, "accepting": true, "heartbeat_seq": "0", "sandbox_mode": c.SandboxMode}, nil)
 			if err == nil {
 				registered = true
 				log.Info("Engine registered", "event", "engine.registered", "engine_id", id)
@@ -206,9 +244,10 @@ func Run(ctx context.Context, c Config, log *slog.Logger) error {
 		}
 		if registered {
 			seq++
-			err = backend.Call(ctx, "POST", "/engines/"+id+"/heartbeat", map[string]any{"heartbeat_seq": strconv.FormatInt(seq, 10), "accepting": true}, nil)
-			wasReady := ready.Swap(err == nil)
-			if err == nil && !wasReady {
+			accepting := dependencyErr == nil
+			err = backend.Call(ctx, "POST", "/engines/"+id+"/heartbeat", map[string]any{"heartbeat_seq": strconv.FormatInt(seq, 10), "accepting": accepting}, nil)
+			wasReady := ready.Swap(err == nil && accepting)
+			if err == nil && accepting && !wasReady {
 				signalSession(runtimeWake, sessionWake{discover: true})
 			}
 			if seq == 1 {

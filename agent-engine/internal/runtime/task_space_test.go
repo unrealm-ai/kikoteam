@@ -1,10 +1,12 @@
 package runtime
 
 import (
-	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
-	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
 	"path/filepath"
 	"testing"
+
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
+	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
+	"github.com/unrealm-ai/kikoteam/contracts/environment"
 )
 
 func TestTaskSpaceNativeAndSandboxIsolation(t *testing.T) {
@@ -14,7 +16,7 @@ func TestTaskSpaceNativeAndSandboxIsolation(t *testing.T) {
 	if first != filepath.Join(worker.Root, "workspaces", w.WorkspaceID, "sessions", w.SessionID, "pi") {
 		t.Fatal(first)
 	}
-	v := integration.Sandbox{WorkspaceID: w.WorkspaceID, AgentID: w.AgentID, TaskSpaceID: w.TaskSpaceID, TaskID: w.TaskID, SessionID: w.SessionID}
+	v := environment.Descriptor{WorkspaceID: w.WorkspaceID, AgentID: w.AgentID, TaskSpaceID: w.TaskSpaceID, TaskID: w.TaskID, SessionID: w.SessionID}
 	if !sandboxMatches(v, w) {
 		t.Fatal("own task sandbox rejected")
 	}

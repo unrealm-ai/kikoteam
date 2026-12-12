@@ -1,4 +1,4 @@
-// Package runner owns the bare Sandbox and one builtin process per task Session.
+// Package runner manages an Environment and its per-Session builtin processes.
 package runner
 
 import (
@@ -14,44 +14,15 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
+
+	"github.com/unrealm-ai/kikoteam/contracts/environment"
 )
 
-type Config struct {
-	BackendURL      string `json:"backend_url"`
-	ConfigToken     string `json:"config_token"`
-	ManagementToken string `json:"management_token"`
-	SandboxID       string `json:"sandbox_id"`
-	EngineID        string `json:"engine_id"`
-	Root            string `json:"root"`
-	Builtin         string `json:"builtin"`
-}
-type scope struct {
-	ID                  string         `json:"sandbox_id"`
-	WorkspaceID         string         `json:"workspace_id"`
-	AgentID             string         `json:"agent_id"`
-	ConversationID      string         `json:"conversation_id,omitempty"`
-	TaskSpaceID         string         `json:"task_space_id,omitempty"`
-	TaskID              string         `json:"task_id,omitempty"`
-	SessionID           string         `json:"sandbox_session_id,omitempty"`
-	LegacyTaskDirectory bool           `json:"legacy_task_directory,omitempty"`
-	EngineID            string         `json:"engine_id"`
-	Lifecycle           string         `json:"lifecycle"`
-	ReclaimAllowed      bool           `json:"reclaim_allowed"`
-	Sessions            []sessionScope `json:"sessions"`
-}
-type sessionScope struct {
-	Chat           bool    `json:"chat,omitempty"`
-	ChatTurnID     *string `json:"chat_turn_id,omitempty"`
-	SessionID      string  `json:"session_id"`
-	TaskID         string  `json:"task_id,omitempty"`
-	TaskSpaceID    string  `json:"task_space_id,omitempty"`
-	ConversationID string  `json:"conversation_id,omitempty"`
-	AssignmentID   *string `json:"assignment_id"`
-	Generation     int64   `json:"generation,string"`
-	Lifecycle      string  `json:"lifecycle"`
-	EngineID       *string `json:"engine_id"`
-}
+type Config = environment.Launch
+type scope environment.Descriptor
+type sessionScope = environment.Session
 
 func uuid() string {
 	b := make([]byte, 16)
@@ -84,6 +55,11 @@ func validID(v string) bool {
 }
 func load(path string) (Config, error) {
 	var c Config
+	if path == "-" {
+		// Consume one bootstrap message before starting tools; the stream is private
+		// to the trusted Engine and contains no platform-wide credential.
+		return decodeConfig(io.LimitReader(os.Stdin, 65536))
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return c, err
@@ -95,20 +71,36 @@ func load(path string) (Config, error) {
 	if err != nil {
 		return c, err
 	}
-	d := json.NewDecoder(bytes.NewReader(b))
+	return decodeConfig(bytes.NewReader(b))
+}
+func decodeConfig(reader io.Reader) (Config, error) {
+	var c Config
+	d := json.NewDecoder(reader)
 	d.DisallowUnknownFields()
-	if err = d.Decode(&c); err != nil {
+	if err := d.Decode(&c); err != nil {
 		return c, err
 	}
+	id, err := environment.ResolveID(c.EnvironmentID, c.LegacyID)
+	if err != nil {
+		return c, err
+	}
+	c.EnvironmentID = id
 	u, err := url.Parse(c.BackendURL)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || !validID(c.SandboxID) || !validID(c.EngineID) || len(c.ConfigToken) < 32 || len(c.ManagementToken) < 32 || !filepath.IsAbs(c.Root) || !filepath.IsAbs(c.Builtin) {
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || !validID(c.EnvironmentID) || !validID(c.EngineID) || len(c.ConfigToken) < 32 || len(c.ManagementToken) < 32 || !filepath.IsAbs(c.Root) || !filepath.IsAbs(c.Builtin) {
 		return c, errors.New("invalid Runner configuration")
 	}
 	return c, nil
 }
+
+var errScopeReleased = errors.New("environment scope released")
+
 func (s *server) fetch(ctx context.Context) (scope, error) {
 	var v scope
-	r, err := http.NewRequestWithContext(ctx, "GET", s.config.BackendURL+"/api/internal/v1/sandbox-instances/"+s.config.SandboxID+"/config?engine_id="+s.config.EngineID, nil)
+	address := s.config.BackendURL + "/api/internal/v1/sandbox-instances/" + s.config.EnvironmentID + "/config?engine_id=" + s.config.EngineID
+	if s.config.InstanceGeneration > 0 {
+		address += "&instance_generation=" + strconv.FormatInt(s.config.InstanceGeneration, 10)
+	}
+	r, err := http.NewRequestWithContext(ctx, "GET", address, nil)
 	if err != nil {
 		return v, err
 	}
@@ -118,13 +110,18 @@ func (s *server) fetch(ctx context.Context) (scope, error) {
 		return v, err
 	}
 	defer func() { _ = res.Body.Close() }() //nolint:errcheck // Decode reports read errors; body is bounded.
+	if res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusUnauthorized {
+		return v, errScopeReleased
+	}
 	if res.StatusCode != 200 {
 		return v, fmt.Errorf("configuration HTTP %d", res.StatusCode)
 	}
-	if err = json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(&v); err != nil {
+	var descriptor environment.Descriptor
+	if err = json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(&descriptor); err != nil {
 		return v, err
 	}
-	if v.ID != s.config.SandboxID || v.EngineID != s.config.EngineID || !validID(v.WorkspaceID) || !validID(v.AgentID) || !v.validOwner() {
+	v = scope(descriptor)
+	if v.ID != s.config.EnvironmentID || v.EngineID != s.config.EngineID || (s.config.InstanceGeneration > 0 && v.Generation != s.config.InstanceGeneration) || !validID(v.WorkspaceID) || !validID(v.AgentID) || !v.validOwner() {
 		return v, errors.New("configuration scope mismatch")
 	}
 	if s.scope.ID != "" && !s.scope.sameOwner(v) {

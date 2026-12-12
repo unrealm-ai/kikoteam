@@ -18,7 +18,7 @@ Go 实现，可多实例部署，主动向 backend 注册、心跳和对账。ba
 
 ## 职责与边界
 
-首版[裸 Sandbox](../sandbox-runner/docs/local-sandbox.md) 与 Engine 运行在同一台 Mac/Linux、同一账号环境中。Pi 与 Sandbox 分开指管理职责及进程边界。原生 RPC 已通过 Mac 与 Linux 验收。
+Engine 通过 `KIKO_SANDBOX_MODE=process|podman` 选择运行方式，默认 `process`。按新配置重启后，已有会话下次启动时也使用该模式，Engine 自动交接原有的工具凭据和命令账本。Pi 始终运行在 Engine 一侧。Podman 模式由同一个 Engine 在本地创建 Environment 的物理容器，Runner 和内置工具在该容器内运行。镜像、权限与接管条件见[Environment 执行模式](../sandbox-runner/docs/execution-modes.md)。
 
 - **会话与轮次**　创建 Session 必填 chat/task；chat 固定 Pi、创建时使用 AI 员工所选模型且关闭思考，不申请 Sandbox；task 使用 AI 员工任务配置及业务会话共享 Sandbox。同一 Session 串行，一条 Input 最多一个逻辑 Turn；只通过未修改 Pi 的原生 RPC 对接。
 - **配置装配**　从 backend 获取当前获准能力包展开的固定资源与当前授权，保留包来源；插件可使用空间共享或员工专属连接，带凭据的调用通过 Backend 转发，但只开放当前获准包的工具，生成独立的 Pi 原生模型、角色指令、Skill 和 MCP 配置。task 生成参数跟随 Harness；chat 强制非思考策略及白名单扩展，不增加创建会话的覆盖参数。
@@ -57,7 +57,7 @@ Go 实现，可多实例部署，主动向 backend 注册、心跳和对账。ba
 
 发布固定 Pi RPC 版本与工件摘要，核验原生会话创建/加载、prompt/abort 和 MCP 配置兼容性。每次 Engine 进程重启使用新 engine_id，完成对账后接单；注册的是单实例地址，不是负载均衡服务地址。
 
-正常退出先向 backend 报告不接受新分配，再收尾已有执行、保留 Pi 原生目录及映射并确认释放。失联后不能凭新心跳复活旧归属，未知旧执行先隔离。进程释放、Sandbox 释放、Turn 终结和 Session 归档分别处理。
+正常退出先向 backend 报告不接受新分配，再收尾已有执行、保留 Pi 原生目录及映射并确认释放。Podman 模式下，Engine 心跳到期或单个容器失联时，Backend 释放旧分配，按原调度流程为有工作的 Session 重建实例。进程释放、Sandbox 释放、Turn 终结和 Session 归档分别处理。
 
 **验收场景**　重复分配只启动一个 Session worker；执行事实按 assignment/generation 写入，原生上下文不可用不创建空白替代；停止未确认前不领取下一条 Input。已执行范围和未验证项见实施计划。
 

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -49,6 +50,23 @@ func TestManagerRuntimeEmployeeDebugEndToEnd(t *testing.T) { testManagerRuntime(
 
 func TestManagerRuntimeProjectFiles(t *testing.T) { testManagerRuntime(t, "files") }
 
+// Reuse the same Backend, real Pi and builtin scenarios in container mode.
+func TestManagerRuntimePodman(t *testing.T) {
+	image := os.Getenv("KIKO_TEST_PODMAN_IMAGE")
+	if image == "" || os.Getenv("KIKO_RUNTIME_E2E") != "1" {
+		t.Skip("set KIKO_RUNTIME_E2E=1 and KIKO_TEST_PODMAN_IMAGE to a local Runner image")
+	}
+	t.Setenv("KIKO_SANDBOX_MODE", "podman")
+	t.Setenv("KIKO_SANDBOX_IMAGE", image)
+	for _, mode := range []string{"files", "crash", "crash-to-process", "container-loss", "container-unresponsive", "chat"} {
+		t.Run(mode, func(t *testing.T) { testManagerRuntime(t, mode) })
+	}
+	t.Run("switch", func(t *testing.T) {
+		t.Setenv("KIKO_SANDBOX_MODE", "process")
+		testManagerRuntime(t, "switch")
+	})
+}
+
 func TestManagerRuntimeChatEndToEnd(t *testing.T) {
 	testManagerRuntime(t, "chat")
 }
@@ -78,6 +96,8 @@ func TestManagerRuntimeCrashTakeover(t *testing.T) { testManagerRuntime(t, "cras
 
 func testManagerRuntime(t *testing.T, mode string) {
 	t.Helper()
+	containerFault := mode == "container-loss" || mode == "container-unresponsive"
+	crashMode := mode == "crash" || mode == "crash-to-process" || containerFault
 	workMode := mode == "work" || mode == "work-amendment"
 	editMode := mode == "handoff-image-edit"
 	imageHandoff := mode == "handoff-images" || editMode
@@ -158,7 +178,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 		if mode == "files" && (asyncAttachmentModelReply(t, w, body) || projectModelReply(t, w, body)) {
 			return
 		}
-		if mode == "crash" && len(body.Messages) > 0 && strings.Contains(fmt.Sprint(body.Messages[len(body.Messages)-1].Content), "crash-during-prompt") {
+		if crashMode && len(body.Messages) > 0 && strings.Contains(fmt.Sprint(body.Messages[len(body.Messages)-1].Content), "crash-during-prompt") {
 			select {
 			case crashRequest <- struct{}{}:
 			default:
@@ -166,7 +186,17 @@ func testManagerRuntime(t *testing.T, mode string) {
 			<-r.Context().Done()
 			return
 		}
-		if mode == "crash" {
+		if crashMode {
+			for i := len(body.Messages) - 1; i >= 0; i-- {
+				if body.Messages[i].Role == "user" {
+					text := fmt.Sprint(body.Messages[i].Content)
+					if strings.Contains(text, "task-A") || strings.Contains(text, "task-read") {
+						runtimeTaskReply(t, w, body)
+						return
+					}
+					break
+				}
+			}
 			humanTextStream(t, w, "fixture completed")
 			return
 		}
@@ -491,6 +521,14 @@ func testManagerRuntime(t *testing.T, mode string) {
 	hubToken := strings.Repeat("h", 40)
 	(&managercontroller.ChannelServer{Store: store, Manager: svc, Token: hubToken}).Routes(mux)
 	backend.Start()
+	podmanMode := os.Getenv("KIKO_SANDBOX_MODE") == "podman"
+	if podmanMode || mode == "switch" {
+		_, port, e := net.SplitHostPort(backend.Listener.Addr().String())
+		if e != nil {
+			t.Fatal(e)
+		}
+		t.Setenv("KIKO_SANDBOX_BACKEND_URL", "http://"+net.JoinHostPort("host.containers.internal", port))
+	}
 	dispatchCtx, stopDispatch := context.WithCancel(ctx)
 	dispatchDone := make(chan struct{})
 	go func() {
@@ -674,7 +712,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 		until := deadline
 		if mode != "chat" {
 			timeout := 25 * time.Second
-			if workMode || liveEventModel || mode == "video" || mode == "workspace-mcp" || mode == "human" || strings.HasPrefix(mode, "card-human") {
+			if podmanMode || mode == "switch" || workMode || liveEventModel || mode == "video" || mode == "workspace-mcp" || mode == "human" || strings.HasPrefix(mode, "card-human") {
 				timeout = 100 * time.Second
 			}
 			until = time.Now().Add(timeout)
@@ -748,6 +786,15 @@ func testManagerRuntime(t *testing.T, mode string) {
 		verifyRuntimeBashCompletion(t, db, session, sessionPath, base, conversation, call, waitStatus, wait)
 		return
 	}
+	if mode == "switch" {
+		verifyModeSwitch(t, ctx, db, store.RuntimeRoot, workspace, conversation, session, call, wait, func(mode string) {
+			stopEngine()
+			stopEngine = nil
+			t.Setenv("KIKO_SANDBOX_MODE", mode)
+			stopEngine = startEngine()
+		})
+		return
+	}
 	if mode == "debug" {
 		detail := call("GET", base+"/tasks/"+debugTask, nil, "")
 		if detail["task_space_id"] == nil || detail["conversation_id"] != nil {
@@ -777,18 +824,60 @@ func testManagerRuntime(t *testing.T, mode string) {
 		testRuntimeEmployeePrompts(t, ctx, capabilities, agents, agent, workspace, actor, conversation, session, call, wait)
 		return
 	}
-	if mode == "crash" {
+	if crashMode {
+		var envID, oldContainer, backgroundTask string
+		if podmanMode {
+			err = db.QueryRowContext(ctx, `SELECT b.id,i.provider_instance_id FROM manager_conversation_sandboxes b
+				JOIN manager_environment_instances i ON i.environment_id=b.id AND i.instance_generation=b.instance_generation
+				WHERE b.conversation_id=$1 AND i.state='ready'`, conversation).Scan(&envID, &oldContainer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				// A failed crash simulation can leave this test's container alive.
+				if t.Failed() {
+					cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					defer cancel()
+					if e := exec.CommandContext(cleanup, "podman", "rm", "--force", "--ignore", "--filter", "label=io.kikoteam.environment="+envID).Run(); e != nil {
+						t.Errorf("remove test environment: %v", e)
+					}
+				}
+			})
+			verifyContainerMounts(t, ctx, oldContainer, store.RuntimeRoot, workspace, session)
+			backgroundTask = call("POST", base+"/sessions", map[string]any{"conversation_id": conversation,
+				"mode": "task", "input": map[string]string{"text": "task-A start background and write shared"}}, "background-before-loss")["id"].(string)
+			wait(func() bool {
+				execution := call("GET", base+"/sessions/"+backgroundTask, nil, "")["execution"].(map[string]any)
+				return execution["active_turn_id"] == nil && execution["background_process_count"] == float64(1)
+			})
+		}
 		task := call("POST", base+"/sessions", map[string]any{"conversation_id": conversation, "mode": "task", "input": map[string]string{"text": "crash-during-prompt"}}, "crash")["id"].(string)
 		select {
 		case <-crashRequest:
 		case <-ctx.Done():
 			t.Fatal("task did not reach the provider")
 		}
-		stopSignal = os.Kill
-		stopEngine()
-		stopEngine = nil
-		host, stopSignal = "replacement-host", os.Interrupt
-		stopEngine = startEngine()
+		if containerFault {
+			args := []string{"rm", "--force", "--time", "0", oldContainer}
+			if mode == "container-unresponsive" {
+				args = []string{"pause", oldContainer}
+			}
+			if out, err := exec.CommandContext(ctx, "podman", args...).CombinedOutput(); err != nil {
+				t.Fatalf("inject container fault: %v %s", err, out)
+			}
+		} else {
+			stopSignal = os.Kill
+			stopEngine()
+			stopEngine = nil
+			host, stopSignal = "replacement-host", os.Interrupt
+			if mode == "crash-to-process" {
+				t.Setenv("KIKO_SANDBOX_MODE", "process")
+			}
+			if podmanMode {
+				call("POST", base+"/sessions/"+backgroundTask+"/inputs", map[string]string{"text": "task-read the shared file"}, "after-background-loss")
+			}
+			stopEngine = startEngine()
+		}
 		taskPath := base + "/sessions/" + task
 		wait(func() bool {
 			items := call("GET", taskPath+"/turns", nil, "")["items"].([]any)
@@ -799,6 +888,34 @@ func testManagerRuntime(t *testing.T, mode string) {
 			items := call("GET", taskPath+"/turns", nil, "")["items"].([]any)
 			return len(items) == 2 && items[1].(map[string]any)["status"] == "completed"
 		})
+		if podmanMode {
+			path := base + "/sessions/" + backgroundTask
+			if containerFault {
+				call("POST", path+"/inputs", map[string]string{"text": "task-read the shared file"}, "after-background-loss")
+			}
+			wait(func() bool {
+				turns := call("GET", path+"/turns", nil, "")["items"].([]any)
+				if len(turns) != 2 || turns[1].(map[string]any)["status"] != "completed" {
+					return false
+				}
+				events := call("GET", path+"/events?type=agent.tool_result&turn_id="+turns[1].(map[string]any)["id"].(string), nil, "")
+				return strings.Contains(fmt.Sprint(events), "shared-value")
+			})
+			wait(func() bool {
+				err := exec.CommandContext(ctx, "podman", "container", "exists", oldContainer).Run()
+				var status *exec.ExitError
+				return errors.As(err, &status) && status.ExitCode() == 1
+			})
+			var oldState, nextMode, replacement string
+			var sameEngine bool
+			err = db.QueryRowContext(ctx, `SELECT old.state,new.sandbox_mode,COALESCE(new.provider_instance_id,''),old.manager_engine_id=new.manager_engine_id FROM manager_environment_instances old
+				JOIN manager_environment_instances new USING(environment_id)
+				WHERE old.environment_id=$1 AND old.instance_generation=1 AND old.provider_instance_id=$2
+				AND new.instance_generation=2 AND new.state='ready'`, envID, oldContainer).Scan(&oldState, &nextMode, &replacement, &sameEngine)
+			if err != nil || oldState != "unknown" || sameEngine != containerFault || nextMode != os.Getenv("KIKO_SANDBOX_MODE") || replacement == oldContainer || (replacement == "") != (nextMode == "process") {
+				t.Fatalf("container handoff: old=%s next mode=%s new=%s error=%v", oldState, nextMode, replacement, err)
+			}
+		}
 		return
 	}
 	if mode == "files" {
@@ -941,7 +1058,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 		t.Fatal("missing actual model protocol requests")
 	}
 	markPhase("concurrent tasks and independent stop")
-	// A second Conversation exercises the complete bare Sandbox path: two
+	// A second Conversation exercises the Environment lifecycle: two
 	// independent native contexts, a shared project and per-Session processes.
 	conversation = call("POST", base+"/conversations", map[string]any{"agent_id": agent.ID}, "")["id"].(string)
 	createTask := func(text, key string) string {
@@ -975,9 +1092,19 @@ func testManagerRuntime(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	aSocket := filepath.Join(string(bindingDir), "m.sock")
-	if info, err := os.Stat(aSocket); err != nil || info.Mode()&os.ModeSocket == 0 {
-		t.Fatal("missing live socket for task A", err)
+	stateRoot := filepath.Join(store.RuntimeRoot, "workspaces", workspace)
+	container := ""
+	if podmanMode {
+		var envID string
+		err = db.QueryRowContext(ctx, `SELECT b.id,i.provider_instance_id FROM manager_conversation_sandboxes b
+			JOIN manager_environment_instances i ON (i.environment_id,i.instance_generation)=(b.id,b.instance_generation)
+			WHERE b.conversation_id=$1`, conversation).Scan(&envID, &container)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stateRoot = filepath.Join(stateRoot, "environments", envID)
 	}
+	assertRunnerSocket(t, ctx, aSocket, container, true)
 	chatPeer := call("POST", base+"/sessions", map[string]any{"conversation_id": conversation, "mode": "chat", "input": map[string]string{"text": "slow-response while tasks run"}}, "chat-peer")["id"].(string)
 	wait(func() bool {
 		var ready bool
@@ -1007,10 +1134,8 @@ func testManagerRuntime(t *testing.T, mode string) {
 		err := db.QueryRowContext(ctx, `SELECT engine_id FROM manager_sessions WHERE id=$1`, filepath.Base(a)).Scan(&engine)
 		return err == nil && engine == nil
 	})
-	if _, err := os.Stat(aSocket); !os.IsNotExist(err) {
-		t.Fatal("idle Session retained its management socket", err)
-	}
-	stateDir := filepath.Join(store.RuntimeRoot, "workspaces", workspace, "sessions", filepath.Base(a), "runner")
+	assertRunnerSocket(t, ctx, aSocket, container, false)
+	stateDir := filepath.Join(stateRoot, "sessions", filepath.Base(a), "runner")
 	if _, err := os.Stat(filepath.Join(stateDir, "launch.json")); !os.IsNotExist(err) {
 		t.Fatal("private launch configuration persisted", err)
 	}
@@ -1072,7 +1197,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 	// Normal shutdown stops live groups and permits same-host Engine transfer.
 	stopEngine()
 	stopEngine = nil
-	tokenPath := filepath.Join(store.RuntimeRoot, "workspaces", workspace, "sessions", filepath.Base(b), "runner", "token")
+	tokenPath := filepath.Join(stateRoot, "sessions", filepath.Base(b), "runner", "token")
 	before, err := os.ReadFile(tokenPath)
 	if err != nil {
 		t.Fatal(err)

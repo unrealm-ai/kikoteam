@@ -4,19 +4,14 @@ KIKO 企业级AI员工云平台支持 AI 员工执行代码、读写文件和调
 
 ## 1. 沙箱与代码执行隔离边界（重要）
 
-> [!CAUTION]
-> **当前版本的沙箱（`sandbox-runner` 与 `builtin-mcp`）不提供操作系统级或容器级安全隔离。**
+执行隔离由 Agent Engine 的 `KIKO_SANDBOX_MODE` 决定。普通 Conversation 和派生任务共享一个 Environment，TaskSpace 中的每个独立 Task 拥有自己的 Environment。
 
-- **运行机制**：每个业务会话（Conversation）或任务空间（TaskSpace）在 `KIKO_STORAGE_LOCAL_ROOT` 下拥有独立的项目目录（`project/`），但 `agent-engine`、`pi`、`sandbox-runner`、`builtin-mcp` 以及 AI 员工通过 `bash_start` 执行的 Shell / Python / Node / Git 命令，**全部运行在同一操作系统（或同一个 `agent-engine` 容器）的同一个运行账号（UID/GID）下**。
-- **没有 OS 级强边界**：当前未对单次任务启用独立容器、chroot、独立 Linux Namespace、cgroup 或 seccomp 限制。因此，由 AI 员工执行的命令在操作系统层面拥有与 `agent-engine` 进程相同的文件系统与网络访问权限。
-- **平台层面的软件防护**：
-  - 主对话（`chat` Session）不挂载任何沙箱文件或 Bash 工具；
-  - 平台管理密钥（如 `KIKO_AUTH_SECRET`、`DATABASE_URL`、S3 密钥）不会注入业务命令环境变量，S3 密钥仅注入 `backend` 而不注入 `agent-engine`；
-  - 每个执行 Session 的工具调用均绑定固定生命周期的内部 Token 与会话范围校验，单个 Session 停止或终止时仅按进程组清理本 Session 启动的受管子进程。
-- **安全部署建议**：
-  1. 仅向受信任的内部团队成员授权具备 Bash / 脚本执行能力的 AI 员工；
-  2. 切勿以 `root` 账号运行 `agent-engine`（官方镜像默认使用非特权普通 UID）；
-  3. 生产环境应将 `agent-engine` 部署在专用的工作节点或隔离容器中，与核心基础设施隔离。
+| 配置 | 代码执行权限 |
+| --- | --- |
+| `process`（默认） | Runner、builtin 及其命令使用 Engine 的操作系统账号。独立项目目录用于组织文件，命令继承该账号可用的文件和网络访问权限。应仅向可信成员开放此模式的脚本执行能力。 |
+| `podman` | 每个 Environment 在一个 rootless 容器中执行工具。项目和本环境 Runner 账本可写，官方及当前工作区 Skill 目录只读。Pi 历史、Engine 私有配置、平台数据库凭据及容器控制接口留在容器外。 |
+
+在容器模式下，同一 Environment 中运行的任意脚本共享这一边界。宿主、管理 Engine、镜像和挂载的 Skill 由部署者信任。容器保留出站网络，网络访问策略由部署环境控制。两种模式都使用 Session 凭据和执行窗口授权工具，定向停止按 Session 处理。[Environment 详细设计](sandbox-runner/docs/execution-modes.md)
 
 ## 2. 凭据保护与密钥管理
 

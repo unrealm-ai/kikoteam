@@ -20,7 +20,7 @@ Workspace
 - 不另建“Agent 主体”层。文档中的 `chat/task Agent` 仅指执行角色。现有代码/API 的 `agent_id` 是 AI 员工的历史技术字段，不能据此再造 agents 路径；后续接口/表字段重命名需单独迁移，不在本次改已有 SQL。
 - `conversation_id` 标识业务上的持续交流/处理范围；`session_id` 标识一份执行上下文。多个执行 Session/任务关联同一业务会话，不能仅因为模型进程重建或执行重试就新建业务会话。
 - Session 内仍按既有 Input/Turn 规则串行，多个任务可并发；业务会话共享工作盘不要求不同任务共用模型历史。chat 的后台压缩和静默追加仍只操作对应执行上下文。
-- 同一业务会话及其触发的多个任务复用该业务会话的共享 Sandbox。chat 自身不申请/启动 Sandbox、不开放本地工具；任务首次需要执行环境时创建或取得业务会话 Sandbox，后续任务复用。共享不意味着把 Sandbox 工具暴露给 chat。
+- 普通 Conversation 和派生任务共享项目。各 Session 按当前 Turn 的授权使用工具。TaskSpace 的独立 Task 各有自己的项目和 Environment。
 - 不同业务会话默认不共享 Sandbox。将记忆显式共享给其他会话或整个员工，不代表也共享工作盘、执行历史、账号或全部输入文件。
 
 完整关系及创建、停止、归档和回收职责见[业务会话与共享环境生命周期](conversation-lifecycle.md)。Backend 创建业务对象、唯一环境登记及管理者分配；Engine 管物理环境，Runner 管内部进程。首版同一业务会话的 task Session 固定到同一管理 Engine/宿主；活跃业务会话不自动回收共享环境。
@@ -69,13 +69,15 @@ Mac 原生进程使用展开的绝对路径。Backend、Engine 和 Runner 按同
 
 Skill 的 `files/` 保存固定版本的完整内容，包括入口 `SKILL.md`、脚本和参考资料。工作区直接绑定官方版本时只保存引用。日常编辑使用 `projects/<P>/`，显式交付时才将当时的字节写入 `work-files/<sha256>`，由数据库记录名称、来源、摘要和交付关系。
 
-Pi 主会话和任务各自使用 `pi/` 中的原生历史和身份映射。CX 与 Pi 按同一 KIKO Session 目录规范组织，原生历史由各自的 App Server 写进其数据根下的 `codex/`。本机与 Engine 数据根不同；Mac 的 `codex/` 不挂入 Engine。详见[会话目录规范](../spec/harness-work-directories.md)。首次使用 Runner 时才创建 `runner/`，固定 Token、进程账本及初始化标记随 Session 保留。Engine 在 `temp/runtime/` 创建并持有实例锁，Backend 在同一文件上核对接管条件。挂载盘须支持文件锁、SQLite 事务、同步写入和同卷排他重命名。`temp/` 中的文件按各自生命周期清理，运行中不得整体清空。
+Pi 主会话和任务各自使用 `pi/` 中的原生历史和身份映射。CX 与 Pi 按同一 KIKO Session 目录规范组织，原生历史由各自的 App Server 写进其数据根下的 `codex/`。本机与 Engine 数据根不同；Mac 的 `codex/` 不挂入 Engine。详见[会话目录规范](../spec/harness-work-directories.md)。首次使用 Runner 时才创建 `runner/`，固定 Token、进程账本及初始化标记随 Session 保留。进程模式的 Engine 在 `temp/runtime/` 持有生命周期锁，Backend 用它核对接管。Podman 模式按 Engine 心跳和当前容器的可达状态释放执行分配。挂载盘须支持文件锁、SQLite 事务、同步写入和同卷排他重命名。`temp/` 中的文件按各自生命周期清理，运行中不得整体清空。
 
 ### 资产归属与引用
 
 普通附件保留在项目，任务或事项可显式发布固定文件版本。远程 MCP 定义和凭据由 Backend 管理。共享资料与记忆由相应业务设计定义发布和可见范围。文件归属采用服务端稳定 ID，原文件名、来源、授权范围和关联的任务、Session、Turn 由业务记录维护。
 
 ### Skill 版本目录与沙箱
+
+上表为本机进程模式的路径。Podman 模式将节点 Skill 入口放在 `<context>/<项目名>/<sid>/skills` 下，将本环境的 Runner 状态保存在 `workspaces/<W>/environments/<environment_id>/sessions`。容器只挂载对应项目、环境状态和只读 Skill，Pi 的原生历史仍由 Engine 写入原路径。切换模式后，Engine 在启动 Runner 前自动将各成员已有的 `runner/` 在两个宿主路径间原子移动，builtin 继续使用原来的绝对路径。完整映射见 [Environment 执行模式](../../sandbox-runner/docs/execution-modes.md)。
 
 Engine 沿用现有 Skill 选择与授权结果，在节点本地建立每个 Session 的加载入口。每个加载名软链接到对应正式版本的 `files/`。Pi 通过一个 `--skill` 参数读取该 Session 的 `skills/`。裸沙箱直接解析这些路径。隔离沙箱从持久化根获得两项目录挂载，均为只读，源和目标使用与 Engine 相同的绝对路径。
 
@@ -143,7 +145,7 @@ Backend 管理 Sandbox 登记、管理 Engine 及获准参与的 Session。环�
 3. 用户打开原会话发送新消息时，沿用平台 `sid` 初始化新的 Pi 原生会话、项目和按需使用的 Runner。切换后产生的历史和账本走正常恢复流程，后续重启不重复重置。
 4. 用切换前创建的会话验证发消息、上传附件、派任务从共享项目读取、加载获准 Skill。同键重试应返回首次上传的路径。重启服务后，验证切换后产生的历史可续聊、文件可读取。
 
-**后续 OSS 改造**将单独设计整根挂载、Runner 账本迁 PostgreSQL、Pi 历史和项目上传发布适配。届时 Engine 接管改为数据库分配与停止确认，并允许旧实例失联时接管。本轮仍以本地文件锁判断接管。
+**后续 OSS 改造**将单独设计整根挂载、Runner 账本迁 PostgreSQL、Pi 历史和项目上传发布适配。届时 Engine 接管改为数据库分配与停止确认，并允许旧实例失联时接管。本轮进程模式沿用本地文件锁，Podman 模式按容器代次重新调度。
 
 其余生命周期验收沿用以下约定。
 

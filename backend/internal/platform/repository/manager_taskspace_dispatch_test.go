@@ -41,7 +41,7 @@ func TestTaskSpaceSandboxOwnershipAndReclaim(t *testing.T) {
 	if err = store.Dispatch(ctx); err != nil {
 		t.Fatal(err)
 	}
-	boxes, err := store.Sandboxes(ctx, engine.ID)
+	boxes, err := store.Sandboxes(ctx, engine.ID, "")
 	if err != nil || len(boxes) != 2 {
 		t.Fatal(len(boxes), err)
 	}
@@ -57,7 +57,7 @@ func TestTaskSpaceSandboxOwnershipAndReclaim(t *testing.T) {
 	if _, err = db.Exec(`UPDATE manager_sessions SET lifecycle='archived',archived_at=now(),engine_id=NULL,assignment_id=NULL WHERE id=$1`, one.ID); err != nil {
 		t.Fatal(err)
 	}
-	boxes, err = store.Sandboxes(ctx, engine.ID)
+	boxes, err = store.Sandboxes(ctx, engine.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestTaskSpaceStoppedSandboxRestartIsOwnerScoped(t *testing.T) {
 	if err = store.Dispatch(ctx); err != nil {
 		t.Fatal(err)
 	}
-	boxes, err := store.Sandboxes(ctx, old.ID)
+	boxes, err := store.Sandboxes(ctx, old.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,12 +116,16 @@ func TestTaskSpaceStoppedSandboxRestartIsOwnerScoped(t *testing.T) {
 	if err = store.Dispatch(ctx); err != nil {
 		t.Fatal(err)
 	}
-	moved, err := store.Sandboxes(ctx, otherHost.ID)
+	moved, err := store.Sandboxes(ctx, otherHost.ID, "")
 	if err != nil || len(moved) != 1 || moved[0].ID != stopped {
 		t.Fatal("unsafe restart transfer", moved, err)
 	}
 	if err = store.SandboxState(ctx, old.ID, stopped, "ready"); err == nil {
 		t.Fatal("old manager can mutate transferred sandbox")
+	}
+	var retired string
+	if err = db.QueryRow(`SELECT state FROM manager_environment_instances WHERE environment_id=$1 AND instance_generation=1`, stopped).Scan(&retired); err != nil || retired != "unknown" {
+		t.Fatal("unconfirmed legacy exit", retired, err)
 	}
 	if err = store.Dispatch(ctx); err != nil {
 		t.Fatal(err)
@@ -203,6 +207,10 @@ func testDispatchAfterExit(t *testing.T, lockDir string) {
 	if err = db.QueryRow(`SELECT s.engine_id,b.manager_engine_id,s.generation,i.status FROM manager_sessions s
 		JOIN manager_conversation_sandboxes b ON b.task_id=s.task_id JOIN manager_inputs i ON i.id=s.initial_input_id WHERE s.id=$1`, task.ID).Scan(&engine, &owner, &generation, &input); err != nil || engine == old.ID || owner != engine || generation != 2 || input != "queued" {
 		t.Fatalf("engine=%s owner=%s generation=%d input=%s err=%v", engine, owner, generation, input, err)
+	}
+	var retired string
+	if err = db.QueryRow(`SELECT state FROM manager_environment_instances WHERE manager_engine_id=$1 AND instance_generation=1`, old.ID).Scan(&retired); err != nil || retired != "stopped" {
+		t.Fatal("confirmed process exit", retired, err)
 	}
 }
 
@@ -301,7 +309,7 @@ func TestConversationTasksStillShareOnlyConversationSandbox(t *testing.T) {
 	if err = store.Dispatch(ctx); err != nil {
 		t.Fatal(err)
 	}
-	boxes, err := store.Sandboxes(ctx, engine.ID)
+	boxes, err := store.Sandboxes(ctx, engine.ID, "")
 	if err != nil || len(boxes) != 1 {
 		t.Fatal("conversation sharing changed", boxes, err)
 	}

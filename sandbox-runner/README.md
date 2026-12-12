@@ -6,18 +6,16 @@
 
 Runner 对应参考项目的 Executor，管理进程及 Gateway 用 Go。builtin MCP 保留 TypeScript 独立包和子进程，与 Runner 一起运行在 Sandbox 内。Runner 负责 Sandbox 内部控制、向 backend 获取配置、准备资源、启动和管理 MCP / 插件进程，并提供 stdio MCP 到 Streamable HTTP 的 Gateway。该 Gateway 是 Runner 内部能力，不增加部署组件。
 
-**TaskSpace 增量（2026-11-18，实施中）**：普通 Conversation 共享环境保持；TaskSpace 按 Task 独立 Sandbox/Runner/project，路径和 owner 校验见 [本地环境](docs/local-sandbox.md#taskspace-增量2026-11-18实施中)。这是软件归属和目录分离，不是 OS 安全隔离，也不提供共享文件。
+**TaskSpace 增量（2026-11-18，实施中）**：普通 Conversation 共享环境保持；TaskSpace 按 Task 独立 Sandbox/Runner/project，路径和 owner 校验见 [本地环境](docs/local-sandbox.md#taskspace-增量2026-11-18实施中)。
 
 ## 部署方式
 
-**首版运行**　[裸 Sandbox](docs/local-sandbox.md) 是 Engine 本机的项目目录和受管进程，Runner 由 Engine 作为同账号子进程启动。Mac 已通过 pipe/PTY 及整链路，Linux 入口已接 CI，结果分别记录；不要求 Docker 或独立 Sandbox 系统。
-
-| 模式 | 部署 | 隔离边界 |
+| 模式 | Runner 的位置 | 项目归属 |
 | --- | --- | --- |
-| 首版 · 裸目录 | Mac/Linux 的 Engine 在本机固定 project 目录启动同账号 Runner 子进程，默认命令 cwd 为 project | 不做安全隔离，文件/网络/进程能力使用本机账号正常权限；任务子目录仅组织文件 |
-| 后续 · 容器扩展 | 以后单独接容器或外部 Sandbox 系统 | 当前只保留替换环境实现的边界，不实现镜像、供应、网络或安全隔离 |
+| `process`（默认） | 管理 Engine 本机，同账号子进程 | 普通 Conversation 共享一个工作目录，TaskSpace 按 Task 独立 |
+| `podman` | 管理 Engine 本地创建的 rootless Podman 容器 | 挂载对应项目和本环境的 Runner 状态，替换容器时沿用同一 `environment_id` |
 
-Backend 唯一登记 Conversation 的环境、宿主和管理 Engine；首版指定 Engine 建立稳定目录、启动 Runner，回收时停止进程和端点并保留文件。Pi 仍由 Engine 管理，和 Runner 在同一个本机环境。同会话 task 均分配到该 Engine，Agent/Session 不开放特殊 Sandbox 配置；容器供应方留后续。
+Backend 负责登记和放置。Engine 管理 Pi、Runner 启停及退出核验。两种模式共用每 Session 一个 builtin、执行窗口和账本。环境变量、镜像构建和接管流程见[Environment 执行模式](docs/execution-modes.md)。
 
 ## 职责与边界
 

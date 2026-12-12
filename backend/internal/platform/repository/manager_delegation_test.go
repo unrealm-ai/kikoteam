@@ -17,6 +17,7 @@ import (
 	delegation "github.com/unrealm-ai/kikoteam/backend/internal/manager/mcp/taskdelegation"
 	repository "github.com/unrealm-ai/kikoteam/backend/internal/manager/repository"
 	manager "github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
+	"github.com/unrealm-ai/kikoteam/contracts/environment"
 )
 
 func TestDelegationScopeAtomicDedupAndRunnerGrants(t *testing.T) {
@@ -261,7 +262,7 @@ func TestDelegationScopeAtomicDedupAndRunnerGrants(t *testing.T) {
 	}
 	out := internal("GET", "/api/internal/v1/engines/"+engine+"/sandboxes", secret, "")
 	var configs struct {
-		Items []manager.Sandbox `json:"items"`
+		Items []environment.Descriptor `json:"items"`
 	}
 	if err = json.Unmarshal(out.Body.Bytes(), &configs); err != nil || out.Code != 200 || len(configs.Items) != 1 {
 		t.Fatal(out.Code, out.Body.String(), err)

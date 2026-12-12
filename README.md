@@ -249,7 +249,7 @@ docker pull ghcr.io/unrealm-ai/kikoteam/backend:latest
 </details>
 
 > [!IMPORTANT]
-> **安全提示**：当前版本的沙箱（`sandbox-runner` 与 `builtin-mcp`）采用持久目录 + 同运行账号子进程模式，**不提供操作系统级或容器级安全隔离**。请仅向受信任成员开放脚本执行能力，生产部署前务必阅读 **[安全说明（SECURITY.md）](SECURITY.md)**。
+> 默认的 `process` 模式使用 Engine 账号运行工具。设置 `KIKO_SANDBOX_MODE=podman` 并重启 Engine 后，新旧会话都在各自 Environment 的 rootless 容器中执行工具。部署配置和隔离范围见[执行模式](sandbox-runner/docs/execution-modes.md)和[安全说明](SECURITY.md)。
 
 ## 架构与本地开发
 

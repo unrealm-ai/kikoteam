@@ -25,9 +25,9 @@ func (s *Server) internalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/internal/v1/sessions/{session_id}/process-completions", s.internal(s.processCompletions))
 	mux.HandleFunc("POST /api/internal/v1/sessions/{session_id}/capability-calls", s.internalCredential(s.capabilityCall, s.capabilityCredential))
 	mux.HandleFunc("GET /api/internal/v1/engines/{engine_id}/sandboxes", s.internal(s.sandboxes))
-	mux.HandleFunc("POST /api/internal/v1/sandbox-instances/{sandbox_id}/state", s.internal(s.sandboxState))
-	mux.HandleFunc("GET /api/internal/v1/sandbox-instances/{sandbox_id}/config", s.internalCredential(s.sandboxConfig, func(r *http.Request) string {
-		return s.runnerToken(r.PathValue("sandbox_id"), r.URL.Query().Get("engine_id"))
+	mux.HandleFunc("POST /api/internal/v1/sandbox-instances/{environment_id}/state", s.internal(s.sandboxState))
+	mux.HandleFunc("GET /api/internal/v1/sandbox-instances/{environment_id}/config", s.internalCredential(s.sandboxConfig, func(r *http.Request) string {
+		return s.runnerToken(r.PathValue("environment_id"), r.URL.Query().Get("engine_id"), r.URL.Query().Get("instance_generation"))
 	}))
 	for pattern, op := range map[string]func(*http.Request) (any, int, error){"POST /api/internal/v1/engines": s.registerEngine, "POST /api/internal/v1/engines/{engine_id}/heartbeat": s.heartbeatEngine, "GET /api/internal/v1/engines/{engine_id}/assignments": s.assignments, "GET /api/internal/v1/sessions/{session_id}/harness-config": s.harnessConfig, "POST /api/internal/v1/sessions/{session_id}/assignments/{assignment_id}/release": s.releaseAssignment} {
 		mux.HandleFunc(pattern, s.internal(op))
@@ -90,6 +90,12 @@ func (s *Server) registerEngine(r *http.Request) (any, int, error) {
 		return nil, 400, err
 	}
 	u, err := url.Parse(v.Endpoint)
+	if v.SandboxMode == "" {
+		v.SandboxMode = "process"
+	}
+	if v.SandboxMode != "process" && v.SandboxMode != "podman" {
+		return nil, 400, service.Fail("invalid_argument", 400, "不支持的环境运行模式")
+	}
 	if !service.ValidID(v.ID) || len(v.HostID) < 1 || len(v.HostID) > 256 || v.Capacity < 1 || v.Capacity > 1000 || err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Scheme != "http" && u.Scheme != "https" {
 		return nil, 400, service.Fail("invalid_argument", 400, "Engine 注册参数无效")
 	}

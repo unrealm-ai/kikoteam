@@ -20,6 +20,31 @@ func TestEngineCapacity(t *testing.T) {
 	}
 }
 
+func TestEnvironmentMode(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost/test")
+	t.Setenv("KIKO_BACKEND_URL", "http://localhost")
+	t.Setenv("KIKO_ENGINE_TOKEN", strings.Repeat("e", 32))
+	t.Setenv("KIKO_SANDBOX_IMAGE", "localhost/test-runtime:v1")
+	for _, mode := range []string{"", "process", "podman", "typo"} {
+		t.Setenv("KIKO_SANDBOX_MODE", mode)
+		c, err := Load()
+		switch mode {
+		case "", "process":
+			if err != nil || c.SandboxMode != "process" || c.SandboxImage != "" {
+				t.Fatal(c.SandboxMode, err)
+			}
+		case "podman":
+			if err != nil || c.SandboxMode != mode || c.SandboxImage != "localhost/test-runtime:v1" {
+				t.Fatal(c.SandboxMode, err)
+			}
+		default:
+			if err == nil {
+				t.Fatal("invalid mode accepted")
+			}
+		}
+	}
+}
+
 func TestStorageRoot(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost/test")
 	t.Setenv("KIKO_BACKEND_URL", "http://localhost")

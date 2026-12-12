@@ -181,15 +181,17 @@ export class ProcessManager {
   private recover(): void {
     const unresolved = this.store.transaction(() => {
       const recovered: ProcessRecord[] = [];
+      const released = this.store.enterContainerGeneration();
       this.store.recoverFileCalls();
       for (const record of this.store.unresolved()) {
         if (retainsEnvironment(record)) {
+          if (released) record.instance_released = true;
           record.state = 'lost';
-          if (recoveredGroupGone(record, this.domain)) {
+          if (!released && recoveredGroupGone(record, this.domain)) {
             this.releaseRecovered(record);
           } else {
             record.group_quiescent = null;
-            if (this.domain && record.process_domain === this.domain)
+            if (!released && this.domain && record.process_domain === this.domain)
               this.unsettledRecovered.set(record.process_id, record);
           }
           this.store.putProcess(record);

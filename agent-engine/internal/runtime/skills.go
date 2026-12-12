@@ -11,6 +11,7 @@ import (
 
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
+	"github.com/unrealm-ai/kikoteam/contracts/environment"
 )
 
 func digest(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeToString(sum[:]) }
@@ -57,7 +58,7 @@ func skillTarget(root, workspace string, s integration.Skill) (string, error) {
 // Only the Session's assignment may write this directory. Existing links are
 // kept while the same pinned version is selected, including across Turns.
 func (w *Worker) linkSkills(ctx context.Context, work repository.Work, skills []integration.Skill) (string, []string, error) {
-	session, err := sessionNodePath("context", work.SessionID)
+	session, err := w.sessionPath("context", work)
 	if err != nil {
 		return "", nil, err
 	}
@@ -111,4 +112,23 @@ func (w *Worker) linkSkills(ctx context.Context, work repository.Work, skills []
 		}
 	}
 	return dir, problems, nil
+}
+
+func (w *Worker) sessionPath(kind string, work repository.Work) (string, error) {
+	dir, err := sessionNodePath(kind, work.SessionID)
+	if err != nil || kind != "context" || w.Sandboxes == nil || w.Sandboxes.Podman == nil {
+		return dir, err
+	}
+	owner := work.ConversationID
+	if owner == "" {
+		if work.LegacyTaskSandbox {
+			owner = work.TaskID
+		} else {
+			owner = work.SessionID
+		}
+	}
+	if !uuidPattern.MatchString(owner) {
+		return "", errors.New("invalid Skill environment owner")
+	}
+	return filepath.Join(filepath.Dir(dir), environment.ProjectName(work.ConversationID, work.TaskID, work.SessionID, work.LegacyTaskSandbox), work.SessionID), nil
 }

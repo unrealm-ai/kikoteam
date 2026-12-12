@@ -2638,6 +2638,10 @@ CREATE TABLE public.manager_conversation_sandboxes (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     task_id uuid,
     session_id uuid,
+    sandbox_mode text DEFAULT 'process'::text NOT NULL,
+    instance_generation bigint DEFAULT 1 NOT NULL,
+    CONSTRAINT manager_conversation_sandboxes_instance_generation_check CHECK ((instance_generation > 0)),
+    CONSTRAINT manager_conversation_sandboxes_sandbox_mode_check CHECK ((sandbox_mode = ANY (ARRAY['process'::text, 'podman'::text]))),
     CONSTRAINT manager_conversation_sandboxes_state_check CHECK ((state = ANY (ARRAY['preparing'::text, 'ready'::text, 'stopping'::text, 'stopped'::text, 'unknown'::text]))),
     CONSTRAINT manager_sandbox_owner CHECK ((((conversation_id IS NOT NULL) AND (task_id IS NULL) AND (session_id IS NULL)) OR ((conversation_id IS NULL) AND ((session_id IS NOT NULL) OR (task_id IS NOT NULL)))))
 );
@@ -2681,7 +2685,26 @@ CREATE TABLE public.manager_engines (
     accepting boolean DEFAULT true NOT NULL,
     heartbeat_seq bigint DEFAULT 0 NOT NULL,
     last_seen_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT manager_engines_capacity_check CHECK ((capacity > 0))
+    sandbox_mode text DEFAULT 'process'::text NOT NULL,
+    CONSTRAINT manager_engines_capacity_check CHECK ((capacity > 0)),
+    CONSTRAINT manager_engines_sandbox_mode_check CHECK ((sandbox_mode = ANY (ARRAY['process'::text, 'podman'::text])))
+);
+
+
+--
+-- Name: manager_environment_instances; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.manager_environment_instances (
+    environment_id uuid NOT NULL,
+    instance_generation bigint NOT NULL,
+    manager_engine_id uuid NOT NULL,
+    sandbox_mode text NOT NULL,
+    provider_instance_id text,
+    state text NOT NULL,
+    CONSTRAINT manager_environment_instances_instance_generation_check CHECK ((instance_generation > 0)),
+    CONSTRAINT manager_environment_instances_sandbox_mode_check CHECK ((sandbox_mode = ANY (ARRAY['process'::text, 'podman'::text]))),
+    CONSTRAINT manager_environment_instances_state_check CHECK ((state = ANY (ARRAY['preparing'::text, 'ready'::text, 'stopping'::text, 'stopped'::text, 'unknown'::text])))
 );
 
 
@@ -6178,6 +6201,14 @@ ALTER TABLE ONLY public.manager_dingtalk_proactive_send_observations
 
 ALTER TABLE ONLY public.manager_engines
     ADD CONSTRAINT manager_engines_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: manager_environment_instances manager_environment_instances_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_environment_instances
+    ADD CONSTRAINT manager_environment_instances_pkey PRIMARY KEY (environment_id, instance_generation);
 
 
 --
@@ -9869,6 +9900,22 @@ ALTER TABLE ONLY public.manager_delegation_attachment_retries
 
 ALTER TABLE ONLY public.manager_dingtalk_proactive_send_observations
     ADD CONSTRAINT manager_dingtalk_proactive_send_observations_binding_id_fkey FOREIGN KEY (binding_id) REFERENCES public.platform_channel_bindings(id) ON DELETE CASCADE;
+
+
+--
+-- Name: manager_environment_instances manager_environment_instances_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_environment_instances
+    ADD CONSTRAINT manager_environment_instances_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.manager_conversation_sandboxes(id) ON DELETE CASCADE;
+
+
+--
+-- Name: manager_environment_instances manager_environment_instances_manager_engine_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.manager_environment_instances
+    ADD CONSTRAINT manager_environment_instances_manager_engine_id_fkey FOREIGN KEY (manager_engine_id) REFERENCES public.manager_engines(id);
 
 
 --

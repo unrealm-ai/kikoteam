@@ -116,6 +116,9 @@ services:
       KIKO_ENGINE_ADDRESS: 127.0.0.1:8083
       KIKO_ENGINE_HOST_ID: ${COMPOSE_PROJECT_NAME}
       KIKO_ENGINE_CAPACITY: ${KIKO_ENGINE_CAPACITY:-}
+      KIKO_SANDBOX_MODE: ${KIKO_SANDBOX_MODE:-process}
+      KIKO_SANDBOX_IMAGE: ${KIKO_SANDBOX_IMAGE:-}
+      KIKO_SANDBOX_BACKEND_URL: ${KIKO_SANDBOX_BACKEND_URL:-}
     depends_on:
       event-hub:
         condition: service_healthy

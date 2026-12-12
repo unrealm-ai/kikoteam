@@ -130,7 +130,7 @@ node --disable-warning=ExperimentalWarning dist/http-main.js --config /run/built
 curl --unix-socket /tmp/kr-example/b-example/m.sock http://localhost/state
 ```
 
-SIGTERM / SIGINT 同样先关闭准入、终止进程组和排空，再退出；若 12 秒内不能完成则失败退出并保留未决账本。直接 SIGKILL 无法确认收尾，重启保持 lost / unknown，不能清库或重复启动原命令来“恢复”。
+SIGTERM / SIGINT 同样先关闭准入、终止进程组和排空，再退出；若 12 秒内不能完成则失败退出并保留未决账本。直接 SIGKILL 后，在同一运行实例重启时，账本保留 lost / unknown。Podman 实例换代后，原代中的命令仍可在账本查询，新实例只统计本代活动，后续输入可以继续执行。[Environment 故障恢复](../docs/execution-modes.md#创建执行和回收)
 
 ## TS 启动与停止
 

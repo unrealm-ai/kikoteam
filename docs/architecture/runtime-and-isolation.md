@@ -26,10 +26,12 @@ chat 从首次执行开始准备共享 Runner。普通用户轮按当前 Input �
 
 | 后端 | 工作目录与 Runner | 找回环境时核对什么 |
 | --- | --- | --- |
-| 裸目录（首版目标） | Mac/Linux 的 Engine 在本机启动同账号 Runner 子进程；任务以固定 project 目录为 cwd，不需要独立 Sandbox 服务 | 共享存储上的稳定项目/state、实例和 Runner boot；失联或目录缺失时不以新空目录代替 |
-| 容器级（仅扩展设计） | 环境实现负责容器供应与调度 | [目录重构设计](storage-paths.md#skill-版本目录与沙箱)已确定两个只读 Skill 挂载及 Session 链接的同路径要求，其余容器隔离细节另行设计 |
+| 本机进程 `process` | Engine 以本机账号启动 Runner，任务使用原项目目录 | 原 Engine 的生命周期锁、项目目录和 Session 命令账本 |
+| Podman 容器 `podman` | 接单的 Engine 为 Environment 创建 rootless 容器，Runner 和工具在容器内执行 | 环境及代次、实际容器 ID、退出证据和同一份项目与账本 |
 
-Agent 和 Session 不接受模板、镜像、挂载等特殊配置。首版使用本机工具链、同账号普通权限；Pi、Runner 和命令在同一个操作系统环境，组件边界不等于安全隔离。builtin 已允许 Mac/Linux，Mac 的实际执行链含 pipe/PTY 已验证，Linux 本批结果待 CI 单独记录。Web 私聊通过 Backend 浏览、上传和下载当前项目的文件，task 以相对路径读取附件。见[私聊项目文件](../../backend/docs/conversation-files.md)。
+Engine 启动时读取 `KIKO_SANDBOX_MODE`。新旧会话都按接单 Engine 的当前配置启动实例，切换时沿用原环境和会话身份。进程模式使用宿主账号权限，容器模式以 Environment 为工具隔离单位。[运行模式与交接](../../sandbox-runner/docs/execution-modes.md)
+
+builtin 已允许 Mac/Linux，Mac 的实际执行链含 pipe/PTY 已验证，Linux 本批结果待 CI 单独记录。Web 私聊通过 Backend 浏览、上传和下载当前项目的文件，task 以相对路径读取附件。见[私聊项目文件](../../backend/docs/conversation-files.md)。
 
 ## 一轮执行的边界
 
@@ -63,7 +65,7 @@ Session 的 idle 仅表示无活动 Turn、有效队列或未决调用，后台�
 - **通知丢失。** backend 从持久待办补偿，重复准备沿用原分配身份，不重复启动进程。
 - **创建环境响应丢失。** 按原环境和创建动作身份核对，不能换新身份直接创建第二个环境。
 - **prompt 或 MCP 请求结果未知。** 保留原运行及可用协议证据，不把传输重连当作业务重试；builtin 使用本地操作记录及原进程句柄核对，第三方 MCP 依其自身能力；没有可靠关联时不猜测成功或自动重放。
-- **Engine 失联。** backend 标记失联并逐会话核对，确认旧执行隔离后才重新分配并增加代次；新 Engine 不凭数据库写入隔离就开始并发执行。
+- **Engine 或容器失联。** 进程模式沿用原生命周期锁核验。Podman 模式下，Engine 心跳到期或管理 Engine 上报单个容器失联，Backend 即释放对应环境的执行分配，按现有队列和容量调度新一代实例。
 - **原生上下文加载失败。** 明确报告恢复失败，不能新建空会话或用公开消息拼出近似历史继续运行。
 - **工作目录丢失。** 如实报告环境不可恢复；加载 Pi 原生历史不重建业务文件。
 - **授权撤销或依赖故障。** 关闭受影响能力，保留已完成记录；模型必需依赖有限安全重试，单插件失败由 Harness 决定是否继续。

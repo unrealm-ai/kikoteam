@@ -116,7 +116,7 @@ func TestFetchPinsOwnerAcrossConfigurationRefresh(t *testing.T) {
 		}
 	}))
 	defer backend.Close()
-	runner := &server{config: Config{BackendURL: backend.URL, ConfigToken: "test-token", SandboxID: initial.ID, EngineID: initial.EngineID}, backend: backend.Client()}
+	runner := &server{config: Config{BackendURL: backend.URL, ConfigToken: "test-token", EnvironmentID: initial.ID, EngineID: initial.EngineID}, backend: backend.Client()}
 	got, err := runner.fetch(context.Background())
 	if err != nil {
 		t.Fatal(err)

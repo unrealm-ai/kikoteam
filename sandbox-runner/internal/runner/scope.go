@@ -3,10 +3,11 @@ package runner
 import (
 	"errors"
 	"path/filepath"
+
+	"github.com/unrealm-ai/kikoteam/contracts/environment"
 )
 
-// Owner selects a persistent working directory, not an operating-system security
-// boundary. All commands still execute with the Runner account's permissions.
+// The owner selects the persistent project shared by this Environment's Sessions.
 func (s scope) validOwner() bool {
 	if s.TaskSpaceID != "" {
 		return s.ConversationID == "" && validID(s.TaskSpaceID) && validID(s.TaskID) && (validID(s.SessionID) || (s.LegacyTaskDirectory && s.Lifecycle == "archived" && s.SessionID == ""))
@@ -20,14 +21,7 @@ func (s scope) directory(root string) (string, error) {
 	if !filepath.IsAbs(root) || !validID(s.WorkspaceID) || !validID(s.AgentID) || !s.validOwner() {
 		return "", errors.New("invalid sandbox directory owner")
 	}
-	base := filepath.Join(root, "workspaces", s.WorkspaceID, "projects")
-	if s.TaskSpaceID != "" {
-		if s.LegacyTaskDirectory {
-			return filepath.Join(base, "task-"+s.TaskID), nil
-		}
-		return filepath.Join(base, "session-"+s.SessionID), nil
-	}
-	return filepath.Join(base, "conv-"+s.ConversationID), nil
+	return environment.ProjectDir(root, s.WorkspaceID, s.ConversationID, s.TaskID, s.SessionID, s.LegacyTaskDirectory), nil
 }
 func (s scope) validateSessions() error {
 	seen := map[string]bool{}

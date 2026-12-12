@@ -109,7 +109,7 @@ func (w *Worker) Run(ctx context.Context, a repository.Assignment, wake <-chan s
 			}
 			if err != nil {
 				runner = nil
-				w.Log.Warn("Sandbox preparation pending", "event", "sandbox.prepare_pending", "session_id", a.SessionID)
+				w.Log.Warn("Sandbox preparation pending", "event", "sandbox.prepare_pending", "session_id", a.SessionID, "error", err)
 				if e := w.recordActivity(ctx, current, integration.Activity{}, err); e != nil {
 					w.Log.Warn("Sandbox activity report pending", "event", "session.activity_pending", "session_id", a.SessionID)
 				}
@@ -342,7 +342,7 @@ func (w *Worker) cleanupSession(ctx context.Context, current repository.Work, cl
 		}
 	}
 	for _, kind := range []string{"temp", "context"} {
-		dir, err := sessionNodePath(kind, current.SessionID)
+		dir, err := w.sessionPath(kind, current)
 		if err == nil {
 			err = os.RemoveAll(dir)
 		}

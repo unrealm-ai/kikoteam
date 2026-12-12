@@ -120,7 +120,7 @@ load_config() {
     codex_ws_url=${KIKO_LOCAL_CODEX_WS_URL:-}
     codex_ws_token=${KIKO_LOCAL_CODEX_WS_TOKEN:-}
     codex_bridge_port=${KIKO_CODEX_MCP_HOST_PORT:-4188}
-    port=18080
+    port=18080 sandbox_mode=${KIKO_SANDBOX_MODE:-process}
     while IFS= read -r item; do
         value=${item#*=}
         case ${item%%=*} in
@@ -135,8 +135,10 @@ load_config() {
             KIKO_LOCAL_CODEX_WS_URL) codex_ws_url=$value ;;
             KIKO_LOCAL_CODEX_WS_TOKEN) codex_ws_token=$value ;;
             KIKO_CODEX_MCP_HOST_PORT) codex_bridge_port=${value:-4188} ;;
+            KIKO_SANDBOX_MODE) sandbox_mode=${value:-process} ;;
         esac
     done < "$scratch/config"
+    case $sandbox_mode in process|podman) ;; *) die 'KIKO_SANDBOX_MODE must be process or podman' ;; esac
     if [ -n "$xhs_token" ]; then
         case $xhs_token in *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-]*)
             die 'KIKO_XHS_RUNTIME_TOKEN must be 32+ URL-safe characters' ;;
@@ -403,6 +405,9 @@ stop_codex_watcher() {
 # keys supplied by dotenv; setting/unsetting these in the shell could overwrite
 # its own PATH, readonly variables, or supervisor state.
 compose_exec() {
+    if [ "$sandbox_mode" = podman ]; then
+        set -- -f "$root/deploy/local/compose.podman.yaml" "$@"
+    fi
     if [ "$managed_codex" = yes ]; then
         KIKO_LOCAL_CODEX_DATA_ROOT=$cx_data_root
         KIKO_LOCAL_CODEX_CONNECTION_HOST_DIR=$cx_data_root/connection

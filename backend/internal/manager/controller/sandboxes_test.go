@@ -11,15 +11,16 @@ import (
 	"testing"
 
 	"github.com/unrealm-ai/kikoteam/backend/internal/manager/service"
+	"github.com/unrealm-ai/kikoteam/contracts/environment"
 )
 
 type sandboxTimingStore struct {
 	service.EngineStore
-	items []service.Sandbox
+	items []environment.Descriptor
 	err   error
 }
 
-func (s sandboxTimingStore) Sandboxes(context.Context, string) ([]service.Sandbox, error) {
+func (s sandboxTimingStore) Sandboxes(context.Context, string, string) ([]environment.Descriptor, error) {
 	return s.items, s.err
 }
 
@@ -30,14 +31,14 @@ func TestSandboxConfigLogsTimingWithoutPayload(t *testing.T) {
 			var logs bytes.Buffer
 			store := sandboxTimingStore{}
 			if outcome == "ready" {
-				store.items = []service.Sandbox{{ID: id, ConfigToken: "fixture-secret", Sessions: []service.SandboxSession{{SessionID: service.NewID()}}}}
+				store.items = []environment.Descriptor{{ID: id, ConfigToken: "fixture-secret", Sessions: []environment.Session{{SessionID: service.NewID()}}}}
 			}
 			if outcome == "failed" {
 				store.err = errors.New("fixture-sensitive-error")
 			}
 			server := Server{Engines: store, Logger: slog.New(slog.NewJSONHandler(&logs, nil))}
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/sandbox?engine_id="+engine, nil)
-			req.SetPathValue("sandbox_id", id)
+			req.SetPathValue("environment_id", id)
 			value, status, err := server.sandboxConfig(req)
 			if (outcome == "ready") != (err == nil && status == http.StatusOK && value != nil) {
 				t.Fatalf("unexpected result: HTTP %d, %v", status, err)

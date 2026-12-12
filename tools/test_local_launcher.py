@@ -313,6 +313,14 @@ exit 0
         result = self.launch("up", LC_ALL=UTF8_LOCALE, DIRTY_GIT="yes")
         self.assertIn("Git abcdef0（含本地改动）", result.stdout)
 
+    def test_podman_mode_selects_engine_overlay(self):
+        self.launch("init")
+        self.cfg.write_text(self.cfg.read_text().replace("KIKO_SANDBOX_MODE=process", "KIKO_SANDBOX_MODE=podman"))
+        self.launch("status")
+        self.assertIn("compose.podman.yaml", self.commands()[-1])
+        self.cfg.write_text(self.cfg.read_text().replace("KIKO_SANDBOX_MODE=podman", "KIKO_SANDBOX_MODE=invalid"))
+        self.assertIn("KIKO_SANDBOX_MODE", self.launch("status", success=False).stderr)
+
     def test_repeated_secrets_are_identical_private_and_distinct(self):
         self.launch("up")
         before = self.cfg.read_bytes(), self.runtime.read_bytes()

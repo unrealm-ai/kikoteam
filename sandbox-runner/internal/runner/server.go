@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/unrealm-ai/kikoteam/contracts/environment"
 )
 
 type server struct {
@@ -53,11 +55,19 @@ func Run(ctx context.Context, path string) error {
 	s.scope, err = s.fetch(ctx)
 	configElapsed := time.Since(configStarted)
 	if err != nil {
-		s.log.InfoContext(ctx, "Runner initialization measured", "event", "runner.startup_timing", "sandbox_id", c.SandboxID,
+		s.log.InfoContext(ctx, "Runner initialization measured", "event", "runner.startup_timing", "sandbox_id", c.EnvironmentID,
 			"backend_config_ms", configElapsed.Milliseconds(), "ready", false)
 		return err
 	}
 	localStarted := time.Now()
+	// An orphaned container can outlive its Engine. Drop its local resources
+	// when its existing configuration scope expires, even across a partition.
+	if c.InstanceGeneration > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		go s.watchContainerScope(ctx, cancel)
+	}
 	s.project, err = s.scope.directory(c.Root)
 	if err != nil {
 		return err
@@ -75,11 +85,21 @@ func Run(ctx context.Context, path string) error {
 			s.log.Warn("Runner temporary directory cleanup failed", "event", "runner.cleanup_failed")
 		}
 	}()
-	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+	address := "127.0.0.1:0"
+	if c.InstanceGeneration > 0 {
+		address = "0.0.0.0:" + environment.ContainerPort
+	}
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", address)
 	if err != nil {
 		return err
 	}
 	mux := http.NewServeMux()
+	if c.InstanceGeneration > 0 {
+		mux.HandleFunc("/sessions/{session_id}/mcp", s.containerMCP)
+		mux.HandleFunc("GET /identity", s.handle(func(*http.Request) (any, error) {
+			return map[string]any{"environment_id": s.scope.ID, "instance_generation": strconv.FormatInt(c.InstanceGeneration, 10), "engine_id": c.EngineID, "boot_id": s.boot}, nil
+		}))
+	}
 	mux.HandleFunc("POST /sessions/{session_id}/prepare", s.handle(s.prepare))
 	mux.HandleFunc("POST /sessions/{session_id}/execution-window", s.handle(s.open))
 	mux.HandleFunc("POST /sessions/{session_id}/close-window", s.handle(s.closeWindow))
@@ -94,7 +114,7 @@ func Run(ctx context.Context, path string) error {
 	if err = json.NewEncoder(os.Stdout).Encode(map[string]string{"event": "runner.ready", "url": "http://" + listener.Addr().String(), "boot_id": s.boot, "project": s.project}); err != nil {
 		return err
 	}
-	s.log.InfoContext(ctx, "Runner initialization measured", "event", "runner.startup_timing", "sandbox_id", c.SandboxID,
+	s.log.InfoContext(ctx, "Runner initialization measured", "event", "runner.startup_timing", "sandbox_id", c.EnvironmentID,
 		"backend_config_ms", configElapsed.Milliseconds(), "local_setup_ms", time.Since(localStarted).Milliseconds(), "ready", true)
 	select {
 	case <-ctx.Done():
@@ -111,6 +131,25 @@ func Run(ctx context.Context, path string) error {
 }
 
 type operation func(*http.Request) (any, error)
+
+func (s *server) watchContainerScope(ctx context.Context, cancel context.CancelFunc) {
+	tick := time.NewTicker(environment.LossTimeout / 3)
+	defer tick.Stop()
+	last := time.Now()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			if _, err := s.fetch(ctx); err == nil {
+				last = time.Now()
+			} else if errors.Is(err, errScopeReleased) || time.Since(last) >= environment.LossTimeout {
+				cancel()
+				return
+			}
+		}
+	}
+}
 
 func watchParent(ctx context.Context, parent int, cancel context.CancelFunc) {
 	ticker := time.NewTicker(time.Second)
@@ -213,7 +252,11 @@ func (s *server) prepare(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]string{"url": b.url, "token": b.token}, nil
+	address := b.url
+	if s.config.InstanceGeneration > 0 {
+		address = "/sessions/" + r.PathValue("session_id") + "/mcp"
+	}
+	return map[string]string{"url": address, "token": b.token}, nil
 }
 func (s *server) open(r *http.Request) (_ any, resultErr error) {
 	var in struct {

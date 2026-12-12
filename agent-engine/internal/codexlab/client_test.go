@@ -30,7 +30,7 @@ func TestRejectsMissingModelOrNonLocalEndpoint(t *testing.T) {
 	}
 }
 func TestProjectMCPItem(t *testing.T) {
-	item := map[string]any{"type": "mcpToolCall", "id": "synthetic", "tool": "read", "server": "kiko_runner", "status": "completed", "result": "synthetic result"}
+	item := map[string]any{"type": "mcpToolCall", "id": "synthetic", "tool": "read", "server": "builtin", "status": "completed", "result": "synthetic result"}
 	got, ok := projectItem("item/completed", item)
 	if !ok || got.Kind != harness.ToolFinished || got.Tool.Failed || got.Tool.ID != "synthetic" {
 		t.Fatalf("bad normalized MCP result: %#v", got)

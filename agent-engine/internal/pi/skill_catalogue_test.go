@@ -100,7 +100,7 @@ func TestNativePiSkillCatalogueAcrossColdAndWarmTurns(t *testing.T) {
 		if strings.Contains(prompt, "<cwd>") != (i >= 2) || strings.Count(prompt, "<available_skills>") != 1 ||
 			!strings.Contains(prompt, "<name>visible</name>") ||
 			!strings.Contains(prompt, "<description>Visible &amp; &lt;verified&gt;</description>") ||
-			!strings.Contains(prompt, "用内置工具 read 读取 Skill 文档") || !strings.Contains(prompt, "用内置工具 bash_start") ||
+			!strings.Contains(prompt, "用 Runner 的 read 工具读取 Skill 文档") || !strings.Contains(prompt, "用 Runner 的 bash_start 工具") ||
 			strings.Contains(prompt, "<name>explicit</name>") ||
 			strings.Contains(prompt, "SKILL_BODY_NOT_INJECTED") {
 			t.Errorf("request %d received the wrong Skill catalogue: %q", i+1, prompt)

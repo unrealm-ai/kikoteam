@@ -233,7 +233,7 @@ func TestCodexUsesCommonInputSourceAndChatReminder(t *testing.T) {
 	runner := prompts.Text("session/runner-tool-boundary")
 	config := harness.SessionConfig{Instruction: stable, Chat: true, ChatPromptManaged: true}
 	turn := harness.TurnContext{ChatClock: "  fixed clock ", ChatTurnInstruction: "  one exception "}
-	got := codexTurnInstructions(config, turn, map[string]codexlab.MCPServer{"kiko_runner": {}})
+	got := codexTurnInstructions(config, turn, map[string]codexlab.MCPServer{"builtin": {}})
 	const want = "<system-reminder>\nfixed clock\n\none exception\n</system-reminder>"
 	if strings.Count(got, want) != 1 || !strings.Contains(got, runner) || strings.Contains(got, source) {
 		t.Fatalf("managed main chat has unexpected prompt additions: %q", got)

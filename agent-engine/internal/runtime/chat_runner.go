@@ -325,7 +325,10 @@ func (s chatToolStream) Write(p []byte) (int, error) {
 
 var chatBuiltinNames = []string{"read", "write", "edit", "ls", "find", "grep", "bash_start", "bash_list", "bash_poll", "bash_write", "bash_terminate"}
 
-const runnerProfileHeader = "X-Kiko-Runner-Profile"
+const (
+	runnerMCPServer     = "builtin"
+	runnerProfileHeader = "X-Kiko-Runner-Profile"
+)
 
 var codexBuiltinNames = []string{"read", "write", "apply_patch", "ls", "find", "grep", "bash_start", "bash_list", "bash_poll", "bash_write", "bash_terminate"}
 

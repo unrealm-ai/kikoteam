@@ -50,7 +50,7 @@ func TestBoundaryGateRejectsConcurrentToolEffects(t *testing.T) {
 			}
 			servers, gate, release, err := bridge.RegisterTurn(map[string]MCPServer{
 				boundaryServer: {URL: srv.URL + route, Headers: map[string]string{"Authorization": "Bearer internal", "X-Kiko-Human-Input": "bound-input"}, Tools: []string{"task_card_confirmation_request"}},
-				"kiko_runner":  {URL: srv.URL + "/runner", Tools: []string{"write"}},
+				"builtin":      {URL: srv.URL + "/runner", Tools: []string{"write"}},
 			}, false)
 			if err != nil {
 				t.Fatal(err)
@@ -68,7 +68,7 @@ func TestBoundaryGateRejectsConcurrentToolEffects(t *testing.T) {
 			if boundaryFirst {
 				go func() { first <- call(boundaryServer, "task_card_confirmation_request") }()
 			} else {
-				go func() { first <- call("kiko_runner", "write") }()
+				go func() { first <- call("builtin", "write") }()
 			}
 			select {
 			case <-start:
@@ -77,7 +77,7 @@ func TestBoundaryGateRejectsConcurrentToolEffects(t *testing.T) {
 			}
 			var conflicting *httptest.ResponseRecorder
 			if boundaryFirst {
-				conflicting = call("kiko_runner", "write")
+				conflicting = call("builtin", "write")
 			} else {
 				conflicting = call(boundaryServer, "task_card_confirmation_request")
 			}
@@ -86,7 +86,7 @@ func TestBoundaryGateRejectsConcurrentToolEffects(t *testing.T) {
 			if out.Code != 200 || conflicting.Code != 409 || strings.Contains(out.Body.String(), "kiko_boundary") || strings.Contains(out.Body.String(), testBoundaryID) {
 				t.Fatalf("boundary did not isolate calls or private metadata: %d %d %s", out.Code, conflicting.Code, out.Body)
 			}
-			if boundaryFirst && call("kiko_runner", "write").Code != 409 {
+			if boundaryFirst && call("builtin", "write").Code != 409 {
 				t.Fatal("write admitted after accepted confirmation")
 			}
 			receipt, unknown, err := gate.Seal(t.Context())
@@ -94,7 +94,7 @@ func TestBoundaryGateRejectsConcurrentToolEffects(t *testing.T) {
 				(writes.Load() == 0) != boundaryFirst || (boundaries.Load() == 1) != boundaryFirst {
 				t.Fatalf("unexpected state: %+v %q %v, writes=%d boundaries=%d", receipt, unknown, err, writes.Load(), boundaries.Load())
 			}
-			if call("kiko_runner", "write").Code != 409 {
+			if call("builtin", "write").Code != 409 {
 				t.Fatal("tool was admitted after the Engine sealed the turn")
 			}
 		})
@@ -125,7 +125,7 @@ func TestDefiniteBoundaryRejectionLeavesTurnUsable(t *testing.T) {
 	}
 	b.rejected = true
 	done()
-	if _, release, ok := g.admit("kiko_runner", "read", nil); ok {
+	if _, release, ok := g.admit("builtin", "read", nil); ok {
 		release()
 	} else {
 		t.Fatal("known-rejected operation incorrectly gated the turn")
@@ -162,7 +162,7 @@ func TestSettledBoundaryAllowsOnlyExplicitOperationsOnOtherCards(t *testing.T) {
 				{"task_cards", "task_card_stop", json.RawMessage(`{"task_id":"bad"}`), false},
 				{"task_cards", "task_card_create", other, false},
 				{"task_delegation", "task_card_start_sub_session", other, false},
-				{"kiko_runner", "bash_start", other, false},
+				{"builtin", "bash_start", other, false},
 				{"external_plugin", "task_card_stop", other, false},
 				{boundaryServer, "task_card_handoff", other, false},
 			} {

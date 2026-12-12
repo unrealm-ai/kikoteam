@@ -77,9 +77,9 @@ async function main(){
    const path=join(dir,'storage','workspaces',workspaceID,'projects','conv-'+conversation.id);
    fs.mkdirSync(path,{recursive:true,mode:0o700});
    fs.writeFileSync(join(path,'codex-lab-read.txt'),marker,{mode:0o600});
-   await input(session.id,'Use the KIKO Runner read MCP tool to read codex-lab-read.txt in this synthetic project. Return the exact contents. Do not use any other tool.','queue',scope);
+   await input(session.id,'Use the Runner read MCP tool to read codex-lab-read.txt in this synthetic project. Return the exact contents. Do not use any other tool.','queue',scope);
    const ev=await terminal(session.id,marker,65000,scope);
-   const hits=ev.filter(e=>e.type==='agent.tool_result'&&JSON.stringify(e).includes('kiko_runner')&&JSON.stringify(e).includes(marker));
+   const hits=ev.filter(e=>e.type==='agent.tool_result'&&(e.source?.name === 'builtin' || JSON.stringify(e).includes('mcp__builtin__read'))&&JSON.stringify(e).includes(marker));
    assert.ok(hits.length,'authorized read must be observed as a real MCP result');
    return ev;
   }
@@ -118,7 +118,7 @@ async function main(){
   const stopProject=join(dir,'storage','workspaces',workspace,'projects','conv-'+c.id);
   fs.mkdirSync(stopProject,{recursive:true,mode:0o700});
   fs.writeFileSync(join(stopProject,'stop-probe.txt'),'SYNTHETIC_STOP_FIXTURE',{mode:0o600});
-  const sc=await newSession(c,'Synthetic test: first use KIKO Runner read on stop-probe.txt, then write the integers from 1 to 240, one per line.');
+  const sc=await newSession(c,'Synthetic test: first use Runner read on stop-probe.txt, then write the integers from 1 to 240, one per line.');
   let nativeActive;
   for(let i=0;i<180&&!nativeActive;i++){
    nativeActive=(await events(sc.id)).find(e=>e.type==='agent.tool_use'&&e.name==='read');

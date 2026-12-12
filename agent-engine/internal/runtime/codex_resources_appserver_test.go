@@ -151,7 +151,7 @@ func callCodexResourcesWithMacLogin(t *testing.T, prompt string, servers map[str
 	}
 	defer c.Close()
 	var final string
-	_, err = c.RunTurn(ctx, "This is a fixture integration check. First actually call the KIKO Runner read tool to read `"+skillFile+"`. Then actually call the available third-party tool named example. Do not substitute filesystem or network calls for these tools. If both calls succeed, output only CX_SKILL_AND_PLUGIN_OK.", nil, func(event harness.Event) {
+	_, err = c.RunTurn(ctx, "This is a fixture integration check. First actually call the Runner read tool to read `"+skillFile+"`. Then actually call the available third-party tool named example. Do not substitute filesystem or network calls for these tools. If both calls succeed, output only CX_SKILL_AND_PLUGIN_OK.", nil, func(event harness.Event) {
 		if event.Kind == harness.AssistantMessage && !event.Commentary {
 			final = event.Text
 		}

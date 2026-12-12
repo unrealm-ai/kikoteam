@@ -174,7 +174,7 @@ async function main() {
     }
     async function uploadFixture() {
       await stageFixture('cx-upload.txt', 'CX_UPLOAD_READ_781');
-      await send('这是一次单次查询。用 file_materialize 取我刚上传的 cx-upload.txt，再用 KIKO Runner read 读返回路径。只回复文件的确切内容，不另建卡。');
+      await send('这是一次单次查询。用 file_materialize 取我刚上传的 cx-upload.txt，再用 Runner read 读返回路径。只回复文件的确切内容，不另建卡。');
       await text('CX_UPLOAD_READ_781').waitFor({ timeout: 95000 });
       const received = await events(sid);
       assert.ok(tool(received, 'file_materialize') && tool(received, 'read'), 'real attachment retrieval, not model guess');
@@ -319,7 +319,7 @@ async function main() {
     let bgCard;
     if (process.env.KIKO_LAB_CASE !== 'bash-only') {
       const inline = 'CX 内联产物验收';
-      await send('请在当前主对话自己做，不转后台。先用 task_card_create 建一张标题为「' + inline + '」的任务卡。然后用 KIKO Runner 的 write 在项目根目录写 cx-inline.txt，内容恰好是 CX_INLINE_FILE_814。用 save_artifact_to_task_card 保存到刚建的卡，再提交任务卡结果。最后用 reply_with_files 把同一个项目文件作为附件发回当前聊天。不要只回复路径，也不需要我验收。');
+      await send('请在当前主对话自己做，不转后台。先用 task_card_create 建一张标题为「' + inline + '」的任务卡。然后用 Runner 的 write 在项目根目录写 cx-inline.txt，内容恰好是 CX_INLINE_FILE_814。用 save_artifact_to_task_card 保存到刚建的卡，再提交任务卡结果。最后用 reply_with_files 把同一个项目文件作为附件发回当前聊天。不要只回复路径，也不需要我验收。');
       const inCard = await eventual('inline card and artifact', async () => {
         const row = await findCard(inline);
         if (row?.card?.state === 'delivered' && row.card.files?.some(f => f.name === 'cx-inline.txt')) return row;
@@ -374,7 +374,7 @@ async function main() {
       JSON.stringify(e.output).includes('CX_BASH_RESUMED_904'));
     assert.ok(resumed, 'the automatic continuation must commit the original card from a new turn');
     assert.ok(!tool(asyncEvents, 'bash_poll'));
-    console.log('PASS: authorized KIKO Runner Bash completion wakes original CX chat/card without polling');
+    console.log('PASS: authorized Runner Bash completion wakes original CX chat/card without polling');
     if (bgCard) assert.equal((await detail(bgCard.task_id)).task_id, bgCard.task_id);
     if (bgCard && process.env.KIKO_LAB_EXTENDED === '1') {
       await uploadFixture();

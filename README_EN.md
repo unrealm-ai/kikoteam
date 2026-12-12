@@ -235,6 +235,7 @@ On every push to `main`, [GitHub Actions](.github/workflows/images.yml) builds, 
 | `ghcr.io/unrealm-ai/kikoteam/backend` | Backend service and bundled Web frontend static assets |
 | `ghcr.io/unrealm-ai/kikoteam/event-hub` | Event Hub service and embedded PostgreSQL migrations |
 | `ghcr.io/unrealm-ai/kikoteam/agent-engine` | Agent Engine, Pi runtime, Sandbox Runner, and builtin-mcp |
+| `ghcr.io/unrealm-ai/kikoteam/sandbox` | Standalone Sandbox Runner and builtin-mcp image for Podman mode |
 
 ```bash
 docker pull ghcr.io/unrealm-ai/kikoteam/backend:latest

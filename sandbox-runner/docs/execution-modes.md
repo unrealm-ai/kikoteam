@@ -47,7 +47,7 @@ Engine 从受信任的归属 ID 推导路径，拒绝挂载源中的符号链接
 | `KIKO_SANDBOX_IMAGE` | 可选。指定已装入该 Engine 的 Podman 存储、含匹配 Runner 和 builtin 的镜像，默认 `localhost/kikoteam/sandbox:local`。 |
 | `KIKO_SANDBOX_BACKEND_URL` | 可选。容器内 Runner 领取配置使用的地址，默认沿用 `KIKO_BACKEND_URL`。macOS 配合 Podman Machine 且 Backend 在宿主回环监听时，可设为 `http://host.containers.internal:<端口>`。 |
 
-**原生 Engine + Rootless Podman（推荐）**　在仓库根目录构建 `sandbox` 镜像，再直接在本机以非 root 账号启动 Engine（不使用 Docker Compose 嵌套 Podman-in-Docker + VFS，从而直接获得 overlayfs Copy-on-Write 与完整 cgroups 隔离）：
+**原生 Engine + Rootless Podman（推荐）**　在仓库根目录构建 `sandbox` 镜像（或直接拉取发布的 `ghcr.io/unrealm-ai/kikoteam/sandbox:latest` 并配置 `KIKO_SANDBOX_IMAGE`），再直接在本机以非 root 账号启动 Engine（不使用 Docker Compose 嵌套 Podman-in-Docker + VFS，从而直接获得 overlayfs Copy-on-Write 与完整 cgroups 隔离）：
 
 ```sh
 podman build --target sandbox -f agent-engine/Dockerfile -t localhost/kikoteam/sandbox:local .

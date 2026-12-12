@@ -57,6 +57,9 @@ jobs:
             file: deploy/local/event-hub.Dockerfile
           - image: agent-engine
             file: agent-engine/Dockerfile
+          - image: sandbox
+            file: agent-engine/Dockerfile
+            target: sandbox
           - image: xhs-runtime
             file: deploy/local/xhs-runtime.Dockerfile
     steps:
@@ -83,6 +86,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
           platforms: linux/amd64
           push: true
           tags: ${{ steps.target.outputs.image }}:candidate-${{ needs.qualify.outputs.commit_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -123,12 +127,12 @@ jobs:
         with:
           pattern: descriptor-*
           path: ${{ runner.temp }}/native
-      - name: Collect the four published digests
+      - name: Collect the five published digests
         id: index
         run: |
           set -euo pipefail
           result='{}'
-          for app in backend event-hub agent-engine xhs-runtime; do
+          for app in backend event-hub agent-engine sandbox xhs-runtime; do
             digest=$(cat "$RUNNER_TEMP/native/descriptor-$app/digest")
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
             result=$(jq -c --arg app "$app" --arg digest "$digest" '.[$app] = $digest' <<< "$result")
@@ -173,7 +177,7 @@ jobs:
           base="ghcr.io/${GITHUB_REPOSITORY,,}"
           semver='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
           digest_pattern='^sha256:[0-9a-f]{64}$'
-          apps=(backend event-hub agent-engine xhs-runtime)
+          apps=(backend event-hub agent-engine sandbox xhs-runtime)
           [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_RUN_NUMBER" =~ ^[1-9][0-9]*$ ]]
           aliases=("$VERSION")
           if [[ "$GITHUB_REF" == refs/heads/main ]]; then
@@ -252,7 +256,8 @@ jobs:
             [[ "$(revision_of "$existing")" == "$COMMIT_SHA" && "$(version_of "$existing")" == "$VERSION" ]]
             DIGESTS=$(jq -cer '[.annotations |
               {"backend": .["io.kikoteam.backend"], "event-hub": .["io.kikoteam.event-hub"],
-               "agent-engine": .["io.kikoteam.agent-engine"], "xhs-runtime": .["io.kikoteam.xhs-runtime"]}][0]' "$existing")
+               "agent-engine": .["io.kikoteam.agent-engine"], "sandbox": .["io.kikoteam.sandbox"],
+               "xhs-runtime": .["io.kikoteam.xhs-runtime"]}][0]' "$existing")
             has_bundle=yes
           else
             has_bundle=no

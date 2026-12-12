@@ -8,7 +8,7 @@ on:
         type: string
         required: true
       candidate_digests:
-        description: '本次构建的四个服务镜像索引摘要（JSON，按服务名索引）'
+        description: '本次构建的五个镜像索引摘要（JSON，按名称索引）'
         type: string
         required: true
   workflow_dispatch:
@@ -53,7 +53,7 @@ jobs:
             digests='{}'
             release_version=''
             version_pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
-            for app in backend event-hub agent-engine xhs-runtime; do
+            for app in backend event-hub agent-engine sandbox xhs-runtime; do
               raw="$RUNNER_TEMP/$app.json"
               docker buildx imagetools inspect --raw "$base/$app:$sha" > "$raw"
               if ! version=$(jq -er --arg sha "$sha" '
@@ -76,6 +76,7 @@ jobs:
               "backend": .["io.kikoteam.backend"],
               "event-hub": .["io.kikoteam.event-hub"],
               "agent-engine": .["io.kikoteam.agent-engine"],
+              "sandbox": .["io.kikoteam.sandbox"],
               "xhs-runtime": .["io.kikoteam.xhs-runtime"]
             }' "$RUNNER_TEMP/verified.json")
           else
@@ -84,7 +85,7 @@ jobs:
           fi
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
           digests=$(jq -ce '
-            select(type=="object" and (keys==["agent-engine","backend","event-hub","xhs-runtime"])
+            select(type=="object" and (keys==["agent-engine","backend","event-hub","sandbox","xhs-runtime"])
               and all(.[]; type=="string" and test("^sha256:[0-9a-f]{64}$")))
           ' <<< "$digests")
           printf 'sha=%s\ndigests=%s\n' "$sha" "$digests" >> "$GITHUB_OUTPUT"
@@ -123,7 +124,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           test "$(uname -m)" = x86_64
           base="ghcr.io/${GITHUB_REPOSITORY,,}"
-          for app in backend event-hub agent-engine xhs-runtime; do
+          for app in backend event-hub agent-engine sandbox xhs-runtime; do
             repo="$base/$app"
             index=$(jq -er --arg app "$app" '.[$app]' <<< "$DIGESTS")
             docker buildx imagetools inspect --raw "$repo@$index" > "$RUNNER_TEMP/index.json"
@@ -164,6 +165,17 @@ jobs:
         env:
           XHS_IMAGE_ID: ${{ steps.images.outputs.xhs_runtime }}
         run: bash deploy/auto/xhs-image-smoke.sh
+      - name: Verify the packaged Podman sandbox image entrypoint and runtime dependencies
+        env:
+          SANDBOX_IMAGE_ID: ${{ steps.images.outputs.sandbox }}
+        run: |
+          docker run --rm --entrypoint /bin/bash "$SANDBOX_IMAGE_ID" -euo pipefail -c '
+            test "$(id -u)" = 1000
+            test -x /opt/kikoteam/sandbox-runner/bin/sandbox-runner
+            test -f /opt/kikoteam/sandbox-runner/builtin-mcp/dist/http-main.js
+            command -v node rg fd ffmpeg ffprobe python3 libreoffice >/dev/null
+            ! /opt/kikoteam/sandbox-runner/bin/sandbox-runner --config /nonexistent 2>/dev/null
+          '
       - name: Verify single-host release deployment and recovery
         run: python3 deploy/auto/test_deploy.py -v
       - name: Compile the deterministic runtime acceptance test

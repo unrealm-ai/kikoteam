@@ -31,13 +31,13 @@ func TestSandboxConfigLogsTimingWithoutPayload(t *testing.T) {
 			var logs bytes.Buffer
 			store := sandboxTimingStore{}
 			if outcome == "ready" {
-				store.items = []environment.Descriptor{{ID: id, ConfigToken: "fixture-secret", Sessions: []environment.Session{{SessionID: service.NewID()}}}}
+				store.items = []environment.Descriptor{{ID: id, Generation: 1, ConfigToken: "fixture-secret", Sessions: []environment.Session{{SessionID: service.NewID()}}}}
 			}
 			if outcome == "failed" {
 				store.err = errors.New("fixture-sensitive-error")
 			}
 			server := Server{Engines: store, Logger: slog.New(slog.NewJSONHandler(&logs, nil))}
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/sandbox?engine_id="+engine, nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/sandbox?engine_id="+engine+"&instance_generation=1", nil)
 			req.SetPathValue("environment_id", id)
 			value, status, err := server.sandboxConfig(req)
 			if (outcome == "ready") != (err == nil && status == http.StatusOK && value != nil) {

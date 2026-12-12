@@ -33,10 +33,7 @@ func (s *Server) sandboxes(r *http.Request) (any, int, error) {
 	return map[string]any{"items": out}, 200, err
 }
 func runnerGeneration(v environment.Descriptor) string {
-	if v.Mode == environment.Podman {
-		return strconv.FormatInt(v.Generation, 10)
-	}
-	return ""
+	return strconv.FormatInt(v.Generation, 10)
 }
 func (s *Server) sandboxConfig(r *http.Request) (any, int, error) {
 	id, engine := r.PathValue("environment_id"), r.URL.Query().Get("engine_id")

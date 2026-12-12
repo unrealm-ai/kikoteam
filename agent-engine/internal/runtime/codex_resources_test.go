@@ -361,3 +361,40 @@ func TestCodexResourcesThroughPerTurnBridge(t *testing.T) {
 		t.Fatalf("ordinary CX task capability projection: %v", err)
 	}
 }
+
+func TestCodexResourcesUsePodmanSessionSkillPath(t *testing.T) {
+	root := t.TempDir()
+	contextRoot := t.TempDir()
+	t.Setenv("KIKO_CONTEXT_ROOT", contextRoot)
+	work := repository.Work{
+		WorkspaceID: NewID(), AgentID: NewID(), ConversationID: NewID(), Mode: "task",
+		Assignment: repository.Assignment{SessionID: NewID()},
+	}
+	skill := integration.Skill{SkillID: NewID(), VersionID: NewID(), Name: "podman-skill", Scope: "official"}
+	filesDir := filepath.Join(root, "official", "skills", skill.SkillID, "versions", skill.VersionID, "files")
+	if err := os.MkdirAll(filesDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filesDir, "SKILL.md"), []byte("---\nname: podman-skill\ndescription: podman skill desc\n---\nbody"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	worker := &Worker{Root: root, Backend: &integration.Backend{URL: "http://127.0.0.1:18080"}, Sandboxes: &Sandboxes{Podman: &Podman{Image: "test"}}}
+	skillDir, problems, err := worker.linkSkills(t.Context(), work, []integration.Skill{skill})
+	if err != nil || len(problems) != 0 {
+		t.Fatalf("linkSkills in podman mode: %v %v", problems, err)
+	}
+	if !strings.Contains(skillDir, "conv-"+work.ConversationID) {
+		t.Fatalf("expected conversation-scoped podman skill dir, got %s", skillDir)
+	}
+	cfg := integration.HarnessConfig{
+		Mode: "task", WorkspaceID: work.WorkspaceID, AgentID: work.AgentID,
+		SessionID: work.SessionID, ConversationID: work.ConversationID,
+		CapabilityToken: "scoped-capability",
+		Resources:       integration.Resources{Skills: []integration.Skill{skill}},
+	}
+	servers := map[string]codexlab.MCPServer{runnerMCPServer: {URL: "http://127.0.0.1:19000/mcp", Tools: []string{"read"}}}
+	prompt, err := worker.projectCodexResources(work, repository.Turn{Input: repository.Input{ID: NewID()}}, cfg, servers)
+	if err != nil || !strings.Contains(prompt, filepath.Join(skillDir, skill.Name, "SKILL.md")) {
+		t.Fatalf("expected podman skill path in Codex catalogue, got err=%v prompt=%q", err, prompt)
+	}
+}

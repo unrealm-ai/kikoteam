@@ -68,9 +68,6 @@ func (s *Store) releaseLostPodman(ctx context.Context, where string, args ...any
 			UPDATE manager_conversation_sandboxes b SET state='unknown'
 			WHERE b.sandbox_mode='podman' AND b.state<>'stopped' AND `+where+`
 			RETURNING b.id,b.manager_engine_id,b.instance_generation,b.conversation_id,b.task_id,b.session_id
-		), history AS (
-			UPDATE manager_environment_instances i SET state='unknown' FROM lost b
-			WHERE (i.environment_id,i.instance_generation)=(b.id,b.instance_generation)
 		), released AS (
 			UPDATE manager_sessions s SET engine_id=NULL,assignment_id=NULL,background_process_count=0,
 				block_reason=NULLIF(s.block_reason,'sandbox_activity_unknown') FROM lost b
@@ -112,7 +109,7 @@ func (t *sessionTx) needsAssignment() (bool, error) {
 // its placement even at capacity. A completed release also fences idle legacy
 // Runners: no Pi/tool window remains and opening another requires a current
 // assignment and a fresh scope from Backend.
-func (t *sessionTx) dispatchSandbox() (string, *string, error) {
+func (t *sessionTx) dispatchSandbox() (string, *string, string, error) {
 	var box, manager string
 	var available, handedOff bool
 	var mode, state string
@@ -124,32 +121,25 @@ func (t *sessionTx) dispatchSandbox() (string, *string, error) {
 		WHERE b.conversation_id=$1 OR b.session_id=$2 FOR UPDATE OF b`,
 		nullID(t.target.Conversation), t.target.Session).Scan(&box, &manager, &mode, &state, &available, &handedOff)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil, nil
+		return "", nil, "", nil
 	}
 	if err != nil {
-		return "", nil, err
+		return "", nil, "", err
 	}
 	if mode == "podman" {
 		if state == "unknown" || state == "stopped" {
-			return box, nil, nil
+			return box, nil, mode, nil
 		}
-		return box, &manager, nil
+		return box, &manager, mode, nil
 	}
 	if available {
-		return box, &manager, nil
+		return box, &manager, mode, nil
 	}
-	retired := "unknown" // An idle pre-upgrade Runner could hand off without reporting exit.
 	if !handedOff {
 		stopped, err := t.store.engineStopped(manager)
 		if err != nil || !stopped {
-			return box, &manager, err
+			return box, &manager, mode, err
 		}
-		retired = "stopped"
 	}
-	if state != "stopped" {
-		_, err = t.tx.ExecContext(t.ctx, `UPDATE manager_environment_instances i SET state=$2
-			FROM manager_conversation_sandboxes b WHERE b.id=$1 AND i.environment_id=b.id
-			AND i.instance_generation=b.instance_generation AND i.state<>$2`, box, retired)
-	}
-	return box, nil, err
+	return box, nil, mode, nil
 }

@@ -138,7 +138,11 @@ load_config() {
             KIKO_SANDBOX_MODE) sandbox_mode=${value:-process} ;;
         esac
     done < "$scratch/config"
-    case $sandbox_mode in process|podman) ;; *) die 'KIKO_SANDBOX_MODE must be process or podman' ;; esac
+    case $sandbox_mode in
+        process) ;;
+        podman) die 'KIKO_SANDBOX_MODE=podman is for native host Agent Engine with rootless Podman (not Docker Compose); see sandbox-runner/docs/execution-modes.md' ;;
+        *) die 'KIKO_SANDBOX_MODE must be process or podman' ;;
+    esac
     if [ -n "$xhs_token" ]; then
         case $xhs_token in *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-]*)
             die 'KIKO_XHS_RUNTIME_TOKEN must be 32+ URL-safe characters' ;;
@@ -405,9 +409,6 @@ stop_codex_watcher() {
 # keys supplied by dotenv; setting/unsetting these in the shell could overwrite
 # its own PATH, readonly variables, or supervisor state.
 compose_exec() {
-    if [ "$sandbox_mode" = podman ]; then
-        set -- -f "$root/deploy/local/compose.podman.yaml" "$@"
-    fi
     if [ "$managed_codex" = yes ]; then
         KIKO_LOCAL_CODEX_DATA_ROOT=$cx_data_root
         KIKO_LOCAL_CODEX_CONNECTION_HOST_DIR=$cx_data_root/connection

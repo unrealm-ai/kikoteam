@@ -127,13 +127,21 @@ func (s *Store) DispatchObserved(ctx context.Context, onAssigned func(DispatchOb
 			if err != nil || !needed {
 				return err
 			}
-			box, manager, err := t.dispatchSandbox()
+			box, manager, prevMode, err := t.dispatchSandbox()
 			if err != nil {
 				return err
 			}
 			var engine, engineHost, mode string
-			err = t.tx.QueryRowContext(ctx, `SELECT e.id,e.host_id,e.sandbox_mode FROM manager_engines e WHERE e.accepting AND e.last_seen_at>now()-interval '15 seconds' AND ($1::uuid IS NULL OR e.id=$1)
-				AND (SELECT count(*) FROM manager_sessions s WHERE s.engine_id=e.id)<e.capacity ORDER BY (SELECT count(*) FROM manager_sessions s WHERE s.engine_id=e.id)::float/e.capacity,e.id FOR UPDATE OF e SKIP LOCKED LIMIT 1`, manager).Scan(&engine, &engineHost, &mode)
+			err = t.tx.QueryRowContext(ctx, `SELECT e.id,e.host_id,e.sandbox_mode FROM manager_engines e
+				WHERE e.accepting AND e.last_seen_at>now()-interval '15 seconds'
+				AND ($1::uuid IS NULL OR e.id=$1)
+				AND ($2::text<>'podman' OR e.sandbox_mode='podman' OR NOT EXISTS (
+					SELECT 1 FROM manager_engines p WHERE p.sandbox_mode='podman' AND p.accepting AND p.last_seen_at>now()-interval '15 seconds'
+				))
+				AND (SELECT count(*) FROM manager_sessions s WHERE s.engine_id=e.id)<e.capacity
+				ORDER BY (CASE WHEN $2::text<>'' AND e.sandbox_mode<>$2::text THEN 1 ELSE 0 END),
+					(SELECT count(*) FROM manager_sessions s WHERE s.engine_id=e.id)::float/e.capacity,e.id
+				FOR UPDATE OF e SKIP LOCKED LIMIT 1`, manager, prevMode).Scan(&engine, &engineHost, &mode)
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil
 			}
@@ -150,7 +158,7 @@ func (s *Store) DispatchObserved(ctx context.Context, onAssigned func(DispatchOb
 				return nil
 			}
 			if box != "" && manager == nil {
-				_, err = t.tx.ExecContext(ctx, `UPDATE manager_conversation_sandboxes SET manager_engine_id=$2,host_id=$3,sandbox_mode=$4,state='preparing',instance_generation=instance_generation+1 WHERE id=$1`, box, engine, engineHost, mode)
+				_, err = t.tx.ExecContext(ctx, `UPDATE manager_conversation_sandboxes SET manager_engine_id=$2,host_id=$3,sandbox_mode=$4,state='preparing',instance_generation=instance_generation+1,provider_instance_id=NULL WHERE id=$1`, box, engine, engineHost, mode)
 				if err != nil {
 					return err
 				}
@@ -159,12 +167,6 @@ func (s *Store) DispatchObserved(ctx context.Context, onAssigned func(DispatchOb
 				if _, err = t.tx.ExecContext(ctx, `INSERT INTO manager_conversation_sandboxes(id,workspace_id,conversation_id,manager_engine_id,host_id,task_id,session_id,sandbox_mode)
  SELECT $1,s.workspace_id,s.conversation_id,$3,$4,CASE WHEN s.legacy_task_sandbox THEN s.task_id END,
  CASE WHEN s.task_space_id IS NOT NULL THEN s.id END,$5 FROM manager_sessions s WHERE s.id=$2`, box, target.Session, engine, engineHost, mode); err != nil {
-					return err
-				}
-			}
-			if manager == nil {
-				if _, err = t.tx.ExecContext(ctx, `INSERT INTO manager_environment_instances(environment_id,instance_generation,manager_engine_id,sandbox_mode,state)
-					SELECT id,instance_generation,manager_engine_id,sandbox_mode,state FROM manager_conversation_sandboxes WHERE id=$1`, box); err != nil {
 					return err
 				}
 			}

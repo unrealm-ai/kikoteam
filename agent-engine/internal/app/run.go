@@ -199,11 +199,14 @@ func Run(ctx context.Context, c Config, log *slog.Logger) error {
 	worker := &runtime.Worker{Store: &repository.Store{DB: db, EngineID: id}, Backend: backend, Sandboxes: sandboxes, Root: c.Root, Pi: filepath.Join(c.RepoRoot, "agent-engine/node_modules/.bin/pi"), Launcher: filepath.Join(c.RepoRoot, "agent-engine/scripts/pi.sh"), Idle: c.Idle, Log: log, CodexMCP: codexMCP}
 	endpoint := "http://" + listener.Addr().String()
 	registered := false
-	var nextProbe time.Time
-	var dependencyErr error
+	var podmanReady atomic.Bool
+	podmanReady.Store(sandboxes.Podman == nil)
 	seq := int64(0)
 	runtimeWake := make(chan sessionWake, 128)
 	var wg sync.WaitGroup
+	if sandboxes.Podman != nil {
+		wg.Go(func() { probePodman(ctx, sandboxes.Podman, &podmanReady, log) })
+	}
 	defer func() {
 		cancelWorkers()
 		wg.Wait()
@@ -228,14 +231,8 @@ func Run(ctx context.Context, c Config, log *slog.Logger) error {
 			}
 			return nil
 		}
-		if sandboxes.Podman != nil && !time.Now().Before(nextProbe) {
-			dependencyErr = sandboxes.Podman.Check(ctx)
-			nextProbe = time.Now().Add(10 * time.Second)
-			if dependencyErr != nil {
-				log.Warn("Podman unavailable", "event", "environment.unavailable", "error", dependencyErr)
-			}
-		}
-		if !registered && dependencyErr == nil {
+		accepting := podmanReady.Load()
+		if !registered && accepting {
 			err = backend.Call(ctx, "POST", "/engines", map[string]any{"engine_id": id, "host_id": c.HostID, "endpoint": endpoint, "capacity": c.Capacity, "accepting": true, "heartbeat_seq": "0", "sandbox_mode": c.SandboxMode}, nil)
 			if err == nil {
 				registered = true
@@ -244,7 +241,6 @@ func Run(ctx context.Context, c Config, log *slog.Logger) error {
 		}
 		if registered {
 			seq++
-			accepting := dependencyErr == nil
 			err = backend.Call(ctx, "POST", "/engines/"+id+"/heartbeat", map[string]any{"heartbeat_seq": strconv.FormatInt(seq, 10), "accepting": accepting}, nil)
 			wasReady := ready.Swap(err == nil && accepting)
 			if err == nil && accepting && !wasReady {
@@ -296,4 +292,27 @@ func optionalCodexBridge(ctx context.Context, backend string, log *slog.Logger) 
 		}
 	}()
 	return bridge, func() { _ = server.Close() }
+}
+
+// Probe Podman off the heartbeat loop so slow host container commands cannot
+// stall heartbeats past the 15-second loss timeout.
+func probePodman(ctx context.Context, podman *runtime.Podman, ready *atomic.Bool, log *slog.Logger) {
+	check := func() {
+		err := podman.Check(ctx)
+		ready.Store(err == nil)
+		if err != nil && ctx.Err() == nil {
+			log.Warn("Podman unavailable", "event", "environment.unavailable", "error", err)
+		}
+	}
+	check()
+	tick := time.NewTicker(10 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			check()
+		}
+	}
 }

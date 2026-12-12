@@ -85,37 +85,5 @@ RUN node --input-type=module -e "await import('file:///opt/kikoteam/agent-engine
 USER node
 ENTRYPOINT ["/bin/bash", "/opt/kikoteam/agent-engine/scripts/with-codex.sh"]
 
-# Embed exactly the Runner filesystem built alongside this Engine. Only the
-# nested deployment needs the bundle. The host daemon socket stays outside.
-FROM sandbox AS sandbox-bundle
-USER root
-RUN cd / && tar --numeric-owner -czf /sandbox.tar.gz bin etc home lib* mnt opt run sbin tmp usr var \
-    && sha256sum /sandbox.tar.gz | cut -d' ' -f1 > /sandbox.digest
-
-FROM node:24.18.1-trixie-slim AS podman-engine
-ARG ENGINE_UID=1000
-ARG ENGINE_GID=1000
-RUN apt-get update && apt-get install -y --no-install-recommends podman uidmap libcap2-bin slirp4netns passt crun iptables ca-certificates procps ripgrep \
-    && rm -rf /var/lib/apt/lists/* \
-    && chmod u-s /usr/bin/newuidmap /usr/bin/newgidmap \
-    && setcap cap_setuid=ep /usr/bin/newuidmap && setcap cap_setgid=ep /usr/bin/newgidmap
-RUN groupmod -o -g "$ENGINE_GID" node && usermod -o -u "$ENGINE_UID" -g "$ENGINE_GID" node \
-    && echo 'node:100000:65536' > /etc/subuid && echo 'node:100000:65536' > /etc/subgid \
-    && install -d -o node -g node -m 700 /mnt/kikoteam /mnt/context /var/tmp/kikoteam/temp
-# crun traverses these directories as the remapped UID before switching root.
-RUN cd /var/lib && install -d -o node -g node -m 0711 kiko-podman kiko-podman/containers \
-    kiko-podman/containers/storage kiko-podman/containers/storage/vfs kiko-podman/containers/storage/vfs/dir
-WORKDIR /opt/kikoteam
-COPY --from=process-engine /opt/kikoteam/agent-engine ./agent-engine
-COPY --from=process-engine /opt/kikoteam/contracts ./contracts
-COPY deploy/local/podman-containers.conf /etc/containers/containers.conf.d/90-kiko.conf
-COPY --from=sandbox-bundle /sandbox.tar.gz /sandbox.digest /opt/kikoteam/
-COPY --chmod=755 agent-engine/scripts/podman-engine.sh ./agent-engine/scripts/podman-engine.sh
-ENV KIKO_SANDBOX_MODE=podman HOME=/home/node STORAGE_DRIVER=vfs XDG_RUNTIME_DIR=/tmp/kiko-podman XDG_DATA_HOME=/var/lib/kiko-podman \
-    KIKO_REPO_ROOT=/opt/kikoteam KIKO_STORAGE_LOCAL_ROOT=/mnt/kikoteam \
-    KIKO_CONTEXT_ROOT=/mnt/context KIKO_RUNTIME_TEMP_ROOT=/var/tmp/kikoteam/temp
-USER node
-ENTRYPOINT ["/opt/kikoteam/agent-engine/scripts/podman-engine.sh"]
-
 # Keep the existing default image and its build path for process deployments.
 FROM process-engine AS agent-engine

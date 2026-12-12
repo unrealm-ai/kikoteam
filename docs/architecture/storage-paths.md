@@ -77,7 +77,7 @@ Pi 主会话和任务各自使用 `pi/` 中的原生历史和身份映射。CX �
 
 ### Skill 版本目录与沙箱
 
-上表为本机进程模式的路径。Podman 模式将节点 Skill 入口放在 `<context>/<项目名>/<sid>/skills` 下，将本环境的 Runner 状态保存在 `workspaces/<W>/environments/<environment_id>/sessions`。容器只挂载对应项目、环境状态和只读 Skill，Pi 的原生历史仍由 Engine 写入原路径。切换模式后，Engine 在启动 Runner 前自动将各成员已有的 `runner/` 在两个宿主路径间原子移动，builtin 继续使用原来的绝对路径。完整映射见 [Environment 执行模式](../../sandbox-runner/docs/execution-modes.md)。
+上表为本机进程模式的 Skill 路径。Podman 模式将节点 Skill 入口放在 `<context>/<项目名>/<sid>/skills` 下。两种模式统一将 Runner 状态保存在 `workspaces/<W>/environments/<environment_id>/sessions/<sid>/runner`（历史旧路径 `workspaces/<W>/sessions/<sid>/runner` 会在首次启动时自动单向迁移，不再双向搬移）。容器直接将对应项目、环境状态和只读 Skill 挂到相同的绝对路径，Pi 的原生历史仍由 Engine 写入原路径。完整映射见 [Environment 执行模式](../../sandbox-runner/docs/execution-modes.md)。
 
 Engine 沿用现有 Skill 选择与授权结果，在节点本地建立每个 Session 的加载入口。每个加载名软链接到对应正式版本的 `files/`。Pi 通过一个 `--skill` 参数读取该 Session 的 `skills/`。裸沙箱直接解析这些路径。隔离沙箱从持久化根获得两项目录挂载，均为只读，源和目标使用与 Engine 相同的绝对路径。
 

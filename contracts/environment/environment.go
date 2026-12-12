@@ -2,11 +2,7 @@
 // Backend, Agent Engine and Runner.
 package environment
 
-import (
-	"encoding/json"
-	"errors"
-	"time"
-)
+import "time"
 
 const (
 	Process     = "process"
@@ -15,15 +11,12 @@ const (
 )
 
 // Descriptor identifies the logical environment and its current physical instance.
-// LegacyID carries the same UUID for clients using the old protocol.
 type Descriptor struct {
 	ID         string `json:"environment_id"`
-	LegacyID   string `json:"sandbox_id,omitempty"`
 	Mode       string `json:"sandbox_mode"`
 	Generation int64  `json:"instance_generation,string"`
 	ProviderID string `json:"provider_instance_id,omitempty"`
 
-	Restore             bool      `json:"restore_workspace,omitempty"`
 	WorkspaceID         string    `json:"workspace_id"`
 	AgentID             string    `json:"agent_id"`
 	ConversationID      string    `json:"conversation_id,omitempty"`
@@ -41,36 +34,7 @@ type Descriptor struct {
 
 // Released generations no longer grant Runner configuration or execution.
 func (d Descriptor) Released() bool {
-	return d.State == "stopped" || d.Mode == Podman && d.State == "unknown"
-}
-
-func (d *Descriptor) UnmarshalJSON(data []byte) error {
-	type fields Descriptor
-	var in fields
-	if err := json.Unmarshal(data, &in); err != nil {
-		return err
-	}
-	id, err := ResolveID(in.ID, in.LegacyID)
-	if err != nil {
-		return err
-	}
-	in.ID = id
-	if in.Mode == "" {
-		in.Mode = Process
-	}
-	*d = Descriptor(in)
-	return nil
-}
-
-// ResolveID accepts the original protocol spelling during a rolling upgrade.
-func ResolveID(id, legacy string) (string, error) {
-	if id == "" {
-		return legacy, nil
-	}
-	if legacy != "" && id != legacy {
-		return "", errors.New("conflicting environment identifiers")
-	}
-	return id, nil
+	return d.State == "stopped" || (d.Mode == Podman && d.State == "unknown")
 }
 
 type Report struct {

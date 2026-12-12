@@ -85,6 +85,11 @@ func (w *Worker) linkSkills(ctx context.Context, work repository.Work, skills []
 	if len(wanted) == 0 {
 		return "", problems, os.RemoveAll(session)
 	}
+	if w.Sandboxes != nil && w.Sandboxes.Podman != nil {
+		if err := ensurePrivateDir(filepath.Dir(session)); err != nil {
+			return "", nil, err
+		}
+	}
 	for _, path := range []string{session, dir} {
 		if err := ensurePrivateDir(path); err != nil {
 			return "", nil, err

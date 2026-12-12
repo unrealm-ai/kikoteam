@@ -31,7 +31,23 @@ type codexSkillGrant struct {
 	published, runnerAlias string
 }
 
+func (w *Worker) projectCodexResources(work repository.Work, turn repository.Turn, cfg integration.HarnessConfig, servers map[string]codexlab.MCPServer) (string, error) {
+	sessionDir, err := w.sessionPath("context", work)
+	if err != nil {
+		return "", err
+	}
+	return projectCodexResourcesAt(w.Root, w.Backend.URL, work, turn, cfg, servers, filepath.Join(sessionDir, "skills"))
+}
+
 func projectCodexResources(root, backend string, work repository.Work, turn repository.Turn, cfg integration.HarnessConfig, servers map[string]codexlab.MCPServer) (string, error) {
+	contextRoot, err := nodeDirectory("context")
+	if err != nil {
+		return "", err
+	}
+	return projectCodexResourcesAt(root, backend, work, turn, cfg, servers, filepath.Join(contextRoot, work.SessionID, "skills"))
+}
+
+func projectCodexResourcesAt(root, backend string, work repository.Work, turn repository.Turn, cfg integration.HarnessConfig, servers map[string]codexlab.MCPServer, skillDir string) (string, error) {
 	if !cfg.EmployeeResourcesAllowed() || cfg.ReportOnly || cfg.ConfirmationOnly || turn.Input.CorrectionOnly || cfg.WorkRole == "assignee" || cfg.WorkRole == "review" {
 		return "", nil
 	}
@@ -50,7 +66,6 @@ func projectCodexResources(root, backend string, work repository.Work, turn repo
 	if err != nil {
 		return "", err
 	}
-	skillDir := filepath.Join(contextRoot, work.SessionID, "skills")
 	grants := map[string]codexSkillGrant{}
 	var files []string
 	if cfg.CapabilityToken != "" {

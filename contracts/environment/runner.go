@@ -8,18 +8,17 @@ const (
 	BuiltinScript = "/opt/kikoteam/sandbox-runner/builtin-mcp/dist/http-main.js"
 )
 
-// Launch bootstraps one Runner. The native launcher uses the original ID
-// spelling for older Runner binaries with strict configuration decoders.
+// Launch bootstraps one Runner instance.
 type Launch struct {
 	BackendURL         string `json:"backend_url"`
 	ConfigToken        string `json:"config_token"`
 	ManagementToken    string `json:"management_token"`
-	EnvironmentID      string `json:"environment_id,omitempty"`
-	LegacyID           string `json:"sandbox_id,omitempty"`
+	EnvironmentID      string `json:"environment_id"`
+	Mode               string `json:"sandbox_mode"`
 	EngineID           string `json:"engine_id"`
 	Root               string `json:"root"`
 	Builtin            string `json:"builtin"`
-	InstanceGeneration int64  `json:"instance_generation,string,omitempty"`
+	InstanceGeneration int64  `json:"instance_generation,string"`
 }
 
 // Callers validate the owner IDs before deriving any host paths.
@@ -35,4 +34,12 @@ func ProjectName(conversation, task, session string, legacyTask bool) string {
 
 func ProjectDir(root, workspace, conversation, task, session string, legacyTask bool) string {
 	return filepath.Join(root, "workspaces", workspace, "projects", ProjectName(conversation, task, session, legacyTask))
+}
+
+func RunnerSessionsDir(root, workspace, environmentID string) string {
+	return filepath.Join(root, "workspaces", workspace, "environments", environmentID, "sessions")
+}
+
+func RunnerSessionDir(root, workspace, environmentID, sessionID string) string {
+	return filepath.Join(RunnerSessionsDir(root, workspace, environmentID), sessionID, "runner")
 }

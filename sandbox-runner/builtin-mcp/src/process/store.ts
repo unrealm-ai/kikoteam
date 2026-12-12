@@ -9,6 +9,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  renameSync,
   writeFileSync,
 } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -161,12 +162,34 @@ export class ProcessStore {
       );
       // The EXCLUSIVE connection retains its lock between transactions. A
       // second Server cannot observe or modify this store until we close it.
+      const stateDir = resolve(config.state_directory);
       const scope = JSON.stringify([
         config.workspace_id,
         config.session_id,
         config.environment_instance_id,
-        resolve(config.state_directory),
+        stateDir,
       ]);
+      const scopedSuffix = join(
+        'workspaces',
+        config.workspace_id,
+        'environments',
+        config.environment_instance_id,
+        'sessions',
+        config.session_id,
+        'runner',
+        'processes',
+      );
+      let legacyScope: string | undefined;
+      if (stateDir.endsWith(scopedSuffix)) {
+        const prefix = stateDir.slice(0, -scopedSuffix.length);
+        legacyScope = JSON.stringify([
+          config.workspace_id,
+          config.session_id,
+          config.environment_instance_id,
+          join(prefix, 'workspaces', config.workspace_id, 'sessions', config.session_id, 'runner', 'processes'),
+        ]);
+      }
+      let migratedLegacy = false;
       this.transaction(() => {
         if (fresh) {
           this.db.exec(SCHEMA);
@@ -175,11 +198,17 @@ export class ProcessStore {
           this.run('INSERT INTO meta VALUES (?, ?)', 'cursor_key', randomBytes(32).toString('hex'));
         }
         const version = this.get('SELECT value FROM meta WHERE key=?', 'version')?.value;
-        if (
-          (version !== '1' && version !== '2') ||
-          this.get('SELECT value FROM meta WHERE key=?', 'scope')?.value !== scope
-        )
-          throw new StoreFailure();
+        const storedScope = this.get('SELECT value FROM meta WHERE key=?', 'scope')?.value;
+        if (version !== '1' && version !== '2') throw new StoreFailure();
+        if (storedScope !== scope) {
+          if (legacyScope && storedScope === legacyScope) {
+            // One-way upgrade from pre-environment workspaces/<W>/sessions/<sid>/runner layout.
+            this.run('UPDATE meta SET value=? WHERE key=?', scope, 'scope');
+            migratedLegacy = true;
+          } else {
+            throw new StoreFailure();
+          }
+        }
         if (version === '1') {
           this.run('INSERT INTO meta VALUES (?, ?)', 'activity_revision', '0');
           this.run('UPDATE meta SET value=? WHERE key=?', '2', 'version');
@@ -208,7 +237,25 @@ export class ProcessStore {
           closeSync(fd);
         }
         syncDirectory(config.state_directory);
-      } else if (readFileSync(witness, 'utf8') !== scope) throw new StoreFailure();
+      } else {
+        const storedWitness = readFileSync(witness, 'utf8');
+        if (storedWitness !== scope) {
+          if (migratedLegacy && legacyScope && storedWitness === legacyScope) {
+            const tmp = `${witness}.tmp`;
+            const fd = openSync(tmp, constants.O_CREAT | constants.O_TRUNC | constants.O_WRONLY, 0o600);
+            try {
+              writeFileSync(fd, scope);
+              fsyncSync(fd);
+            } finally {
+              closeSync(fd);
+            }
+            renameSync(tmp, witness);
+            syncDirectory(config.state_directory);
+          } else {
+            throw new StoreFailure();
+          }
+        }
+      }
     } catch (error) {
       this.db.close();
       throw error;

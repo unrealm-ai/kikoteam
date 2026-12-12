@@ -38,43 +38,26 @@ func mountDirectory(root, path string, create bool) error {
 	return nil
 }
 
-func scopedSessions(workspace, environmentID string) string {
-	return filepath.Join(workspace, "environments", environmentID, "sessions")
-}
-
-// A builtin sees the same absolute path in both modes (part of its SQLite
-// identity). Only its host location changes. Move each complete Runner directory
-// before launch, while the old generation is fenced. Retrying skips moved entries.
-func (s *Sandboxes) prepareRunnerState(v environment.Descriptor) error {
+// Both modes store Runner state under workspaces/<W>/environments/<env_id>/sessions/<sid>/runner.
+// Migrate any pre-upgrade workspaces/<W>/sessions/<sid>/runner directory one-way before launch.
+func (s *Sandboxes) migrateLegacyRunnerState(v environment.Descriptor) error {
 	if !uuidPattern.MatchString(v.ID) || !uuidPattern.MatchString(v.WorkspaceID) {
 		return errors.New("invalid environment state owner")
 	}
-	workspace := filepath.Join(s.Root, "workspaces", v.WorkspaceID)
-	native, scoped := filepath.Join(workspace, "sessions"), scopedSessions(workspace, v.ID)
-	from, to := native, scoped
-	if v.Mode != environment.Podman {
-		from, to = scoped, native
-		if v.Restore {
-			if err := mountDirectory(s.Root, scoped, false); err != nil {
-				return err
-			}
-			if err := mountDirectory(s.Root, environment.ProjectDir(s.Root, v.WorkspaceID, v.ConversationID, v.TaskID, v.SessionID, v.LegacyTaskDirectory), false); err != nil {
-				return err
-			}
-		}
-	}
+	legacyRoot := filepath.Join(s.Root, "workspaces", v.WorkspaceID, "sessions")
+	scopedRoot := environment.RunnerSessionsDir(s.Root, v.WorkspaceID, v.ID)
 	for _, member := range v.Sessions {
 		if !uuidPattern.MatchString(member.SessionID) {
 			return errors.New("invalid environment session")
 		}
-		src := filepath.Join(from, member.SessionID, "runner")
+		src := filepath.Join(legacyRoot, member.SessionID, "runner")
 		if err := mountDirectory(s.Root, src, false); err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
 			return err
 		}
-		parent := filepath.Join(to, member.SessionID)
+		parent := filepath.Join(scopedRoot, member.SessionID)
 		if err := mountDirectory(s.Root, parent, true); err != nil {
 			return err
 		}
@@ -109,33 +92,34 @@ func (s *Sandboxes) containerArgs(v environment.Descriptor) ([]string, error) {
 	project := environment.ProjectDir(s.Root, v.WorkspaceID, v.ConversationID, v.TaskID, v.SessionID, v.LegacyTaskDirectory)
 	workspace := filepath.Join(s.Root, "workspaces", v.WorkspaceID)
 	contextDir := filepath.Join(contextRoot, environment.ProjectName(v.ConversationID, v.TaskID, v.SessionID, v.LegacyTaskDirectory))
-	state := scopedSessions(workspace, v.ID)
+	state := environment.RunnerSessionsDir(s.Root, v.WorkspaceID, v.ID)
 	args := []string{"create", "--name", instanceName(v), "--rm", "--interactive", "--pull=never",
 		"--label", environmentLabel + "=" + v.ID, "--label", engineLabel + "=" + v.EngineID, "--label", generationLabel + "=" + strconv.FormatInt(v.Generation, 10),
 		"--userns=keep-id:uid=1000,gid=1000", "--user=1000:1000", "--cap-drop=ALL", "--security-opt=no-new-privileges",
-		"--read-only", "--http-proxy=false", "--pid=private", "--ipc=private", "--network=private",
-		"--ulimit=nproc=256:256", "--env=HOME=/tmp", "--env=PATH=/opt/office/bin:/usr/local/bin:/usr/bin:/bin",
+		"--read-only", "--tmpfs=/tmp:rw,nosuid,nodev,size=512m", "--http-proxy=false",
+		"--pid=private", "--ipc=private", "--network=private",
+		"--memory=2g", "--pids-limit=256", "--ulimit=nproc=256:256",
+		"--env=HOME=/tmp", "--env=PATH=/opt/office/bin:/usr/local/bin:/usr/bin:/bin",
 		"--publish", "127.0.0.1::" + environment.ContainerPort, "--entrypoint", environment.RunnerBinary}
 	for _, m := range []struct {
 		root, source, target, access string
-		create                       bool
 	}{
-		{s.Root, project, project, "rw", !v.Restore},
-		{s.Root, state, filepath.Join(workspace, "sessions"), "rw", !v.Restore},
-		{s.Root, filepath.Join(s.Root, "official", "skills"), filepath.Join(s.Root, "official", "skills"), "ro", true},
-		{s.Root, filepath.Join(workspace, "skills"), filepath.Join(workspace, "skills"), "ro", true},
-		{contextRoot, contextDir, contextDir, "ro", true},
+		{s.Root, project, project, "rw"},
+		{s.Root, state, state, "rw"},
+		{s.Root, filepath.Join(s.Root, "official", "skills"), filepath.Join(s.Root, "official", "skills"), "ro"},
+		{s.Root, filepath.Join(workspace, "skills"), filepath.Join(workspace, "skills"), "ro"},
+		{contextRoot, contextDir, contextDir, "ro"},
 	} {
 		if strings.Contains(m.source, ":") || strings.Contains(m.target, ":") {
 			return nil, errors.New("colon in a Podman bind path")
 		}
-		if err = mountDirectory(m.root, m.source, m.create); err != nil {
+		if err = mountDirectory(m.root, m.source, true); err != nil {
 			return nil, err
 		}
 		args = append(args, "--volume", m.source+":"+m.target+":"+m.access+",nosuid,nodev")
 	}
-	if err := s.prepareRunnerState(v); err != nil {
+	if err := s.migrateLegacyRunnerState(v); err != nil {
 		return nil, err
 	}
-	return append(args, s.Podman.imageID, "--config", "-"), nil
+	return append(args, s.Podman.resolvedImageID(), "--config", "-"), nil
 }

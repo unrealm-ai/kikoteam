@@ -173,17 +173,21 @@ func (s *Sandboxes) ready(ctx context.Context, p *runnerInstance) (*integration.
 }
 
 func (s *Sandboxes) launch(v environment.Descriptor, token string) environment.Launch {
-	launch := environment.Launch{BackendURL: s.Backend.URL, ConfigToken: v.ConfigToken, ManagementToken: token, EngineID: s.Backend.EngineID, Root: s.Root, Builtin: s.Builtin}
-	if v.Mode == environment.Podman {
-		launch.EnvironmentID = v.ID
-	} else {
-		launch.LegacyID = v.ID
+	return environment.Launch{
+		BackendURL:         s.Backend.URL,
+		ConfigToken:        v.ConfigToken,
+		ManagementToken:    token,
+		EnvironmentID:      v.ID,
+		Mode:               v.Mode,
+		EngineID:           s.Backend.EngineID,
+		Root:               s.Root,
+		Builtin:            s.Builtin,
+		InstanceGeneration: v.Generation,
 	}
-	return launch
 }
 
 func (s *Sandboxes) startProcess(ctx context.Context, v environment.Descriptor, slot *sandboxSlot) (*runnerInstance, error) {
-	if err := s.prepareRunnerState(v); err != nil {
+	if err := s.migrateLegacyRunnerState(v); err != nil {
 		return nil, err
 	}
 	temp, err := nodeDirectory("temp")

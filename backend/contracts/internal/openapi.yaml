@@ -332,7 +332,7 @@ paths:
       description: Only the limited configuration token bound to this Environment and manager Engine is accepted. Rechecks current ownership. No model or platform credentials. Archived environments allow cleanup, never opening execution windows.
       parameters:
         - {name: engine_id, in: query, required: true, schema: {type: string, format: uuid}}
-        - {name: instance_generation, in: query, description: Required for a Podman Runner., schema: {type: string, pattern: '^[1-9][0-9]*$'}}
+        - {name: instance_generation, in: query, required: true, schema: {type: string, pattern: '^[1-9][0-9]*$'}}
       responses:
         '200': {description: Current trusted scope., content: {application/json: {schema: {$ref: '#/components/schemas/Environment'}}}}
         default: {$ref: '#/components/responses/Error'}
@@ -341,7 +341,7 @@ paths:
       - $ref: '#/components/parameters/environment'
     post:
       operationId: reportSandboxState
-      description: The manager binds the container ID before start and reports observed state. A Podman manager reports lost to release its generation and return pending work to the scheduler. A late exit may settle only its matching historical instance.
+      description: The manager binds the container ID before start and reports observed state. A Podman manager reports lost to release its generation and return pending work to the scheduler.
       requestBody:
         required: true
         content:
@@ -556,11 +556,9 @@ components:
           not: {anyOf: [{required: [conversation_id]}, {required: [sandbox_session_id]}]}
       properties:
         environment_id: {type: string, format: uuid, description: Stable across runtime replacements.}
-        sandbox_id: {type: string, format: uuid, deprecated: true, description: Compatibility alias of environment_id.}
         sandbox_mode: {enum: [process, podman], description: Execution mode of this instance generation.}
         instance_generation: {type: string, pattern: '^[1-9][0-9]*$'}
         provider_instance_id: {type: string, description: Physical resource bound to this generation.}
-        restore_workspace: {type: boolean, default: false, description: A previously bound container requires the original durable directories.}
         workspace_id: {type: string, format: uuid}
         agent_id: {type: string, format: uuid}
         conversation_id: {type: string, format: uuid}

@@ -250,7 +250,7 @@ func (w *Worker) planCodex(current repository.Work, turn repository.Turn, cfg in
 	// The initial resource selection is common; this adapter projects it
 	// into the native Runner read path and the Codex MCP allowlist.
 	cfg.Resources.Skills = config.Skills
-	skillPrompt, err := projectCodexResources(w.Root, w.Backend.URL, current, turn, cfg, servers)
+	skillPrompt, err := w.projectCodexResources(current, turn, cfg, servers)
 	if err != nil {
 		return turnLaunch{}, err
 	}

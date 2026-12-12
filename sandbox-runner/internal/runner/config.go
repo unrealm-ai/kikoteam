@@ -80,13 +80,14 @@ func decodeConfig(reader io.Reader) (Config, error) {
 	if err := d.Decode(&c); err != nil {
 		return c, err
 	}
-	id, err := environment.ResolveID(c.EnvironmentID, c.LegacyID)
-	if err != nil {
-		return c, err
+	if c.Mode == "" {
+		c.Mode = environment.Process
 	}
-	c.EnvironmentID = id
 	u, err := url.Parse(c.BackendURL)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || !validID(c.EnvironmentID) || !validID(c.EngineID) || len(c.ConfigToken) < 32 || len(c.ManagementToken) < 32 || !filepath.IsAbs(c.Root) || !filepath.IsAbs(c.Builtin) {
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") ||
+		(c.Mode != environment.Process && c.Mode != environment.Podman) ||
+		!validID(c.EnvironmentID) || !validID(c.EngineID) || c.InstanceGeneration < 1 ||
+		len(c.ConfigToken) < 32 || len(c.ManagementToken) < 32 || !filepath.IsAbs(c.Root) || !filepath.IsAbs(c.Builtin) {
 		return c, errors.New("invalid Runner configuration")
 	}
 	return c, nil
@@ -96,10 +97,7 @@ var errScopeReleased = errors.New("environment scope released")
 
 func (s *server) fetch(ctx context.Context) (scope, error) {
 	var v scope
-	address := s.config.BackendURL + "/api/internal/v1/sandbox-instances/" + s.config.EnvironmentID + "/config?engine_id=" + s.config.EngineID
-	if s.config.InstanceGeneration > 0 {
-		address += "&instance_generation=" + strconv.FormatInt(s.config.InstanceGeneration, 10)
-	}
+	address := s.config.BackendURL + "/api/internal/v1/sandbox-instances/" + s.config.EnvironmentID + "/config?engine_id=" + s.config.EngineID + "&instance_generation=" + strconv.FormatInt(s.config.InstanceGeneration, 10)
 	r, err := http.NewRequestWithContext(ctx, "GET", address, nil)
 	if err != nil {
 		return v, err
@@ -121,7 +119,7 @@ func (s *server) fetch(ctx context.Context) (scope, error) {
 		return v, err
 	}
 	v = scope(descriptor)
-	if v.ID != s.config.EnvironmentID || v.EngineID != s.config.EngineID || (s.config.InstanceGeneration > 0 && v.Generation != s.config.InstanceGeneration) || !validID(v.WorkspaceID) || !validID(v.AgentID) || !v.validOwner() {
+	if v.ID != s.config.EnvironmentID || v.EngineID != s.config.EngineID || v.Generation != s.config.InstanceGeneration || !validID(v.WorkspaceID) || !validID(v.AgentID) || !v.validOwner() {
 		return v, errors.New("configuration scope mismatch")
 	}
 	if s.scope.ID != "" && !s.scope.sameOwner(v) {

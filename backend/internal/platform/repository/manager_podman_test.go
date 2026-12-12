@@ -43,19 +43,18 @@ func verifyModeSwitch(t *testing.T, ctx context.Context, db *sql.DB, root, works
 	wait(func() bool {
 		return call("GET", base+"/"+task, nil, "")["execution"].(map[string]any)["background_process_count"] == float64(0)
 	})
-	w := filepath.Join(root, "workspaces", workspace)
-	runner := filepath.Join("sessions", task, "runner")
-	ledger := filepath.Join(runner, "processes", "processes.sqlite")
-	original, err := os.Stat(filepath.Join(w, ledger))
-	if err != nil {
-		t.Fatal(err)
-	}
-	token, err := os.ReadFile(filepath.Join(w, runner, "token"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	var id string
-	if err = db.QueryRowContext(ctx, `SELECT id FROM manager_conversation_sandboxes WHERE conversation_id=$1 AND sandbox_mode='process'`, conversation).Scan(&id); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT id FROM manager_conversation_sandboxes WHERE conversation_id=$1 AND sandbox_mode='process'`, conversation).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	runner := environment.RunnerSessionDir(root, workspace, id, task)
+	ledger := filepath.Join(runner, "processes", "processes.sqlite")
+	original, err := os.Stat(ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := os.ReadFile(filepath.Join(runner, "token"))
+	if err != nil {
 		t.Fatal(err)
 	}
 	for i, mode := range []string{environment.Podman, environment.Process} {
@@ -69,22 +68,17 @@ func verifyModeSwitch(t *testing.T, ctx context.Context, db *sql.DB, root, works
 			t.Fatal("old chat history or shared file unavailable in", mode)
 		}
 		var placed bool
-		err = db.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM manager_conversation_sandboxes b JOIN manager_environment_instances i
-			ON (i.environment_id,i.instance_generation)=(b.id,b.instance_generation)
-			WHERE b.id=$1 AND b.sandbox_mode=$2 AND i.sandbox_mode=$2 AND i.instance_generation=$3 AND i.state='ready'
-			AND (i.provider_instance_id IS NOT NULL)=($2='podman'))`, id, mode, i+2).Scan(&placed)
+		err = db.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM manager_conversation_sandboxes
+			WHERE id=$1 AND sandbox_mode=$2 AND instance_generation=$3 AND state='ready'
+			AND (provider_instance_id IS NOT NULL)=($2='podman'))`, id, mode, i+2).Scan(&placed)
 		if err != nil || !placed {
 			t.Fatal("wrong placement", mode, err)
 		}
-		dir := w
-		if mode == environment.Podman {
-			dir = filepath.Join(w, "environments", id)
-		}
-		current, err := os.Stat(filepath.Join(dir, ledger))
+		current, err := os.Stat(ledger)
 		if err != nil || !os.SameFile(original, current) {
 			t.Fatal("ledger replaced on switch", mode, err)
 		}
-		got, err := os.ReadFile(filepath.Join(dir, runner, "token"))
+		got, err := os.ReadFile(filepath.Join(runner, "token"))
 		if err != nil || string(got) != string(token) {
 			t.Fatal("tool credential changed on switch", mode, err)
 		}
@@ -126,7 +120,7 @@ func TestPodmanLossReturnsSessionsToDispatch(t *testing.T) {
 	report := func(engine, state, resource string, gen int64) error {
 		return store.ReportEnvironment(ctx, env.ID, environment.Report{EngineID: engine, State: state, Generation: gen, ProviderID: resource})
 	}
-	if env.ID != env.LegacyID || env.Generation != 1 || env.Mode != environment.Podman || env.TaskID != *task.TaskID {
+	if env.ID == "" || env.Generation != 1 || env.Mode != environment.Podman || env.TaskID != *task.TaskID {
 		t.Fatal(env)
 	}
 	if report(old, "ready", cid, 1) == nil {
@@ -179,11 +173,11 @@ func TestPodmanLossReturnsSessionsToDispatch(t *testing.T) {
 	if err = report(current, "ready", "", 2); err != nil {
 		t.Fatal(err)
 	}
-	if err = report(old, "stopped", cid, 1); err != nil {
-		t.Fatal(err)
+	if report(old, "stopped", cid, 1) == nil {
+		t.Fatal("stale generation report accepted")
 	}
 	items, err := store.Sandboxes(ctx, current, "")
-	if err != nil || len(items) != 1 || items[0].ID != env.ID || items[0].Mode != environment.Process || items[0].ProviderID != "" || items[0].State != "ready" || !items[0].Restore {
+	if err != nil || len(items) != 1 || items[0].ID != env.ID || items[0].Mode != environment.Process || items[0].ProviderID != "" || items[0].State != "ready" {
 		t.Fatal(items, err)
 	}
 }
@@ -227,6 +221,57 @@ func TestContainerLossLeavesOtherEnvironmentsRunning(t *testing.T) {
 		FROM manager_sessions a, manager_sessions b WHERE a.id=$2 AND b.id=$3`, engine.ID, first.ID, other.ID, otherAssignment).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatal("container loss changed a sibling environment's assignment", err)
+	}
+}
+
+func TestPodmanEnvironmentDoesNotDowngradeWhilePodmanEngineHealthy(t *testing.T) {
+	db, m, _, workspace, actor, agent, _ := managerFixture(t)
+	ctx := t.Context()
+	store := m.Store.(*managerrepo.Store)
+	podmanEngine := manager.Engine{ID: manager.NewID(), HostID: "podman-host", SandboxMode: environment.Podman, Endpoint: "http://localhost:9001", Capacity: 1}
+	processEngine := manager.Engine{ID: manager.NewID(), HostID: "process-host", SandboxMode: environment.Process, Endpoint: "http://localhost:9002", Capacity: 4}
+	for _, e := range []manager.Engine{podmanEngine, processEngine} {
+		if err := store.RegisterEngine(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	space, _, err := m.CreateTaskSpace(ctx, workspace, actor, "space", manager.TaskSpaceCreate{AgentID: agent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := taskSpaceSession(t, m, workspace, actor, agent, space.ID)
+	// First task binds to podmanEngine (capacity 1) when processEngine is temporarily not accepting.
+	if err = store.HeartbeatEngine(ctx, processEngine.ID, 1, false); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Dispatch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var envID string
+	if err = db.QueryRowContext(ctx, `SELECT id FROM manager_conversation_sandboxes WHERE session_id=$1 AND sandbox_mode='podman'`, first.ID).Scan(&envID); err != nil {
+		t.Fatal(err)
+	}
+	// Mark container lost and occupy podmanEngine's only slot with another session, while processEngine becomes available.
+	if err = store.ReportEnvironment(ctx, envID, environment.Report{EngineID: podmanEngine.ID, State: "lost", Generation: 1}); err != nil {
+		t.Fatal(err)
+	}
+	second := taskSpaceSession(t, m, workspace, actor, agent, space.ID)
+	// Assign second directly to podmanEngine to saturate its capacity.
+	if _, err = db.ExecContext(ctx, `UPDATE manager_sessions SET engine_id=$1,assignment_id=$2,generation=1 WHERE id=$3`, podmanEngine.ID, manager.NewID(), second.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.HeartbeatEngine(ctx, processEngine.ID, 2, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Dispatch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var assigned *string
+	if err = db.QueryRowContext(ctx, `SELECT engine_id FROM manager_sessions WHERE id=$1`, first.ID).Scan(&assigned); err != nil {
+		t.Fatal(err)
+	}
+	if assigned != nil {
+		t.Fatalf("podman environment silently downgraded to engine %s while a healthy podman engine exists", *assigned)
 	}
 }
 

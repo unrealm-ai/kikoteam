@@ -825,11 +825,10 @@ func testManagerRuntime(t *testing.T, mode string) {
 		return
 	}
 	if crashMode {
-		var envID, oldContainer, backgroundTask string
+		var envID, oldContainer, oldEngine, backgroundTask, afterLossInput string
 		if podmanMode {
-			err = db.QueryRowContext(ctx, `SELECT b.id,i.provider_instance_id FROM manager_conversation_sandboxes b
-				JOIN manager_environment_instances i ON i.environment_id=b.id AND i.instance_generation=b.instance_generation
-				WHERE b.conversation_id=$1 AND i.state='ready'`, conversation).Scan(&envID, &oldContainer)
+			err = db.QueryRowContext(ctx, `SELECT id,provider_instance_id,manager_engine_id FROM manager_conversation_sandboxes
+				WHERE conversation_id=$1 AND state='ready'`, conversation).Scan(&envID, &oldContainer, &oldEngine)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -874,7 +873,7 @@ func testManagerRuntime(t *testing.T, mode string) {
 				t.Setenv("KIKO_SANDBOX_MODE", "process")
 			}
 			if podmanMode {
-				call("POST", base+"/sessions/"+backgroundTask+"/inputs", map[string]string{"text": "task-read the shared file"}, "after-background-loss")
+				afterLossInput = call("POST", base+"/sessions/"+backgroundTask+"/inputs", map[string]string{"text": "task-read the shared file"}, "after-background-loss")["id"].(string)
 			}
 			stopEngine = startEngine()
 		}
@@ -891,14 +890,14 @@ func testManagerRuntime(t *testing.T, mode string) {
 		if podmanMode {
 			path := base + "/sessions/" + backgroundTask
 			if containerFault {
-				call("POST", path+"/inputs", map[string]string{"text": "task-read the shared file"}, "after-background-loss")
+				afterLossInput = call("POST", path+"/inputs", map[string]string{"text": "task-read the shared file"}, "after-background-loss")["id"].(string)
 			}
 			wait(func() bool {
-				turns := call("GET", path+"/turns", nil, "")["items"].([]any)
-				if len(turns) != 2 || turns[1].(map[string]any)["status"] != "completed" {
+				var turnID string
+				if err := db.QueryRowContext(ctx, `SELECT id FROM manager_turns WHERE session_id=$1 AND input_id=$2 AND status='completed'`, backgroundTask, afterLossInput).Scan(&turnID); err != nil {
 					return false
 				}
-				events := call("GET", path+"/events?type=agent.tool_result&turn_id="+turns[1].(map[string]any)["id"].(string), nil, "")
+				events := call("GET", path+"/events?type=agent.tool_result&turn_id="+turnID, nil, "")
 				return strings.Contains(fmt.Sprint(events), "shared-value")
 			})
 			wait(func() bool {
@@ -906,14 +905,11 @@ func testManagerRuntime(t *testing.T, mode string) {
 				var status *exec.ExitError
 				return errors.As(err, &status) && status.ExitCode() == 1
 			})
-			var oldState, nextMode, replacement string
-			var sameEngine bool
-			err = db.QueryRowContext(ctx, `SELECT old.state,new.sandbox_mode,COALESCE(new.provider_instance_id,''),old.manager_engine_id=new.manager_engine_id FROM manager_environment_instances old
-				JOIN manager_environment_instances new USING(environment_id)
-				WHERE old.environment_id=$1 AND old.instance_generation=1 AND old.provider_instance_id=$2
-				AND new.instance_generation=2 AND new.state='ready'`, envID, oldContainer).Scan(&oldState, &nextMode, &replacement, &sameEngine)
-			if err != nil || oldState != "unknown" || sameEngine != containerFault || nextMode != os.Getenv("KIKO_SANDBOX_MODE") || replacement == oldContainer || (replacement == "") != (nextMode == "process") {
-				t.Fatalf("container handoff: old=%s next mode=%s new=%s error=%v", oldState, nextMode, replacement, err)
+			var nextMode, replacement, nextEngine string
+			err = db.QueryRowContext(ctx, `SELECT sandbox_mode,COALESCE(provider_instance_id,''),manager_engine_id FROM manager_conversation_sandboxes
+				WHERE id=$1 AND instance_generation=2 AND state='ready'`, envID).Scan(&nextMode, &replacement, &nextEngine)
+			if err != nil || (oldEngine == nextEngine) != containerFault || nextMode != os.Getenv("KIKO_SANDBOX_MODE") || replacement == oldContainer || (replacement == "") != (nextMode == "process") {
+				t.Fatalf("container handoff: next mode=%s new=%s sameEngine=%v error=%v", nextMode, replacement, oldEngine == nextEngine, err)
 			}
 		}
 		return
@@ -1092,18 +1088,13 @@ func testManagerRuntime(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	aSocket := filepath.Join(string(bindingDir), "m.sock")
-	stateRoot := filepath.Join(store.RuntimeRoot, "workspaces", workspace)
-	container := ""
-	if podmanMode {
-		var envID string
-		err = db.QueryRowContext(ctx, `SELECT b.id,i.provider_instance_id FROM manager_conversation_sandboxes b
-			JOIN manager_environment_instances i ON (i.environment_id,i.instance_generation)=(b.id,b.instance_generation)
-			WHERE b.conversation_id=$1`, conversation).Scan(&envID, &container)
-		if err != nil {
-			t.Fatal(err)
-		}
-		stateRoot = filepath.Join(stateRoot, "environments", envID)
+	var envID, container string
+	err = db.QueryRowContext(ctx, `SELECT id,COALESCE(provider_instance_id,'') FROM manager_conversation_sandboxes
+		WHERE conversation_id=$1`, conversation).Scan(&envID, &container)
+	if err != nil {
+		t.Fatal(err)
 	}
+	stateRoot := filepath.Join(store.RuntimeRoot, "workspaces", workspace, "environments", envID)
 	assertRunnerSocket(t, ctx, aSocket, container, true)
 	chatPeer := call("POST", base+"/sessions", map[string]any{"conversation_id": conversation, "mode": "chat", "input": map[string]string{"text": "slow-response while tasks run"}}, "chat-peer")["id"].(string)
 	wait(func() bool {

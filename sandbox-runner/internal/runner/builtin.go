@@ -17,6 +17,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/unrealm-ai/kikoteam/contracts/environment"
 )
 
 type window struct {
@@ -59,7 +61,7 @@ type binding struct {
 
 func (s *server) startBuiltin(ctx context.Context, id string, timing *builtinTiming) (*binding, error) {
 	localStarted := time.Now()
-	dir := filepath.Join(s.config.Root, "workspaces", s.scope.WorkspaceID, "sessions", id, "runner")
+	dir := environment.RunnerSessionDir(s.config.Root, s.scope.WorkspaceID, s.scope.ID, id)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
@@ -96,7 +98,7 @@ func (s *server) startBuiltin(ctx context.Context, id string, timing *builtinTim
 	}()
 	socket := filepath.Join(socketDir, "m.sock")
 	args := []string{"--cwd", s.project, "--workspace-id", s.scope.WorkspaceID, "--session-id", id, "--sandbox-instance-id", s.scope.ID, "--runner-boot-id", s.boot, "--state-dir", filepath.Join(dir, "processes"), "--runtime-dir", socketDir, "--connection-id", uuid(), "--binding-id", "builtin", "--config-revision", "1"}
-	if s.config.InstanceGeneration > 0 {
+	if s.config.Mode == environment.Podman {
 		args = append(args, "--container-generation", strconv.FormatInt(s.config.InstanceGeneration, 10))
 	}
 	path := filepath.Join(socketDir, "launch.json")

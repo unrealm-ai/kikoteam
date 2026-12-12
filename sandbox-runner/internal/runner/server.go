@@ -62,7 +62,7 @@ func Run(ctx context.Context, path string) error {
 	localStarted := time.Now()
 	// An orphaned container can outlive its Engine. Drop its local resources
 	// when its existing configuration scope expires, even across a partition.
-	if c.InstanceGeneration > 0 {
+	if c.Mode == environment.Podman {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(ctx)
 		defer cancel()
@@ -86,7 +86,7 @@ func Run(ctx context.Context, path string) error {
 		}
 	}()
 	address := "127.0.0.1:0"
-	if c.InstanceGeneration > 0 {
+	if c.Mode == environment.Podman {
 		address = "0.0.0.0:" + environment.ContainerPort
 	}
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", address)
@@ -94,7 +94,7 @@ func Run(ctx context.Context, path string) error {
 		return err
 	}
 	mux := http.NewServeMux()
-	if c.InstanceGeneration > 0 {
+	if c.Mode == environment.Podman {
 		mux.HandleFunc("/sessions/{session_id}/mcp", s.containerMCP)
 		mux.HandleFunc("GET /identity", s.handle(func(*http.Request) (any, error) {
 			return map[string]any{"environment_id": s.scope.ID, "instance_generation": strconv.FormatInt(c.InstanceGeneration, 10), "engine_id": c.EngineID, "boot_id": s.boot}, nil
@@ -253,7 +253,7 @@ func (s *server) prepare(r *http.Request) (any, error) {
 		return nil, err
 	}
 	address := b.url
-	if s.config.InstanceGeneration > 0 {
+	if s.config.Mode == environment.Podman {
 		address = "/sessions/" + r.PathValue("session_id") + "/mcp"
 	}
 	return map[string]string{"url": address, "token": b.token}, nil

@@ -11,10 +11,12 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/integration"
@@ -25,13 +27,24 @@ import (
 // windows and durable files use the same Runner protocol in both modes.
 type Podman struct {
 	Image, BackendURL string
+	mu                sync.Mutex
 	imageID           string // Resolved once before the Engine registers.
+}
+
+func (p *Podman) resolvedImageID() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.imageID
 }
 
 var containerID = regexp.MustCompile("^[0-9a-f]{64}$")
 
 func podman(ctx context.Context, args ...string) (string, error) {
-	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
+	return podmanTimeout(ctx, 30*time.Second, args...)
+}
+
+func podmanTimeout(ctx context.Context, timeout time.Duration, args ...string) (string, error) {
+	bounded, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	out, err := exec.CommandContext(bounded, "podman", args...).Output()
 	if err != nil {
@@ -41,7 +54,7 @@ func podman(ctx context.Context, args ...string) (string, error) {
 }
 
 func checkRootlessPodman(ctx context.Context) error {
-	rootless, err := podman(ctx, "info", "--format", "{{.Host.Security.Rootless}}")
+	rootless, err := podmanTimeout(ctx, 5*time.Second, "info", "--format", "{{.Host.Security.Rootless}}")
 	if err != nil {
 		return err
 	}
@@ -55,11 +68,11 @@ func (p *Podman) Check(ctx context.Context) error {
 	if err := checkRootlessPodman(ctx); err != nil {
 		return err
 	}
-	ref := p.imageID
+	ref := p.resolvedImageID()
 	if ref == "" {
 		ref = p.Image
 	}
-	id, err := podman(ctx, "image", "inspect", "--format", "{{.Id}}", "--", ref)
+	id, err := podmanTimeout(ctx, 5*time.Second, "image", "inspect", "--format", "{{.Id}}", "--", ref)
 	if err != nil {
 		return err
 	}
@@ -67,9 +80,11 @@ func (p *Podman) Check(ctx context.Context) error {
 	if !containerID.MatchString(id) {
 		return errors.New("invalid sandbox image identity")
 	}
+	p.mu.Lock()
 	if p.imageID == "" {
 		p.imageID = id
 	}
+	p.mu.Unlock()
 	return nil
 }
 
@@ -140,7 +155,7 @@ func (s *Sandboxes) startContainer(ctx context.Context, v environment.Descriptor
 			return nil, errors.Join(errors.New("container creation unresolved"), err)
 		}
 	}
-	if strings.TrimPrefix(c.Image, "sha256:") != s.Podman.imageID {
+	if strings.TrimPrefix(c.Image, "sha256:") != s.Podman.resolvedImageID() {
 		return nil, errors.New("registered container image mismatch")
 	}
 	v.ProviderID = c.ID
@@ -152,7 +167,6 @@ func (s *Sandboxes) startContainer(ctx context.Context, v environment.Descriptor
 	mac.Write([]byte("container-management:" + v.EngineID + ":" + instanceName(v)))
 	token := hex.EncodeToString(mac.Sum(nil))
 	launch := s.launch(v, token)
-	launch.InstanceGeneration = v.Generation
 	launch.Builtin = environment.BuiltinScript
 	if s.Podman.BackendURL != "" {
 		launch.BackendURL = s.Podman.BackendURL
@@ -168,6 +182,7 @@ func (s *Sandboxes) startContainer(ctx context.Context, v environment.Descriptor
 		}
 		cmd := exec.CommandContext(context.WithoutCancel(ctx), "podman", "start", "--attach", "--interactive", c.ID)
 		cmd.Stdin = bytes.NewReader(append(data, '\n'))
+		cmd.Stderr = os.Stderr
 		if err = cmd.Start(); err != nil {
 			return nil, err
 		}

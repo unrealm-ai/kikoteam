@@ -313,11 +313,10 @@ exit 0
         result = self.launch("up", LC_ALL=UTF8_LOCALE, DIRTY_GIT="yes")
         self.assertIn("Git abcdef0（含本地改动）", result.stdout)
 
-    def test_podman_mode_selects_engine_overlay(self):
+    def test_podman_mode_rejected_in_docker_compose_launcher(self):
         self.launch("init")
         self.cfg.write_text(self.cfg.read_text().replace("KIKO_SANDBOX_MODE=process", "KIKO_SANDBOX_MODE=podman"))
-        self.launch("status")
-        self.assertIn("compose.podman.yaml", self.commands()[-1])
+        self.assertIn("native host Agent Engine", self.launch("status", success=False).stderr)
         self.cfg.write_text(self.cfg.read_text().replace("KIKO_SANDBOX_MODE=podman", "KIKO_SANDBOX_MODE=invalid"))
         self.assertIn("KIKO_SANDBOX_MODE", self.launch("status", success=False).stderr)
 

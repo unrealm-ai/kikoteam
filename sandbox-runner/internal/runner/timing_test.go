@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/unrealm-ai/kikoteam/contracts/environment"
 )
 
 type timingTransport func(*http.Request) (*http.Response, error)
@@ -18,6 +20,8 @@ func (f timingTransport) RoundTrip(r *http.Request) (*http.Response, error) { re
 
 func TestWarmBindingDiagnosticsSeparatePrepareAndWindow(t *testing.T) {
 	env := testScope()
+	env.Generation = 1
+	env.Mode = environment.Process
 	session, assignment, harness, turn := uuid(), uuid(), uuid(), uuid()
 	env.Sessions = []sessionScope{{SessionID: session, AssignmentID: &assignment, Generation: 2,
 		Lifecycle: "active", EngineID: &env.EngineID, ConversationID: env.ConversationID}}
@@ -38,7 +42,7 @@ func TestWarmBindingDiagnosticsSeparatePrepareAndWindow(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("{}"))}, nil
 	})}
-	s := &server{scope: env, config: Config{EnvironmentID: env.ID, EngineID: env.EngineID, BackendURL: upstream.URL,
+	s := &server{scope: env, config: Config{EnvironmentID: env.ID, Mode: environment.Process, InstanceGeneration: 1, EngineID: env.EngineID, BackendURL: upstream.URL,
 		ConfigToken: "fixture-backend-token", ManagementToken: "fixture-management-token"},
 		log: slog.New(slog.NewJSONHandler(&logs, nil)), backend: upstream.Client(), bindings: map[string]*binding{
 			session: {client: internal, done: make(chan struct{}), url: "http://localhost:1234/fixture-mcp", token: "fixture-mcp-token"},

@@ -1,5 +1,5 @@
 {
-  "description": "Apply a Codex-format patch to files in the KIKO Runner project. Use this MCP tool to make targeted text edits or to add, delete, or move files in one patch. All paths must be project-relative. Add does not overwrite an existing file; use write to replace a whole file.",
+  "description": "Apply a Codex-format patch to files in the Runner project. Use this MCP tool to make targeted text edits or to add, delete, or move files in one patch. All paths must be project-relative. Add does not overwrite an existing file; use write to replace a whole file.",
   "source": {
     "registration": "sandbox-runner/builtin-mcp/src/server.ts",
     "implementation": "sandbox-runner/builtin-mcp/src/apply-patch.ts"

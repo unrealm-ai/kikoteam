@@ -205,14 +205,14 @@ func TestCodexResourcesThroughPerTurnBridge(t *testing.T) {
 		t.Fatalf("failed to link pinned versions: %v %v", problems, err)
 	}
 	runnerServer := codexlab.MCPServer{URL: backend.URL + "/fixture-runner", Headers: map[string]string{"Authorization": "Bearer fixture-runner-token"}, Tools: []string{"read"}, RequiredTool: "read"}
-	servers := map[string]codexlab.MCPServer{codexSkillServer: runnerServer}
+	servers := map[string]codexlab.MCPServer{runnerMCPServer: runnerServer}
 	turn := repository.Turn{Input: repository.Input{ID: NewID()}}
 	prompt, err := projectCodexResources(root, backend.URL, work, turn, cfg, servers)
 	publicAlias := filepath.Join(skillDir, public.Name)
 	skillFile := filepath.Join(publicAlias, "SKILL.md")
 	piCatalogue, piErr := harness.LinkedSkillCatalogue(skillDir)
 	if err != nil || piErr != nil || prompt != piCatalogue || !strings.Contains(prompt, skillFile) ||
-		!strings.Contains(prompt, "<available_skills>") || !strings.Contains(prompt, "内置工具 read") ||
+		!strings.Contains(prompt, "<available_skills>") || !strings.Contains(prompt, "Runner 的 read 工具") ||
 		strings.Contains(prompt, "skill_read") || strings.Contains(prompt, explicit.Name) ||
 		strings.Contains(prompt, root) || strings.Contains(prompt, cfg.CapabilityToken) || strings.Contains(prompt, "fixture body") {
 		t.Fatalf("unexpected Skill catalogue: %v %v %q", err, piErr, prompt)
@@ -263,7 +263,7 @@ func TestCodexResourcesThroughPerTurnBridge(t *testing.T) {
 	}
 	skill := func(path, want string) {
 		t.Helper()
-		status, body := call(codexSkillServer, codexSkillTool, readArgs(path))
+		status, body := call(runnerMCPServer, codexSkillTool, readArgs(path))
 		if status != 200 || !strings.Contains(body, want) || strings.Contains(body, target) || strings.Contains(body, "scoped-capability") {
 			t.Fatalf("unexpected Skill RPC result: %d %s", status, body)
 		}
@@ -331,7 +331,7 @@ func TestCodexResourcesThroughPerTurnBridge(t *testing.T) {
 		}
 	})
 	closeRoutes()
-	if status, _ := call(codexSkillServer, codexSkillTool, readArgs(skillFile)); status != 404 {
+	if status, _ := call(runnerMCPServer, codexSkillTool, readArgs(skillFile)); status != 404 {
 		t.Fatal("revoked turn route remained open")
 	}
 	for _, kind := range []string{"report", "restricted-confirmation", "correction", "not-authorized", "assignee", "review"} {
@@ -356,8 +356,8 @@ func TestCodexResourcesThroughPerTurnBridge(t *testing.T) {
 	}
 	taskWork, taskCfg := work, cfg
 	taskWork.Mode, taskCfg.Mode = "task", "task"
-	routes := map[string]codexlab.MCPServer{codexSkillServer: runnerServer}
-	if _, err := projectCodexResources(root, backend.URL, taskWork, turn, taskCfg, routes); err != nil || len(routes) != 2 || routes[codexSkillServer].FilterCall == nil {
+	routes := map[string]codexlab.MCPServer{runnerMCPServer: runnerServer}
+	if _, err := projectCodexResources(root, backend.URL, taskWork, turn, taskCfg, routes); err != nil || len(routes) != 2 || routes[runnerMCPServer].FilterCall == nil {
 		t.Fatalf("ordinary CX task capability projection: %v", err)
 	}
 }

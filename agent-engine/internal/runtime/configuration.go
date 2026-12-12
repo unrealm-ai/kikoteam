@@ -186,7 +186,7 @@ func configureBuiltin(out *preparedSession, cfg integration.HarnessConfig, endpo
 			Tools []harness.MCPDefinition `json:"tools"`
 		}
 		if json.Unmarshal(builtin.Catalog, &catalogue) == nil {
-			out.ChatMCP["builtin"] = harness.ChatMCPServer{Headers: map[string]string{}, Tools: catalogue.Tools,
+			out.ChatMCP[runnerMCPServer] = harness.ChatMCPServer{Headers: map[string]string{}, Tools: catalogue.Tools,
 				SchemaOnly: true, RequiredTools: chatBuiltinNames}
 		}
 		return
@@ -200,11 +200,11 @@ func configureBuiltin(out *preparedSession, cfg integration.HarnessConfig, endpo
 		if endpoint.LocalCatalog {
 			required = chatBuiltinNames
 		}
-		out.ChatMCP["builtin"] = harness.ChatMCPServer{URL: endpoint.URL, Headers: headers, RequiredTools: required}
+		out.ChatMCP[runnerMCPServer] = harness.ChatMCPServer{URL: endpoint.URL, Headers: headers, RequiredTools: required}
 	} else if endpoint.LocalCatalog && out.HumanTools.StableMCP {
 		configureTaskBuiltinBridge(out, endpoint.URL, headers)
 	} else {
-		out.MCP["builtin"] = map[string]any{"url": endpoint.URL, "headers": headers, "exposure": "direct"}
+		out.MCP[runnerMCPServer] = map[string]any{"url": endpoint.URL, "headers": headers, "exposure": "direct"}
 	}
 }
 
@@ -225,8 +225,8 @@ func configureTaskBuiltinBridge(out *preparedSession, url string, headers map[st
 	for _, tool := range catalogue.Tools {
 		exposure[tool.Name] = "direct"
 	}
-	out.RelayServers["builtin"] = harness.RelayServer{URL: url, Tools: catalogue.Tools, ToolExposure: exposure}
-	out.RelayHeaders["builtin"] = headers
+	out.RelayServers[runnerMCPServer] = harness.RelayServer{URL: url, Tools: catalogue.Tools, ToolExposure: exposure}
+	out.RelayHeaders[runnerMCPServer] = headers
 }
 
 // Rotate chat MCP transports at settled prompt boundaries without replacing Pi.

@@ -72,7 +72,10 @@ func TestCodexBindsFullRunnerAndTaskFacingCardsSeparately(t *testing.T) {
 	if !reflect.DeepEqual(card.Tools, want) || card.RequiredTool != "task_card_submit_result" {
 		t.Fatalf("task grant projected incorrectly: %v", card.Tools)
 	}
-	if runner := servers["kiko_runner"]; !reflect.DeepEqual(runner.Tools, codexBuiltinNames) || runner.RequiredTool != "read" || runner.Headers[runnerProfileHeader] != "codex" {
+	if _, ok := servers["kiko_runner"]; ok {
+		t.Fatal("legacy CX Runner server name was unexpectedly registered")
+	}
+	if runner := servers["builtin"]; !reflect.DeepEqual(runner.Tools, codexBuiltinNames) || runner.RequiredTool != "read" || runner.Headers[runnerProfileHeader] != "codex" {
 		t.Fatalf("Runner grant projected incorrectly: %v", runner.Tools)
 	}
 }

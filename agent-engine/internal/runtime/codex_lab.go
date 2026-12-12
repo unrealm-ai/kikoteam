@@ -88,10 +88,10 @@ func labServers(c harness.SessionConfig, taskSpaceHistory harness.AuthorizedRout
 		out[name] = codexlab.MCPServer{URL: endpoint, Headers: headers, Tools: selected, RequiredTool: required, ToolTimeoutSeconds: toolTimeout}
 	}
 	if endpoint.URL != "" && endpoint.Token != "" {
-		out["kiko_runner"] = codexlab.MCPServer{URL: endpoint.URL, Headers: map[string]string{"Authorization": "Bearer " + endpoint.Token, runnerProfileHeader: "codex"}, Tools: codexBuiltinNames, RequiredTool: "read"}
+		out[runnerMCPServer] = codexlab.MCPServer{URL: endpoint.URL, Headers: map[string]string{"Authorization": "Bearer " + endpoint.Token, runnerProfileHeader: "codex"}, Tools: codexBuiltinNames, RequiredTool: "read"}
 	}
 	for name, entry := range c.ChatMCP {
-		if name == "builtin" || entry.Headers["Authorization"] == "" {
+		if name == runnerMCPServer || entry.Headers["Authorization"] == "" {
 			continue
 		}
 		var tools []string
@@ -364,7 +364,7 @@ func codexTurnInstructions(prepared harness.SessionConfig, turn harness.TurnCont
 		instruction += "\n\n" + prompts.Text("session/input-source")
 	}
 	runnerGuidance := ""
-	if _, runnerAvailable := servers["kiko_runner"]; runnerAvailable {
+	if _, runnerAvailable := servers[runnerMCPServer]; runnerAvailable {
 		runnerGuidance = "\n" + prompts.Text("session/runner-tool-boundary")
 	}
 	instruction += "\n\n" + prompts.Fill("session/kiko-tool-boundary", map[string]string{"runner_guidance": runnerGuidance})

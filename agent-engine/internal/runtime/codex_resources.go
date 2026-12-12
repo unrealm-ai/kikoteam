@@ -24,7 +24,6 @@ import (
 	"github.com/unrealm-ai/kikoteam/agent-engine/internal/repository"
 )
 
-const codexSkillServer = "kiko_runner"
 const codexSkillTool = "read"
 
 type codexSkillGrant struct {
@@ -43,7 +42,7 @@ func projectCodexResources(root, backend string, work repository.Work, turn repo
 		servers[name] = server
 	}
 
-	server, haveRunner := servers[codexSkillServer]
+	server, haveRunner := servers[runnerMCPServer]
 	if !haveRunner || !slices.Contains(server.Tools, codexSkillTool) {
 		return "", nil
 	}
@@ -81,7 +80,7 @@ func projectCodexResources(root, backend string, work repository.Work, turn repo
 	}
 	allowed := codexSkillAuthorizer(backend, work.SessionID, cfg.CapabilityToken)
 	server.FilterCall = codexSkillReadGuard(contextRoot, skillDir, grants, allowed)
-	servers[codexSkillServer] = server
+	servers[runnerMCPServer] = server
 	return catalogue, nil
 
 }

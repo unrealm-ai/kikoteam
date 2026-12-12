@@ -7,6 +7,7 @@ import type { FileTool } from './files.js';
 import { describeTool } from './definitions.js';
 import { CALL_CONTEXT_KEY } from './context.js';
 import { isDeepStrictEqual } from 'node:util';
+import { createApplyPatchTool } from './apply-patch.js';
 
 export class FileWorker {
   private readonly client: Client;
@@ -51,12 +52,15 @@ export class FileWorker {
     };
   }
 
-  async connect(tools: FileTool[]): Promise<{ connectMs: number; listToolsMs: number }> {
+  async connect(
+    tools: FileTool[],
+    cwd: string,
+  ): Promise<{ connectMs: number; listToolsMs: number }> {
     const started = performance.now();
     await this.client.connect(this.transport, { timeout: 10000 });
     const connected = performance.now();
     const actual = (await this.client.listTools()).tools;
-    if (!isDeepStrictEqual(actual, tools.map(describeTool)))
+    if (!isDeepStrictEqual(actual, [...tools, createApplyPatchTool(cwd)].map(describeTool)))
       throw new Error('File worker catalog differs from pinned factories.');
     return {
       connectMs: Math.round(connected - started),

@@ -86,7 +86,7 @@ try {
     const fileWorkerStarted = performance.now();
     const tools = createFileTools(config.cwd, guard);
     worker = new FileWorker(config, log);
-    const workerTiming = await worker.connect(tools);
+    const workerTiming = await worker.connect(tools, config.cwd);
     const fileWorkerMS = elapsed(fileWorkerStarted);
     const httpReadyStarted = performance.now();
     const host = await startHttp({

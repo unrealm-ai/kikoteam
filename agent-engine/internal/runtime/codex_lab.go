@@ -88,7 +88,7 @@ func labServers(c harness.SessionConfig, taskSpaceHistory harness.AuthorizedRout
 		out[name] = codexlab.MCPServer{URL: endpoint, Headers: headers, Tools: selected, RequiredTool: required, ToolTimeoutSeconds: toolTimeout}
 	}
 	if endpoint.URL != "" && endpoint.Token != "" {
-		out["kiko_runner"] = codexlab.MCPServer{URL: endpoint.URL, Headers: map[string]string{"Authorization": "Bearer " + endpoint.Token}, Tools: chatBuiltinNames, RequiredTool: "read"}
+		out["kiko_runner"] = codexlab.MCPServer{URL: endpoint.URL, Headers: map[string]string{"Authorization": "Bearer " + endpoint.Token, runnerProfileHeader: "codex"}, Tools: codexBuiltinNames, RequiredTool: "read"}
 	}
 	for name, entry := range c.ChatMCP {
 		if name == "builtin" || entry.Headers["Authorization"] == "" {

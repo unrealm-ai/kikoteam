@@ -231,7 +231,11 @@ func (b *chatToolBridge) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			"capabilities": map[string]any{"tools": map[string]any{}},
 		})
 	case "tools/list":
-		writeChatToolResult(w, rpc.ID, builtin.Catalog)
+		catalog := builtin.Catalog
+		if p.codex {
+			catalog = builtin.CodexCatalog()
+		}
+		writeChatToolResult(w, rpc.ID, catalog)
 	case "ping":
 		writeChatToolResult(w, rpc.ID, map[string]any{})
 	case "notifications/initialized", "notifications/cancelled":
@@ -241,7 +245,7 @@ func (b *chatToolBridge) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	case "resources/templates/list":
 		writeChatToolResult(w, rpc.ID, map[string]any{"resourceTemplates": []any{}})
 	case "tools/call":
-		if !chatBuiltinTool(rpc.Params.Name) || len(rpc.ID) == 0 {
+		if !slices.Contains(runnerToolNames(p.codex), rpc.Params.Name) || len(rpc.ID) == 0 {
 			writeChatToolError(w, rpc.ID, "工具不在内置目录中")
 			return
 		}
@@ -287,6 +291,7 @@ func forwardChatTool(w http.ResponseWriter, r *http.Request, p *chatToolPhase, b
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json, text/event-stream")
 		req.Header.Set("MCP-Protocol-Version", codexRunnerWireVersion)
+		req.Header.Set(runnerProfileHeader, "codex")
 	}
 	req.Header.Set("Authorization", "Bearer "+ep.Token)
 	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -320,8 +325,15 @@ func (s chatToolStream) Write(p []byte) (int, error) {
 
 var chatBuiltinNames = []string{"read", "write", "edit", "ls", "find", "grep", "bash_start", "bash_list", "bash_poll", "bash_write", "bash_terminate"}
 
-func chatBuiltinTool(name string) bool {
-	return slices.Contains(chatBuiltinNames, name)
+const runnerProfileHeader = "X-Kiko-Runner-Profile"
+
+var codexBuiltinNames = []string{"read", "write", "apply_patch", "ls", "find", "grep", "bash_start", "bash_list", "bash_poll", "bash_write", "bash_terminate"}
+
+func runnerToolNames(codex bool) []string {
+	if codex {
+		return codexBuiltinNames
+	}
+	return chatBuiltinNames
 }
 
 func writeChatToolError(w http.ResponseWriter, id json.RawMessage, message string) {

@@ -55,9 +55,11 @@ async function main(setPhase: (phase: string) => void): Promise<void> {
     if (config.process) {
       const { FileWorker } = await import('./file-worker.js');
       worker = new FileWorker(config.process, log);
-      await worker.connect(tools);
+      await worker.connect(tools, cwd);
     }
-    const builtin = createBuiltinServer(cwd, log, tools, processes, guard, worker);
+    const builtin = createBuiltinServer(cwd, log, tools, processes, guard, worker, {
+      patchProfile: process.env.KIKO_BUILTIN_FILE_WORKER === '1' ? 'worker' : undefined,
+    });
     const transport = new StdioServerTransport(process.stdin, process.stdout, {
       maxBufferSize: 20 * 1024 * 1024,
     });

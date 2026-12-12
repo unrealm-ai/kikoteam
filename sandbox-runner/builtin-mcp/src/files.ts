@@ -11,6 +11,7 @@ import { createLsTool } from '../vendor/pi-tools/lib/core/tools/ls.js';
 import { detectSupportedImageMimeTypeFromFile } from '../vendor/pi-tools/lib/utils/mime.js';
 import { imageSize } from 'image-size';
 import type { StateGuard } from './state-guard.js';
+import type { createApplyPatchTool } from './apply-patch.js';
 
 export const FILE_BYTES = 16 * 1024 * 1024;
 export const IMAGE_BYTES = 32 * 1024 * 1024;
@@ -22,7 +23,8 @@ export type FileTool =
   | ReturnType<typeof createEditTool>
   | ReturnType<typeof createGrepTool>
   | ReturnType<typeof createFindTool>
-  | ReturnType<typeof createLsTool>;
+  | ReturnType<typeof createLsTool>
+  | ReturnType<typeof createApplyPatchTool>;
 
 async function regular(handle: FileHandle): Promise<void> {
   if (!(await handle.stat()).isFile()) {

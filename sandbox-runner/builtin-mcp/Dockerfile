@@ -8,7 +8,7 @@ WORKDIR /app/sandbox-runner/builtin-mcp
 COPY sandbox-runner/builtin-mcp/package.json sandbox-runner/builtin-mcp/package-lock.json ./
 RUN npm ci --no-audit --no-fund && npm_config_nodedir=/usr/local npm rebuild node-pty
 COPY sandbox-runner/builtin-mcp/ ./
-COPY contracts/mcp/bash_*.json /app/contracts/mcp/
+COPY contracts/mcp/bash_*.json contracts/mcp/apply_patch.json /app/contracts/mcp/
 COPY agent-engine/internal/builtin/catalog.json /app/agent-engine/internal/builtin/catalog.json
 RUN npm run build && node dist/catalog.js --all >/tmp/generated-builtin-catalog.json \
     && cmp /tmp/generated-builtin-catalog.json /app/agent-engine/internal/builtin/catalog.json \

@@ -27,7 +27,7 @@ WORKDIR /src/sandbox-runner/builtin-mcp
 COPY sandbox-runner/builtin-mcp/package*.json ./
 RUN npm ci --no-audit --no-fund && npm rebuild node-pty
 COPY sandbox-runner/builtin-mcp/ ./
-COPY contracts/mcp/bash_*.json /src/contracts/mcp/
+COPY contracts/mcp/bash_*.json contracts/mcp/apply_patch.json /src/contracts/mcp/
 COPY agent-engine/internal/builtin/catalog.json /tmp/expected-builtin-catalog.json
 RUN npm run build && node dist/catalog.js --all >/tmp/generated-builtin-catalog.json && \
     node -e "const f=require('node:fs'); if(!f.readFileSync('/tmp/generated-builtin-catalog.json').equals(f.readFileSync('/tmp/expected-builtin-catalog.json'))) process.exit(1)" && \

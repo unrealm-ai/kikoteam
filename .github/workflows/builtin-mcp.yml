@@ -6,6 +6,7 @@ on:
       - 'sandbox-runner/builtin-mcp/**'
       - 'agent-engine/internal/builtin/catalog.json'
       - 'contracts/mcp/bash_*.json'
+      - 'contracts/mcp/apply_patch.json'
       - '.github/workflows/builtin-mcp.yml'
       - '.github/scripts/install-runtime-packages.sh'
       - 'Makefile'

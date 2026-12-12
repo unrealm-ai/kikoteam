@@ -167,6 +167,7 @@ export async function startHttp(options: {
           exposeActivity: false,
           scope,
           legacyHttp: true,
+          patchProfile: request.headers['x-kiko-runner-profile'] === 'codex' ? 'codex' : undefined,
         }).server,
       // The SDK provides the 2025 HTTP handshake used by unmodified Pi 1.5.2.
       // Both dialects execute the same handlers and trusted Session window.

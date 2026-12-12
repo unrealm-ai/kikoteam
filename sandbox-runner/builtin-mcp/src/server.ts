@@ -17,6 +17,7 @@ import { processError } from './process/result.js';
 import type { StateGuard } from './state-guard.js';
 import type { FileWorker } from './file-worker.js';
 import { registerActivity } from './activity-protocol.js';
+import { createApplyPatchTool } from './apply-patch.js';
 
 export const PROTOCOL_VERSION = '2026-07-28';
 export const MAX_CALLS = 8;
@@ -42,6 +43,7 @@ export function createBuiltinServer(
     exposeActivity?: boolean;
     scope?: ReturnType<typeof callScope>;
     legacyHttp?: boolean;
+    patchProfile?: 'codex' | 'worker';
   } = {},
 ) {
   const { shutdown, active, controls, terminations } = options.scope ?? callScope();
@@ -56,6 +58,13 @@ export function createBuiltinServer(
         : [PROTOCOL_VERSION],
     },
   );
+  if (options.patchProfile) {
+    const patch = createApplyPatchTool(cwd, guard);
+    tools =
+      options.patchProfile === 'codex'
+        ? tools.map((tool) => (tool.name === 'edit' ? patch : tool))
+        : [...tools, patch];
+  }
   const registry = new Map(
     tools.map((tool) => [tool.name, { tool, validate: argumentValidator(tool) }]),
   );

@@ -13,7 +13,10 @@
 
 ## 固定定义，调用时授权
 
-- 模型可见的行为文案、工具名、描述和字段以业务场景为边界，不以 Pi、Codex 等 harness 为边界。同一场景复用同一模板、同一 Schema；引擎适配器只负责注入和调用方式。鉴权凭证和传输元数据不进入模型上下文。
+- 平台业务工具和提示词以业务场景为边界，不以 Pi、Codex 等 harness 为边界。同一场景复用同一模板、同一 Schema；引擎适配器只负责注入和调用方式。鉴权凭证和传输元数据不进入模型上下文。
+
+- Runner 文件编辑是运行时适配，不改变业务工具契约：Pi 继续使用从上游移植的 `edit`，内置和本地 Codex 都用同一 MCP `apply_patch` 定义。MCP 仅把补丁正文包进 `patch` 字段，路径属于 Runner 项目，不是引擎当前目录；列目录、搜索、读写和受管 Bash 保持共用。不能用模型可见目录代替已有执行窗口和权限校验。
+  - Runner file editing is an adapter-level difference: Pi keeps `edit`; built-in and local Codex share the Runner MCP `apply_patch` contract. Only the patch text is wrapped in `patch`, with paths resolved in the Runner project. Other tools and authorization are unchanged.
 
 - 普通主对话中，同名工具跨渠道、私聊、群聊和轮次使用相同的输入 Schema。工具是否可见、某调用是否获准可以区分场景，但不能用改字段或改必填项的方式代替授权检查。
 - 如果任务 Agent 不应选择其他任务卡，可在工具 JSON 顶层设 `"taskBinding": "current_task"`。主对话注册原定义；任务侧使用固定的派生定义，从 `properties` 和 `required` 去掉 `task_id`，不按轮次修改。Manager 在调用时从已验证的执行会话绑定当前卡，校验经办人、版本和状态，不靠模型、提示词或字段缺失来授权。允许选择其他任务对象的工具不要用此标记。

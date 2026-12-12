@@ -72,7 +72,7 @@ func TestCodexBindsFullRunnerAndTaskFacingCardsSeparately(t *testing.T) {
 	if !reflect.DeepEqual(card.Tools, want) || card.RequiredTool != "task_card_submit_result" {
 		t.Fatalf("task grant projected incorrectly: %v", card.Tools)
 	}
-	if runner := servers["kiko_runner"]; !reflect.DeepEqual(runner.Tools, chatBuiltinNames) || runner.RequiredTool != "read" {
+	if runner := servers["kiko_runner"]; !reflect.DeepEqual(runner.Tools, codexBuiltinNames) || runner.RequiredTool != "read" || runner.Headers[runnerProfileHeader] != "codex" {
 		t.Fatalf("Runner grant projected incorrectly: %v", runner.Tools)
 	}
 }
@@ -123,5 +123,46 @@ func TestSharedRunnerToolNamesMatchGeneratedCatalogue(t *testing.T) {
 	slices.Sort(want)
 	if !slices.Equal(names, want) {
 		t.Fatalf("generated Runner catalogue drift: got %v, want %v", names, want)
+	}
+}
+
+func TestCodexRunnerCatalogueOnlyReplacesEdit(t *testing.T) {
+	var pi, codex struct{ Tools []json.RawMessage }
+	if err := json.Unmarshal(builtin.Catalog, &pi); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(builtin.CodexCatalog(), &codex); err != nil {
+		t.Fatal(err)
+	}
+	if len(pi.Tools) != len(codex.Tools) || len(codex.Tools) != len(codexBuiltinNames) {
+		t.Fatal("the Codex catalogue should replace, not add, an edit tool")
+	}
+	names := make([]string, 0, len(codex.Tools))
+	for i, entry := range codex.Tools {
+		var spec struct{ Name string }
+		if err := json.Unmarshal(entry, &spec); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, spec.Name)
+		var prior struct{ Name string }
+		if err := json.Unmarshal(pi.Tools[i], &prior); err != nil {
+			t.Fatal(err)
+		}
+		if prior.Name == "edit" {
+			if spec.Name != "apply_patch" || !json.Valid(entry) {
+				t.Fatalf("expected CX patch contract, got %s", spec.Name)
+			}
+		} else {
+			var a, b map[string]any
+			if json.Unmarshal(entry, &a) != nil || json.Unmarshal(pi.Tools[i], &b) != nil || !reflect.DeepEqual(a, b) {
+				t.Fatalf("shared schema changed for %s", spec.Name)
+			}
+		}
+	}
+	slices.Sort(names)
+	want := slices.Clone(codexBuiltinNames)
+	slices.Sort(want)
+	if !slices.Equal(names, want) {
+		t.Fatalf("CX discovery and call allowlist disagree: %v", names)
 	}
 }

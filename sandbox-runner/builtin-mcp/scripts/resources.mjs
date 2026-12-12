@@ -25,6 +25,15 @@ const tools = await Promise.all(
 );
 await mkdir(output, { recursive: true });
 await writeFile(new URL('bash-tools.json', output), JSON.stringify({ tools }) + '\n');
+const { description, inputSchema } = JSON.parse(
+  await readFile(new URL('apply_patch.json', inputs), 'utf8'),
+);
+if (typeof description !== 'string' || inputSchema?.type !== 'object')
+  throw new Error('Invalid canonical apply_patch definition.');
+await writeFile(
+  new URL('apply-patch.json', output),
+  JSON.stringify({ name: 'apply_patch', description, inputSchema }) + '\n',
+);
 await copyFile(
   new URL('../contracts/json-schema/builtin/activity.json', import.meta.url),
   new URL('activity.json', output),

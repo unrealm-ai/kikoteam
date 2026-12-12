@@ -113,7 +113,7 @@ async function fixture(t, { recoveryOnly = false } = {}) {
     await rm(root, { recursive: true, force: true });
   });
   await launch();
-  async function client(token) {
+  async function client(token, headers = {}) {
     const result = new Client(
       { name: 'builtin-http-test', version: '1' },
       { capabilities: {}, versionNegotiation: { mode: { pin: '2026-07-28' } } },
@@ -121,7 +121,7 @@ async function fixture(t, { recoveryOnly = false } = {}) {
     clients.push(result);
     await result.connect(
       new StreamableHTTPClientTransport(url, {
-        requestInit: { headers: { Authorization: 'Bearer ' + token } },
+        requestInit: { headers: { Authorization: 'Bearer ' + token, ...headers } },
       }),
       { timeout: 10000 },
     );
@@ -360,6 +360,30 @@ test(
       );
     }
     assert.equal(await readFile(join(f.cwd, 'nested/demo.txt'), 'utf8'), 'alpha\ngamma\n');
+    const cx = await f.client(f.window.access_token, { 'X-Kiko-Runner-Profile': 'codex' });
+    const piTools = (await client.listTools()).tools;
+    const cxTools = (await cx.listTools()).tools;
+    assert.deepEqual(
+      cxTools.filter(({ name }) => name !== 'apply_patch'),
+      piTools.filter(({ name }) => name !== 'edit'),
+    );
+    const patch = [
+      '*** Begin Patch',
+      '*** Update File: nested/demo.txt',
+      '@@',
+      '-gamma',
+      '+delta',
+      '*** End Patch',
+    ].join('\n');
+    await assert.rejects(call('apply_patch', { patch }), /Unknown builtin tool/);
+    await assert.rejects(
+      cx.callTool({ name: 'edit', arguments: { path: 'nested/demo.txt', edits: [] } }),
+      /Unknown builtin tool/,
+    );
+    const patched = await cx.callTool({ name: 'apply_patch', arguments: { patch } });
+    assert.ok(!patched.isError, JSON.stringify(patched));
+    assert.equal(await readFile(join(f.cwd, 'nested/demo.txt'), 'utf8'), 'alpha\ndelta\n');
+
     const started = await call('bash_start', {
       command: 'read line; printf "received:%s" "$line"',
       stdin_open: true,

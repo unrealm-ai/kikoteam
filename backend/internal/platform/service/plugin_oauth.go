@@ -76,7 +76,7 @@ func (s *PluginService) ConfigureOAuth(w string, p *Plugin, in *OAuthClientInput
 // Deployment credentials are scoped to the immutable official GitHub resource and issuer.
 func (s *PluginService) bindOAuthClient(ctx context.Context, t PluginTx, p *Plugin) (githubOAuthMaterial, error) {
 	if p.isCatalogGitHubOAuth() {
-		if !p.officialGitHub() || p.OAuth == nil || p.OAuth.Resource != p.Endpoint || p.OAuth.Issuer != githubIssuer {
+		if !p.IsOfficialGitHub() || p.OAuth == nil || p.OAuth.Resource != p.Endpoint || p.OAuth.Issuer != githubIssuer {
 			return githubOAuthMaterial{}, Fail("invalid_oauth_client", 409, "GitHub 插件的授权目标无效")
 		}
 		app, err := s.gitHubOAuthMaterial(ctx, t)

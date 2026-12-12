@@ -1,0 +1,49 @@
+{
+  "description": "Push a local Git commit exported from the current sandbox to an existing, unprotected kiko/ branch in the authorized GitHub repository. First review the staged paths and commit the selected changes in the sandbox. Export the precise commit with git bundle create <project-relative-file>.bundle HEAD. Do not include credentials or unrelated changes. The remote default branch, protected or unknown branches, merges and non-fast-forward changes are rejected; never force-push. If the result is unknown, read the current remote head before retrying.",
+  "source": {
+    "registration": "backend/internal/platform/service/github_tools.go",
+    "implementation": "backend/internal/platform/integration/github_push.go"
+  },
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "owner": {
+        "type": "string",
+        "description": "GitHub repository owner or organization.",
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "repo": {
+        "type": "string",
+        "description": "GitHub repository name without the owner.",
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "branch": {
+        "type": "string",
+        "description": "Existing remote work branch, starting with kiko/.",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "commit_sha": {
+        "type": "string",
+        "description": "Exact 40-character commit SHA of the bundle HEAD.",
+        "pattern": "^[0-9a-f]{40}$"
+      },
+      "bundle_path": {
+        "type": "string",
+        "description": "Project-relative path of the full Git bundle with HEAD. Maximum size 64 MiB.",
+        "minLength": 1,
+        "maxLength": 1024
+      }
+    },
+    "required": [
+      "owner",
+      "repo",
+      "branch",
+      "commit_sha",
+      "bundle_path"
+    ]
+  }
+}

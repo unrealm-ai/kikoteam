@@ -71,14 +71,14 @@ const githubIssuer = "https://github.com/login/oauth"
 
 // The official catalog's connection options apply to pinned versions too.
 // Keep them outside the immutable tool definition and its content hash.
-func (p Plugin) officialGitHub() bool {
+func (p Plugin) IsOfficialGitHub() bool {
 	return p.ID == CatalogID("plugin", "github") && p.Scope == "official" && p.Endpoint == githubReadonlyEndpoint &&
 		(p.AuthType == "bearer" || p.AuthType == "oauth")
 }
 
 func (p *Plugin) SetAuthMethods() {
 	p.SupportedAuthMethods = []string{p.AuthType}
-	if p.officialGitHub() {
+	if p.IsOfficialGitHub() {
 		p.SupportedAuthMethods = []string{"bearer", "oauth"}
 	}
 	p.DefaultAuthMethod = p.SupportedAuthMethods[0]
@@ -86,7 +86,7 @@ func (p *Plugin) SetAuthMethods() {
 
 // Resolve the effective wire credentials without mutating the stored definition.
 func (p Plugin) forAuthMethod(method string) (Plugin, error) {
-	if p.officialGitHub() && (method == "bearer" || method == "oauth") {
+	if p.IsOfficialGitHub() && (method == "bearer" || method == "oauth") {
 		p.AuthType = method
 		p.OAuth = nil
 		if method == "oauth" {
@@ -143,6 +143,9 @@ func platformMCPContract(name string, task bool) (MCPTool, json.RawMessage, erro
 }
 
 func loadPlatformMCPContracts(p *CatalogPlugin) error {
+	if p.Key == "github" {
+		return loadGitHubWriteContracts(p)
+	}
 	switch p.Key {
 	case "video-generation", "image-generation", WechatDraftKey:
 	default:

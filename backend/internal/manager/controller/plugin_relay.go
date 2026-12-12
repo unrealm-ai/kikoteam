@@ -201,7 +201,9 @@ func (s *Server) serveRelayRPC(w http.ResponseWriter, r *http.Request, store rel
 		args = json.RawMessage("{}")
 	}
 	var result json.RawMessage
-	if platform.IsWechatDraftPlugin(current.PluginID) {
+	if current.PluginID == platform.CatalogID("plugin", "github") && call.Tool == platform.GitHubPushCommit {
+		result, e = s.callGitHubPush(ctx, cfg, current, args)
+	} else if platform.IsWechatDraftPlugin(current.PluginID) {
 		result, e = s.callWechatDraft(ctx, cfg, current, call.Tool, args)
 	} else {
 		result, e = caller.CallTool(ctx, current, call.Tool, args)

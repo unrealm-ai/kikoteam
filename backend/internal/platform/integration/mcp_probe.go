@@ -285,6 +285,9 @@ func (p *MCPProber) Probe(ctx context.Context, plugin service.Plugin, secret str
 			return nil, mcpProtocolError()
 		}
 		for _, t := range list.Tools {
+			if plugin.IsOfficialGitHub() && service.IsGitHubWriteTool(t.Name) {
+				continue // The provider cannot replace a KIKO-owned contract.
+			}
 			if t.Name == "" || len(t.Name) > 256 || len(t.Description) > 16000 || names[t.Name] || len(tools) >= 500 {
 				return nil, mcpProtocolError()
 			}
@@ -304,6 +307,9 @@ func (p *MCPProber) Probe(ctx context.Context, plugin service.Plugin, secret str
 			names[t.Name] = true
 		}
 		if list.Next == "" {
+			if plugin.IsOfficialGitHub() {
+				tools = append(tools, plugin.GitHubWriteTools...)
+			}
 			return tools, nil
 		}
 		if cursors[list.Next] || len(list.Next) > 4096 {
@@ -339,6 +345,9 @@ func (c *mcpConversation) initialize(ctx context.Context) (bool, error) {
 	return ok, nil
 }
 func (p *MCPProber) CallTool(ctx context.Context, plugin service.RuntimePlugin, name string, args json.RawMessage) (json.RawMessage, error) {
+	if plugin.PluginID == service.CatalogID("plugin", "github") && service.IsGitHubWriteTool(name) {
+		return p.callGitHubWrite(ctx, plugin, name, args)
+	}
 	if service.IsWechatDraftPlugin(plugin.PluginID) {
 		return nil, mcpProtocolError()
 	}

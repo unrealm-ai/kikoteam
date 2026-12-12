@@ -102,6 +102,24 @@ func projectBase(c Conversation) string {
 func (s *Service) OpenProjectFile(c Conversation, p string) (*os.File, os.FileInfo, error) {
 	return openProjectFile(s.ProjectRoot, projectBase(c), p)
 }
+
+// OpenCurrentWorkProjectFile uses only the authorized executing scope. New task
+// sandboxes are session-local; no fallback to another session's project.
+func (s *Service) OpenCurrentWorkProjectFile(cfg HarnessConfig, p string) (*os.File, os.FileInfo, error) {
+	session := ""
+	if cfg.TaskSpaceID != "" {
+		if !ValidID(cfg.SessionID) {
+			return nil, nil, Fail("invalid_argument", 400, "当前任务沙箱不可用")
+		}
+		session = cfg.SessionID
+	}
+	base, err := workProjectBase(cfg.WorkspaceID, cfg.AgentID, cfg.ConversationID, cfg.TaskSpaceID, cfg.TaskID, session)
+	if err != nil {
+		return nil, nil, err
+	}
+	return openProjectFile(s.ProjectRoot, base, p)
+}
+
 func openProjectFile(root, base, p string) (*os.File, os.FileInfo, error) {
 	if !validProjectPath(p) {
 		return nil, nil, Fail("invalid_argument", 400, "需要项目内的文件路径")

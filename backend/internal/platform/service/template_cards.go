@@ -301,7 +301,7 @@ var templateCardCopy = map[string]*TemplateCard{
 					},
 					"github": {
 						Name:        "GitHub",
-						Description: "Connect with a personal access token (PAT) or GitHub OAuth for read-only access to pull requests, issues, diffs, and commits in authorized repositories.",
+						Description: "Connect with a personal access token (PAT) or GitHub OAuth to read pull requests, issues, and commits in authorized repositories. With write permission, create issues, add comments, open pull requests, and push to work branches.",
 					},
 				},
 				Examples: map[string]TemplateExampleCopy{

@@ -1,0 +1,43 @@
+{
+  "description": "Append one top-level comment to an existing GitHub issue or pull request. Does not edit any existing content. Use only for a user-authorized write to the specified destination. If the result is unknown, check GitHub before trying again.",
+  "source": {
+    "registration": "backend/internal/platform/service/github_tools.go",
+    "implementation": "backend/internal/platform/integration/github_write.go"
+  },
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "owner": {
+        "type": "string",
+        "description": "GitHub repository owner or organization.",
+        "maxLength": 100,
+        "minLength": 1
+      },
+      "repo": {
+        "type": "string",
+        "description": "GitHub repository name without the owner.",
+        "maxLength": 100,
+        "minLength": 1
+      },
+      "number": {
+        "type": "integer",
+        "description": "Issue or pull request number within the repository.",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      },
+      "body": {
+        "type": "string",
+        "description": "Markdown body to publish on GitHub.",
+        "maxLength": 32000,
+        "minLength": 1
+      }
+    },
+    "required": [
+      "owner",
+      "repo",
+      "number",
+      "body"
+    ]
+  }
+}

@@ -41,7 +41,7 @@
       {
         "package_key": "github",
         "name": "GitHub",
-        "description": "使用个人访问令牌（PAT）或 GitHub 网页授权，只读访问获准仓库的 PR、Issue、差异和提交记录。",
+        "description": "使用个人访问令牌（PAT）或 GitHub 网页授权。查询 PR、Issue 和提交；有写权限时可建 Issue、评论、创建 PR 和推送工作分支。",
         "onboarding_requirement": "deferred",
         "skills": [],
         "plugins": [

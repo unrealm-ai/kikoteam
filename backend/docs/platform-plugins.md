@@ -4,7 +4,7 @@
 
 ## 配置与存储
 
-- 插件版本固定 HTTPS endpoint。官方 GitHub 的所有只读版本支持 PAT（Bearer）和 OAuth，创建连接默认选择 PAT。其余插件沿用定义中的认证方式。插件 API 的 `supported_auth_methods` 和 `default_auth_method` 用于渲染连接表单，`auth_type` 保留历史定义值。
+- 插件版本固定 HTTPS endpoint。官方 GitHub 支持 PAT（Bearer）和 OAuth，创建连接默认选择 PAT。其余插件沿用定义中的认证方式。插件 API 的 `supported_auth_methods` 和 `default_auth_method` 用于渲染连接表单，`auth_type` 保留历史定义值。
 - `platform_plugin_connections` 中每个空间和插件固定版本有一份共享记录，每个数字人和固定版本可以另有一份专属记录。每条连接以 `auth_method` 记录实际认证方式，静态密钥和 OAuth token 使用带记录关联数据的 AES-GCM 加密。空间自建 OAuth 应用凭据单独保存在 `platform_plugin_oauth_clients`。
 - `platform_agent_plugin_connection_settings` 独立保存账号来源和修订号。缺省来源为共享，选定独享后即使撤销连接也保持独享。迁移 000078 将原员工账号和已撤销记录迁为独享，保留原账户 ID、授权版本及密文。
 - 空间 owner/admin 管理连接。前端可查看共享使用人数、已验证的工具和实际 scope。响应不回显业务密钥。OAuth 服务商可通过 token 响应提供可展示的 `account_id`。
@@ -43,7 +43,7 @@
 | 服务 | 空间或数字人提供 | Backend 出站行为 |
 |---|---|---|
 | A 股行情快查、Exa | 免认证 | 模板绑定时从随版本发布的工具定义建立共享连接，任务开始时重新核对服务端 schema。 |
-| GitHub | 个人访问令牌（默认）或网页授权 | 两种连接都通过官方只读 MCP 验证身份。空间共享和数字人独享可以各选一种认证方式。 |
+| GitHub | 个人访问令牌（默认）或网页授权 | 两种连接都通过官方只读 MCP 验证身份。新版另外提供建 Issue、追加 Issue/PR 评论和从既有分支创建 PR（默认正式，可选草稿）和推送沙箱提交；写权限由 GitHub 校验。 |
 | Tavily | Tavily API Key | 保存连接时通过用量接口校验 Key；执行工具时通过 Bearer 请求头访问 Tavily 官方 MCP。 |
 | 同花顺、智谱 | 同花顺 API Key、带联网搜索权益的智谱 Key | 同花顺用 `X-api-key`，智谱用 Bearer。 |
 | 飞书 | 自建应用 App ID 和 App Secret | 每次建立 MCP 会话时换取有效租户令牌，并随请求发送文档工具白名单。 |
@@ -57,9 +57,13 @@
 
 默认选择个人访问令牌（PAT）。管理员可在 GitHub 创建限定仓库的 fine-grained PAT，为所需的 Contents、Issues 和 Pull requests 授予读取权限，在连接表单中填写并测试。使用 PAT 的部署可以省略下面的 GitHub App 配置。
 
+新版插件的写工具没有额外的启停开关：继续沿用员工能力包、连接和 GitHub 仓库授权。旧版已固定的插件和会话不会自动增加写工具；升级后按现有流程重新验证连接。只读凭据仍能查询，调用写工具会被 GitHub 拒绝。需要写入时，给目标仓库的 PAT 授予所需的 Issues 和/或 Pull requests 写权限。创建 Issue、评论和 PR 使用 GitHub 官方 REST API，不请求审核、不合并，也不改已有 Issue 或评论。
+
+推送需另外授予目标仓库 Contents 写权限。员工在当前沙箱 Git 仓库选择文件并提交，再将准确的 HEAD 导出为完整 Git bundle。在现有已授权的会话或任务项目内提供路径，最多 64 MiB。工具只推送到该仓库已存在且确认无保护规则的 `kiko/` 工作分支；不推默认分支或保护状态不明的分支，不创建或删除远端引用，不推标签，也不强推。KIKO 只接受可快进的线性提交，比较 Git 实际看到的远端旧 SHA，并核对推送后的远端新 SHA。GitHub 凭据不进入模型、Runner Bash 或包内 Git 配置；GitHub 端也应要求受保护分支走 PR，并且不给该连接绕过规则的权限。结果不明时先查询远端 SHA，不自动重推。默认正式 PR 可以指向受保护分支，但合并仍由 GitHub 的仓库规则决定。源码运行的 Backend 和 Runner 环境需安装 Git，发行镜像随包提供。
+
 启用网页授权需要为本部署注册一个 GitHub App。
 
-1. 部署管理员注册 GitHub App，在 Callback URL 填入 `${KIKO_PUBLIC_ORIGIN}/api/v1/auth/callbacks/plugin-oauth`，其中 Origin 使用浏览器访问平台的实际地址。为 Contents、Issues、Pull requests 选择 Read-only，将应用安装到需要访问的仓库。
+1. 部署管理员注册 GitHub App，在 Callback URL 填入 `${KIKO_PUBLIC_ORIGIN}/api/v1/auth/callbacks/plugin-oauth`，其中 Origin 使用浏览器访问平台的实际地址。只查询时为 Contents、Issues、Pull requests 选择 Read-only；需要写入时仅提高相关的 Issues、Pull requests 或 Contents 权限，并重新完成授权。将应用安装到需要访问的仓库。
 2. 平台管理员在「设置 → 平台管理 → 插件集成」保存 GitHub 插件 OAuth 的 Client ID、Client Secret 并启用。每套部署配置一次。只读取数据库配置，缺少或禁用时仍可用 PAT。
 3. 空间管理员在 GitHub 插件连接中点「前往 GitHub 授权」。Backend 请求 `offline_access` 用于续期，通过只读端点读取登录身份后保存连接。实际可读仓库取决于应用安装范围和授权用户的权限。[GitHub App 用户授权文档](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app)
 

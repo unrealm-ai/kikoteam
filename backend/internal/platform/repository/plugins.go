@@ -28,19 +28,22 @@ const oauthDefinitionColumns = `CASE WHEN v.auth_type='oauth' THEN jsonb_build_o
 const pluginListFilter = `v.distribution='manual' AND p.archived_at IS NULL AND ((p.workspace_id=NULLIF($1,'')::uuid AND $2 IN ('workspace','all')) OR (p.workspace_id IS NULL AND ($2='manage' OR p.listed AND $2 IN ('official','all')))) AND ($3='' OR strpos(lower(p.name),lower($3))>0 OR strpos(lower(p.description),lower($3))>0 OR p.builtin_key=ANY($4::text[]))`
 
 const sharedStateColumn = `CASE WHEN NULLIF($1,'') IS NULL OR v.auth_type='none' THEN '' ELSE COALESCE((SELECT CASE WHEN c.enabled AND c.validated THEN 'connected' WHEN NOT c.enabled THEN 'revoked' ELSE 'unvalidated' END FROM platform_plugin_connections c WHERE c.workspace_id=NULLIF($1,'')::uuid AND c.plugin_id=p.id AND c.plugin_version_id=v.id AND c.agent_id IS NULL),'missing') END`
-const pluginDefinitionCols = `CASE WHEN p.workspace_id IS NULL THEN 'official' ELSE 'workspace' END,coalesce(p.builtin_key,''), ` + sharedStateColumn + `,p.listed,(SELECT count(DISTINCT pkg.agent_id) FROM platform_capability_package_plugins b JOIN platform_capability_packages pkg ON pkg.id=b.package_id WHERE b.plugin_id=p.id AND b.workspace_id=NULLIF($1,'')::uuid),p.id,v.name,v.description,v.endpoint,v.auth_type,v.header_name, ` + oauthDefinitionColumns
+const pluginDefinitionCols = `CASE WHEN p.workspace_id IS NULL THEN 'official' ELSE 'workspace' END,coalesce(p.builtin_key,''), ` + sharedStateColumn + `,p.listed,(SELECT count(DISTINCT pkg.agent_id) FROM platform_capability_package_plugins b JOIN platform_capability_packages pkg ON pkg.id=b.package_id WHERE b.plugin_id=p.id AND b.workspace_id=NULLIF($1,'')::uuid),p.id,v.name,v.description,v.endpoint,v.auth_type,v.header_name, ` + oauthDefinitionColumns + `,CASE WHEN p.workspace_id IS NULL AND p.builtin_key='github' THEN v.public_tools END`
 const pluginCols = pluginDefinitionCols + `,p.enabled,p.version,v.version,v.id,p.created_at,p.updated_at`
 const pluginVersionCols = pluginDefinitionCols + `,p.enabled,v.version,v.version,v.id,v.created_at,v.created_at`
 
 func scanPlugin(row scanner) (service.Plugin, error) {
 	var p service.Plugin
 	var key string
-	var oauth []byte
-	e := row.Scan(&p.Scope, &key, &p.SharedConnectionState, &p.Listed, &p.AssignedAgentCount, &p.ID, &p.Name, &p.Description, &p.Endpoint, &p.AuthType, &p.HeaderName, &oauth, &p.Enabled, &p.Version, &p.DefinitionVersion, &p.VersionID, &p.CreatedAt, &p.UpdatedAt)
+	var oauth, githubTools []byte
+	e := row.Scan(&p.Scope, &key, &p.SharedConnectionState, &p.Listed, &p.AssignedAgentCount, &p.ID, &p.Name, &p.Description, &p.Endpoint, &p.AuthType, &p.HeaderName, &oauth, &githubTools, &p.Enabled, &p.Version, &p.DefinitionVersion, &p.VersionID, &p.CreatedAt, &p.UpdatedAt)
 	p.Card = service.BuiltinResourceCard("plugin", key)
 	p.SetAuthMethods()
 	if e == nil && len(oauth) > 0 {
 		e = json.Unmarshal(oauth, &p.OAuth)
+	}
+	if e == nil && len(githubTools) > 0 {
+		e = json.Unmarshal(githubTools, &p.GitHubWriteTools)
 	}
 	return p, workspaceDBError(e)
 }

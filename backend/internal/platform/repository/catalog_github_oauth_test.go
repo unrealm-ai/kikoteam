@@ -109,7 +109,7 @@ func (f *githubFixture) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func TestCatalogGitHubConnectionUpgrade(t *testing.T) {
 	ctx := context.Background()
-	db, models, w, actor := modelFixtureThrough(t, "000081_employee_capability_versions.sql")
+	db, _, w, actor := modelFixtureThrough(t, "000081_employee_capability_versions.sql")
 	rt := runtimeCapabilityServices(t, db)
 	catalog, err := service.BuiltinCatalog()
 	if err != nil {
@@ -122,9 +122,11 @@ func TestCatalogGitHubConnectionUpgrade(t *testing.T) {
 		}
 	}
 	old := current
+	old.PublicTools = nil
+	old.Tools = slices.DeleteFunc(slices.Clone(current.Tools), service.IsGitHubWriteTool)
 	old.Auth, old.Issuer, old.Scopes = "bearer", "", ""
 	old.Description = "限定仓库的只读 PAT。读取 PR、Issue、差异和提交记录。"
-	priorOAuth := current
+	priorOAuth := old
 	priorOAuth.Auth, priorOAuth.Issuer, priorOAuth.Scopes = "oauth", githubIssuer, "offline_access"
 	priorOAuth.Description = "通过 GitHub 网页授权，只读访问获准仓库的 PR、Issue、差异和提交记录。"
 	publish := func(revision int64, definitions ...service.CatalogPlugin) {
@@ -143,7 +145,9 @@ func TestCatalogGitHubConnectionUpgrade(t *testing.T) {
 		}
 	}
 	publish(3, old)
-	model := saveTestModel(t, models, w, actor)
+	model := service.NewID()
+	// Use the schema that actually existed at the migration boundary.
+	reviewExec(t, db, insertLegacyModel, model, w)
 	s := rt.Plugins
 	s.RedirectURI = "https://kiko.example/api/v1/auth/callbacks/plugin-oauth"
 	id, version := old.Ref().ID, old.Ref().VersionID
@@ -170,7 +174,7 @@ func TestCatalogGitHubConnectionUpgrade(t *testing.T) {
 			t.Fatal(err)
 		}
 		reviewExec(t, db, `INSERT INTO platform_agents(id,workspace_id,name,model_profile_id,version,config_version,admission_epoch,usage_config)
-VALUES($1,$2,$3,$4,1,1,1,$5)`, agentID, w, name, model.ID, usage)
+VALUES($1,$2,$3,$4,1,1,1,$5)`, agentID, w, name, model, usage)
 		reviewExec(t, db, `INSERT INTO platform_capability_packages(id,workspace_id,agent_id,name,version,scope)
 VALUES($1,$2,$3,'GitHub',1,$4)`, packageID, w, agentID, scope)
 		reviewExec(t, db, `INSERT INTO platform_capability_package_plugins(workspace_id,package_id,plugin_id,version_id)
@@ -252,6 +256,7 @@ VALUES($1,$2,$3,$4,'legacy',5,true,true,$5,now())`, connection, w, resource.ID, 
 	fixture := &githubFixture{t: t}
 	prober := &integration.MCPProber{Client: &http.Client{Transport: fixture}}
 	s.Probe = prober
+	assertGitHubCatalogUpgrade(t, s.Store, prober, w, id, version, latest)
 	checkAdmission := func(employee, wantIdentity string) {
 		t.Helper()
 		tx, err := db.BeginTx(ctx, nil)
@@ -434,5 +439,38 @@ VALUES($1,$2,$3,$4,'legacy',5,true,true,$5,now())`, connection, w, resource.ID, 
 	created, err := s.PutAccount(ctx, w, actor, "", id, service.PluginAccountPut{Name: "new", PluginVersionID: latest.VersionID, Secret: &valid})
 	if err != nil || created.AuthMethod != "bearer" {
 		t.Fatal("new GitHub connection did not default to PAT", err)
+	}
+}
+
+func assertGitHubCatalogUpgrade(t *testing.T, store service.PluginStore, prober *integration.MCPProber, workspace, id, oldVersion string, latest service.Plugin) {
+	t.Helper()
+	ctx := t.Context()
+	err := store.WithWorkspace(ctx, workspace, func(tx service.PluginTx) error {
+		pinned, err := tx.GetVersion(ctx, id, oldVersion)
+		if err != nil {
+			return err
+		}
+		for _, tc := range []struct {
+			def  service.Plugin
+			want int
+		}{{pinned, 0}, {latest, 4}} {
+			live, err := prober.Probe(ctx, tc.def, "shared-pat")
+			if err != nil {
+				return err
+			}
+			n := 0
+			for _, tool := range live {
+				if service.IsGitHubWriteTool(tool.Name) {
+					n++
+				}
+			}
+			if n != tc.want {
+				t.Fatalf("GitHub version %s lists %d write tools, want %d", tc.def.VersionID, n, tc.want)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

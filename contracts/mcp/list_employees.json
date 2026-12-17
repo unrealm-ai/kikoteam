@@ -4,15 +4,19 @@
     "additionalProperties": false,
     "properties": {
       "id": {
+        "description": "可选，按员工 ID 精确过滤。",
         "type": "string"
       },
       "name": {
+        "description": "可选，按员工名称关键词模糊搜索。",
         "type": "string"
       },
       "page": {
+        "description": "可选，页码（从 1 开始）。",
         "type": "integer"
       },
       "page_size": {
+        "description": "可选，每页返回条数。",
         "type": "integer"
       }
     },

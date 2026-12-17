@@ -1,5 +1,5 @@
 {
-  "description": "Set one literal value in an existing online workbook tab. This overwrites the named cell and requests a read-back receipt. This writes to WeCom using the configured account. Call only when the user asked for this change; if the outcome is unknown, verify it before retrying.",
+  "description": "Set one literal value in an existing online workbook tab. This overwrites the named cell and requests a read-back receipt. Writes via the configured WeCom account; verify before retrying if the outcome is unknown.",
   "source": {
     "registration": "backend/internal/platform/service/channel_business_catalog.go",
     "implementation": "backend/internal/platform/integration/wecom_business_write.go"

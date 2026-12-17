@@ -1,5 +1,5 @@
 {
-  "description": "List the configured WeCom account’s calendar events in a bounded time window. Do not use to read another person's calendar. Read-only. Returns only data the configured WeCom account may access. This does not grant access to additional records.",
+  "description": "List the configured WeCom account’s calendar events in a bounded time window. Do not use to read another person's calendar. Read-only; scoped to the configured WeCom account.",
   "source": {
     "registration": "backend/internal/platform/service/channel_business_catalog.go",
     "implementation": "backend/internal/platform/integration/wecom_business_transport.go"
@@ -10,15 +10,17 @@
     "properties": {
       "begin_time": {
         "type": "string",
-        "description": "Beijing time (UTC+8), format YYYY-MM-DD HH:mm:ss.",
+        "description": "Local time in the authorized WeCom account's time zone (UTC+8 for China accounts), format YYYY-MM-DD HH:mm:ss.",
         "minLength": 19,
-        "maxLength": 19
+        "maxLength": 19,
+        "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$"
       },
       "end_time": {
         "type": "string",
-        "description": "Beijing time (UTC+8), format YYYY-MM-DD HH:mm:ss, after begin_time and at most 30 days later.",
+        "description": "Local time in the authorized WeCom account's time zone (UTC+8 for China accounts), format YYYY-MM-DD HH:mm:ss, after begin_time and at most 30 days later.",
         "minLength": 19,
-        "maxLength": 19
+        "maxLength": 19,
+        "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$"
       }
     },
     "required": [

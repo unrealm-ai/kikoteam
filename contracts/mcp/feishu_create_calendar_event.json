@@ -8,8 +8,8 @@
         "type": "string",
         "description": "指定可编辑日历的 ID；必须来自已确认的目标日历。",
         "minLength": 1,
-        "maxLength": 128,
-        "pattern": "^[A-Za-z0-9_@.\\-]+$"
+        "maxLength": 256,
+        "pattern": "^[A-Za-z0-9_][A-Za-z0-9_@.-]*$"
       },
       "summary": {
         "type": "string",
@@ -19,7 +19,7 @@
       },
       "description": {
         "type": "string",
-        "description": "用户指定的纯文本描述；空字符串表示清空已有描述。",
+        "description": "可选的用户指定纯文本描述。",
         "minLength": 0,
         "maxLength": 2000
       },

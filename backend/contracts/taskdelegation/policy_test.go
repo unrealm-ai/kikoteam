@@ -199,9 +199,6 @@ func TestDelegationFieldGuidance(t *testing.T) {
 			if tool.Name == "task_card_start_sub_session" {
 				bodyField = "instructions"
 			}
-			if tool.Name == "task_card_send_to_sub_session" {
-				bodyField = "message"
-			}
 			if !strings.Contains(paths.Description, "结构化项目文件引用") || !strings.Contains(paths.Description, "把它写进 "+bodyField) ||
 				!strings.Contains(fields["attachment_ids"].Description, "准确原始附件 ID") {
 				t.Errorf("%s: missing attachment source boundary", tool.Name)
@@ -215,7 +212,7 @@ func TestDelegationFieldGuidance(t *testing.T) {
 			}
 		}
 	}
-	if count != 3 || typed != 4 {
+	if count != 2 || typed != 5 {
 		t.Fatalf("attachment selection contracts: legacy=%d typed=%d", count, typed)
 	}
 }

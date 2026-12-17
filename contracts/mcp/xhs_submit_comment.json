@@ -1,0 +1,20 @@
+{
+  "description": "正式提交并发送由 xhs_propose_comment 生成的评论提案。若本次操作需要人工确认，须获批后再调用；发送结果不确定时不要新建提案重发。",
+  "source": {
+    "registration": "backend/internal/manager/controller/xiaohongshu_actions.go",
+    "implementation": "backend/internal/manager/controller/xiaohongshu_actions.go"
+  },
+  "inputSchema": {
+    "type": "object",
+    "required": [
+      "proposal_id"
+    ],
+    "properties": {
+      "proposal_id": {
+        "type": "string",
+        "description": "由 xhs_propose_comment 返回的评论提案 ID。"
+      }
+    },
+    "additionalProperties": false
+  }
+}

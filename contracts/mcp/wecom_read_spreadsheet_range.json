@@ -1,5 +1,5 @@
 {
-  "description": "Read a bounded range of cells from one WeCom online worksheet. Read-only. Returns only data the configured WeCom account may access. This does not grant access to additional records.",
+  "description": "Read a bounded range of cells from one WeCom online worksheet. Read-only; scoped to the configured WeCom account.",
   "source": {
     "registration": "backend/internal/platform/service/channel_business_catalog.go",
     "implementation": "backend/internal/platform/integration/wecom_business_transport.go"

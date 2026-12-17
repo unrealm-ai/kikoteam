@@ -9,7 +9,8 @@
     "properties": {
       "task_id": {
         "type": "string",
-        "format": "uuid"
+        "format": "uuid",
+        "description": "要停止的已委派任务 UUID。"
       }
     }
   },

@@ -395,7 +395,7 @@ func (w *Worker) configureFixedChatWorkCatalogue(out *preparedSession, cfg integ
 }
 
 // Community publishing stays conversation-scoped in both native adapters.
-var nativeXiaohongshuTools = []string{"list_accounts", "post_comment", "publish_note"}
+var nativeXiaohongshuTools = []string{"xhs_list_accounts", "xhs_propose_comment", "xhs_submit_comment", "xhs_propose_note", "xhs_submit_note"}
 
 func (w *Worker) configureBusinessTools(out *preparedSession, cfg integration.HarnessConfig) {
 	if cfg.CardToken != "" && !cfg.FixedChatCatalog {
@@ -411,7 +411,7 @@ func (w *Worker) configureBusinessTools(out *preparedSession, cfg integration.Ha
 		out.HumanToolsExtension = w.humanToolsExtension()
 		exposure := map[string]string{}
 		for _, name := range nativeXiaohongshuTools {
-			if name != "publish_note" || cfg.ConversationID != "" {
+			if (name != "xhs_propose_note" && name != "xhs_submit_note") || cfg.ConversationID != "" {
 				exposure[name] = "direct"
 			}
 		}

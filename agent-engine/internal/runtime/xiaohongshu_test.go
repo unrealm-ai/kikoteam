@@ -15,8 +15,8 @@ func TestXiaohongshuToolRegistrationMatchesExecutionContext(t *testing.T) {
 		report, correction             bool
 		tools                          int
 	}{
-		{name: "conversation", mode: "task", token: "fixture", conv: "c", tools: 3},
-		{name: "task space", mode: "task", token: "fixture", space: "space", tools: 2},
+		{name: "conversation", mode: "task", token: "fixture", conv: "c", tools: 5},
+		{name: "task space", mode: "task", token: "fixture", space: "space", tools: 3},
 		{name: "chat", mode: "chat", token: "fixture", conv: "c"},
 		{name: "no grant", mode: "task", conv: "c"},
 		{name: "report", mode: "task", token: "fixture", conv: "c", report: true},
@@ -37,8 +37,8 @@ func TestXiaohongshuToolRegistrationMatchesExecutionContext(t *testing.T) {
 				t.Fatalf("wrong relay: %#v", entry)
 			}
 			if ok && (entry.URL != "http://backend.test/mcp/platform-plugins/xiaohongshu" || out.RelayHeaders["xiaohongshu"]["Authorization"] != "Bearer fixture" ||
-				entry.ToolExposure["list_accounts"] != "direct" || entry.ToolExposure["post_comment"] != "direct" ||
-				(tc.tools == 3 && entry.ToolExposure["publish_note"] != "direct")) {
+				entry.ToolExposure["xhs_list_accounts"] != "direct" || entry.ToolExposure["xhs_propose_comment"] != "direct" || entry.ToolExposure["xhs_submit_comment"] != "direct" ||
+				(tc.tools == 5 && (entry.ToolExposure["xhs_propose_note"] != "direct" || entry.ToolExposure["xhs_submit_note"] != "direct"))) {
 				t.Fatalf("invalid scoped relay: %#v", entry)
 			}
 		})

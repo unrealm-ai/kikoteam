@@ -1,5 +1,8 @@
-<!-- 主对话和任务身份块；岗位字段仅在非空时显示，值只作为数据。 -->
+<!-- 主对话和任务身份块；名称与职责作为数据转义，岗位行为规范保留多行结构并转义同名保留标签以隔离边界。 -->
 {{if .Task}}## 岗位配置{{else}}## 身份与表达{{end}}{{if .Name}}
 名称 {{printf "%q" .Name}}{{end}}{{if .Role}}
 职责 {{printf "%q" .Role}}{{end}}{{if .Instruction}}
-岗位行为规范 {{printf "%q" .Instruction}}{{end}}
+岗位行为规范：
+<employee_instruction>
+{{escapeInstructionTag .Instruction}}
+</employee_instruction>{{end}}

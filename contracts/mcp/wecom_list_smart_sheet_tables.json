@@ -1,5 +1,5 @@
 {
-  "description": "List the tables in a specific WeCom smart sheet. Returns names and table metadata, not records. Read-only. Returns only data the configured WeCom account may access. This does not grant access to additional records.",
+  "description": "List the tables in a specific WeCom smart sheet. Returns names and table metadata, not records. Read-only; scoped to the configured WeCom account.",
   "source": {
     "registration": "backend/internal/platform/service/channel_business_catalog.go",
     "implementation": "backend/internal/platform/integration/wecom_business_transport.go"

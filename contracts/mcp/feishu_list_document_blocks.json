@@ -25,9 +25,10 @@
       },
       "page_token": {
         "type": "string",
-        "description": "上一页返回的下一页标记。",
+        "description": "上一页返回的分页令牌。首次查询省略。",
         "minLength": 1,
-        "maxLength": 512
+        "maxLength": 1024,
+        "pattern": "^[!-~]+$"
       }
     },
     "required": [

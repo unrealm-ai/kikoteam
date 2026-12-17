@@ -22,7 +22,7 @@ func TestAnnotatedPromptTemplates(t *testing.T) {
 				t.Fatal("need a one-line author comment and a formatting newline")
 			}
 			if strings.HasSuffix(path, ".gotmpl") {
-				if _, err := template.New(path).Parse(templateBody(path)); err != nil {
+				if _, err := template.New(path).Funcs(templateFuncs).Parse(templateBody(path)); err != nil {
 					t.Fatal(err)
 				}
 				return

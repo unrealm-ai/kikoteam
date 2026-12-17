@@ -39,19 +39,20 @@ type xiaohongshuPayload struct {
 	Images    []xiaohongshuMediaRef `json:"images,omitempty"`
 	Video     *xiaohongshuMediaRef  `json:"video,omitempty"`
 }
-type xiaohongshuCommentInput struct {
+type xhsProposeCommentInput struct {
 	AccountID string `json:"account_id,omitempty"`
-	NoteURL   string `json:"note_url,omitempty"`
-	Text      string `json:"text,omitempty"`
-	Proposal  string `json:"proposal_id,omitempty"`
+	NoteURL   string `json:"note_url"`
+	Text      string `json:"text"`
 }
-type xiaohongshuPublishInput struct {
+type xhsProposeNoteInput struct {
 	AccountID string   `json:"account_id,omitempty"`
-	Title     string   `json:"title,omitempty"`
-	Content   string   `json:"content,omitempty"`
+	Title     string   `json:"title"`
+	Content   string   `json:"content"`
 	Paths     []string `json:"image_paths,omitempty"`
 	VideoPath string   `json:"video_path,omitempty"`
-	Proposal  string   `json:"proposal_id,omitempty"`
+}
+type xhsSubmitProposalInput struct {
+	ProposalID string `json:"proposal_id"`
 }
 
 type xiaohongshuOperation struct {
@@ -68,18 +69,28 @@ func (s *Server) registerXiaohongshuActions(mcp *sdk.Server, cfg manager.Harness
 		return
 	}
 	op := xiaohongshuOperation{server: s, store: store, config: cfg, scope: scope, accounts: accounts}
-	sdk.AddTool(mcp, xiaohongshuPostCommentTool,
-		func(ctx context.Context, _ *sdk.CallToolRequest, in xiaohongshuCommentInput) (*sdk.CallToolResult, any, error) {
-			out, err := op.comment(ctx, in)
+	sdk.AddTool(mcp, xiaohongshuProposeCommentTool,
+		func(ctx context.Context, _ *sdk.CallToolRequest, in xhsProposeCommentInput) (*sdk.CallToolResult, any, error) {
+			out, err := op.proposeComment(ctx, in)
+			return xiaohongshuToolResult(out, err)
+		})
+	sdk.AddTool(mcp, xiaohongshuSubmitCommentTool,
+		func(ctx context.Context, _ *sdk.CallToolRequest, in xhsSubmitProposalInput) (*sdk.CallToolResult, any, error) {
+			out, err := op.submitComment(ctx, in)
 			return xiaohongshuToolResult(out, err)
 		})
 	// The regular project file API does not yet cover task-space media.
 	if cfg.ConversationID == "" || s.Service == nil {
 		return
 	}
-	sdk.AddTool(mcp, xiaohongshuPublishNoteTool,
-		func(ctx context.Context, _ *sdk.CallToolRequest, in xiaohongshuPublishInput) (*sdk.CallToolResult, any, error) {
-			out, err := op.publish(ctx, in)
+	sdk.AddTool(mcp, xiaohongshuProposeNoteTool,
+		func(ctx context.Context, _ *sdk.CallToolRequest, in xhsProposeNoteInput) (*sdk.CallToolResult, any, error) {
+			out, err := op.proposeNote(ctx, in)
+			return xiaohongshuToolResult(out, err)
+		})
+	sdk.AddTool(mcp, xiaohongshuSubmitNoteTool,
+		func(ctx context.Context, _ *sdk.CallToolRequest, in xhsSubmitProposalInput) (*sdk.CallToolResult, any, error) {
+			out, err := op.submitNote(ctx, in)
 			return xiaohongshuToolResult(out, err)
 		})
 }
@@ -108,14 +119,7 @@ func (op xiaohongshuOperation) account(id string) (platform.XiaohongshuBinding, 
 	return platform.XiaohongshuBinding{}, manager.Fail("xiaohongshu_account_required", 403, "请从本轮账号列表选择已获授权的账号")
 }
 
-func (op xiaohongshuOperation) comment(ctx context.Context, in xiaohongshuCommentInput) (manager.XiaohongshuProposal, error) {
-	const action = "post_comment"
-	if in.Proposal != "" {
-		if in.AccountID != "" || in.NoteURL != "" || in.Text != "" {
-			return manager.XiaohongshuProposal{}, invalidXiaohongshu()
-		}
-		return op.dispatch(ctx, in.Proposal, action)
-	}
+func (op xiaohongshuOperation) proposeComment(ctx context.Context, in xhsProposeCommentInput) (manager.XiaohongshuProposal, error) {
 	acct, err := op.account(in.AccountID)
 	if err != nil {
 		return manager.XiaohongshuProposal{}, err
@@ -131,17 +135,15 @@ func (op xiaohongshuOperation) comment(ctx context.Context, in xiaohongshuCommen
 	p := xiaohongshuPayload{AccountID: acct.AccountID, Comment: &comment}
 	review := fmt.Sprintf("使用小红书账号 %q（%q）发表评论。\n目标：https://www.xiaohongshu.com/explore/%s\n评论全文：%s",
 		acct.AccountName, acct.AccountID, target.ID, in.Text)
-	return op.propose(ctx, acct.ID, action, review, p)
+	return op.propose(ctx, acct.ID, "post_comment", review, p)
 }
 
-func (op xiaohongshuOperation) publish(ctx context.Context, in xiaohongshuPublishInput) (manager.XiaohongshuProposal, error) {
+func (op xiaohongshuOperation) submitComment(ctx context.Context, in xhsSubmitProposalInput) (manager.XiaohongshuProposal, error) {
+	return op.dispatch(ctx, in.ProposalID, "post_comment")
+}
+
+func (op xiaohongshuOperation) proposeNote(ctx context.Context, in xhsProposeNoteInput) (manager.XiaohongshuProposal, error) {
 	const action = "publish_note"
-	if in.Proposal != "" {
-		if in.AccountID != "" || in.Title != "" || in.Content != "" || len(in.Paths) != 0 || in.VideoPath != "" {
-			return manager.XiaohongshuProposal{}, invalidXiaohongshu()
-		}
-		return op.dispatch(ctx, in.Proposal, action)
-	}
 	acct, err := op.account(in.AccountID)
 	if err != nil {
 		return manager.XiaohongshuProposal{}, err
@@ -179,6 +181,10 @@ func (op xiaohongshuOperation) publish(ctx context.Context, in xiaohongshuPublis
 		lines = append(lines, fmt.Sprintf("%q (%s)", path, sum))
 	}
 	return op.propose(ctx, acct.ID, action, strings.Join(lines, "\n"), p)
+}
+
+func (op xiaohongshuOperation) submitNote(ctx context.Context, in xhsSubmitProposalInput) (manager.XiaohongshuProposal, error) {
+	return op.dispatch(ctx, in.ProposalID, "publish_note")
 }
 
 // Size and signature are checked from the authorized project descriptor. Hash

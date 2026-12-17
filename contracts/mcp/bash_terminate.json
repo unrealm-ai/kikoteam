@@ -6,41 +6,31 @@
   },
   "inputSchema": {
     "type": "object",
-    "properties": {
-      "process_id": {
-        "$ref": "#/$defs/ProcessID"
-      },
-      "mode": {
-        "anyOf": [
-          {
-            "type": "string",
-            "const": "graceful"
-          },
-          {
-            "type": "string",
-            "const": "force"
-          }
-        ],
-        "default": "graceful"
-      }
-    },
+    "additionalProperties": false,
     "required": [
       "process_id"
     ],
+    "properties": {
+      "process_id": {
+        "type": "string",
+        "description": "Managed process UUID returned by bash_start or bash_list.",
+        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+      },
+      "mode": {
+        "type": "string",
+        "enum": [
+          "graceful",
+          "force"
+        ],
+        "description": "Termination mode: graceful sends SIGTERM then SIGKILL after a grace period; force sends SIGKILL immediately. Defaults to graceful.",
+        "default": "graceful"
+      }
+    },
     "examples": [
       {
-        "process_id": "proc-00000000000000000000000001",
+        "process_id": "011d56a4-e0f9-5d8b-8774-804db242f1cf",
         "mode": "graceful"
       }
-    ],
-    "description": "Request termination of the managed process group. Graceful mode uses TERM then a fixed KILL grace period; the response is current evidence, not proof of exit.",
-    "additionalProperties": false,
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$defs": {
-      "ProcessID": {
-        "type": "string",
-        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-      }
-    }
+    ]
   }
 }

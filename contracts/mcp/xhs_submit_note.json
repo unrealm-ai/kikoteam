@@ -1,0 +1,20 @@
+{
+  "description": "正式提交并公开发布由 xhs_propose_note 生成的图文或视频提案。若本次操作需要人工确认，须获批后再调用；发布结果不确定时不要新建提案重发。",
+  "source": {
+    "registration": "backend/internal/manager/controller/xiaohongshu_actions.go",
+    "implementation": "backend/internal/manager/controller/xiaohongshu_actions.go"
+  },
+  "inputSchema": {
+    "type": "object",
+    "required": [
+      "proposal_id"
+    ],
+    "properties": {
+      "proposal_id": {
+        "type": "string",
+        "description": "由 xhs_propose_note 返回的发布提案 ID。"
+      }
+    },
+    "additionalProperties": false
+  }
+}

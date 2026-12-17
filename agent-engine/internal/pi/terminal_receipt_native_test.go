@@ -69,9 +69,9 @@ func testNativeTerminalSteer(t *testing.T, drain bool) {
 			return
 		}
 		args := fixtureJSON(t, map[string]any{
-			"task_id": "55d4f7d3-dc0a-4c66-9682-30d2445caef0", "candidateId": "fixture", "rules_version": "1",
-			"type": "approval", "goal": "confirm", "background": "test", "knownFacts": []any{},
-			"proposedAction": "continue", "impactScope": "test", "ifNotConfirmed": "wait",
+			"task_id": "55d4f7d3-dc0a-4c66-9682-30d2445caef0", "candidate_id": "fixture", "rules_version": "1",
+			"type": "approval", "goal": "confirm", "background": "test", "known_facts": []any{},
+			"proposed_action": "continue", "impact_scope": "test", "if_not_confirmed": "wait",
 		})
 		delta := map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{
 			"index": 0, "id": "terminal", "type": "function", "function": map[string]any{"name": "task_card_confirmation_request", "arguments": string(args)},

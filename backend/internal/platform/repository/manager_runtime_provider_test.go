@@ -68,7 +68,7 @@ func employeePromptModelReply(t *testing.T, w http.ResponseWriter, body runtimeR
 	if description == "" {
 		heading = "## 身份与表达"
 	}
-	if !strings.HasPrefix(prompt, heading+"\n") || !strings.Contains(prompt, name) || !strings.Contains(prompt, `职责 "Fixture reports"`) || !strings.Contains(prompt, `岗位行为规范 "Fixture employee rules"`) {
+	if !strings.HasPrefix(prompt, heading+"\n") || !strings.Contains(prompt, name) || !strings.Contains(prompt, `职责 "Fixture reports"`) || !strings.Contains(prompt, "岗位行为规范：\n<employee_instruction>\nFixture employee rules\n</employee_instruction>") {
 		t.Errorf("wrong system prompt for %q: %q", input, prompt)
 	}
 	if description == "" {

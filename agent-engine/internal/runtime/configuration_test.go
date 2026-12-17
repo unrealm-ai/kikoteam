@@ -210,7 +210,7 @@ func TestChatBusinessToolsRotateAtTheTurnBoundary(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for server, tool := range map[string]string{"input_attachments": "file_materialize", "group_history": "group_history_list_contexts", "artifacts": "save_artifact_to_task_card", "image_generation": "edit_image", "video_generation": "generate_video", "xiaohongshu": "publish_note"} {
+		for server, tool := range map[string]string{"input_attachments": "file_materialize", "group_history": "group_history_list_contexts", "artifacts": "save_artifact_to_task_card", "image_generation": "edit_image", "video_generation": "generate_video", "xiaohongshu": "xhs_submit_note"} {
 			spec, ok := out.ChatMCP[server]
 			if ok != (kind == "ordinary") || (ok && !slices.Contains(spec.RequiredTools, tool)) {
 				t.Errorf("%s %s: %+v", kind, server, spec)

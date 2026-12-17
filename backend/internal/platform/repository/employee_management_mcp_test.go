@@ -84,6 +84,31 @@ func (f managementMCPFixture) rpc(t *testing.T, method, name string, args map[st
 	return w.Code, msg.Result
 }
 
+func (f managementMCPFixture) expectInvalidParams(t *testing.T, tool string, args map[string]any) {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "method": "tools/call", "id": 1,
+		"params": map[string]any{"name": tool, "arguments": args},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("POST", "/mcp/assistant/platform", bytes.NewReader(b))
+	r.Header.Set("Authorization", "Bearer "+f.grant)
+	r.Header.Set("X-Kiko-Assistant-Input", f.input)
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "application/json, text/event-stream")
+	w := httptest.NewRecorder()
+	f.mux.ServeHTTP(w, r)
+	var msg struct {
+		Result map[string]any
+		Error  map[string]any
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &msg) != nil || msg.Error != nil || msg.Result["isError"] != true || msg.Result["structuredContent"] != nil {
+		t.Fatalf("%s expected schema rejection result, got status=%d body=%s", tool, w.Code, w.Body.String())
+	}
+}
+
 func (f managementMCPFixture) expect(t *testing.T, tool string, args map[string]any, code string) map[string]any {
 	t.Helper()
 	status, out := f.rpc(t, "tools/call", tool, args)
@@ -262,7 +287,7 @@ func TestEmployeeManagementMCPRealWebAndSharedSkill(t *testing.T) {
 	if profile["name"] != "更新物流员工" || profile["role"] != "负责查运单" {
 		t.Fatal(profile)
 	}
-	f.expect(t, "update_employee", map[string]any{"config_key": "avatar", "version": 3}, "invalid_employee_management_request")
+	f.expectInvalidParams(t, "update_employee", map[string]any{"config_key": "avatar", "version": 3})
 	f.expect(t, "get_employee", map[string]any{"config_key": "avatar"}, "invalid_employee_management_request")
 	employeeID := created["id"].(string)
 	readWebRecord := func() ps.Agent {
@@ -289,7 +314,7 @@ func TestEmployeeManagementMCPRealWebAndSharedSkill(t *testing.T) {
 		t.Fatal("employee list should not return avatar", createdList)
 	}
 	f.expect(t, "get_employee", map[string]any{"employee_id": employeeID, "config_key": "avatar"}, "invalid_employee_management_request")
-	f.expect(t, "update_employee", map[string]any{"employee_id": employeeID, "config_key": "avatar", "version": 1}, "invalid_employee_management_request")
+	f.expectInvalidParams(t, "update_employee", map[string]any{"employee_id": employeeID, "config_key": "avatar", "version": 1})
 	if after := readWebRecord(); after.Version != 1 || after.Avatar != preset {
 		t.Fatal("MCP avatar write changed employee", after)
 	}
@@ -320,7 +345,7 @@ func TestEmployeeManagementMCPRealWebAndSharedSkill(t *testing.T) {
 		t.Fatal("get did not advertise a read-only model configuration", configs)
 	}
 	previousModel := f.expect(t, "get_employee", map[string]any{"employee_id": employee, "config_key": modelConfig}, "")
-	f.expect(t, "update_employee", map[string]any{"employee_id": employee, "config_key": modelConfig, "version": previousModel["version"]}, "invalid_employee_management_request")
+	f.expectInvalidParams(t, "update_employee", map[string]any{"employee_id": employee, "config_key": modelConfig, "version": previousModel["version"]})
 	current := f.expect(t, "get_employee", map[string]any{"config_key": "model"}, "")
 	if current["model_id"] != previousModel["model_id"] || current["version"] != previousModel["version"] || current["writable"] != false {
 		t.Fatal(current)

@@ -6,7 +6,8 @@
     "properties": {
       "schedule_id": {
         "type": "string",
-        "format": "uuid"
+        "format": "uuid",
+        "description": "可选，指定单个定时计划 UUID 以查看详情及最近运行回执；省略时列出全部计划。"
       }
     }
   },

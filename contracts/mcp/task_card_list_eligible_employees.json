@@ -15,7 +15,8 @@
       },
       "query": {
         "type": "string",
-        "maxLength": 100
+        "maxLength": 100,
+        "description": "可选，按员工名称或职责关键词筛选可交接员工。"
       }
     },
     "required": [

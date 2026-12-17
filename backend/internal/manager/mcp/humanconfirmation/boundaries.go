@@ -78,20 +78,80 @@ type boundaryOutput struct {
 	cardID string
 }
 
-type boundaryQuestion struct {
-	service.HumanQuestion
-	Mode string `json:"type"`
+type boundaryFact struct {
+	Text         string   `json:"text"`
+	EvidenceRefs []string `json:"evidence_refs,omitempty"`
 }
 
-func (a *boundaryQuestion) normalize() error {
+type boundaryQuestionItem struct {
+	ID          string                        `json:"id"`
+	Text        string                        `json:"text"`
+	Required    *bool                         `json:"required"`
+	AnswerType  string                        `json:"answer_type"`
+	Constraints []string                      `json:"constraints,omitempty"`
+	Options     []service.HumanQuestionOption `json:"options,omitempty"`
+}
+
+type boundaryQuestion struct {
+	TaskID             string                 `json:"task_id,omitempty"`
+	CandidateID        string                 `json:"candidate_id,omitempty"`
+	RulesVersion       int64                  `json:"rules_version,string"`
+	Mode               string                 `json:"type"`
+	Background         string                 `json:"background,omitempty"`
+	Goal               string                 `json:"goal,omitempty"`
+	KnownFacts         []boundaryFact         `json:"known_facts"`
+	Questions          []boundaryQuestionItem `json:"questions,omitempty"`
+	CompletionCriteria []string               `json:"completion_criteria,omitempty"`
+	ProposedAction     string                 `json:"proposed_action,omitempty"`
+	ImpactScope        string                 `json:"impact_scope,omitempty"`
+	IfNotConfirmed     string                 `json:"if_not_confirmed,omitempty"`
+}
+
+func (a *boundaryQuestion) toHumanQuestion() (service.HumanQuestion, error) {
 	if a.Mode != "approval" && a.Mode != "form" ||
 		a.Mode == "approval" && a.Questions != nil ||
 		a.Mode == "form" && len(a.Questions) == 0 {
-		return service.Fail("human_question_mode_conflict", 400, "审批不传题目，提交表单必须至少有一道实际问题")
+		return service.HumanQuestion{}, service.Fail("human_question_mode_conflict", 400, "审批不传题目，提交表单必须至少有一道实际问题")
 	}
 	decision := a.Mode == "approval"
-	a.DecisionRequired = &decision
-	return nil
+	var knownFacts []service.HumanFact
+	if a.KnownFacts != nil {
+		knownFacts = make([]service.HumanFact, len(a.KnownFacts))
+		for i, f := range a.KnownFacts {
+			knownFacts[i] = service.HumanFact{
+				Text:         f.Text,
+				EvidenceRefs: f.EvidenceRefs,
+			}
+		}
+	}
+	var questions []service.HumanQuestionItem
+	if a.Questions != nil {
+		questions = make([]service.HumanQuestionItem, len(a.Questions))
+		for i, q := range a.Questions {
+			questions[i] = service.HumanQuestionItem{
+				ID:          q.ID,
+				Text:        q.Text,
+				Required:    q.Required,
+				AnswerType:  q.AnswerType,
+				Constraints: q.Constraints,
+				Options:     q.Options,
+			}
+		}
+	}
+	return service.HumanQuestion{
+		TaskID:             a.TaskID,
+		CandidateID:        a.CandidateID,
+		DecisionRequired:   &decision,
+		Goal:               a.Goal,
+		KnownFacts:         knownFacts,
+		Questions:          questions,
+		CompletionCriteria: a.CompletionCriteria,
+		ProposedAction:     a.ProposedAction,
+		ImpactScope:        a.ImpactScope,
+		IfNotConfirmed:     a.IfNotConfirmed,
+		RulesVersion:       a.RulesVersion,
+		Background:         a.Background,
+	}, nil
 }
 
 type replacementQuestion struct {
@@ -115,13 +175,14 @@ func registerCardBoundaryTools(server *sdk.Server, store CardBoundaryStore, prof
 		return err
 	}
 	if err := boundaryTool(server, "task_card_confirmation_request", "human", taskSchema, func(ctx context.Context, scope service.HumanRuntimeScope, args boundaryQuestion) (boundaryOutput, error) {
-		if err := args.normalize(); err != nil {
+		question, err := args.toHumanQuestion()
+		if err != nil {
 			return boundaryOutput{}, err
 		}
 		if correction && args.Mode != "approval" {
 			return boundaryOutput{}, service.Fail("human_reapproval_required", 409, "请为修改后的方案发起审批，不要提交表单或题目")
 		}
-		out, err := store.HumanTaskTool(ctx, scope, "request", "", &args.HumanQuestion)
+		out, err := store.HumanTaskTool(ctx, scope, "request", "", &question)
 		if err != nil {
 			return boundaryOutput{}, err
 		}
@@ -137,10 +198,11 @@ func registerCardBoundaryTools(server *sdk.Server, store CardBoundaryStore, prof
 		return nil
 	}
 	if err := boundaryTool(server, "task_card_confirmation_replace", "", taskSchema, func(ctx context.Context, scope service.HumanRuntimeScope, args replacementQuestion) (boundaryOutput, error) {
-		if err := args.normalize(); err != nil {
+		question, err := args.toHumanQuestion()
+		if err != nil {
 			return boundaryOutput{}, err
 		}
-		out, err := store.ReplaceCardConfirmation(ctx, scope, args.RequestID, args.RequestVersion, &args.HumanQuestion)
+		out, err := store.ReplaceCardConfirmation(ctx, scope, args.RequestID, args.RequestVersion, &question)
 		if err != nil {
 			return boundaryOutput{}, err
 		}

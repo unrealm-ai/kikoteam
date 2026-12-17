@@ -12,7 +12,8 @@
       "prompt": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 7000
+        "maxLength": 7000,
+        "description": "描述短片的画面内容、镜头运动与风格要求。"
       },
       "aspect_ratio": {
         "type": "string",
@@ -20,17 +21,20 @@
           "square",
           "landscape",
           "portrait"
-        ]
+        ],
+        "description": "可选画幅比例：square（方形）、landscape（横版）或 portrait（竖版）。"
       },
       "request_key": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 128
+        "maxLength": 128,
+        "description": "本次视频请求的幂等键（自定义唯一短串）；查询或重试同一请求沿用原键，生成新版本时换新键。"
       },
       "seconds": {
         "type": "integer",
         "minimum": 1,
-        "maximum": 15
+        "maximum": 15,
+        "description": "可选目标时长（秒，1–15）；省略使用平台默认值。"
       },
       "task_id": {
         "type": "string",

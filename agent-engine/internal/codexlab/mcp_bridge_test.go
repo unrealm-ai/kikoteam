@@ -58,7 +58,7 @@ func TestMCPBridgeBusinessBudgetAppliesOnlyToToolCalls(t *testing.T) {
 	}
 	for _, tc := range []testCase{
 		{`{"method":"tools/list"}`, mcpHeaderBudget},
-		{`{"method":"tools/call","params":{"name":"publish_note"}}`, toolBudget},
+		{`{"method":"tools/call","params":{"name":"xhs_submit_note"}}`, toolBudget},
 	} {
 		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			deadline, ok := r.Context().Deadline()
@@ -67,7 +67,7 @@ func TestMCPBridgeBusinessBudgetAppliesOnlyToToolCalls(t *testing.T) {
 			}
 			w.WriteHeader(http.StatusOK)
 		})
-		h := limitMCPTools(next, []string{"publish_note"}, &TurnGate{}, "xiaohongshu", toolBudget, nil)
+		h := limitMCPTools(next, []string{"xhs_submit_note"}, &TurnGate{}, "xiaohongshu", toolBudget, nil)
 		out := httptest.NewRecorder()
 		h.ServeHTTP(out, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tc.wire)))
 		if out.Code != http.StatusOK {
@@ -100,7 +100,7 @@ func TestMCPBridgeDoesNotReplayTimedOutBusinessWrite(t *testing.T) {
 	routes, cleanup, err := bridge.Register(map[string]MCPServer{
 		"xiaohongshu": {URL: upstream.URL + "/mcp/platform-plugins/xiaohongshu",
 			Headers: map[string]string{"Authorization": "Bearer scoped-xhs"},
-			Tools:   []string{"publish_note"}, ToolTimeoutSeconds: 1},
+			Tools:   []string{"xhs_submit_note"}, ToolTimeoutSeconds: 1},
 	}, false)
 	if err != nil {
 		t.Fatal(err)
@@ -115,7 +115,7 @@ func TestMCPBridgeDoesNotReplayTimedOutBusinessWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := httptest.NewRecorder()
-	in := httptest.NewRequest(http.MethodPost, u.Path, strings.NewReader(`{"method":"tools/call","params":{"name":"publish_note","arguments":{"proposal_id":"fixture"}}}`))
+	in := httptest.NewRequest(http.MethodPost, u.Path, strings.NewReader(`{"method":"tools/call","params":{"name":"xhs_submit_note","arguments":{"proposal_id":"fixture"}}}`))
 	bridge.ServeHTTP(out, in)
 	if out.Code != http.StatusBadGateway || calls.Load() != 1 {
 		t.Fatalf("expected an unknown write result with no replay, got status %d, %d calls", out.Code, calls.Load())

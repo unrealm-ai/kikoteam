@@ -9,7 +9,8 @@
     "properties": {
       "sub_session_id": {
         "type": "string",
-        "format": "uuid"
+        "format": "uuid",
+        "description": "要停止的子会话 UUID。"
       }
     }
   },

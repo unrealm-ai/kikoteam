@@ -6,37 +6,105 @@
     "required": [
       "sub_session_id"
     ],
+    "anyOf": [
+      {
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "minLength": 1
+          }
+        }
+      },
+      {
+        "required": [
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "minItems": 1
+          }
+        }
+      }
+    ],
     "properties": {
       "sub_session_id": {
         "type": "string",
-        "format": "uuid"
+        "format": "uuid",
+        "description": "目标已启动子会话的 UUID。"
       },
       "message": {
         "type": "string",
         "minLength": 1,
         "description": "只写本次用户明确新增、替换或撤销的要求及必要事实，点明受影响的原要求、对象或交付物。未变更的要求、限制和独立审批继续有效。仅在需要时逐字引用相关用户原话。只补附件可省略；不要重写任务或编造要求。"
       },
-      "attachment_paths": {
+      "files": {
         "type": "array",
-        "uniqueItems": true,
         "maxItems": 32,
-        "items": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 4096
-        },
-        "description": "按来源顺序，只转交本会话当前用户通过结构化项目文件引用提供、且本任务所需的准确项目相对路径。没有适用引用就省略。若仅在对话里提到要读或改某个文件或目录，把它写进 message；单纯提名不是文件引用。"
-      },
-      "attachment_ids": {
-        "type": "array",
         "uniqueItems": true,
-        "maxItems": 32,
         "items": {
-          "type": "string",
-          "minLength": 36,
-          "maxLength": 56
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "input_attachment",
+                "project_file"
+              ],
+              "description": "文件来源类型：用户附件填 input_attachment（配 id），项目文件填 project_file（配 path）。"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 56,
+              "description": "使用回执返回的完整 ID。kind=project_file 时不传 id。"
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096,
+              "description": "仅 kind=project_file 使用项目内相对路径；其他种类不传 path。"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "oneOf": [
+            {
+              "required": [
+                "id"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "input_attachment"
+                }
+              },
+              "not": {
+                "required": [
+                  "path"
+                ]
+              }
+            },
+            {
+              "required": [
+                "path"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "project_file"
+                }
+              },
+              "not": {
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          ]
         },
-        "description": "只转交本会话当前用户通过结构化附件引用提供、且本任务所需的准确原始附件 ID。没有适用附件就省略。不得用文件名或路径代替 ID、猜测 ID 或引用其他发送者的附件。"
+        "description": "仅选本次所需、由当前用户通过结构化引用提供的文件。用户附件用 input_attachment + 完整 ID；用户选中的项目文件用 project_file + 相对路径。不猜 ID 或路径。"
       },
       "source_files_unused": {
         "type": "boolean",

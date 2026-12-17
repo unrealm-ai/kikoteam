@@ -416,9 +416,9 @@ func testCardReapprovalMCP(t *testing.T, store *managerrepo.Store, scope manager
 	if _, err := manager.VerifyCardBoundaryMCP(engineSecret, cfg.Mode, scope.InputID, cfg.CardBoundaryMCPToken); err == nil {
 		t.Fatal("correction credential authorized an ordinary profile")
 	}
-	args := map[string]any{"type": "approval", "candidateId": q.CandidateID, "rules_version": fmt.Sprint(q.RulesVersion),
-		"goal": q.Goal, "knownFacts": q.KnownFacts, "background": q.Background, "completionCriteria": q.CompletionCriteria,
-		"proposedAction": q.ProposedAction, "ifNotConfirmed": q.IfNotConfirmed, "impactScope": q.ImpactScope,
+	args := map[string]any{"type": "approval", "candidate_id": q.CandidateID, "rules_version": fmt.Sprint(q.RulesVersion),
+		"goal": q.Goal, "known_facts": q.KnownFacts, "background": q.Background, "completion_criteria": q.CompletionCriteria,
+		"proposed_action": q.ProposedAction, "if_not_confirmed": q.IfNotConfirmed, "impact_scope": q.ImpactScope,
 	}
 	if cfg.Mode == "chat" {
 		args["task_id"] = target
@@ -692,7 +692,7 @@ func runtimeCardHumanReply(t *testing.T, w http.ResponseWriter, req runtimeReque
 			return true
 		}
 		args := map[string]any{
-			"candidateId": list.Default.Candidate, "rules_version": list.Version, "type": "approval", "background": "测试确认", "goal": "批准提交报表吗？", "knownFacts": []any{}, "completionCriteria": []string{"明确是否批准"}, "proposedAction": "提交测试报表", "impactScope": "测试", "ifNotConfirmed": "不提交",
+			"candidate_id": list.Default.Candidate, "rules_version": list.Version, "type": "approval", "background": "测试确认", "goal": "批准提交报表吗？", "known_facts": []any{}, "completion_criteria": []string{"明确是否批准"}, "proposed_action": "提交测试报表", "impact_scope": "测试", "if_not_confirmed": "不提交",
 		}
 		if !background {
 			args["task_id"] = taskID

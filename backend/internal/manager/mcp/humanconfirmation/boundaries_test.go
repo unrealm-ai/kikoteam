@@ -162,7 +162,7 @@ func TestCardBoundaryGrantsAreBoundToProfileAndInput(t *testing.T) {
 func TestCardBoundaryReturnsTrustedMetadataOnlyForPreparation(t *testing.T) {
 	store, identity, input, call, token := boundaryFixture(t)
 	cc := token("correction-task", input)
-	args := fmt.Sprintf(`{"candidateId":%q,"rules_version":"1","type":"approval","goal":"核对","background":"示例","knownFacts":[],"proposedAction":"继续","impactScope":"本卡","ifNotConfirmed":"等待"}`, service.NewID())
+	args := fmt.Sprintf(`{"candidate_id":%q,"rules_version":"1","type":"approval","goal":"核对","background":"示例","known_facts":[],"proposed_action":"继续","impact_scope":"本卡","if_not_confirmed":"等待"}`, service.NewID())
 	resp := decodeBoundary(t, call("correction-task", cc, boundaryCall("task_card_confirmation_request", args), nil))
 	meta, _ := resp.Result.Meta[boundaryMeta].(map[string]any)
 	if resp.Result.IsError || meta["kind"] != "human" || meta["id"] != store.receipt || meta["task_id"] != store.task ||
@@ -171,7 +171,7 @@ func TestCardBoundaryReturnsTrustedMetadataOnlyForPreparation(t *testing.T) {
 		t.Fatalf("incorrect preparation or scope: %+v, %+v", resp.Result, store)
 	}
 	form := strings.Replace(args, `"approval"`, `"form"`, 1)
-	form = strings.TrimSuffix(form, "}") + `,"questions":[{"id":"q1","text":"示例","required":true,"answerType":"text"}]}`
+	form = strings.TrimSuffix(form, "}") + `,"questions":[{"id":"q1","text":"示例","required":true,"answer_type":"text"}]}`
 	store.op = ""
 	resp = decodeBoundary(t, call("correction-task", cc, boundaryCall("task_card_confirmation_request", form), nil))
 	if !resp.Result.IsError || resp.Result.Meta[rejectedMeta] != true || store.op != "" {
@@ -189,7 +189,7 @@ func TestCardBoundaryReturnsTrustedMetadataOnlyForPreparation(t *testing.T) {
 		t.Fatalf("cached normal chat schema was not accepted: %+v", resp.Result)
 	}
 	tc := token("task", input)
-	changed := strings.Replace(args, fmt.Sprintf(`"candidateId":%q,"rules_version":"1",`, store.question.CandidateID),
+	changed := strings.Replace(args, fmt.Sprintf(`"candidate_id":%q,"rules_version":"1",`, store.question.CandidateID),
 		fmt.Sprintf(`"request_id":%q,"request_version":"2",`, service.NewID()), 1)
 	resp = decodeBoundary(t, call("task", tc, boundaryCall("task_card_confirmation_replace", changed), nil))
 	if resp.Result.IsError || len(resp.Result.Meta) != 0 || resp.Result.StructuredContent["status"] != "waiting_human" ||

@@ -15,9 +15,9 @@ func TestCodexXiaohongshuKeepsTheManagerGrantedToolsAndBudget(t *testing.T) {
 		chat, signed       bool
 		want               []string
 	}{
-		{"chat", "conversation", true, true, []string{"list_accounts", "post_comment", "publish_note"}},
-		{"conversation task", "conversation", false, true, []string{"list_accounts", "post_comment", "publish_note"}},
-		{"standalone trigger task", "", false, true, []string{"list_accounts", "post_comment"}},
+		{"chat", "conversation", true, true, []string{"xhs_list_accounts", "xhs_propose_comment", "xhs_propose_note", "xhs_submit_comment", "xhs_submit_note"}},
+		{"conversation task", "conversation", false, true, []string{"xhs_list_accounts", "xhs_propose_comment", "xhs_propose_note", "xhs_submit_comment", "xhs_submit_note"}},
+		{"standalone trigger task", "", false, true, []string{"xhs_list_accounts", "xhs_propose_comment", "xhs_submit_comment"}},
 		{"no capability", "conversation", true, false, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -44,7 +44,7 @@ func TestCodexXiaohongshuRejectsUnsignedOrMismatchedRoute(t *testing.T) {
 	const backend = "http://manager.internal:8080"
 	base := harness.ChatMCPServer{
 		URL: backend + "/mcp/platform-plugins/xiaohongshu", Headers: map[string]string{"Authorization": "Bearer fixture"},
-		Timeout: 465, RequiredTools: []string{"list_accounts", "task_card_create"},
+		Timeout: 465, RequiredTools: []string{"xhs_list_accounts", "task_card_create"},
 	}
 	for _, tc := range []struct {
 		name string
@@ -64,7 +64,7 @@ func TestCodexXiaohongshuRejectsUnsignedOrMismatchedRoute(t *testing.T) {
 		})
 	}
 	got := labServers(harness.SessionConfig{ChatMCP: map[string]harness.ChatMCPServer{"xiaohongshu": base}}, harness.AuthorizedRoute{}, integration.Endpoint{}, backend, false)
-	if !slices.Equal(got["xiaohongshu"].Tools, []string{"list_accounts"}) {
+	if !slices.Equal(got["xiaohongshu"].Tools, []string{"xhs_list_accounts"}) {
 		t.Fatalf("Xiaohongshu acquired another platform tool: %v", got["xiaohongshu"].Tools)
 	}
 }

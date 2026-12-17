@@ -1,5 +1,5 @@
 {
-  "description": "List the Xiaohongshu accounts permitted for this task. account_id is the provider internal user ID.",
+  "description": "查询本轮任务获授权的小红书账号列表。返回的 account_id 为平台内部用户 ID，多账号时须由用户明确选定后传给发帖或评论提案工具。",
   "source": {
     "registration": "backend/internal/manager/controller/xiaohongshu_mcp.go",
     "implementation": "backend/internal/manager/controller/xiaohongshu_mcp.go"

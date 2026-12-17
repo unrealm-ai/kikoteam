@@ -6,7 +6,7 @@
     "properties": {
       "page_size": {
         "type": "integer",
-        "description": "省略即可，实际向飞书每页请求 50 条。旧调用可以继续传入 1 到 50。",
+        "description": "每页条数，默认且实际固定按 50 条向飞书分页请求；通常省略即可。",
         "default": 50,
         "minimum": 1,
         "maximum": 50

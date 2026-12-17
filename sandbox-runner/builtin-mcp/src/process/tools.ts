@@ -9,6 +9,11 @@ import type { BashTool } from './model.js';
 
 const NAMES = new Set(['bash_start', 'bash_poll', 'bash_write', 'bash_terminate', 'bash_list']);
 
+const MAX_UTF8_BYTES: Record<string, Record<string, number>> = {
+  bash_start: { command: 65536, cwd: 4096 },
+  bash_write: { text: 16384 },
+};
+
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('Invalid generated process schema.');
@@ -36,7 +41,7 @@ export function processTools(cwd = '/workspace') {
       throw new Error('Invalid generated process tool.');
     const definition = parsed.value;
     const properties = object(definition.inputSchema.properties);
-    const defs = object(definition.inputSchema.$defs ?? {});
+    const byteLimits = MAX_UTF8_BYTES[definition.name] ?? {};
     // Tool's wire type allows arbitrary JSON in schema properties. Hand the
     // checked object to the SDK's JSON Schema compiler, which validates the
     // recursive schema itself rather than asserting a different wire type.
@@ -54,10 +59,7 @@ export function processTools(cwd = '/workspace') {
             const property = object(rawProperty);
             if (args[key] === undefined && property.default !== undefined)
               args[key] = property.default;
-            const ref =
-              typeof property.$ref === 'string' ? property.$ref.replace('#/$defs/', '') : undefined;
-            const resolved = ref ? object(defs[ref]) : property;
-            const bytes = resolved['x-max-utf8-bytes'];
+            const bytes = byteLimits[key];
             if (
               typeof args[key] === 'string' &&
               typeof bytes === 'number' &&
@@ -65,9 +67,15 @@ export function processTools(cwd = '/workspace') {
             )
               throw invalid();
           }
-          if (definition.name === 'bash_start' && args.stdin_open === undefined)
-            args.stdin_open = args.tty === true;
-          if (definition.name === 'bash_write' && args.text === undefined) args.text = '';
+          if (definition.name === 'bash_start') {
+            if (args.tty === true && args.stdin_open === false) throw invalid();
+            if (args.stdin_open === undefined) args.stdin_open = args.tty === true;
+          }
+          if (definition.name === 'bash_write') {
+            const text = typeof args.text === 'string' ? args.text : '';
+            if (text.length === 0 && args.close_stdin !== true) throw invalid();
+            if (args.text === undefined) args.text = '';
+          }
           return args;
         },
         async validateResult(value: unknown): Promise<void> {

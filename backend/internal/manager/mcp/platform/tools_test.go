@@ -122,6 +122,10 @@ func TestMCPManagementContract(t *testing.T) {
 			t.Fatalf("tools %v", names)
 		}
 		if assistant {
+			r, e := client.CallTool(ctx, &sdk.CallToolParams{Name: "list_employee_resources", Arguments: map[string]any{"resource_type": "skill", "purpose": "update"}})
+			if e != nil || r == nil || r.IsError || r.StructuredContent == nil {
+				t.Fatalf("list_employee_resources must accept purpose=update: r=%#v err=%v", r, e)
+			}
 			_ = client.Close()
 			_ = s.Close()
 			continue
@@ -160,7 +164,7 @@ func TestMCPManagementContract(t *testing.T) {
 		if len(overview) != 3 || overview["available_configs"] == nil {
 			t.Fatal(overview)
 		}
-		check("update_employee", map[string]any{"config_key": "instruction", "instruction": "新设定", "version": 3}, true)
+		check("update_employee", map[string]any{"config_key": "instruction", "instruction": "新设定", "name": nil, "role": nil, "binding": nil, "version": 3}, true)
 		read := check("get_employee", map[string]any{"config_key": "instruction"}, true)["data"].(map[string]any)
 		if read["instruction"] != "新设定" || read["version"] != float64(4) {
 			t.Fatal(read)
@@ -177,6 +181,12 @@ func TestMCPManagementContract(t *testing.T) {
 		check("update_employee", map[string]any{"config_key": "capability_packages", "version": 2, "binding": map[string]any{"package_id": pkg, "resource_type": "skill", "action": "remove", "resource_id": skill}}, true)
 		if len(f.pkg.Skills) != 0 {
 			t.Fatal(f.pkg.Skills)
+		}
+		for _, disallowed := range []string{"avatar", "model"} {
+			r, err := client.CallTool(ctx, &sdk.CallToolParams{Name: "update_employee", Arguments: map[string]any{"config_key": disallowed, "version": 1}})
+			if err != nil || r == nil || !r.IsError || r.StructuredContent != nil {
+				t.Fatalf("update_employee schema must reject disallowed config_key %q: r=%#v err=%v", disallowed, r, err)
+			}
 		}
 		_ = client.Close()
 		_ = s.Close()

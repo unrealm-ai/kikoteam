@@ -65,18 +65,18 @@ func TestXiaohongshuColdStartDoesNotConsumeApprovedProposal(t *testing.T) {
 	writer, wake := &xhsWriteFixture{wantBinding: id}, &xhsActionWake{}
 	op := xiaohongshuOperation{store: store, server: &Server{XiaohongshuRuntime: writer, XiaohongshuWake: wake},
 		accounts: []platform.XiaohongshuBinding{{ID: id, AccountID: "test-account"}}}
-	preview, err := op.comment(t.Context(), xiaohongshuCommentInput{Text: "test", NoteURL: "https://www.xiaohongshu.com/explore/123456789012345678901234?xsec_token=fixture"})
+	preview, err := op.proposeComment(t.Context(), xhsProposeCommentInput{Text: "test", NoteURL: "https://www.xiaohongshu.com/explore/123456789012345678901234?xsec_token=fixture"})
 	if err != nil || wake.requests != 1 || writer.sends != 0 {
 		t.Fatalf("proposal should request startup, not send: %v", err)
 	}
-	input := xiaohongshuCommentInput{Proposal: preview.ID}
+	input := xhsSubmitProposalInput{ProposalID: preview.ID}
 	var failure *manager.Error
-	if _, err = op.comment(t.Context(), input); !errors.As(err, &failure) || failure.Code != "xiaohongshu_starting" || store.claimed || writer.sends != 0 {
+	if _, err = op.submitComment(t.Context(), input); !errors.As(err, &failure) || failure.Code != "xiaohongshu_starting" || store.claimed || writer.sends != 0 {
 		t.Fatalf("cold start consumed or sent the approved proposal: %v", err)
 	}
 	wake.ready = true
 	for range 2 {
-		if result, err := op.comment(t.Context(), input); err != nil || result.Status != "succeeded" {
+		if result, err := op.submitComment(t.Context(), input); err != nil || result.Status != "succeeded" {
 			t.Fatalf("ready dispatch or receipt failed: %+v %v", result, err)
 		}
 	}
@@ -109,18 +109,18 @@ func TestXiaohongshuProposalAndNoAutomaticRetry(t *testing.T) {
 	writer := &xhsWriteFixture{wantBinding: id, err: errors.New("unknown wire outcome")}
 	op := xiaohongshuOperation{store: store, server: &Server{XiaohongshuRuntime: writer}, config: manager.HarnessConfig{},
 		accounts: []platform.XiaohongshuBinding{{ID: id, AccountID: "stable-user-id", AccountName: "测试号"}}}
-	src := xiaohongshuCommentInput{Text: "示例评论", NoteURL: "https://www.xiaohongshu.com/explore/123456789012345678901234?xsec_token=private-token"}
-	out, err := op.comment(t.Context(), src)
+	src := xhsProposeCommentInput{Text: "示例评论", NoteURL: "https://www.xiaohongshu.com/explore/123456789012345678901234?xsec_token=private-token"}
+	out, err := op.proposeComment(t.Context(), src)
 	if err != nil || out.Status != "proposed" || writer.sends != 0 || !strings.Contains(out.Review, src.Text) || strings.Contains(out.Review, "private-token") {
 		t.Fatalf("unreviewed send or token leak: %#v %v", out, err)
 	}
-	attempt := xiaohongshuCommentInput{Proposal: out.ID}
-	outcome, err := op.comment(t.Context(), attempt)
+	attempt := xhsSubmitProposalInput{ProposalID: out.ID}
+	outcome, err := op.submitComment(t.Context(), attempt)
 	if err != nil || outcome.Status != "unknown" || writer.sends != 1 || writer.got.AccountID != "stable-user-id" ||
 		writer.got.Comment == nil || writer.got.Comment.Content != src.Text || writer.got.Comment.Token != "private-token" {
 		t.Fatalf("unexpected private dispatch: %v %v", outcome, err)
 	}
-	outcome, err = op.comment(t.Context(), attempt)
+	outcome, err = op.submitComment(t.Context(), attempt)
 	if err != nil || outcome.Status != "unknown" || writer.sends != 1 {
 		t.Fatal("a claimed write was retried")
 	}
@@ -145,12 +145,12 @@ func TestXiaohongshuApprovedImageCannotChange(t *testing.T) {
 	op := xiaohongshuOperation{store: store, server: &Server{XiaohongshuRuntime: writer, Service: &manager.Service{ProjectRoot: root}},
 		config:   manager.HarnessConfig{HumanTools: true, WorkspaceID: w, ConversationID: c},
 		accounts: []platform.XiaohongshuBinding{{ID: id, AccountID: "account", AccountName: "测试号"}}}
-	out, err := op.publish(t.Context(), xiaohongshuPublishInput{Title: "标题", Content: "正文", Paths: []string{"cover.png"}})
+	out, err := op.proposeNote(t.Context(), xhsProposeNoteInput{Title: "标题", Content: "正文", Paths: []string{"cover.png"}})
 	if err != nil || out.Status != "proposed" || writer.sends != 0 || !strings.Contains(out.Review, "cover.png") {
 		t.Fatalf("%#v %v", out, err)
 	}
 	makeImage("tampered")
-	outcome, err := op.publish(t.Context(), xiaohongshuPublishInput{Proposal: out.ID})
+	outcome, err := op.submitNote(t.Context(), xhsSubmitProposalInput{ProposalID: out.ID})
 	if err != nil || outcome.Status != "unknown" || writer.sends != 0 {
 		t.Fatalf("changed media was sent: %#v %v", outcome, err)
 	}
@@ -196,25 +196,22 @@ func TestXiaohongshuPublishNoteVideoProposal(t *testing.T) {
 	op := xiaohongshuOperation{store: store, server: &Server{XiaohongshuRuntime: writer, Service: &manager.Service{ProjectRoot: root}},
 		config:   manager.HarnessConfig{WorkspaceID: w, ConversationID: c},
 		accounts: []platform.XiaohongshuBinding{{ID: id, AccountID: "account", AccountName: "测试号"}}}
-	for _, bad := range []xiaohongshuPublishInput{
+	for _, bad := range []xhsProposeNoteInput{
 		{Title: "标题", Content: "正文", VideoPath: "clip.mp4", Paths: []string{"cover.png"}},
 		{Title: "标题", Content: "正文", VideoPath: "https://example.test/clip.mp4"},
 		{Title: "标题", Content: "正文"},
 	} {
-		if _, err := op.publish(t.Context(), bad); err == nil {
+		if _, err := op.proposeNote(t.Context(), bad); err == nil {
 			t.Fatal("invalid video input was accepted")
 		}
 	}
-	input := xiaohongshuPublishInput{Title: "标题", Content: "正文", VideoPath: "clip.mp4"}
-	proposed, err := op.publish(t.Context(), input)
+	input := xhsProposeNoteInput{Title: "标题", Content: "正文", VideoPath: "clip.mp4"}
+	proposed, err := op.proposeNote(t.Context(), input)
 	if err != nil || proposed.Status != "proposed" || writer.sends != 0 || !strings.Contains(proposed.Review, "公开发布视频") {
 		t.Fatalf("unexpected proposal: %#v %v", proposed, err)
 	}
-	if _, err := op.publish(t.Context(), xiaohongshuPublishInput{Proposal: proposed.ID, VideoPath: "clip.mp4"}); err == nil {
-		t.Fatal("submission accepted replacement input")
-	}
 	for range 2 {
-		out, err := op.publish(t.Context(), xiaohongshuPublishInput{Proposal: proposed.ID})
+		out, err := op.submitNote(t.Context(), xhsSubmitProposalInput{ProposalID: proposed.ID})
 		if err != nil || out.Status != "succeeded" {
 			t.Fatalf("unexpected submission: %#v %v", out, err)
 		}
@@ -223,14 +220,14 @@ func TestXiaohongshuPublishNoteVideoProposal(t *testing.T) {
 		t.Fatal("video was not dispatched exactly once")
 	}
 	store.claimed = false
-	proposed, err = op.publish(t.Context(), input)
+	proposed, err = op.proposeNote(t.Context(), input)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, append(mp4, 'x'), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := op.publish(t.Context(), xiaohongshuPublishInput{Proposal: proposed.ID}); err != nil || writer.sends != 1 {
+	if _, err := op.submitNote(t.Context(), xhsSubmitProposalInput{ProposalID: proposed.ID}); err != nil || writer.sends != 1 {
 		t.Fatal("changed video was dispatched")
 	}
 }

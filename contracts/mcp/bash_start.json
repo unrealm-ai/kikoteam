@@ -6,43 +6,57 @@
   },
   "inputSchema": {
     "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "command"
+    ],
     "properties": {
       "command": {
         "type": "string",
+        "description": "Non-empty Bash command string to execute (UTF-8, max 65536 bytes, no NUL bytes).",
         "minLength": 1,
         "maxLength": 65536,
-        "pattern": "^[^\\u0000]*[^\\u0000\\s][^\\u0000]*$",
-        "x-max-utf8-bytes": 65536
+        "pattern": "^[^\\u0000]*[^\\u0000\\s][^\\u0000]*$"
       },
       "cwd": {
-        "$ref": "#/$defs/WorkingDirectory",
+        "type": "string",
+        "description": "Absolute working directory path inside the Runner project; defaults to the session workspace root.",
+        "minLength": 1,
+        "maxLength": 4096,
+        "pattern": "^/[^\\u0000]*$",
         "default": "/workspace"
       },
       "tty": {
         "type": "boolean",
+        "description": "Allocate a pseudo-terminal (PTY) for interactive commands; defaults to false.",
         "default": false
       },
       "stdin_open": {
         "type": "boolean",
-        "description": "Defaults to true with tty=true, otherwise false. Explicit false with tty=true is invalid."
+        "description": "Keep stdin open for subsequent bash_write calls. Defaults to true when tty=true, otherwise false; explicit false with tty=true is rejected."
       },
       "yield_time_ms": {
-        "$ref": "#/$defs/YieldTime",
+        "type": "integer",
+        "description": "Milliseconds to wait for initial output before returning (0–20000, default 5000).",
+        "minimum": 0,
+        "maximum": 20000,
         "default": 5000
       },
       "max_output_bytes": {
-        "$ref": "#/$defs/OutputBudget",
+        "type": "integer",
+        "description": "Maximum bytes of initial output to return (1024–65536, default 16384).",
+        "minimum": 1024,
+        "maximum": 65536,
         "default": 16384
       },
       "max_runtime_ms": {
-        "$ref": "#/$defs/RuntimeBudget",
-        "default": 600000,
-        "description": "Also bounded by the trusted launch policy; poll/write do not extend it."
+        "type": "integer",
+        "description": "Maximum process lifetime in milliseconds (1000–86400000, default 600000). Also bounded by the trusted launch policy; poll/write do not extend it.",
+        "minimum": 1000,
+        "maximum": 86400000,
+        "default": 600000
       }
     },
-    "required": [
-      "command"
-    ],
     "examples": [
       {
         "command": "cat",
@@ -52,62 +66,6 @@
         "command": "printf ready",
         "yield_time_ms": 5000
       }
-    ],
-    "description": "Start a managed Bash process and return its handle, state and initial output after a bounded yield. A running process is not a command failure; use bash_poll for later output.",
-    "allOf": [
-      {
-        "if": {
-          "properties": {
-            "tty": {
-              "const": true
-            }
-          },
-          "required": [
-            "tty"
-          ]
-        },
-        "then": {
-          "properties": {
-            "stdin_open": {
-              "const": true,
-              "default": true
-            }
-          }
-        },
-        "else": {
-          "properties": {
-            "stdin_open": {
-              "default": false
-            }
-          }
-        }
-      }
-    ],
-    "additionalProperties": false,
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$defs": {
-      "OutputBudget": {
-        "type": "integer",
-        "minimum": 1024,
-        "maximum": 65536
-      },
-      "RuntimeBudget": {
-        "type": "integer",
-        "minimum": 1000,
-        "maximum": 86400000
-      },
-      "WorkingDirectory": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 4096,
-        "pattern": "^/[^\\u0000]*$",
-        "x-max-utf8-bytes": 4096
-      },
-      "YieldTime": {
-        "type": "integer",
-        "minimum": 0,
-        "maximum": 20000
-      }
-    }
+    ]
   }
 }

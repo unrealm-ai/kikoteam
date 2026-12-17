@@ -9,20 +9,24 @@
     "properties": {
       "context_ref": {
         "type": "string",
-        "format": "uuid"
+        "format": "uuid",
+        "description": "Authorized group context UUID returned by group_history_list_contexts."
       },
       "start_ms": {
         "type": "integer",
-        "minimum": 0
+        "minimum": 0,
+        "description": "Optional inclusive range start as a Unix epoch timestamp in milliseconds."
       },
       "end_ms": {
         "type": "integer",
-        "minimum": 0
+        "minimum": 0,
+        "description": "Optional exclusive range end as a Unix epoch timestamp in milliseconds."
       },
       "limit": {
         "type": "integer",
         "minimum": 1,
-        "maximum": 50
+        "maximum": 50,
+        "description": "Optional maximum number of messages to return per page (1–50)."
       }
     }
   },

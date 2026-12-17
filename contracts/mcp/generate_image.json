@@ -11,7 +11,8 @@
       "prompt": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 16000
+        "maxLength": 16000,
+        "description": "生成图片的详细画面描述与风格要求。"
       },
       "aspect_ratio": {
         "type": "string",
@@ -19,12 +20,14 @@
           "square",
           "landscape",
           "portrait"
-        ]
+        ],
+        "description": "可选画幅比例：square（方形）、landscape（横版）或 portrait（竖版）。"
       },
       "request_key": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 128
+        "maxLength": 128,
+        "description": "本次生成的幂等键（自定义唯一短串）；相同请求重试沿用原键，生成新版本时换新键。"
       }
     },
     "required": [

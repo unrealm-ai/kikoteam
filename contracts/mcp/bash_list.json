@@ -6,12 +6,17 @@
   },
   "inputSchema": {
     "type": "object",
+    "additionalProperties": false,
     "properties": {
       "cursor": {
-        "$ref": "#/$defs/Cursor"
+        "type": "string",
+        "description": "Opaque pagination cursor from a previous bash_list response; omit on the first call.",
+        "minLength": 1,
+        "maxLength": 4096
       },
       "limit": {
         "type": "integer",
+        "description": "Maximum number of process records to return per page (1–200, default 50).",
         "minimum": 1,
         "maximum": 200,
         "default": 50
@@ -21,16 +26,6 @@
       {
         "limit": 50
       }
-    ],
-    "description": "List this Session's managed processes and retained exit records. Results contain metadata only; use bash_poll to retrieve output.",
-    "additionalProperties": false,
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$defs": {
-      "Cursor": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 4096
-      }
-    }
+    ]
   }
 }

@@ -155,7 +155,7 @@ func checkXiaohongshuMCPAuth(t *testing.T, f *xhsCatalogFixture) {
 		t.Fatal("authorized task did not receive MCP token")
 	}
 	call := func(token string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest("POST", "/mcp/platform-plugins/xiaohongshu", strings.NewReader(`{"jsonrpc":"2.0","id":"test","method":"tools/call","params":{"name":"list_accounts","arguments":{}}}`))
+		req := httptest.NewRequest("POST", "/mcp/platform-plugins/xiaohongshu", strings.NewReader(`{"jsonrpc":"2.0","id":"test","method":"tools/call","params":{"name":"xhs_list_accounts","arguments":{}}}`))
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json, text/event-stream")

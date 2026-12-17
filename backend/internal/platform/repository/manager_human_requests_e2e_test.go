@@ -62,9 +62,9 @@ func runtimeHumanReply(t *testing.T, w http.ResponseWriter, req runtimeRequest, 
 			return true
 		}
 		question := map[string]any{
-			"candidateId": list.Default.CandidateID, "rules_version": list.Version, "type": "approval",
-			"background": "fixture-private-background", "goal": "确认报表是否包含退款？", "knownFacts": []any{},
-			"completionCriteria": []string{"明确是否纳入"}, "proposedAction": "生成报表", "impactScope": "报表", "ifNotConfirmed": "保持等待",
+			"candidate_id": list.Default.CandidateID, "rules_version": list.Version, "type": "approval",
+			"background": "fixture-private-background", "goal": "确认报表是否包含退款？", "known_facts": []any{},
+			"completion_criteria": []string{"明确是否纳入"}, "proposed_action": "生成报表", "impact_scope": "报表", "if_not_confirmed": "保持等待",
 		}
 		switch len(toolResults) {
 		case 1:
@@ -139,13 +139,13 @@ func runtimeHumanReply(t *testing.T, w http.ResponseWriter, req runtimeRequest, 
 			return true
 		}
 		humanToolStream(t, w, []string{"task_card_confirmation_request"}, []any{map[string]any{
-			"candidateId": list.Default.CandidateID, "rules_version": list.Version, "type": "approval",
-			"background": "按意见将范围缩至已到账退款", "goal": "确认报表只统计已到账退款？", "knownFacts": []any{},
-			"completionCriteria": []string{"批准修订范围"}, "proposedAction": "仅统计已到账退款", "impactScope": "报表", "ifNotConfirmed": "保持等待",
+			"candidate_id": list.Default.CandidateID, "rules_version": list.Version, "type": "approval",
+			"background": "按意见将范围缩至已到账退款", "goal": "确认报表只统计已到账退款？", "known_facts": []any{},
+			"completion_criteria": []string{"批准修订范围"}, "proposed_action": "仅统计已到账退款", "impact_scope": "报表", "if_not_confirmed": "保持等待",
 		}})
 	case strings.Contains(user, "human-inbox-fixture"):
 		if tool == "" {
-			humanToolStream(t, w, []string{"mcp__human_confirmation__task_card_confirmation_list"}, []any{map[string]any{"page": 1, "pageSize": 1}})
+			humanToolStream(t, w, []string{"mcp__human_confirmation__task_card_confirmation_list"}, []any{map[string]any{"page": 1, "page_size": 1}})
 		} else {
 			var list struct {
 				PageSize       int                   `json:"pageSize"`
@@ -173,8 +173,8 @@ func runtimeHumanReply(t *testing.T, w http.ResponseWriter, req runtimeRequest, 
 			}
 			item := list.Items[0]
 			answer := map[string]any{
-				"request_id": item.ID, "version": "1", "decision": "approve", "questionDigest": item.QuestionDigest,
-				"association": "current_message", "answers": []any{}, "operationId": "submit-1",
+				"request_id": item.ID, "version": "1", "decision": "approve", "question_digest": item.QuestionDigest,
+				"association": "current_message", "answers": []any{}, "operation_id": "submit-1",
 			}
 			if strings.Contains(user, "改完再给我确认") {
 				answer["decision"], answer["text"] = "revise", "报表只统计已到账退款，改完再给我确认"
@@ -188,7 +188,7 @@ func runtimeHumanReply(t *testing.T, w http.ResponseWriter, req runtimeRequest, 
 				return true
 			}
 			humanToolStream(t, w, []string{"mcp__human_confirmation__task_card_confirmation_receipt"}, []any{
-				map[string]string{"request_id": receipt.ID, "operationId": receipt.OperationID},
+				map[string]string{"request_id": receipt.ID, "operation_id": receipt.OperationID},
 			})
 		default:
 			state, response := "approved", "approval recorded"

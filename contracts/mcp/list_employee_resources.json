@@ -1,30 +1,43 @@
 {
-  "description": "分页查共享模型、Skill 或 MCP，支持名称搜索或 ID 精确过滤。MCP 的 distribution=all_agents 表示全员默认继承，请用 get_employee 查看状态并直接答复；manual 才可按权限挂载。 创建员工前可用 purpose=create、resource_type=model 查询，返回的短 id 可直接作为可选的 model_id。",
+  "description": "分页查共享模型、Skill 或 MCP，支持名称搜索或 ID 精确过滤。MCP 的 distribution=all_agents 表示全员默认继承，请用 get_employee 查看状态并直接答复；manual 才可按权限挂载。创建员工前可用 purpose=create、resource_type=model 查询，返回的短 id 可直接作为可选的 model_id。",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
       "employee_id": {
-        "description": "仅 KIKO 助手可指定同工作区其他员工的 ID；省略则是当前员工",
+        "description": "仅 KIKO 助手可指定同工作区其他员工的 ID；省略则是当前员工。",
         "type": "string"
       },
       "id": {
+        "description": "可选，按资源 ID（或模型短 ID）精确过滤。",
         "type": "string"
       },
       "name": {
+        "description": "可选，按资源名称关键词模糊搜索。",
         "type": "string"
       },
       "page": {
+        "description": "可选，页码（从 1 开始）。",
         "type": "integer"
       },
       "page_size": {
+        "description": "可选，每页返回条数。",
         "type": "integer"
       },
       "purpose": {
-        "description": "为创建员工选模型时填 create，且不要传 employee_id；省略用于修改已有员工",
+        "description": "可选：为创建员工选模型时填 create（仅配合 resource_type=model 且不传 employee_id）；修改已有员工时填 update 或省略。",
+        "enum": [
+          "create",
+          "update"
+        ],
         "type": "string"
       },
       "resource_type": {
-        "description": "model、skill 或 mcp",
+        "description": "要查询的资源类型：model、skill 或 mcp。",
+        "enum": [
+          "model",
+          "skill",
+          "mcp"
+        ],
         "type": "string"
       }
     },
@@ -37,7 +50,7 @@
     "registration": "backend/internal/manager/mcp/platform/tools.go"
   },
   "employeeSelf": {
-    "description": "分页查共享模型、Skill 或 MCP，支持名称搜索或 ID 精确过滤。MCP 的 distribution=all_agents 表示全员默认继承，请用 get_employee 查看状态并直接答复；manual 才可按权限挂载。 渠道私聊仍按当前员工管理权限查询。",
+    "description": "分页查共享模型、Skill 或 MCP，支持名称搜索或 ID 精确过滤。MCP 的 distribution=all_agents 表示全员默认继承，请用 get_employee 查看状态并直接答复；manual 才可按权限挂载。渠道私聊仍按当前员工管理权限查询。",
     "omitProperties": [
       "employee_id",
       "purpose"

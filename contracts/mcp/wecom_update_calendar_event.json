@@ -1,5 +1,5 @@
 {
-  "description": "Edit the subject, time or description of a single WeCom calendar event without changing participants, rooms, recurrence or reminder settings. Use only for a private event with no guests or meeting. WeCom controls whether edits to existing shared events notify existing guests. This writes to WeCom using the configured account. Call only when the user asked for this change; if the outcome is unknown, verify it before retrying.",
+  "description": "Edit the subject, time (begin_time and end_time must be supplied together) or description of a single WeCom calendar event; provide at least one editable field. Does not change participants, rooms, recurrence or reminders; use only for a private event with no guests or meeting (WeCom controls notifications on shared events). Writes via the configured WeCom account; verify before retrying if the outcome is unknown.",
   "source": {
     "registration": "backend/internal/platform/service/channel_business_catalog.go",
     "implementation": "backend/internal/platform/integration/wecom_business_write.go"
@@ -23,15 +23,15 @@
       },
       "begin_time": {
         "type": "string",
-        "description": "Local time in the authorized WeCom account's time zone, formatted YYYY-MM-DD HH:mm:ss.",
-        "minLength": 1,
+        "description": "Local time in the authorized WeCom account's time zone (UTC+8 for China accounts), format YYYY-MM-DD HH:mm:ss; must be supplied together with end_time.",
+        "minLength": 19,
         "maxLength": 19,
         "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$"
       },
       "end_time": {
         "type": "string",
-        "description": "Local time in the authorized WeCom account's time zone, formatted YYYY-MM-DD HH:mm:ss.",
-        "minLength": 1,
+        "description": "Local time in the authorized WeCom account's time zone (UTC+8 for China accounts), format YYYY-MM-DD HH:mm:ss, after begin_time; must be supplied together with begin_time.",
+        "minLength": 19,
         "maxLength": 19,
         "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$"
       },

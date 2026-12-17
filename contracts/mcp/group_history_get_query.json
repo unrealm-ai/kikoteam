@@ -9,10 +9,12 @@
     "properties": {
       "query_id": {
         "type": "string",
-        "format": "uuid"
+        "format": "uuid",
+        "description": "Query UUID returned by group_history_read_messages for the active input."
       },
       "next": {
-        "type": "boolean"
+        "type": "boolean",
+        "description": "Set to true to advance to the next page once the current page is completed; omit or false to poll the current page."
       }
     }
   },

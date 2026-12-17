@@ -9,7 +9,7 @@
         "description": "目标知识空间 ID，不是 URL。",
         "minLength": 1,
         "maxLength": 128,
-        "pattern": "^[0-9]{1,20}$"
+        "pattern": "^[A-Za-z0-9_-]+$"
       },
       "node_token": {
         "type": "string",

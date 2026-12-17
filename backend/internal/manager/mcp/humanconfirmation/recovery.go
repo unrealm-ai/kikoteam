@@ -50,7 +50,7 @@ func humanRecovery(op, code string, args operationArgs) *toolrecovery.Hint {
 		hint := &toolrecovery.Hint{Action: "query", Tool: listTool,
 			Instructions: "先查询当前用户可见的确认单及其版本和状态，再核对真实回复。找不到不表示该确认不存在；不要猜测或自动重提。"}
 		if service.ValidID(args.RequestID) {
-			hint.Arguments = map[string]string{"requestId": args.RequestID}
+			hint.Arguments = map[string]string{"request_id": args.RequestID}
 		}
 		return hint
 	case "human_request_ambiguous", "human_request_mismatch", "human_evidence_invalid", "human_clarification_invalid":
@@ -65,8 +65,8 @@ func unknownHumanRecovery(op string, args operationArgs) *toolrecovery.Hint {
 		Instructions: "仍无法确认这次答复是否已记录。无回执不等于未受理；如实说明，不重发、不换标识、不声称已续跑。"}
 	if op == submitTool && service.ValidID(args.RequestID) && recoveryOperationID.MatchString(args.OperationID) {
 		hint.Action, hint.Tool = "query", receiptTool
-		hint.Arguments = map[string]string{"request_id": args.RequestID, "operationId": args.OperationID}
-		hint.Instructions = "用原确认单和本条消息内的原 operationId 查回执；结果未知时不要重发、换标识或声称已续跑。"
+		hint.Arguments = map[string]string{"request_id": args.RequestID, "operation_id": args.OperationID}
+		hint.Instructions = "用原确认单和本条消息内的原 operation_id 查回执；结果未知时不要重发、换标识或声称已续跑。"
 	}
 	return hint
 }

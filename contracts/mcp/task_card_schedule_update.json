@@ -35,7 +35,8 @@
               "daily",
               "weekly",
               "monthly"
-            ]
+            ],
+            "description": "执行周期：once（单次）、hourly（每小时）、daily（每天）、weekly（每周）或 monthly（每月）。"
           },
           "timezone": {
             "type": "string",
@@ -66,7 +67,8 @@
             },
             "maxItems": 24,
             "uniqueItems": true,
-            "minItems": 1
+            "minItems": 1,
+            "description": "仅用于 daily/weekly/monthly：当地时间点列表（HH:mm，24 小时制）。"
           },
           "weekdays": {
             "type": "array",
@@ -78,7 +80,8 @@
             },
             "maxItems": 7,
             "uniqueItems": true,
-            "minItems": 1
+            "minItems": 1,
+            "description": "仅用于每周：ISO 星期数列表（周一为 1，周日为 7）。"
           },
           "month_days": {
             "type": "array",
@@ -97,7 +100,8 @@
             },
             "maxItems": 32,
             "uniqueItems": true,
-            "minItems": 1
+            "minItems": 1,
+            "description": "仅用于每月：每月日期列表（1–31，-1 表示当月最后一天；自动跳过不存在的日期）。"
           }
         },
         "description": "描述何时执行，不写在执行说明里。改时间才传完整的新规则，保留未改的时段和周期；只改执行内容时省略。单次用带偏移的 at；每小时用 minute 或 interval；按日、周或月用当地时间（HH:mm），按周还须给 weekdays，按月还须给 month_days。不猜缺失的必要时间。"

@@ -44,20 +44,24 @@
           "properties": {
             "id": {
               "type": "string",
-              "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+              "pattern": "^[a-zA-Z0-9_-]{1,64}$",
+              "description": "稳定步骤 ID，可在后续更新中复用。"
             },
             "label": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 80
+              "maxLength": 80,
+              "description": "面向用户的简短步骤标题。"
             },
             "status": {
+              "type": "string",
               "enum": [
                 "pending",
                 "in_progress",
                 "done",
                 "skipped"
-              ]
+              ],
+              "description": "步骤当前状态；未实际完成不得标为 done。"
             }
           }
         }

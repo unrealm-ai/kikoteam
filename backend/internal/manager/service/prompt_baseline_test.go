@@ -19,25 +19,27 @@ import (
 // Employee fields share the chat identity heading; tasks have a separate heading.
 // Chat defaults to creating a card before work and keeps simple answers and one lookup direct.
 // The fingerprints include main's guidance to reply before longer work (8df576c).
+// Updated after wrapping multi-line employee instructions in <employee_instruction>
+// tags (preserving Markdown structure) and removing a stray space in chat-policy.
 func TestHarnessPromptMigrationBaseline(t *testing.T) {
 	cases := []struct {
 		name string
 		set  func(*HarnessConfig)
 		want string
 	}{
-		{"chat private", func(c *HarnessConfig) { c.ChatCatalogPrivate = true }, "553c6d2747889a768cfeb47674610555f28d4886445824023b6d061f1fea285b"},
-		{"chat channel group", func(c *HarnessConfig) { c.ChatCatalogGroup = true }, "553c6d2747889a768cfeb47674610555f28d4886445824023b6d061f1fea285b"},
-		{"chat web group", func(c *HarnessConfig) { c.WebGroup = true }, "553c6d2747889a768cfeb47674610555f28d4886445824023b6d061f1fea285b"},
-		{"chat report web", func(c *HarnessConfig) { c.ReportOnly = true }, "553c6d2747889a768cfeb47674610555f28d4886445824023b6d061f1fea285b"},
+		{"chat private", func(c *HarnessConfig) { c.ChatCatalogPrivate = true }, "f6ceb1f6b972f01d1dba70cf00cf3bae5a862fea1f48ce75d3e735f4f7a547f2"},
+		{"chat channel group", func(c *HarnessConfig) { c.ChatCatalogGroup = true }, "f6ceb1f6b972f01d1dba70cf00cf3bae5a862fea1f48ce75d3e735f4f7a547f2"},
+		{"chat web group", func(c *HarnessConfig) { c.WebGroup = true }, "f6ceb1f6b972f01d1dba70cf00cf3bae5a862fea1f48ce75d3e735f4f7a547f2"},
+		{"chat report web", func(c *HarnessConfig) { c.ReportOnly = true }, "f6ceb1f6b972f01d1dba70cf00cf3bae5a862fea1f48ce75d3e735f4f7a547f2"},
 		{"chat report channel", func(c *HarnessConfig) {
 			c.ReportOnly = true
 			c.ChatCatalogChannel = true
 			c.TaskDetailCardEnabled = true
-		}, "553c6d2747889a768cfeb47674610555f28d4886445824023b6d061f1fea285b"},
-		{"chat confirmation only", func(c *HarnessConfig) { c.ConfirmationOnly = true }, "ba4cdf10edb236089739e359ac06916acb02a240158b7b58e9e8c0aecc9bf3f8"},
-		{"chat legacy", func(c *HarnessConfig) { c.ChatPromptSections = false }, "553c6d2747889a768cfeb47674610555f28d4886445824023b6d061f1fea285b"},
-		{"task", func(c *HarnessConfig) { c.Mode = "task" }, "f4a91a89c4a4beaace343581c00f6b014e3be73faf5cfa3ee245b8d0345e3546"},
-		{"task todo", func(c *HarnessConfig) { c.Mode = "task"; c.TodoStarted = true }, "c0e2381a1a9d89c9abcf3d85cfacf7109d197c8924b2bb631a0f8673693694b4"},
+		}, "f6ceb1f6b972f01d1dba70cf00cf3bae5a862fea1f48ce75d3e735f4f7a547f2"},
+		{"chat confirmation only", func(c *HarnessConfig) { c.ConfirmationOnly = true }, "a7bc502956364a1366e8e07d2a21a240d86a2a0bbee9d4e545f05d666a2724f4"},
+		{"chat legacy", func(c *HarnessConfig) { c.ChatPromptSections = false }, "f6ceb1f6b972f01d1dba70cf00cf3bae5a862fea1f48ce75d3e735f4f7a547f2"},
+		{"task", func(c *HarnessConfig) { c.Mode = "task" }, "bdd02e19d6b374a83b64c5fe1cf39ca4df4fb91c43b67138d231628873ddd45a"},
+		{"task todo", func(c *HarnessConfig) { c.Mode = "task"; c.TodoStarted = true }, "adcb6d7f970eb713cc1d78df2f1a14a70ed2f19843a8d27f604aa12431652c10"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

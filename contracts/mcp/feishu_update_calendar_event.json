@@ -8,8 +8,8 @@
         "type": "string",
         "description": "指定可编辑日历的 ID；必须来自已确认的目标日历。",
         "minLength": 1,
-        "maxLength": 128,
-        "pattern": "^[A-Za-z0-9_@.\\-]+$"
+        "maxLength": 256,
+        "pattern": "^[A-Za-z0-9_][A-Za-z0-9_@.-]*$"
       },
       "event_id": {
         "type": "string",

@@ -96,8 +96,8 @@ test("task_card_confirmation_request rejects a duplicate approval choice without
     assert.match(tool.description, /同意／拒绝是确认决定，不得作为一道题/);
     assert.match(tool.description, /type=form，questions 至少一道/);
     assert.match(tool.parameters.properties.goal.description, /审批写要决定什么/);
-    assert.match(tool.parameters.properties.proposedAction.description, /获批后拟执行的具体动作/);
-    assert.match(tool.parameters.properties.impactScope.description, /涉及的对象和影响范围/);
+    assert.match(tool.parameters.properties.proposed_action.description, /获批后拟执行的具体动作/);
+    assert.match(tool.parameters.properties.impact_scope.description, /涉及的对象和影响范围/);
     assert.match(tool.parameters.properties.background.description, /独立的背景说明/);
     const calls = [];
     globalThis.fetch = async (_url, request) => {
@@ -105,7 +105,7 @@ test("task_card_confirmation_request rejects a duplicate approval choice without
       calls.push(body);
       return Response.json(body.operation === "request" ? {id: "demo", question: {task_id: "trusted-task-card"}} : {fenced: true});
     };
-    const questions = [{id: "approve", text: "是否批准", required: true, answerType: "choice", options: [
+    const questions = [{id: "approve", text: "是否批准", required: true, answer_type: "choice", options: [
       {id: "approve", label: "同意"}, {id: "reject", label: "拒绝"},
     ]}];
     const mixed = await tool.execute("", { type: "approval", questions });
@@ -154,8 +154,8 @@ test("ordinary tasks and reapproval publish identical confirmation schemas; Mana
       }
       return Response.json({id:"demo", question:{task_id:"trusted-task-card"}});
     };
-    const form = { type: "form", candidateId: "recipient", rules_version: "3",
-      questions: [{ id: "slot", text: "几点？", required: true, answerType: "number" }] };
+    const form = { type: "form", candidate_id: "recipient", rules_version: "3",
+      questions: [{ id: "slot", text: "几点？", required: true, answer_type: "number" }] };
     const reapproval = ask({ reapproval_only: true });
     const ordinary = ask({});
     assert.deepEqual(reapproval.parameters, ordinary.parameters);
@@ -167,7 +167,8 @@ test("ordinary tasks and reapproval publish identical confirmation schemas; Mana
     assert.equal((await reapproval.execute("", {type:"approval"})).terminate, true);
     correction = false;
     assert.equal((await ordinary.execute("", form)).terminate, undefined);
-    const { type: _type, ...expected } = form;
+    const expected = { candidateId: "recipient", rules_version: "3",
+      questions: [{ id: "slot", text: "几点？", required: true, answerType: "number" }] };
     assert.deepEqual(calls, [
       { operation: "request", question: { ...expected, decisionRequired: false } },
       { operation: "request", question: { decisionRequired: true } },
@@ -203,7 +204,11 @@ test("legacy chat exposes the same model values and forwards them for Manager va
       assert.deepEqual(JSON.parse(request.body), { operation: "propose", request_id: "fixture", operationId: "submit-1", answer, modelAnswers });
       return Response.json({ state: "approved" });
     };
-    const result = await tool.execute("", { request_id: "fixture", operationId: "submit-1", ...answer, answers: modelAnswers });
+    const result = await tool.execute("", {
+      request_id: "fixture", operation_id: "submit-1", decision: "information", version: "1",
+      association: "current_message", question_digest: "a".repeat(64),
+      answers: [{ question_id: "time_slot", values: ["1"] }, { question_id: "locations", values: ["east", "west"] }],
+    });
     assert.equal(JSON.parse(result.content[0].text).state, "approved");
   } finally {
     globalThis.fetch = priorFetch;
@@ -480,7 +485,7 @@ test("card confirmation is turn-scoped, exclusive, and leaves the next chat turn
     assert.equal(handlers.get("tool_call")({toolName:"other_tool"}, branch(["other_tool","task_card_confirmation_replace"])).block,true);
     const replacement = await tools.get("task_card_confirmation_replace").execute("replacement", {
       request_id:"old-request",request_version:"7",task_id:"original-card",goal:"修改后重新确认",type:"form",
-      questions:[{id:"detail",text:"原因",required:true,answerType:"text"}],
+      questions:[{id:"detail",text:"原因",required:true,answer_type:"text"}],
     });
     assert(!replacement.terminate); // The earlier execution was already fenced.
     assert.deepEqual(operations, ["request", "replace"]);

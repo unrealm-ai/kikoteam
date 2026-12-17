@@ -1,5 +1,5 @@
 {
-  "description": "Read one bounded page of records from a specific table in a WeCom smart sheet. Does not run SQL or download file attachments. Read-only. Returns only data the configured WeCom account may access. This does not grant access to additional records.",
+  "description": "Read one bounded page of records from a specific table in a WeCom smart sheet. Does not run SQL or download file attachments. Read-only; scoped to the configured WeCom account.",
   "source": {
     "registration": "backend/internal/platform/service/channel_business_catalog.go",
     "implementation": "backend/internal/platform/integration/wecom_business_transport.go"

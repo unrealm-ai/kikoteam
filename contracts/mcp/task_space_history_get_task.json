@@ -9,7 +9,8 @@
     "properties": {
       "task_id": {
         "type": "string",
-        "format": "uuid"
+        "format": "uuid",
+        "description": "Related trigger-created task card UUID in the current business Space (from task_space_history_list_tasks)."
       }
     }
   },

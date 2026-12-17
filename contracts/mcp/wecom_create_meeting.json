@@ -1,5 +1,5 @@
 {
-  "description": "Schedule a single WeCom online meeting without inviting participants or booking a meeting room. This writes to WeCom using the configured account. Call only when the user asked for this change; if the outcome is unknown, verify it before retrying.",
+  "description": "Schedule a single WeCom online meeting without inviting participants or booking a meeting room. Writes via the configured WeCom account; verify before retrying if the outcome is unknown.",
   "source": {
     "registration": "backend/internal/platform/service/channel_business_catalog.go",
     "implementation": "backend/internal/platform/integration/wecom_business_write.go"
@@ -16,15 +16,15 @@
       },
       "begin_time": {
         "type": "string",
-        "description": "Local time in the authorized WeCom account's time zone, formatted YYYY-MM-DD HH:mm:ss.",
-        "minLength": 1,
+        "description": "Local time in the authorized WeCom account's time zone (UTC+8 for China accounts), format YYYY-MM-DD HH:mm:ss.",
+        "minLength": 19,
         "maxLength": 19,
         "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$"
       },
       "end_time": {
         "type": "string",
-        "description": "Local time in the authorized WeCom account's time zone, formatted YYYY-MM-DD HH:mm:ss.",
-        "minLength": 1,
+        "description": "Local time in the authorized WeCom account's time zone (UTC+8 for China accounts), format YYYY-MM-DD HH:mm:ss, after begin_time and at most 24 hours later.",
+        "minLength": 19,
         "maxLength": 19,
         "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$"
       },

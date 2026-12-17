@@ -1,70 +1,42 @@
 {
-  "description": "Write UTF-8 text to a managed process or close ordinary stdin. Input receipts distinguish accepted, partial and indeterminate writes; never resend uncertain text automatically.",
+  "description": "Write UTF-8 text to a managed process or close ordinary stdin. Provide non-empty text, close_stdin=true, or both. Input receipts distinguish accepted, partial and indeterminate writes; never resend uncertain text automatically.",
   "source": {
     "registration": "sandbox-runner/builtin-mcp/src/process/tools.ts",
     "implementation": "sandbox-runner/builtin-mcp/src/process/manager.ts"
   },
   "inputSchema": {
     "type": "object",
-    "properties": {
-      "process_id": {
-        "$ref": "#/$defs/ProcessID"
-      },
-      "text": {
-        "type": "string",
-        "maxLength": 16384,
-        "pattern": "^[^\\u0000]*$",
-        "x-max-utf8-bytes": 16384
-      },
-      "close_stdin": {
-        "type": "boolean",
-        "default": false
-      }
-    },
+    "additionalProperties": false,
     "required": [
       "process_id"
     ],
+    "properties": {
+      "process_id": {
+        "type": "string",
+        "description": "Managed process UUID returned by bash_start or bash_list.",
+        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+      },
+      "text": {
+        "type": "string",
+        "description": "UTF-8 input text to write to the process stdin (max 16384 bytes, no NUL bytes). Required unless close_stdin is true.",
+        "maxLength": 16384,
+        "pattern": "^[^\\u0000]*$"
+      },
+      "close_stdin": {
+        "type": "boolean",
+        "description": "Close ordinary pipe stdin after writing any supplied text; defaults to false.",
+        "default": false
+      }
+    },
     "examples": [
       {
-        "process_id": "proc-00000000000000000000000001",
+        "process_id": "011d56a4-e0f9-5d8b-8774-804db242f1cf",
         "close_stdin": true
       },
       {
-        "process_id": "proc-00000000000000000000000001",
+        "process_id": "011d56a4-e0f9-5d8b-8774-804db242f1cf",
         "text": "continue\n"
       }
-    ],
-    "description": "Write UTF-8 text to a managed process or close ordinary stdin. Input receipts distinguish accepted, partial and indeterminate writes; never resend uncertain text automatically.",
-    "anyOf": [
-      {
-        "required": [
-          "text"
-        ],
-        "properties": {
-          "text": {
-            "type": "string",
-            "minLength": 1
-          }
-        }
-      },
-      {
-        "required": [
-          "close_stdin"
-        ],
-        "properties": {
-          "close_stdin": {
-            "const": true
-          }
-        }
-      }
-    ],
-    "additionalProperties": false,
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$defs": {
-      "ProcessID": {
-        "type": "string",
-        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-      }
-    }
+    ]
   }
 }

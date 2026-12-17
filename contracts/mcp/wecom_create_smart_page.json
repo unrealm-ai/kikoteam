@@ -1,5 +1,5 @@
 {
-  "description": "Create a blank WeCom smart document. It will not be published or shared. This writes to WeCom using the configured account. Call only when the user asked for this change; if the outcome is unknown, verify it before retrying.",
+  "description": "Create a blank WeCom smart document. It will not be published or shared. Writes via the configured WeCom account; verify before retrying if the outcome is unknown.",
   "source": {
     "registration": "backend/internal/platform/service/channel_business_catalog.go",
     "implementation": "backend/internal/platform/integration/wecom_business_write.go"

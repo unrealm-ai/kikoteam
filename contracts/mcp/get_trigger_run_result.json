@@ -6,7 +6,8 @@
     "properties": {
       "notification_id": {
         "type": "string",
-        "format": "uuid"
+        "format": "uuid",
+        "description": "可选，指定要查询的通知记录 UUID（来自先前查询或用户提供）；省略时列出最近五条。"
       },
       "cursor": {
         "type": "string",

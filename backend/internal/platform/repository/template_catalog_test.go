@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -147,4 +148,51 @@ func TestBuiltinCatalogEmployeeBrandingUpgrade(t *testing.T) {
 		return
 	}
 	t.Fatal("updated template missing from official catalog")
+}
+
+func TestBuiltinCatalogPluginContractUpgrade(t *testing.T) {
+	ctx := context.Background()
+	db, _, _, _ := modelFixture(t)
+	assets := runtimeCapabilityServices(t, db).Skills.Assets
+	current, err := service.BuiltinCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := current
+	previous.Revision = current.Revision - 1
+	previous.Plugins = slices.Clone(current.Plugins)
+	idx := slices.IndexFunc(previous.Plugins, func(p service.CatalogPlugin) bool {
+		return p.Key == "image-generation" && len(p.PublicTools) > 0
+	})
+	if idx < 0 {
+		t.Fatal("missing image-generation plugin with public tools")
+	}
+	oldTools := slices.Clone(previous.Plugins[idx].PublicTools)
+	oldTools[0].Description = "legacy tool description before catalog contract upgrade"
+	previous.Plugins[idx].PublicTools = oldTools
+	if err := SyncCatalog(ctx, db, previous, assets); err != nil {
+		t.Fatal(err)
+	}
+	stale := current
+	stale.Revision = previous.Revision
+	if err := SyncCatalog(ctx, db, stale, assets); err == nil {
+		t.Fatal("changed plugin contract accepted without incrementing catalog revision")
+	}
+	for range 2 {
+		if err := SyncCatalog(ctx, db, current, assets); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var revision int64
+	var versionCount int
+	var publicTools string
+	err = db.QueryRowContext(ctx, `
+SELECT (SELECT revision FROM platform_template_catalog_state WHERE singleton),
+       (SELECT count(*) FROM platform_plugin_versions v JOIN platform_plugins p ON p.id=v.plugin_id WHERE p.builtin_key='image-generation'),
+       (SELECT v.public_tools::text FROM platform_plugins p JOIN platform_plugin_versions v ON v.id=p.current_version_id WHERE p.builtin_key='image-generation')`).
+		Scan(&revision, &versionCount, &publicTools)
+	if err != nil || revision != current.Revision || versionCount != 2 ||
+		!strings.Contains(publicTools, current.Plugins[idx].PublicTools[0].Description) {
+		t.Fatalf("plugin contract upgrade failed: revision=%d versions=%d err=%v", revision, versionCount, err)
+	}
 }

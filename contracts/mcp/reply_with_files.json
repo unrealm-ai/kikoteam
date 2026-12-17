@@ -9,6 +9,7 @@
     "properties": {
       "files": {
         "type": "array",
+        "description": "要随本轮回复发送的文件引用列表（1–32 项）；项目文件传 project_file + path，已保存产物传 artifact + id。",
         "minItems": 1,
         "maxItems": 32,
         "uniqueItems": true,

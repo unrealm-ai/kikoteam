@@ -1,0 +1,29 @@
+{
+  "description": "为指定小红书笔记生成评论提案（不发送）。返回 proposal_id 与预览；按本轮 Skill 与用户要求决定是否先走人工确认，确认后或无需确认时调用 xhs_submit_comment 提交。多账号须由用户明确选定。",
+  "source": {
+    "registration": "backend/internal/manager/controller/xiaohongshu_actions.go",
+    "implementation": "backend/internal/manager/controller/xiaohongshu_actions.go"
+  },
+  "inputSchema": {
+    "type": "object",
+    "required": [
+      "note_url",
+      "text"
+    ],
+    "properties": {
+      "account_id": {
+        "type": "string",
+        "description": "来自 xhs_list_accounts 的授权账号 ID；仅单个授权账号时可省略，多账号须由用户明确选定。"
+      },
+      "note_url": {
+        "type": "string",
+        "description": "包含分享参数的完整小红书笔记链接。"
+      },
+      "text": {
+        "type": "string",
+        "description": "最终要发布的评论正文。"
+      }
+    },
+    "additionalProperties": false
+  }
+}

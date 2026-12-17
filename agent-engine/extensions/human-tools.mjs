@@ -39,6 +39,54 @@ function askQuestionModeError({ type, questions }) {
   if (type !== "form") return approvalMode + informationMode;
   return Array.isArray(questions) && questions.length > 0 ? "" : informationMode;
 }
+function toBackendQuestion({
+  task_id,
+  candidate_id,
+  rules_version,
+  type,
+  background,
+  goal,
+  known_facts,
+  questions,
+  completion_criteria,
+  proposed_action,
+  impact_scope,
+  if_not_confirmed,
+}) {
+  return {
+    ...(task_id !== undefined ? { task_id } : {}),
+    ...(candidate_id !== undefined ? { candidateId: candidate_id } : {}),
+    ...(rules_version !== undefined ? { rules_version } : {}),
+    ...(background !== undefined ? { background } : {}),
+    ...(goal !== undefined ? { goal } : {}),
+    ...(known_facts !== undefined
+      ? {
+          knownFacts: known_facts.map(({ text, evidence_refs }) => ({
+            text,
+            ...(evidence_refs !== undefined ? { evidenceRefs: evidence_refs } : {}),
+          })),
+        }
+      : {}),
+    ...(questions !== undefined
+      ? {
+          questions: questions.map(({ id, text, required, answer_type, constraints, options }) => ({
+            id,
+            text,
+            required,
+            answerType: answer_type,
+            ...(constraints !== undefined ? { constraints } : {}),
+            ...(options !== undefined ? { options } : {}),
+          })),
+        }
+      : {}),
+    ...(completion_criteria !== undefined ? { completionCriteria: completion_criteria } : {}),
+    ...(proposed_action !== undefined ? { proposedAction: proposed_action } : {}),
+    ...(impact_scope !== undefined ? { impactScope: impact_scope } : {}),
+    ...(if_not_confirmed !== undefined ? { ifNotConfirmed: if_not_confirmed } : {}),
+    decisionRequired: type === "approval",
+  };
+}
+
 const recipientsServer = "human_confirmation";
 const recipientsUnavailable = "[kiko_human_mcp_unavailable]";
 const historyUnavailable = "[kiko_task_space_history_mcp_unavailable]";
@@ -375,9 +423,8 @@ export default function humanTools(pi) {
         async (_id, { request_id, request_version, ...question }, signal) => {
           const message = askQuestionModeError(question);
           if (message) return result({ status: "invalid_question_mode", code: "human_question_mode_conflict", message }, { isError: true });
-          const { type, ...internalQuestion } = question;
           const credentials = getCredentials();
-          const body = { request_id, request_version, question: { ...internalQuestion, decisionRequired: type === "approval" } };
+          const body = { request_id, request_version, question: toBackendQuestion(question) };
           try {
             let receipt;
             try { receipt = await call(credentials, "replace", body, signal); }
@@ -401,8 +448,7 @@ export default function humanTools(pi) {
         const credentials = getCredentials();
         let ambiguous = false;
         try {
-          const { type, ...internalQuestion } = question;
-          const body = { question: { ...internalQuestion, decisionRequired: type === "approval" } };
+          const body = { question: toBackendQuestion(question) };
           let request;
           try { request = await call(credentials, "request", body, signal); }
           catch (error) {
@@ -559,14 +605,24 @@ export default function humanTools(pi) {
       return current;
     };
     register("task_card_confirmation_list", legacyConfirmationList.description, legacyConfirmationList.chat,
-      async (_id, { requestId, status, page, pageSize }, signal) =>
-        result(await call(credentials(), "pending", { request_id: requestId, status, page, pageSize }, signal)));
+      async (_id, { request_id, status, page, page_size }, signal) =>
+        result(await call(credentials(), "pending", { request_id, status, page, pageSize: page_size }, signal)));
     register("task_card_confirmation_answer", legacyConfirmationAnswer.description, legacyConfirmationAnswer.chat,
-      async (_id, { request_id, operationId, answers, ...answer }, signal) =>
-        result(await call(credentials(), "propose", { request_id, operationId, answer, modelAnswers: answers }, signal)));
+      async (_id, { request_id, operation_id, answers, question_digest, clarification_text, evidence_segment_ids, ...answer }, signal) =>
+        result(await call(credentials(), "propose", {
+          request_id,
+          operationId: operation_id,
+          answer: {
+            ...answer,
+            ...(question_digest !== undefined ? { questionDigest: question_digest } : {}),
+            ...(clarification_text !== undefined ? { clarificationText: clarification_text } : {}),
+            ...(evidence_segment_ids !== undefined ? { evidenceSegmentIds: evidence_segment_ids } : {}),
+          },
+          modelAnswers: answers?.map(({ question_id, values }) => ({ questionId: question_id, values })),
+        }, signal)));
     register("task_card_confirmation_receipt", legacyConfirmationReceipt.description, legacyConfirmationReceipt.chat,
-      async (_id, { request_id, operationId }, signal) =>
-        result(await call(credentials(), "receipt", { request_id, operationId }, signal)));
+      async (_id, { request_id, operation_id }, signal) =>
+        result(await call(credentials(), "receipt", { request_id, operationId: operation_id }, signal)));
     return;
   }
 

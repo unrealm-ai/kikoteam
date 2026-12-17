@@ -11,10 +11,11 @@ func TestMovedMediaContractsPreservePublishedVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// IDs from the last unchanged image/WeChat contracts. A migration that
-	// only changes the source path must not require employees to rebind.
+	// Pinned deterministic version IDs for official media contracts.
+	// image-generation updated after adding model-facing field descriptions to
+	// generate_image.json and edit_image.json.
 	want := map[string]string{
-		"image-generation": "e71c9d37-376e-8cbe-b76a-97d63e803191",
+		"image-generation": "cbf1b12e-a9ac-890f-958f-33814478226c",
 		WechatDraftKey:     "513d53e9-e632-8a4d-acb8-5d55c027838e",
 	}
 	for _, p := range catalog.Plugins {

@@ -1,5 +1,5 @@
 {
-  "description": "Read a WeCom smart document’s page tree. With page_id, return inline Markdown for that specific page if available. This is not a knowledge-base search. Read-only. Returns only data the configured WeCom account may access. This does not grant access to additional records.",
+  "description": "Read a WeCom smart document’s page tree. With page_id, return inline Markdown for that specific page if available. This is not a knowledge-base search. Read-only; scoped to the configured WeCom account.",
   "source": {
     "registration": "backend/internal/platform/service/channel_business_catalog.go",
     "implementation": "backend/internal/platform/integration/wecom_business_transport.go"

@@ -1,5 +1,5 @@
 {
-  "description": "向已选职责对应的确认人提问，每次只选一种模式。审批用 type=approval，不传 questions。同意／拒绝是确认决定，不得作为一道题或一组选项。goal 是给确认人看的简短审批问题（标题），background 单独写背景。提交表单（收集信息）用 type=form，questions 至少一道实际问题。选择题用 choice 或 multi_choice 并提供 options，文字或数字填空用 text 或 number。提交表单不能替代审批。明确写出拟执行动作和影响范围。单独调用。任务卡等待确认；仍可回复用户，不继续待确认动作。",
+  "description": "向已选职责对应的确认人发起确认，单独调用。审批用 type=approval（不传 questions；同意／拒绝是确认决定，不得作为一道题）；收集信息用 type=form，questions 至少一道实际问题，不能替代审批。明确写出拟执行动作和影响范围。发起后任务卡等待确认，仍可回复用户，不继续待确认动作。",
   "taskBinding": "current_task",
   "source": {
     "registration": "agent-engine/extensions/human-tools.mjs",
@@ -12,9 +12,9 @@
         "type": "string",
         "description": "与这次确认对应的任务卡 ID，主对话必须填写。"
       },
-      "candidateId": {
+      "candidate_id": {
         "type": "string",
-        "description": "确认职责列表中选定的候选 ID；没有明确匹配时使用有效默认确认人。"
+        "description": "确认职责列表中选定的候选 ID（对应返回里的 candidateId）；没有明确匹配时使用有效默认确认人。"
       },
       "rules_version": {
         "type": "string",
@@ -26,7 +26,7 @@
           "approval",
           "form"
         ],
-        "description": "审批用 type=approval，不传 questions。同意／拒绝是确认决定，不得作为一道题或一组选项。goal 是给确认人看的简短审批问题（标题），background 单独写背景。提交表单（收集信息）用 type=form，questions 至少一道实际问题。选择题用 choice 或 multi_choice 并提供 options，文字或数字填空用 text 或 number。提交表单不能替代审批。"
+        "description": "确认模式：approval 表示审批（不传 questions）；form 表示收集信息表单（必须提供 questions，不可替代审批）。"
       },
       "background": {
         "type": "string",
@@ -34,9 +34,9 @@
       },
       "goal": {
         "type": "string",
-        "description": "确认人实际需要回答的简短问题：审批写要决定什么，信息表单写需要补齐什么。"
+        "description": "确认人实际需要回答的简短问题（标题）：审批写要决定什么，信息表单写需要补齐什么。"
       },
-      "knownFacts": {
+      "known_facts": {
         "type": "array",
         "description": "只列已完成或已核实的事实；明确哪些还没查实，不写猜测或新约束。没有事实就传空数组。",
         "items": {
@@ -47,10 +47,12 @@
           ],
           "properties": {
             "text": {
-              "type": "string"
+              "type": "string",
+              "description": "单条已核实事实或明确未查实项。"
             },
-            "evidenceRefs": {
+            "evidence_refs": {
               "type": "array",
+              "description": "支持该事实的证据引用列表（可选）。",
               "items": {
                 "type": "string"
               }
@@ -60,7 +62,7 @@
       },
       "questions": {
         "type": "array",
-        "description": "仅提交表单时必填，至少一道实际问题。审批不传。",
+        "description": "仅 type=form 时必填，至少一道实际问题；type=approval 时不传。",
         "minItems": 1,
         "maxItems": 12,
         "items": {
@@ -70,35 +72,42 @@
             "id",
             "text",
             "required",
-            "answerType"
+            "answer_type"
           ],
           "properties": {
             "id": {
-              "type": "string"
+              "type": "string",
+              "description": "本表单内唯一的题目 ID。"
             },
             "text": {
-              "type": "string"
+              "type": "string",
+              "description": "向确认人展示的问题正文。"
             },
             "required": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "该题是否为必答题。"
             },
-            "answerType": {
+            "answer_type": {
+              "type": "string",
               "enum": [
                 "text",
                 "choice",
                 "multi_choice",
                 "boolean",
                 "number"
-              ]
+              ],
+              "description": "答题类型：choice/multi_choice 须提供 options；文字或数字填空用 text 或 number。"
             },
             "constraints": {
               "type": "array",
+              "description": "可选的格式或范围约束提示。",
               "items": {
                 "type": "string"
               }
             },
             "options": {
               "type": "array",
+              "description": "仅 choice 或 multi_choice 时提供的候选项列表。",
               "minItems": 1,
               "maxItems": 20,
               "items": {
@@ -110,10 +119,12 @@
                 ],
                 "properties": {
                   "id": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "选项唯一标识。"
                   },
                   "label": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "展示给确认人的选项文字。"
                   }
                 }
               }
@@ -121,36 +132,37 @@
           }
         }
       },
-      "completionCriteria": {
+      "completion_criteria": {
         "type": "array",
         "description": "仅写用户明确提供的标准；任务卡没有约定时可以省略，非任务卡确认沿用原要求。",
         "items": {
           "type": "string"
         }
       },
-      "proposedAction": {
+      "proposed_action": {
         "type": "string",
         "description": "获批后拟执行的具体动作；信息表单只写收到信息后的用途，不把填写表单视为操作授权。"
       },
-      "impactScope": {
+      "impact_scope": {
         "type": "string",
         "description": "写这次确认涉及的对象和影响范围，不扩大到其他任务、渠道或后续动作。"
       },
-      "ifNotConfirmed": {
-        "type": "string"
+      "if_not_confirmed": {
+        "type": "string",
+        "description": "未获确认或被拒绝时的保守处理方式（例如不执行拟议动作并保持现状回报），不私自推进。"
       }
     },
     "required": [
       "task_id",
-      "candidateId",
+      "candidate_id",
       "rules_version",
       "type",
       "background",
       "goal",
-      "knownFacts",
-      "proposedAction",
-      "impactScope",
-      "ifNotConfirmed"
+      "known_facts",
+      "proposed_action",
+      "impact_scope",
+      "if_not_confirmed"
     ],
     "additionalProperties": false
   }

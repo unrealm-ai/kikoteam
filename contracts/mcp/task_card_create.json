@@ -27,11 +27,11 @@
       "related_task_id": {
         "type": "string",
         "format": "uuid",
-        "description": "另起可独立验收的新目标时引用本对话已有任务"
+        "description": "另起可独立验收的新目标时引用本对话已有任务。"
       },
       "request_key": {
         "type": "string",
-        "description": "新目标必填，同一用户消息重试沿用原键"
+        "description": "新目标必填的幂等键，同一用户消息重试沿用原键。"
       },
       "title": {
         "type": "string",
@@ -43,29 +43,41 @@
       },
       "needs_acceptance": {
         "type": "boolean",
-        "description": "仅用户明确要求验收时设置"
+        "description": "仅用户明确要求验收时设为 true。"
       },
       "deliverables": {
         "type": "array",
         "maxItems": 32,
+        "description": "仅记录用户明确要求的必交文件类型或文件名，不猜测格式；每项在 media_type 与 filename 中二选一。",
         "items": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
             "media_type": {
               "type": "string",
-              "description": "MIME 类型，如 video/mp4"
+              "description": "精确 MIME 类型，如 video/mp4。与 filename 二选一。"
             },
             "filename": {
               "type": "string",
-              "description": "精确交付文件名"
+              "description": "不含目录且带扩展名的完整文件名。与 media_type 二选一。"
             },
             "criteria": {
               "type": "string",
               "description": "仅记录用户明确提出或确认的核验条件，如尺寸、时长；未指定就不填。"
             }
           },
-          "description": "仅记录用户明确要求交付的文件类型或文件名，指定 media_type 或 filename 其中一项；不猜测格式。"
+          "oneOf": [
+            {
+              "required": [
+                "media_type"
+              ]
+            },
+            {
+              "required": [
+                "filename"
+              ]
+            }
+          ]
         }
       }
     }

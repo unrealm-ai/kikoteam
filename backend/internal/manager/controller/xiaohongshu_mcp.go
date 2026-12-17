@@ -24,9 +24,11 @@ type xiaohongshuPublicAccount struct {
 var xiaohongshuPluginID = platform.CatalogID("plugin", platform.XiaohongshuPluginKey)
 
 var (
-	xiaohongshuListAccountsTool = mustXiaohongshuTool("list_accounts")
-	xiaohongshuPostCommentTool  = mustXiaohongshuTool("post_comment")
-	xiaohongshuPublishNoteTool  = mustXiaohongshuTool("publish_note")
+	xiaohongshuListAccountsTool   = mustXiaohongshuTool("xhs_list_accounts")
+	xiaohongshuProposeCommentTool = mustXiaohongshuTool("xhs_propose_comment")
+	xiaohongshuSubmitCommentTool  = mustXiaohongshuTool("xhs_submit_comment")
+	xiaohongshuProposeNoteTool    = mustXiaohongshuTool("xhs_propose_note")
+	xiaohongshuSubmitNoteTool     = mustXiaohongshuTool("xhs_submit_note")
 )
 
 func mustXiaohongshuTool(name string) *sdk.Tool {

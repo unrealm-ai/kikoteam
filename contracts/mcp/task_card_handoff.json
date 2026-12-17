@@ -36,12 +36,14 @@
               "type": "string",
               "enum": [
                 "project_file"
-              ]
+              ],
+              "description": "固定填 project_file，表示当前项目内的文件。"
             },
             "path": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 4096
+              "maxLength": 4096,
+              "description": "项目内相对路径，不传附件 ID 或交接文件 ID。"
             }
           },
           "required": [

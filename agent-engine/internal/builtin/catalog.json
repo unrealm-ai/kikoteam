@@ -171,30 +171,25 @@
         "type": "object",
         "properties": {
           "cursor": {
-            "$ref": "#/$defs/Cursor"
+            "type": "string",
+            "description": "Opaque pagination cursor from a previous bash_list response; omit on the first call.",
+            "minLength": 1,
+            "maxLength": 4096
           },
           "limit": {
             "type": "integer",
+            "description": "Maximum number of process records to return per page (1–200, default 50).",
             "minimum": 1,
             "maximum": 200,
             "default": 50
           }
         },
+        "additionalProperties": false,
         "examples": [
           {
             "limit": 50
           }
-        ],
-        "description": "List this Session's managed processes and retained exit records. Results contain metadata only; use bash_poll to retrieve output.",
-        "additionalProperties": false,
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$defs": {
-          "Cursor": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 4096
-          }
-        }
+        ]
       },
       "outputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -474,54 +469,42 @@
         "type": "object",
         "properties": {
           "process_id": {
-            "$ref": "#/$defs/ProcessID"
+            "type": "string",
+            "description": "Managed process UUID returned by bash_start or bash_list.",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
           },
           "cursor": {
-            "$ref": "#/$defs/Cursor"
+            "type": "string",
+            "description": "Opaque output cursor returned by bash_start or a previous bash_poll; omit to read from the beginning of retained output.",
+            "minLength": 1,
+            "maxLength": 4096
           },
           "yield_time_ms": {
-            "$ref": "#/$defs/YieldTime",
+            "type": "integer",
+            "description": "Milliseconds to wait for additional output before returning (0–20000, default 5000).",
+            "minimum": 0,
+            "maximum": 20000,
             "default": 5000
           },
           "max_output_bytes": {
-            "$ref": "#/$defs/OutputBudget",
+            "type": "integer",
+            "description": "Maximum bytes of output to return in this poll (1024–65536, default 16384).",
+            "minimum": 1024,
+            "maximum": 65536,
             "default": 16384
           }
         },
         "required": [
           "process_id"
         ],
+        "additionalProperties": false,
         "examples": [
           {
-            "process_id": "proc-00000000000000000000000001",
+            "process_id": "011d56a4-e0f9-5d8b-8774-804db242f1cf",
             "cursor": "opaque-position",
             "yield_time_ms": 5000
           }
-        ],
-        "description": "Read a managed process's current state and cursor-based output. Canceling this observation does not terminate the process or extend its runtime deadline.",
-        "additionalProperties": false,
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$defs": {
-          "Cursor": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 4096
-          },
-          "OutputBudget": {
-            "type": "integer",
-            "minimum": 1024,
-            "maximum": 65536
-          },
-          "ProcessID": {
-            "type": "string",
-            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-          },
-          "YieldTime": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 20000
-          }
-        }
+        ]
       },
       "outputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -886,39 +869,53 @@
         "properties": {
           "command": {
             "type": "string",
+            "description": "Non-empty Bash command string to execute (UTF-8, max 65536 bytes, no NUL bytes).",
             "minLength": 1,
             "maxLength": 65536,
-            "pattern": "^[^\\u0000]*[^\\u0000\\s][^\\u0000]*$",
-            "x-max-utf8-bytes": 65536
+            "pattern": "^[^\\u0000]*[^\\u0000\\s][^\\u0000]*$"
           },
           "cwd": {
-            "$ref": "#/$defs/WorkingDirectory"
+            "type": "string",
+            "description": "Absolute working directory path inside the Runner project; defaults to the session workspace root.",
+            "minLength": 1,
+            "maxLength": 4096,
+            "pattern": "^/[^\\u0000]*$"
           },
           "tty": {
             "type": "boolean",
+            "description": "Allocate a pseudo-terminal (PTY) for interactive commands; defaults to false.",
             "default": false
           },
           "stdin_open": {
             "type": "boolean",
-            "description": "Defaults to true with tty=true, otherwise false. Explicit false with tty=true is invalid."
+            "description": "Keep stdin open for subsequent bash_write calls. Defaults to true when tty=true, otherwise false; explicit false with tty=true is rejected."
           },
           "yield_time_ms": {
-            "$ref": "#/$defs/YieldTime",
+            "type": "integer",
+            "description": "Milliseconds to wait for initial output before returning (0–20000, default 5000).",
+            "minimum": 0,
+            "maximum": 20000,
             "default": 5000
           },
           "max_output_bytes": {
-            "$ref": "#/$defs/OutputBudget",
+            "type": "integer",
+            "description": "Maximum bytes of initial output to return (1024–65536, default 16384).",
+            "minimum": 1024,
+            "maximum": 65536,
             "default": 16384
           },
           "max_runtime_ms": {
-            "$ref": "#/$defs/RuntimeBudget",
-            "default": 600000,
-            "description": "Also bounded by the trusted launch policy; poll/write do not extend it."
+            "type": "integer",
+            "description": "Maximum process lifetime in milliseconds (1000–86400000, default 600000). Also bounded by the trusted launch policy; poll/write do not extend it.",
+            "minimum": 1000,
+            "maximum": 86400000,
+            "default": 600000
           }
         },
         "required": [
           "command"
         ],
+        "additionalProperties": false,
         "examples": [
           {
             "command": "cat",
@@ -928,63 +925,7 @@
             "command": "printf ready",
             "yield_time_ms": 5000
           }
-        ],
-        "description": "Start a managed Bash process and return its handle, state and initial output after a bounded yield. A running process is not a command failure; use bash_poll for later output.",
-        "allOf": [
-          {
-            "if": {
-              "properties": {
-                "tty": {
-                  "const": true
-                }
-              },
-              "required": [
-                "tty"
-              ]
-            },
-            "then": {
-              "properties": {
-                "stdin_open": {
-                  "const": true,
-                  "default": true
-                }
-              }
-            },
-            "else": {
-              "properties": {
-                "stdin_open": {
-                  "default": false
-                }
-              }
-            }
-          }
-        ],
-        "additionalProperties": false,
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$defs": {
-          "OutputBudget": {
-            "type": "integer",
-            "minimum": 1024,
-            "maximum": 65536
-          },
-          "RuntimeBudget": {
-            "type": "integer",
-            "minimum": 1000,
-            "maximum": 86400000
-          },
-          "WorkingDirectory": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 4096,
-            "pattern": "^/[^\\u0000]*$",
-            "x-max-utf8-bytes": 4096
-          },
-          "YieldTime": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 20000
-          }
-        }
+        ]
       },
       "outputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1348,40 +1289,30 @@
         "type": "object",
         "properties": {
           "process_id": {
-            "$ref": "#/$defs/ProcessID"
+            "type": "string",
+            "description": "Managed process UUID returned by bash_start or bash_list.",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
           },
           "mode": {
-            "anyOf": [
-              {
-                "type": "string",
-                "const": "graceful"
-              },
-              {
-                "type": "string",
-                "const": "force"
-              }
+            "type": "string",
+            "enum": [
+              "graceful",
+              "force"
             ],
+            "description": "Termination mode: graceful sends SIGTERM then SIGKILL after a grace period; force sends SIGKILL immediately. Defaults to graceful.",
             "default": "graceful"
           }
         },
         "required": [
           "process_id"
         ],
+        "additionalProperties": false,
         "examples": [
           {
-            "process_id": "proc-00000000000000000000000001",
+            "process_id": "011d56a4-e0f9-5d8b-8774-804db242f1cf",
             "mode": "graceful"
           }
-        ],
-        "description": "Request termination of the managed process group. Graceful mode uses TERM then a fixed KILL grace period; the response is current evidence, not proof of exit.",
-        "additionalProperties": false,
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$defs": {
-          "ProcessID": {
-            "type": "string",
-            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-          }
-        }
+        ]
       },
       "outputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1680,69 +1611,41 @@
     },
     {
       "name": "bash_write",
-      "description": "Write UTF-8 text to a managed process or close ordinary stdin. Input receipts distinguish accepted, partial and indeterminate writes; never resend uncertain text automatically.",
+      "description": "Write UTF-8 text to a managed process or close ordinary stdin. Provide non-empty text, close_stdin=true, or both. Input receipts distinguish accepted, partial and indeterminate writes; never resend uncertain text automatically.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "process_id": {
-            "$ref": "#/$defs/ProcessID"
+            "type": "string",
+            "description": "Managed process UUID returned by bash_start or bash_list.",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
           },
           "text": {
             "type": "string",
+            "description": "UTF-8 input text to write to the process stdin (max 16384 bytes, no NUL bytes). Required unless close_stdin is true.",
             "maxLength": 16384,
-            "pattern": "^[^\\u0000]*$",
-            "x-max-utf8-bytes": 16384
+            "pattern": "^[^\\u0000]*$"
           },
           "close_stdin": {
             "type": "boolean",
+            "description": "Close ordinary pipe stdin after writing any supplied text; defaults to false.",
             "default": false
           }
         },
         "required": [
           "process_id"
         ],
+        "additionalProperties": false,
         "examples": [
           {
-            "process_id": "proc-00000000000000000000000001",
+            "process_id": "011d56a4-e0f9-5d8b-8774-804db242f1cf",
             "close_stdin": true
           },
           {
-            "process_id": "proc-00000000000000000000000001",
+            "process_id": "011d56a4-e0f9-5d8b-8774-804db242f1cf",
             "text": "continue\n"
           }
-        ],
-        "description": "Write UTF-8 text to a managed process or close ordinary stdin. Input receipts distinguish accepted, partial and indeterminate writes; never resend uncertain text automatically.",
-        "anyOf": [
-          {
-            "required": [
-              "text"
-            ],
-            "properties": {
-              "text": {
-                "type": "string",
-                "minLength": 1
-              }
-            }
-          },
-          {
-            "required": [
-              "close_stdin"
-            ],
-            "properties": {
-              "close_stdin": {
-                "const": true
-              }
-            }
-          }
-        ],
-        "additionalProperties": false,
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$defs": {
-          "ProcessID": {
-            "type": "string",
-            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-          }
-        }
+        ]
       },
       "outputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",

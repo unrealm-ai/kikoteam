@@ -145,7 +145,7 @@ func TestChatKeepsOneStablePolicyAndNoSceneBoilerplate(t *testing.T) {
 func TestChatPromptLeavesToolFieldGuidanceToTheCatalog(t *testing.T) {
 	cfg := HarnessConfig{Mode: "chat", DelegationToken: "call", HumanMCPToken: "call", ChatCatalogPrivate: true}
 	ApplyHarnessPrompt(&cfg)
-	for _, detail := range []string{"attachment_ids", "attachment_paths", "时间填 schedule", "amendment_basis", "version_conflict", "另列「原文证据」", "needs_more", "clarificationText", "operationId", "reply_with_files", "project_file", "save_artifact_to_task_card", "file_materialize"} {
+	for _, detail := range []string{"attachment_ids", "attachment_paths", "时间填 schedule", "amendment_basis", "version_conflict", "另列「原文证据」", "needs_more", "clarification_text", "operation_id", "reply_with_files", "project_file", "save_artifact_to_task_card", "file_materialize"} {
 		if strings.Contains(cfg.Configuration.Instruction, detail) {
 			t.Errorf("tool-specific detail belongs to the catalog: %q", detail)
 		}
@@ -185,7 +185,7 @@ func TestConfirmationWorkflowGuidanceLivesInToolCatalog(t *testing.T) {
 			if name == "task_card_confirmation_answer" {
 				for field, phrase := range map[string]string{
 					"decision": "提交信息不等于批准", "request_id": "不填 H- 短码或任务卡 ID",
-					"version": "不只换版本再提交旧答复", "questionDigest": "同一条查询结果",
+					"version": "不只换版本再提交旧答复", "question_digest": "同一条查询结果",
 				} {
 					if !strings.Contains(tool.InputSchema.Properties[field].Description, phrase) {
 						t.Errorf("confirmation field %s missing %q", field, phrase)

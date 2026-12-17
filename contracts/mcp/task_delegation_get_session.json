@@ -9,11 +9,13 @@
     "properties": {
       "task_id": {
         "type": "string",
-        "format": "uuid"
+        "format": "uuid",
+        "description": "要查询的委派任务 UUID。"
       },
       "turn_id": {
         "type": "string",
-        "format": "uuid"
+        "format": "uuid",
+        "description": "可选，指定要查询的轮次 UUID；省略时返回最新轮次。"
       },
       "include_messages": {
         "type": "boolean",
@@ -21,17 +23,19 @@
       },
       "cursor": {
         "type": "string",
-        "maxLength": 4096
+        "maxLength": 4096,
+        "description": "续读消息正文或超长待办要求时传入上次返回的 next_cursor。"
       },
       "limit": {
         "type": "integer",
         "minimum": 1,
-        "maximum": 200
+        "maximum": 200,
+        "description": "分页返回的消息条数上限（1–200）。"
       },
       "input_id": {
         "type": "string",
         "format": "uuid",
-        "description": "Optional specific input receipt; defaults to latest input."
+        "description": "可选，指定要查询的输入回执 UUID；省略时返回最新输入回执。"
       }
     }
   },

@@ -2,12 +2,23 @@ package prompts
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"text/template"
 )
 
-var templates sync.Map
+var (
+	templates              sync.Map
+	employeeInstructionTag = regexp.MustCompile(`(?i)</?employee_instruction\b`)
+	templateFuncs          = template.FuncMap{
+		"escapeInstructionTag": func(s string) string {
+			return employeeInstructionTag.ReplaceAllStringFunc(s, func(match string) string {
+				return "&lt;" + match[1:]
+			})
+		},
+	}
+)
 
 // Render renders a named platform-authored conditional block. Runtime values
 // are passed as data and are never re-parsed as template source.
@@ -18,7 +29,7 @@ func Render(name string, values any) string {
 func render(name, section string, values any) string {
 	cached, ok := templates.Load(name)
 	if !ok {
-		t, err := template.New(name).Option("missingkey=error").Parse(templateBody(name + ".gotmpl"))
+		t, err := template.New(name).Funcs(templateFuncs).Option("missingkey=error").Parse(templateBody(name + ".gotmpl"))
 		if err != nil {
 			panic(err)
 		}

@@ -6,7 +6,8 @@
     "properties": {
       "schedule_id": {
         "type": "string",
-        "format": "uuid"
+        "format": "uuid",
+        "description": "要取消的定时计划 UUID（先由 task_card_schedule_list 确认）。"
       }
     },
     "required": [

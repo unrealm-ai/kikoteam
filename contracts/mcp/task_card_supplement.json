@@ -40,7 +40,8 @@
     "properties": {
       "task_id": {
         "type": "string",
-        "format": "uuid"
+        "format": "uuid",
+        "description": "要补充或修改的已有任务卡 UUID。"
       },
       "changes": {
         "type": "string",
@@ -110,7 +111,8 @@
               "enum": [
                 "input_attachment",
                 "project_file"
-              ]
+              ],
+              "description": "文件来源类型：用户附件填 input_attachment（配 id），项目文件填 project_file（配 path）。"
             },
             "id": {
               "type": "string",

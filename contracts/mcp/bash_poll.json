@@ -6,55 +6,43 @@
   },
   "inputSchema": {
     "type": "object",
-    "properties": {
-      "process_id": {
-        "$ref": "#/$defs/ProcessID"
-      },
-      "cursor": {
-        "$ref": "#/$defs/Cursor"
-      },
-      "yield_time_ms": {
-        "$ref": "#/$defs/YieldTime",
-        "default": 5000
-      },
-      "max_output_bytes": {
-        "$ref": "#/$defs/OutputBudget",
-        "default": 16384
-      }
-    },
+    "additionalProperties": false,
     "required": [
       "process_id"
     ],
-    "examples": [
-      {
-        "process_id": "proc-00000000000000000000000001",
-        "cursor": "opaque-position",
-        "yield_time_ms": 5000
-      }
-    ],
-    "description": "Read a managed process's current state and cursor-based output. Canceling this observation does not terminate the process or extend its runtime deadline.",
-    "additionalProperties": false,
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$defs": {
-      "Cursor": {
+    "properties": {
+      "process_id": {
         "type": "string",
+        "description": "Managed process UUID returned by bash_start or bash_list.",
+        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+      },
+      "cursor": {
+        "type": "string",
+        "description": "Opaque output cursor returned by bash_start or a previous bash_poll; omit to read from the beginning of retained output.",
         "minLength": 1,
         "maxLength": 4096
       },
-      "OutputBudget": {
+      "yield_time_ms": {
         "type": "integer",
-        "minimum": 1024,
-        "maximum": 65536
-      },
-      "ProcessID": {
-        "type": "string",
-        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-      },
-      "YieldTime": {
-        "type": "integer",
+        "description": "Milliseconds to wait for additional output before returning (0–20000, default 5000).",
         "minimum": 0,
-        "maximum": 20000
+        "maximum": 20000,
+        "default": 5000
+      },
+      "max_output_bytes": {
+        "type": "integer",
+        "description": "Maximum bytes of output to return in this poll (1024–65536, default 16384).",
+        "minimum": 1024,
+        "maximum": 65536,
+        "default": 16384
       }
-    }
+    },
+    "examples": [
+      {
+        "process_id": "011d56a4-e0f9-5d8b-8774-804db242f1cf",
+        "cursor": "opaque-position",
+        "yield_time_ms": 5000
+      }
+    ]
   }
 }

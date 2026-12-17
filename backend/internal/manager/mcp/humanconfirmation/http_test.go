@@ -155,8 +155,8 @@ func TestStableHumanMCPCatalogDeniesAllCallsWithoutStore(t *testing.T) {
 	requestID := service.NewID()
 	calls := []struct{ name, args, storeCall string }{
 		{"task_card_confirmation_list", "{}", "list"},
-		{"task_card_confirmation_answer", fmt.Sprintf(`{"request_id":%q,"operationId":"fixture","version":"1","decision":"approve","questionDigest":%q,"association":"current_message","answers":[]}`, requestID, strings.Repeat("a", 64)), "submit"},
-		{"task_card_confirmation_receipt", fmt.Sprintf(`{"request_id":%q,"operationId":"fixture"}`, requestID), "receipt"},
+		{"task_card_confirmation_answer", fmt.Sprintf(`{"request_id":%q,"operation_id":"fixture","version":"1","decision":"approve","question_digest":%q,"association":"current_message","answers":[]}`, requestID, strings.Repeat("a", 64)), "submit"},
+		{"task_card_confirmation_receipt", fmt.Sprintf(`{"request_id":%q,"operation_id":"fixture"}`, requestID), "receipt"},
 	}
 	for _, c := range calls {
 		t.Run(c.name, func(t *testing.T) {
@@ -234,7 +234,7 @@ func TestStableHumanMCPCatalogRejectsDuplicateAuthorization(t *testing.T) {
 
 func TestHumanMCPPagedResolvedList(t *testing.T) {
 	f := newHumanMCPFixture(t)
-	const payload = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_card_confirmation_list","arguments":{"status":"resolved","requestId":"H-123456789ABC","page":2,"pageSize":1}}}`
+	const payload = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_card_confirmation_list","arguments":{"status":"resolved","request_id":"H-123456789ABC","page":2,"page_size":1}}}`
 	response := f.request(chatMCP, payload, f.authHeaders(f.chatAuth))
 	q := f.store.query
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"called":true`) ||
@@ -245,17 +245,17 @@ func TestHumanMCPPagedResolvedList(t *testing.T) {
 
 func TestModelSubmitUsesOnlyValues(t *testing.T) {
 	f := newHumanMCPFixture(t)
-	args := fmt.Sprintf(`"request_id":%q,"operationId":"submit-1","version":"1","decision":"information","questionDigest":%q,"association":"current_message"`, service.NewID(), strings.Repeat("a", 64))
+	args := fmt.Sprintf(`"request_id":%q,"operation_id":"submit-1","version":"1","decision":"information","question_digest":%q,"association":"current_message"`, service.NewID(), strings.Repeat("a", 64))
 	call := func(answer string) string {
 		payload := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_card_confirmation_answer","arguments":{%s,"answers":[%s]}}}`, args, answer)
 		return f.request(chatMCP, payload, f.authHeaders(f.chatAuth)).Body.String()
 	}
-	if body := call(`{"questionId":"time_slot","values":["1"]}`); !strings.Contains(body, `"called":true`) ||
+	if body := call(`{"question_id":"time_slot","values":["1"]}`); !strings.Contains(body, `"called":true`) ||
 		!reflect.DeepEqual(f.store.values, []service.HumanModelAnswerItem{{QuestionID: "time_slot", Values: []string{"1"}}}) ||
 		len(f.store.answer.Answers) != 0 {
 		t.Fatal("values did not reach the model submission path", body, f.store.values)
 	}
-	for _, invalid := range []string{`{"questionId":"time_slot","value":"1"}`, `{"questionId":"time_slot","optionIds":["1"]}`, `{"questionId":"time_slot","values":[]}`} {
+	for _, invalid := range []string{`{"question_id":"time_slot","value":"1"}`, `{"question_id":"time_slot","optionIds":["1"]}`, `{"question_id":"time_slot","values":[]}`} {
 		if body := call(invalid); len(f.store.calls) != 1 || strings.Contains(body, `"called":true`) {
 			t.Fatal("invalid answer reached Manager", body)
 		}
@@ -264,8 +264,8 @@ func TestModelSubmitUsesOnlyValues(t *testing.T) {
 
 func TestHumanRecoveryUsesOriginalReceiptAndPreservesExistingResult(t *testing.T) {
 	requestID := service.NewID()
-	submitArgs := fmt.Sprintf(`{"request_id":%q,"operationId":"one","version":"1","decision":"approve","questionDigest":%q,"association":"current_message","answers":[]}`, requestID, strings.Repeat("a", 64))
-	receiptArgs := fmt.Sprintf(`{"request_id":%q,"operationId":"one"}`, requestID)
+	submitArgs := fmt.Sprintf(`{"request_id":%q,"operation_id":"one","version":"1","decision":"approve","question_digest":%q,"association":"current_message","answers":[]}`, requestID, strings.Repeat("a", 64))
+	receiptArgs := fmt.Sprintf(`{"request_id":%q,"operation_id":"one"}`, requestID)
 	for _, tc := range []struct {
 		name, op, args                          string
 		out                                     any
@@ -274,7 +274,7 @@ func TestHumanRecoveryUsesOriginalReceiptAndPreservesExistingResult(t *testing.T
 	}{
 		{"unknown submit", submitTool, submitArgs, nil, errors.New("private-detail"), "query", receiptTool, "unknown", "request_id", "", "dependency_unavailable"},
 		{"unknown receipt", receiptTool, receiptArgs, map[string]any{"state": "unknown", "operationId": "one"}, nil, "reply_text", "", "unknown", "", "unknown", ""},
-		{"conflicted known receipt", receiptTool, receiptArgs, map[string]any{"state": "not_recorded", "reason": "human_request_changed", "nextAction": "preserved"}, nil, "query", listTool, "not_applied", "requestId", "not_recorded", ""},
+		{"conflicted known receipt", receiptTool, receiptArgs, map[string]any{"state": "not_recorded", "reason": "human_request_changed", "nextAction": "preserved"}, nil, "query", listTool, "not_applied", "request_id", "not_recorded", ""},
 		{"ambiguous answer", submitTool, submitArgs, map[string]any{"state": "not_recorded", "reason": "human_request_ambiguous", "nextAction": "preserved"}, nil, "clarify", "", "not_applied", "", "not_recorded", ""},
 		{"denied submit", submitTool, submitArgs, nil, service.Fail("human_tool_forbidden", 403, "not allowed"), "stop", "", "", "", "", "human_tool_forbidden"},
 		{"known success", submitTool, submitArgs, map[string]any{"state": "approved", "continuation": map[string]any{"inputId": "resume-fixture"}}, nil, "", "", "", "", "approved", ""},
@@ -314,7 +314,7 @@ func TestHumanRecoveryUsesOriginalReceiptAndPreservesExistingResult(t *testing.T
 			h := got.Recovery
 			if h == nil || h.Action != tc.action || h.Tool != tc.tool || h.Outcome != tc.outcome ||
 				(tc.key != "" && h.Arguments[tc.key] != requestID) || (tc.key == "" && len(h.Arguments) > 0) ||
-				(h.Tool == receiptTool && h.Arguments["operationId"] != "one") {
+				(h.Tool == receiptTool && h.Arguments["operation_id"] != "one") {
 				t.Fatalf("unexpected recovery: %s", res.Body)
 			}
 		})

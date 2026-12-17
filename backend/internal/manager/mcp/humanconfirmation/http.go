@@ -41,29 +41,76 @@ func Register(mux *http.ServeMux, store Store, secret string) error {
 	return nil
 }
 
+type listArgs struct {
+	Status    string `json:"status,omitempty"`
+	RequestID string `json:"request_id,omitempty"`
+	Page      *int   `json:"page,omitempty"`
+	PageSize  *int   `json:"page_size,omitempty"`
+}
+
 type operationArgs struct {
 	RequestID   string `json:"request_id"`
-	OperationID string `json:"operationId,omitempty"`
+	OperationID string `json:"operation_id,omitempty"`
+}
+
+type modelAnswerItemArgs struct {
+	QuestionID string   `json:"question_id"`
+	Values     []string `json:"values"`
 }
 
 type answerArgs struct {
 	operationArgs
-	service.HumanAnswer
-	Answers []service.HumanModelAnswerItem `json:"answers"`
+	Version            int64                 `json:"version,string"`
+	Decision           string                `json:"decision"`
+	Text               string                `json:"text,omitempty"`
+	QuestionDigest     string                `json:"question_digest,omitempty"`
+	Association        string                `json:"association,omitempty"`
+	ClarificationText  string                `json:"clarification_text,omitempty"`
+	EvidenceSegmentIDs []string              `json:"evidence_segment_ids,omitempty"`
+	Answers            []modelAnswerItemArgs `json:"answers"`
+}
+
+func (a answerArgs) toHumanAnswer() (service.HumanAnswer, []service.HumanModelAnswerItem) {
+	answer := service.HumanAnswer{
+		QuestionDigest:     a.QuestionDigest,
+		Association:        a.Association,
+		EvidenceSegmentIDs: a.EvidenceSegmentIDs,
+		ClarificationText:  a.ClarificationText,
+		Version:            a.Version,
+		Decision:           a.Decision,
+		Text:               a.Text,
+	}
+	var items []service.HumanModelAnswerItem
+	if a.Answers != nil {
+		items = make([]service.HumanModelAnswerItem, len(a.Answers))
+		for i, item := range a.Answers {
+			items[i] = service.HumanModelAnswerItem{
+				QuestionID: item.QuestionID,
+				Values:     item.Values,
+			}
+		}
+	}
+	return answer, items
 }
 
 func registerTool(server *sdk.Server, spec *sdk.Tool, store Store) error {
 	switch spec.Name {
 	case "task_card_confirmation_list":
-		addTool(server, spec, func(ctx context.Context, scope service.HumanRuntimeScope, args service.HumanListQuery) (any, error) {
-			return store.HumanChatList(ctx, scope, args)
+		addTool(server, spec, func(ctx context.Context, scope service.HumanRuntimeScope, args listArgs) (any, error) {
+			return store.HumanChatList(ctx, scope, service.HumanListQuery{
+				Status:    args.Status,
+				RequestID: args.RequestID,
+				Page:      args.Page,
+				PageSize:  args.PageSize,
+			})
 		})
 	case "task_card_confirmation_answer":
 		addTool(server, spec, func(ctx context.Context, scope service.HumanRuntimeScope, args answerArgs) (any, error) {
 			if !service.ValidID(args.RequestID) {
 				return nil, service.Fail("invalid_reference", 400, "确认请求标识无效")
 			}
-			return store.HumanChatSubmitValues(ctx, scope, args.RequestID, args.OperationID, args.HumanAnswer, args.Answers)
+			answer, items := args.toHumanAnswer()
+			return store.HumanChatSubmitValues(ctx, scope, args.RequestID, args.OperationID, answer, items)
 		})
 	case "task_card_confirmation_receipt":
 		addTool(server, spec, func(ctx context.Context, scope service.HumanRuntimeScope, args operationArgs) (any, error) {

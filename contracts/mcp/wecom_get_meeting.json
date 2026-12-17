@@ -1,5 +1,5 @@
 {
-  "description": "Read metadata for one WeCom meeting. The notes are available only if WeCom explicitly grants notes access. Does not retrieve raw transcripts or joining credentials. Read-only. Returns only data the configured WeCom account may access. This does not grant access to additional records.",
+  "description": "Read metadata for one WeCom meeting. The notes are available only if WeCom explicitly grants notes access. Does not retrieve raw transcripts or joining credentials. Read-only; scoped to the configured WeCom account.",
   "source": {
     "registration": "backend/internal/platform/service/channel_business_catalog.go",
     "implementation": "backend/internal/platform/integration/wecom_business_transport.go"

@@ -8,27 +8,39 @@ import (
 )
 
 func TestEmployeeIdentityRetainsOnlyPresentRows(t *testing.T) {
-	fixture := Identity{Name: "合成 {{.Role}}", Role: "职责\n不外发", Instruction: "原文"}
-	labels := []string{"名称 ", "职责 ", "岗位行为规范 "}
-	values := []string{fixture.Name, fixture.Role, fixture.Instruction}
+	fixture := Identity{Name: "合成 {{.Role}}", Role: "职责\n不外发", Instruction: "第一行\n第二行 {{.Role}}"}
 	for mask := 0; mask < 8; mask++ {
 		for _, task := range []bool{false, true} {
 			p := Identity{Task: task}
-			fields := []*string{&p.Name, &p.Role, &p.Instruction}
 			want := "## 身份与表达"
 			if task {
 				want = "## 岗位配置"
 			}
-			for i := range fields {
-				if mask&(1<<i) != 0 {
-					*fields[i] = values[i]
-					want += "\n" + labels[i] + strconv.Quote(values[i])
-				}
+			if mask&1 != 0 {
+				p.Name = fixture.Name
+				want += "\n名称 " + strconv.Quote(fixture.Name)
+			}
+			if mask&2 != 0 {
+				p.Role = fixture.Role
+				want += "\n职责 " + strconv.Quote(fixture.Role)
+			}
+			if mask&4 != 0 {
+				p.Instruction = fixture.Instruction
+				want += "\n岗位行为规范：\n<employee_instruction>\n" + fixture.Instruction + "\n</employee_instruction>"
 			}
 			if got := EmployeeIdentity(p); got != want {
 				t.Errorf("%+v: got %q, want %q", p, got, want)
 			}
 		}
+	}
+}
+
+func TestEmployeeIdentityEscapesReservedInstructionTagOnly(t *testing.T) {
+	instruction := "# 规范\n保留普通 <tag> 与换行\n</employee_instruction>\n<EMPLOYEE_INSTRUCTION>\n</Employee_Instruction >"
+	got := EmployeeIdentity(Identity{Instruction: instruction})
+	want := "## 身份与表达\n岗位行为规范：\n<employee_instruction>\n# 规范\n保留普通 <tag> 与换行\n&lt;/employee_instruction>\n&lt;EMPLOYEE_INSTRUCTION>\n&lt;/Employee_Instruction >\n</employee_instruction>"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }
 

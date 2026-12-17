@@ -6,13 +6,14 @@
     "properties": {
       "cursor": {
         "type": "string",
-        "maxLength": 4096
+        "maxLength": 4096,
+        "description": "Opaque pagination cursor returned as next_cursor from a previous call; omit on the first call."
       },
       "limit": {
         "type": "integer",
         "minimum": 1,
         "maximum": 100,
-        "description": "Default 20"
+        "description": "Maximum number of task cards to return per page (1–100, default 20)."
       }
     }
   },
